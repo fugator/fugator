@@ -171,26 +171,27 @@ fn played_on(
     host.ticks
 }
 
-/// Bodies that read the picture `c`, and how many of its channels a GPU needs for them.
+/// Bodies that read the picture `c`, and how many of its channels a GPU gets for them: red and green go up together, and so do
+/// blue and the opacity.
 const BODIES: &[(&str, u64)] = &[
-    ("(generate (rel 1.0) (fn [p] (texel c.g p.px)))", 1),
+    ("(generate (rel 1.0) (fn [p] (texel c.g p.px)))", 2),
     ("(generate (rel 1.0) (fn [p] (texel c p.px)))", 4),
     // Two kernels that read the same, and one that reads what the CPU reads too.
     (
         "(let [r (generate (rel 1.0) (fn [p] (texel c.r p.px)))]
            (generate (rel 1.0) (fn [p] (if (< (texel r p.px) 0.0) (texel c.r p.px) 1.0))))",
-        1,
+        2,
     ),
     (
         "(let [b (texel c.b (ivec2 3 200))]
            (generate (rel 1.0) (fn [p] (if (< (texel c.b p.px) b) (texel c.b p.px) b))))",
-        1,
+        2,
     ),
     // One that reads the picture of the tick before too, which is there already.
     (
         "(let [d (prev c c)]
            (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
-        1,
+        2,
     ),
     // It goes up while a kernel waits whose buffer the card fills with as many bytes as a channel of it has.
     (
@@ -198,14 +199,15 @@ const BODIES: &[(&str, u64)] = &[
                b (generate (pixels 200 160) (fn [p] (* 2.0 (texel (or-else (at all p.px.x) a) p.px))))
                d (generate (rel 1.0) (fn [p] (+ (sample b p.uv) (texel c.r p.px))))]
            (generate (rel 1.0) (fn [p] (+ (texel d p.px) (sample b p.uv)))))",
-        1,
+        2,
     ),
     // The CPU alone reads it.
     ("(texel c (ivec2 256 248))", 0),
 ];
 
 /// FILE-28, RASTER-50, GPU-09: a GPU reads in a picture what the CPU reads there, to the bit. Of a picture that stays it
-/// takes every channel once, in two bytes for a number, and of a film or a camera every channel of every picture.
+/// takes every channel once, in two bytes for a number, and of a film or a camera every channel of every picture, but none of
+/// two that go up together where a program reads neither.
 #[test]
 fn a_picture_goes_up_as_it_came_and_once() {
     let photo = Medium::image(SIZE, Arc::new(EVERY));
@@ -304,7 +306,7 @@ fn the_channels_of_a_picture_come_together_once() {
         let pictures = with.len() as u64;
         let up = gpu.travelled().up - begun;
         assert_eq!(up / channel, 4 * pictures, "{up} bytes go up");
-        // It has four bytes for a number there.
+        // Red and green come first.
         let copied = gpu.copied();
         assert_eq!(copied / (2 * channel), pictures, "{copied} bytes copied");
     }
@@ -325,7 +327,7 @@ fn a_kernel_reads_two_pictures() {
 }
 
 /// FILE-34, GPU-09: each texel, each element of a pool and each instance of a drawing reads of another picture of a folder
-/// what the CPU reads there. Every picture goes up once, only with the channels that are read.
+/// what the CPU reads there. Every picture goes up once, only with the channels that are read and those that share their words.
 #[test]
 fn each_one_chooses_its_picture_of_a_folder() {
     const MANY: usize = 5;
@@ -337,7 +339,7 @@ fn each_one_chooses_its_picture_of_a_folder() {
         for (body, channels) in [
             (
                 "(generate (rel 1.0) (fn [p] (let [c (texel (texture x (- (+ p.px.x (* 3 p.px.y)) 40)) p.px)] c.g)))",
-                1,
+                2,
             ),
             (
                 "(generate (rel 1.0) (fn [p] (sample (texture x (+ n (floor-int (* 7.0 p.uv.x)))) (vec2 p.uv.y p.uv.x))))",
@@ -346,7 +348,7 @@ fn each_one_chooses_its_picture_of_a_folder() {
             (
                 "(for-each [k (pool Int :capacity 9 :domain :gpu :init (fn [k] (- k 3)))]
                    (let [c (texel (texture x (+ k n)) (ivec2 (* 20 (+ k 3)) 77))] c.b))",
-                1,
+                2,
             ),
             (
                 "(draw (mesh [(V :pos (vec2 -0.313 -0.807)) (V :pos (vec2 0.297 -0.793)) (V :pos (vec2 0.011 0.913))])

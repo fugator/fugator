@@ -292,7 +292,7 @@ fn travelled(gpu: &mut Gpu, body: &str, sides: [u32; 2]) -> Travelled {
 fn only_what_the_cpu_needs_travels() {
     let [width, height] = [96, 64];
     let texels = u64::from(width * height * 4);
-    // How many rasters of one number for each texel come back.
+    // How many words for each texel come back: one for a number.
     let bodies = [
         ("(* 2.0 (+ (* 2.0 (+ r 1.0)) r))", 1),
         (
@@ -307,12 +307,12 @@ fn only_what_the_cpu_needs_travels() {
             "(let [v (generate (rel 1.0) (fn [p] (vec3 (texel r p.px) h h)))] v.x)",
             1,
         ),
-        // The four channels of a colour, rounded there.
+        // The four channels of a colour, rounded there to binary16: two in a word.
         (
             "(let [c (generate (rel 1.0) (fn [p] (rgb (texel r p.px) h 0.3)))
                    d (generate (rel 1.0) (fn [p] (* 0.7 (sample c p.uv))))]
                (* 0.3 (+ c d)))",
-            4,
+            2,
         ),
     ];
     for mut gpu in gpus() {

@@ -1,140 +1,138 @@
-//! A picture that came from a file or a camera on its way to the card: its channels go up as they came, in binary16, and a
-//! shader makes the words of them that a kernel reads.
+//! A picture that came from a file or a camera on its way to the card: its channels go up as they came, in binary16, and lie
+//! there as those of every colour, two in a word.
 
+use std::any::Any;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use fugator::kernel::{Channel, There};
+use fugator::kernel::{Channel, Refusal, There};
 use wgpu::BufferUsages;
 
-use crate::card::{Card, Words};
+use crate::blocks;
+use crate::card::{Card, Lay, OnTheCard, Words};
 use crate::gpu::Error;
-use crate::pass::groups;
-use crate::wgsl::WORKGROUP;
+use crate::lanes::Kind;
+use crate::pass::refused;
 
-/// The bits of binary32 for those of binary16. WGSL has a function for it, but lets a GPU take the smallest numbers as
-/// zero there. None of them is infinite or no number.
-const SHADER: &str = "
-@group(0) @binding(0) var<storage, read> halves: array<u32>;
-@group(0) @binding(1) var<storage, read_write> words: array<u32>;
+/// Two channels of a picture that share their words: the reds and the greens, or the blues and the opacities.
+pub(crate) type Two = [Rc<OnTheCard>; 2];
 
-fn word(half: u32) -> u32 {
-    let sign = (half & 0x8000) << 16;
-    let size = half & 0x7fff;
-    if size >= 0x400 {
-        return sign | ((size << 13) + (112 << 23));
-    }
-    if size == 0 {
-        return sign;
-    }
-    // The first digit of one of the smallest stands for itself in no other format.
-    let first = firstLeadingBit(size);
-    return sign | ((first + 103) << 23) | ((size << (23 - first)) & 0x7fffff);
-}
+/// What of a picture lies on a card.
+#[derive(Default)]
+struct Came(RefCell<[Option<Two>; 2]>);
 
-@compute @workgroup_size(WORKGROUP)
-fn unpack(@builtin(global_invocation_id) at: vec3u, @builtin(num_workgroups) groups: vec3u) {
-    let k = at.y * groups.x * WORKGROUP + at.x;
-    if k < arrayLength(&halves) {
-        words[2 * k] = word(halves[k] & 0xffff);
-        words[2 * k + 1] = word(halves[k] >> 16);
+impl Came {
+    fn on(&self, card: &Arc<Card>) -> [Option<Two>; 2] {
+        let there = self.0.borrow().clone();
+        there.map(|two| two.filter(|[of, _]| of.is_on(card) && of.result.are_on(card)))
     }
 }
-";
 
-/// What a channel keeps: the words in which it lies, and the first one.
-pub(crate) struct Came {
-    pub(crate) words: Rc<Words>,
-    pub(crate) first: usize,
-}
-
-/// Where a channel lies on this card; none where it does not.
-pub(crate) fn kept(card: &Arc<Card>, channel: &Channel) -> Option<Rc<Came>> {
-    let kept = channel.kept()?.downcast::<Came>().ok()?;
-    kept.words.are_on(card).then_some(kept)
-}
-
-/// Brings these channels of one picture to the card, where they lie one after the other then. Those that came before for
-/// another kernel lie elsewhere there, and the card copies them.
-pub(crate) fn bring(card: &Arc<Card>, channels: &[&Channel]) -> Result<(), Error> {
-    let is_new = |of: &&&Channel| kept(card, of).is_none();
-    let (new, known): (Vec<&Channel>, Vec<_>) = channels.iter().partition(is_new);
-    let of_each = new[0].len().next_multiple_of(2);
-    let words = Rc::new(card.ask(|| together(card, &new, &known, of_each))?);
-    for (k, channel) in new.into_iter().chain(known).enumerate() {
-        channel.keep(Rc::new(Came {
-            words: Rc::clone(&words),
-            first: k * of_each,
-        }));
+/// Those two channels of a picture on this card of which this is one. They go there once for all kernels that read them, and
+/// where it says of both twos that a kernel reads them, both lie in one buffer.
+pub(crate) fn brought(
+    card: &Arc<Card>,
+    channel: &Channel,
+    read: [bool; 2],
+) -> Result<Two, Refusal> {
+    let kept = channel.kept();
+    let kept = kept.and_then(|kept| kept.downcast::<Came>().ok());
+    let came = kept.unwrap_or_else(|| {
+        let came = Rc::new(Came::default());
+        channel.keep(Rc::clone(&came) as Rc<dyn Any>);
+        came
+    });
+    let this = channel.number() / 2;
+    let there = came.on(card);
+    let are_together = match &there {
+        [Some([a, _]), Some([b, _])] => Rc::ptr_eq(&a.result, &b.result),
+        _ => false,
+    };
+    if let Some(two) = &there[this]
+        && (are_together || !read[1 - this])
+    {
+        return Ok(two.clone());
     }
-    Ok(())
+    let made = match channel
+        .packed()
+        .map(|picture| blocks::unpacked(card, picture))
+    {
+        Some(Ok(words)) => Ok([0, 1].map(|n| Some(two_in(card, &words, n, channel.len())))),
+        // Then the CPU unpacks it.
+        None | Some(Err(Error::TooLarge)) => match together(card, channel, read, &there) {
+            // Then each two come alone.
+            Err(Error::TooLarge) if read == [true; 2] => match &there[this] {
+                Some(two) => return Ok(two.clone()),
+                None => together(card, channel, [this == 0, this == 1], &there),
+            },
+            made => made,
+        },
+        Some(Err(error)) => Err(error),
+    };
+    let made = made.map_err(refused)?;
+    let two = made[this].clone().expect("a kernel reads it");
+    let mut keeps = came.0.borrow_mut();
+    for (keeps, made) in keeps.iter_mut().zip(made) {
+        *keeps = made.or(keeps.take());
+    }
+    Ok(two)
 }
 
-/// The words of these channels, each of which begins so many words behind the one before.
+/// The two of these numbers in the words of a picture.
+fn two_in(card: &Arc<Card>, words: &Rc<Words>, number: usize, len: usize) -> Two {
+    Lay::HALVES.map(|lay| {
+        let of = OnTheCard::new(card, words, number * len, len, (Kind::Float, lay));
+        Rc::new(of)
+    })
+}
+
+/// Brings those that a kernel reads to the card, one two behind the other. Those that came before for another kernel lie
+/// elsewhere there, and the card copies them.
 fn together(
     card: &Arc<Card>,
-    new: &[&Channel],
-    known: &[&Channel],
-    of_each: usize,
-) -> Result<Words, Error> {
-    let device = &card.device;
-    let bytes = |channels: usize| 4 * (channels * of_each) as u64;
-    if card.is_too_large(bytes(new.len() + known.len())) {
+    channel: &Channel,
+    read: [bool; 2],
+    there: &[Option<Two>; 2],
+) -> Result<[Option<Two>; 2], Error> {
+    let len = channel.len();
+    let bytes = |twos: usize| 4 * (twos * len) as u64;
+    let twos = read.iter().filter(|&&read| read).count();
+    if card.is_too_large(bytes(twos)) {
         return Err(Error::TooLarge);
     }
-    // They come two by two.
-    let lanes = new.len() * of_each / 2;
-    let (across, down) = groups(device, lanes.div_ceil(WORKGROUP)).ok_or(Error::TooLarge)?;
-    let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
-    let halves = card.lend_to_fill(usage, bytes(new.len()) / 2)?;
-    for (k, channel) in new.iter().enumerate() {
-        card.write_halves(&halves, k * of_each / 2, channel.halves());
-    }
-    let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
-    let words = card.lend(usage, bytes(new.len() + known.len()))?;
-    let pipeline = card.unpacks(compiled);
-    let entries = [(&halves, bytes(new.len()) / 2), (&words, bytes(new.len()))];
-    let entries = [0, 1].map(|k| wgpu::BindGroupEntry {
-        binding: k as u32,
-        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-            buffer: entries[k].0,
-            offset: 0,
-            size: wgpu::BufferSize::new(entries[k].1),
-        }),
-    });
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("channel"),
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &entries,
-    });
-    let known: Vec<_> = known.iter().filter_map(|of| kept(card, of)).collect();
-    let said = card.add_a_pass(0, |work, _| {
-        for (k, of) in (new.len()..).zip(&known) {
-            let from = 4 * of.first as u64;
-            work.copy_buffer_to_buffer(&of.words.there, from, &words, bytes(k), bytes(1));
+    let words = card.ask(|| {
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+        let words = card.lend_to_fill(usage, bytes(twos))?;
+        let mut copies = Vec::new();
+        let mut filled = 0;
+        for (place, n) in (0..2).filter(|&n| read[n]).enumerate() {
+            match &there[n] {
+                Some([of, _]) => copies.push((of, place)),
+                None => {
+                    let two = [2 * n, 2 * n + 1].map(|number| channel.halves(number));
+                    card.write_halves(&words, place * len, two);
+                    filled += bytes(1);
+                }
+            }
         }
-        let mut pass = work.begin_compute_pass(&Default::default());
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(across, down, 1);
-    })?;
-    card.has_copied(bytes(known.len()));
-    card.is_filled(halves.size())?;
-    Ok(Words { there: words, said })
-}
-
-fn compiled(device: &wgpu::Device) -> wgpu::ComputePipeline {
-    let shader = SHADER.replace("WORKGROUP", &WORKGROUP.to_string());
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("channel"),
-        source: wgpu::ShaderSource::Wgsl(shader.into()),
+        let said = card.add_a_pass(0, |work, _| {
+            for &(of, place) in &copies {
+                let from = 4 * of.first as u64;
+                work.copy_buffer_to_buffer(&of.result.there, from, &words, bytes(place), bytes(1));
+            }
+        })?;
+        card.has_copied(bytes(copies.len()));
+        card.is_filled(filled)?;
+        Ok(Words { there: words, said })
     });
-    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("channel"),
-        layout: None,
-        module: &module,
-        entry_point: Some("unpack"),
-        compilation_options: Default::default(),
-        cache: None,
-    })
+    let words = Rc::new(words?);
+    let mut place = 0;
+    Ok([0, 1].map(|n| {
+        read[n].then(|| {
+            place += 1;
+            let first = place - 1;
+            two_in(card, &words, first, len)
+        })
+    }))
 }

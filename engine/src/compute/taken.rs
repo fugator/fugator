@@ -16,6 +16,7 @@ use super::resized::in_size;
 use crate::column::{Cases, Column, Data, Lists, Of, Pools, Raster, covered};
 use crate::finite::{self, has_a_finite_part};
 use crate::kernel::{Beyond, Computed, Goes, Gone, Kind, NEVER, Parts, Slice};
+use crate::library::Vector;
 use crate::row::Row;
 use crate::scope::{Declared, Defined, Dimensions, Role, Scoped};
 use crate::stateful::Stateful;
@@ -125,13 +126,15 @@ fn parted(how: How, data: &Data, other: Option<&Data>, pairs: &Pairs<'_>) -> Dat
     let other = pairs.other(other);
     match data {
         Data::Float(_) | Data::Away(_) => {
-            let mut all = whole(how, &[data], other.map(|of| vec![of]), pairs);
+            let mut all = whole(how, (&[data], false), other.map(|of| vec![of]), pairs);
             all.pop().expect("there is one")
         }
         Data::Record(of) if of.names().of == Of::Vector => {
             let parts: Vec<&Data> = data.fields().iter().collect();
             let other = other.map(|of| of.fields().iter().collect());
-            Data::record(of.names(), whole(how, &parts, other, pairs), pairs.len())
+            let are_colors = *of.names() == Vector::COLOR.names();
+            let parts = whole(how, (&parts, are_colors), other, pairs);
+            Data::record(of.names(), parts, pairs.len())
         }
         Data::Record(of) if of.names().of == Of::Map => {
             let others = other.map(Data::entries_of_maps);
@@ -172,10 +175,15 @@ fn parted(how: How, data: &Data, other: Option<&Data>, pairs: &Pairs<'_>) -> Dat
     }
 }
 
-/// Parts that count as a whole: each of the rows has one component of all of them.
-fn whole(how: How, parts: &[&Data], other: Option<Vec<&Data>>, pairs: &Pairs<'_>) -> Vec<Data> {
+/// Parts that count as a whole: each of the rows has one component of all of them. Beside them stands whether they are colours.
+fn whole(
+    how: How,
+    (parts, are_colors): (&[&Data], bool),
+    other: Option<Vec<&Data>>,
+    pairs: &Pairs<'_>,
+) -> Vec<Data> {
     if parts.iter().any(|part| matches!(part, Data::Away(_))) {
-        return on_a_device(how, parts, other.as_deref());
+        return on_a_device(how, (parts, are_colors), other.as_deref());
     }
     let Some(rows) = numbers(parts) else {
         // Numbers of another kind are all finite.
@@ -227,7 +235,11 @@ fn slices<'d>(of: &[&'d Data]) -> Vec<Slice<'d>> {
 }
 
 /// The same where some of them are texels on a device, which lie in the other value as they do here. So they stay there.
-fn on_a_device(how: How, parts: &[&Data], other: Option<&[&Data]>) -> Vec<Data> {
+fn on_a_device(
+    how: How,
+    (parts, are_colors): (&[&Data], bool),
+    other: Option<&[&Data]>,
+) -> Vec<Data> {
     if !parts.iter().any(|part| has_one(how, part, None)) {
         return parts.iter().copied().cloned().collect();
     }
@@ -237,6 +249,7 @@ fn on_a_device(how: How, parts: &[&Data], other: Option<&[&Data]>) -> Vec<Data> 
         goes: how.goes(),
         others: others.as_deref(),
         instead: how.else_is(),
+        are_colors,
     };
     let settled = of.iter().find_map(|part| match part {
         Slice::There(there) => there.settled(all),
@@ -257,7 +270,7 @@ fn on_a_device(how: How, parts: &[&Data], other: Option<&[&Data]>) -> Vec<Data> 
                 Some(_) => Pairs::AsTheyLie(of[0].len()),
                 None => Pairs::Alone(of[0].len()),
             };
-            return whole(how, &here(parts), other.map(here), &pairs);
+            return whole(how, (&here(parts), are_colors), other.map(here), &pairs);
         }
     };
     let given = given.into_iter().map(Computed::There);

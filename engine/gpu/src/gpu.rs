@@ -9,17 +9,20 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
 
 use fugator::Texels;
-use fugator::drawing::{Corners, Drawing, FOR_THE_DEVICE, HOLDS_BEFORE, MOST_ENTRIES, Sheet, TILE};
+use fugator::drawing::{
+    Corners, Drawing, FOR_THE_DEVICE, HOLDS_BEFORE, MOST_ENTRIES, Mixes, Sheet, TILE,
+};
 use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Refusal, Slice, There};
 
+use crate::brought::Pairs;
 use crate::card::{Card, OnTheCard, Travelled};
 use crate::corners;
-use crate::kernel::{Kernel, bits};
+use crate::kernel::{Kernel, Word, bits};
 use crate::lanes::{Kind, Lanes};
-use crate::own::{Laid, Own, laid_out, of_three};
-use crate::pass::{OF_EACH, Pass, Results, refused, slice_of};
+use crate::own::{Laid, Own, Put, laid_out, of_three};
+use crate::pass::{OF_EACH, Pass, Plane, Results, refused, slice_of};
 use crate::trial::tried;
-use crate::wgsl::{self, LARGEST_SIDE, Shader, WORKGROUP};
+use crate::wgsl::{self, LARGEST_SIDE, Shader, WORKGROUP, Widens};
 
 /// A GPU that is ready to compute.
 pub struct Gpu {
@@ -27,6 +30,8 @@ pub struct Gpu {
     info: wgpu::AdapterInfo,
     /// The one that a thread compiles for a drawing, beside the work.
     begun: Option<Begun>,
+    /// How its shaders read a channel of a colour.
+    pub(crate) widens: Widens,
     /// Whether a drawing waits for its shader.
     waits: bool,
     /// How many parts of shapes the lists of all tiles last had to name for so many triangles and a target of these sides, where
@@ -107,6 +112,7 @@ impl Gpu {
             card: Card::new(device, queue),
             info: adapter.get_info(),
             begun: None,
+            widens: Widens::AtOnce,
             waits: false,
             entries: HashMap::new(),
         };
@@ -189,19 +195,24 @@ impl Gpu {
         let given = inputs.iter().flat_map(Lanes::bits);
         let given: Vec<u32> = [0, 0].into_iter().chain(given).collect();
         let (results, _) = self.card.run(Pass {
-            shader: wgsl::shader(kernel, 0, 0),
+            shader: wgsl::shader(kernel, 0, 0, self.widens),
             given: &given,
             rasters: &[],
             own: &[],
             groups: lanes.div_ceil(WORKGROUP),
             lanes,
-            results: &[kind],
+            results: &[Plane::Of(kind)],
             together: 1,
             asks: true,
             stay: false,
         })?;
         match results {
-            Results::Here(mut results) => Ok(results.remove(0)),
+            Results::Here(mut results) => Ok(match results.remove(0) {
+                Texels::Int(values) => Lanes::Int(values),
+                Texels::Float(values) => Lanes::Float(values),
+                Texels::Bool(values) => Lanes::Bool(values),
+                _ => unreachable!("a pass gives numbers and bits alone"),
+            }),
             Results::There(_) => unreachable!("they were not to stay there"),
         }
     }
@@ -212,24 +223,29 @@ impl Gpu {
         self.card.takes_instead(other);
     }
 
-    /// The words that a shader gives for so many lanes, each a `Float`.
-    #[cfg(test)]
-    pub(crate) fn numbers(&mut self, shader: Shader, given: &[u32], lanes: usize) -> Vec<f32> {
-        let passed = self.card.run(Pass {
+    /// The bits that a shader gives for so many lanes.
+    pub(crate) fn words(
+        &mut self,
+        shader: Shader,
+        given: &[u32],
+        lanes: usize,
+    ) -> Result<Vec<u32>, Error> {
+        let (results, _) = self.card.run(Pass {
             shader,
             given,
             rasters: &[],
             own: &[],
             groups: lanes.div_ceil(WORKGROUP),
             lanes,
-            results: &[Kind::Float],
+            results: &[Plane::Of(Kind::Int)],
             together: 1,
             asks: true,
             stay: false,
-        });
-        let (results, _) = passed.expect("the GPU computes them");
+        })?;
         match &results.computed()[..] {
-            [Computed::Here(Texels::Float(numbers))] => numbers.clone(),
+            [Computed::Here(Texels::Int(words))] => {
+                Ok(words.iter().map(|word| word.cast_unsigned()).collect())
+            }
             _ => unreachable!("they do not stay there"),
         }
     }
@@ -303,15 +319,19 @@ impl Gpu {
         let mut given = vec![0, 0];
         given.extend(of_three(sides));
         given.extend(outside.values.iter().map(|&value| bits(value)));
-        let brought = outside.rasters.iter().map(|raster| raster.texels);
-        let brought = self.card.brought(brought)?;
+        let texels = outside.rasters.iter().map(|raster| raster.texels);
+        let texels: Vec<Slice<'_>> = texels.collect();
+        let brought = self.card.brought(&texels, &own.pairs)?;
         let mut rasters = outside.rasters.to_vec();
         for (place, texels) in &brought {
             rasters[*place].texels = slice_of(texels);
         }
         let laid = laid_out(&rasters, &own, 0, &mut given)?;
-        let shader = wgsl::shader(&of, outside.values.len(), own.count());
-        let results = of.results().into_iter().map(|(_, kind)| kind);
+        let shader = wgsl::shader(&of, outside.values.len(), own.count(), self.widens);
+        let results = of.words().into_iter().map(|word| match word {
+            Word::One(_, kind) => Plane::Of(kind),
+            Word::Two(_) => Plane::Halves,
+        });
         let passed = self.card.run(Pass {
             shader,
             given: &given,
@@ -335,11 +355,15 @@ impl Gpu {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let lanes = width.checked_mul(height).ok_or(Refusal::TooLarge)?;
         // Nobody lays out what has no room there.
-        let kinds = drawing.fields.iter();
-        let kinds = kinds.flat_map(|field| vec![field.kind(); field.parts()]);
-        let depths = drawing.has_depths().then_some(Kind::Float);
-        let kinds: Vec<Kind> = kinds.chain(depths).collect();
-        if self.card.is_too_large((lanes * 4 * kinds.len()) as u64) {
+        let planes = drawing.fields.iter().flat_map(|field| match field {
+            Mixes::AsAColor => vec![Plane::Halves; 2],
+            Mixes::AsNumbers(parts) | Mixes::Never(parts, _) => {
+                vec![Plane::Of(field.kind()); *parts]
+            }
+        });
+        let depths = drawing.has_depths().then_some(Plane::Of(Kind::Float));
+        let planes: Vec<Plane> = planes.chain(depths).collect();
+        if self.card.is_too_large((lanes * 4 * planes.len()) as u64) {
             return Err(Refusal::TooLarge);
         }
         let read = drawing.fragment.iter();
@@ -361,7 +385,7 @@ impl Gpu {
             Some(_) => None,
             None => Some(drawing.sheet().ok_or(Refusal::TooLarge)?),
         };
-        let shader = wgsl::drawing(drawing, kernel, own.count());
+        let shader = wgsl::drawing(drawing, kernel, own.count(), self.widens);
         let mut shaders = vec![shader.clone()];
         shaders.extend(drawing.corners.iter().flat_map(|_| corners::shaders()));
         let is_ready = self.has_ready(&shaders, || drawing.is_light());
@@ -369,8 +393,8 @@ impl Gpu {
             return Err(Refusal::NotYet);
         }
         match (&drawing.corners, sheet) {
-            (None, Some(sheet)) => self.painted(drawing, (shader, &own), &kinds, sheet, None),
-            (Some(corners), _) => self.with_corners(drawing, (shader, &own), &kinds, corners),
+            (None, Some(sheet)) => self.painted(drawing, (shader, &own), &planes, sheet, None),
+            (Some(corners), _) => self.with_corners(drawing, (shader, &own), &planes, corners),
             (None, None) => unreachable!("there is one of both"),
         }
     }
@@ -381,7 +405,7 @@ impl Gpu {
         &mut self,
         drawing: &Drawing<'_>,
         (shader, own): (Shader, &Own),
-        kinds: &[Kind],
+        planes: &[Plane],
         corners: &Corners<'_>,
     ) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
@@ -408,7 +432,7 @@ impl Gpu {
                 gpu.painted(
                     drawing,
                     (shader.clone(), own),
-                    kinds,
+                    planes,
                     sheet.clone(),
                     Some(there),
                 )
@@ -453,7 +477,7 @@ impl Gpu {
         &mut self,
         drawing: &Drawing<'_>,
         (shader, own): (Shader, &Own),
-        kinds: &[Kind],
+        planes: &[Plane],
         mut sheet: Sheet,
         made: Option<OnTheCard>,
     ) -> Result<Vec<Computed>, Refusal> {
@@ -463,30 +487,58 @@ impl Gpu {
         let mut laid = Laid::default();
         let mut end = sheet.words.len();
         laid.rasters
-            .extend(made.iter().map(|made| (Slice::There(made), end)));
+            .extend(made.iter().map(|made| (Put::One(Slice::There(made)), end)));
         end += sheet.made;
-        // The parts of the target that do not stand in the sheet, and all of the last picture where some tiles keep it.
-        let brought = self.card.brought(drawing.before.iter().copied())?;
-        let mut before = drawing.before.clone();
+        // The parts of the target that do not stand in the sheet, and all of the last picture where some tiles keep it. For one
+        // that stands there nothing lies here.
+        let parts = drawing
+            .fields
+            .iter()
+            .map(|field| field.parts())
+            .sum::<usize>()
+            + usize::from(drawing.has_depths());
+        let table = sheet.words[HOLDS_BEFORE] as usize;
+        let mut lies = drawing.before.iter().copied();
+        let mut target = Vec::new();
+        for part in 0..parts {
+            let is_alike = sheet.words[table + 2 * part + 1] == 0;
+            target.push(match is_alike {
+                true => Slice::Float(&[]),
+                false => lies.next().expect("it lies somewhere"),
+            });
+        }
+        let mut before: Vec<Slice<'_>> = target.into_iter().chain(lies).collect();
+        let mut colors = Vec::new();
+        for first in (0..before.len()).step_by(parts) {
+            let mut part = first;
+            for field in &drawing.fields {
+                if *field == Mixes::AsAColor {
+                    colors.push([0, 1, 2, 3].map(|channel| part + channel));
+                }
+                part += field.parts();
+            }
+        }
+        let pairs = Pairs::of(colors);
+        let brought = self.card.brought(&before, &pairs)?;
         for (place, texels) in &brought {
             before[*place] = slice_of(texels);
         }
-        let table = sheet.words[HOLDS_BEFORE] as usize;
-        let lie_behind = |part: &usize| sheet.words[table + 2 * part + 1] != 0;
-        let of_the_target: Vec<usize> = (0..kinds.len()).filter(lie_behind).collect();
-        let (target, last) = before.split_at(of_the_target.len());
-        let parts = [of_the_target, (kinds.len()..2 * kinds.len()).collect()];
-        for (parts, texels) in parts.into_iter().zip([target, last]) {
-            for (part, begins) in parts.into_iter().zip(laid.put(texels, &mut end)) {
-                let begins = u32::try_from(begins).map_err(|_| Refusal::TooLarge)?;
-                sheet.words[table + 2 * part] = begins;
+        let (target, last) = before.split_at(parts);
+        for (first, texels) in [(0, target), (parts, last)] {
+            // The colours of the last picture are at the same places among its parts.
+            let begins = laid.put(texels, &pairs, &mut end);
+            for (part, (begins, of)) in begins.into_iter().zip(texels).enumerate() {
+                if !of.is_empty() {
+                    let begins = u32::try_from(begins).map_err(|_| Refusal::TooLarge)?;
+                    sheet.words[table + 2 * (first + part)] = begins;
+                }
             }
         }
         // Behind them lies what the kernel takes from outside: its values, the table of its rasters and these.
         let outside = drawing.fragment.map(|of| of.outside);
         let (values, rasters) = outside.map_or(Default::default(), |of| (of.values, of.rasters));
-        let brought = rasters.iter().map(|raster| raster.texels);
-        let brought = self.card.brought(brought)?;
+        let texels: Vec<Slice<'_>> = rasters.iter().map(|raster| raster.texels).collect();
+        let brought = self.card.brought(&texels, &own.pairs)?;
         let mut rasters = rasters.to_vec();
         for (place, texels) in &brought {
             rasters[*place].texels = slice_of(texels);
@@ -498,7 +550,7 @@ impl Gpu {
         }
         let others = laid_out(&rasters, own, end, &mut table)?;
         let table: Vec<i32> = table.into_iter().map(u32::cast_signed).collect();
-        laid.rasters.push((Slice::Int(&table), end));
+        laid.rasters.push((Put::One(Slice::Int(&table)), end));
         laid.rasters.extend(others.rasters);
         laid.own.extend(others.own);
         let passed = self.card.run(Pass {
@@ -508,7 +560,7 @@ impl Gpu {
             own: &laid.own,
             groups: sheet.tiles,
             lanes,
-            results: kinds,
+            results: planes,
             together: 1,
             // Where it says that the CPU has to draw, that comes now.
             asks: true,

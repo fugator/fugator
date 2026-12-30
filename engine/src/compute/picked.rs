@@ -89,6 +89,13 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(None);
         }
         self.more_parts(images.len() * first.len())?;
+        // Those of a colour among the parts are that in the copies, too.
+        let is_a_color = |of: &[usize]| self.colors.iter().any(|color| color[..] == *of);
+        let colors = (0..first.len()).filter(|&part| {
+            let four = parts[0].get(part..part + 4);
+            four.is_some_and(is_a_color)
+        });
+        let colors: Vec<usize> = colors.collect();
         let mut begins = Vec::new();
         for part in 0..first.len() {
             for (k, of) in parts.iter().enumerate() {
@@ -99,6 +106,10 @@ impl Builder<'_, '_, '_, '_> {
                     begins.push(copy);
                 }
             }
+        }
+        for part in colors {
+            let of = |k: usize| [0, 1, 2, 3].map(|channel| begins[part + channel] + k);
+            self.colors.extend((0..images.len()).map(of));
         }
         let shape = with_these(&shapes[0], &mut begins.into_iter()).ok_or(NO_KERNEL)?;
         Ok(Some(Rc::new(shape)))
