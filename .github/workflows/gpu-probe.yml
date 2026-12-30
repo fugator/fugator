@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 2dcb95c42a1f8f68284da06332f993482ec8e638
+          ref: 382df6713c265fba86e2104e28dddbf139ace6f8
           path: branch
       - run: cd branch/engine && rustup toolchain install
       - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
