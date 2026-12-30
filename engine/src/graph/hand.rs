@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use super::{Carries, End, Entry, Graph, Kind, Wire};
-use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, module_at};
+use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, declared, module_at};
 use crate::read;
 
 impl Graph {
@@ -172,25 +172,21 @@ impl Graph {
     }
 }
 
-/// Gives a node of a text the name that someone typed in the place of the one that the tool chose, which is
-/// bound there (ADR-0157 sentence 2).
-pub fn rename(text: &str, at: &Range<usize>, name: &str) -> Result<Change, Refusal> {
-    written(text, at, |module| {
-        let (node, name) = (module.place(at)?, name.to_string());
-        Ok(Gesture::Name { node, name })
-    })
-}
-
 /// A gesture in the module in which these bytes of a text stand.
 pub(super) fn written(
     text: &str,
     at: &Range<usize>,
     gesture: impl FnOnce(&Module) -> Result<Gesture, Refusal>,
 ) -> Result<Change, Refusal> {
+    let gesture = gesture(&module(text, at)?)?;
+    change_at(text, at.start, &gesture)
+}
+
+/// The module in which these bytes of a text stand.
+pub(super) fn module<'t>(text: &'t str, at: &Range<usize>) -> Result<Module<'t>, Refusal> {
     let range = module_at(text, at.start)?;
     let tree = read::read(&text[range.clone()]).map_err(|_| Refusal::Unread)?;
-    let gesture = gesture(&Module { range, tree })?;
-    change_at(text, at.start, &gesture)
+    Ok(Module { range, tree })
 }
 
 /// The module of a text in which a gesture is made.
@@ -214,6 +210,14 @@ impl Module<'_> {
 
     pub(super) fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {
         Ok(self.tree.place(self.node(at)?))
+    }
+
+    /// The bytes of the name that the form at these gives a definition, an island or a declaration.
+    pub(super) fn declared(&self, form: &Range<usize>) -> Option<Range<usize>> {
+        let top = self.node(form).ok()?;
+        declared(&self.tree, top)?;
+        let name = self.tree.nodes()[*self.tree.children(top).get(1)?].range();
+        Some(name.start + self.range.start..name.end + self.range.start)
     }
 
     /// The number among the children of the node at the first bytes of the one in which that at the others stands. What a
