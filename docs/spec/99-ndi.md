@@ -43,7 +43,7 @@ Eine Quelle nennt NDI mit ihrem Rechner und ihrem Namen, etwa `REGIE (Kamera 2)`
 
 ## Hinaus
 
-Was ein `NdiOut` für einen Punkt schickt, zeigt `as_sent` ([[NDI-20]]): Rot, Grün, Blau und wie viel er verdeckt, je 0 bis 255.
+Was ein `NdiOut` für einen Punkt schickt, zeigt `as_sent` ([[NDI-13]]): Rot, Grün, Blau und wie viel er verdeckt, je 0 bis 255.
 
 ![[NDI-09]]
 

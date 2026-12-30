@@ -19,7 +19,7 @@ Satz N20 zu P7 ([[ADR-0204]]), hinein wie bei einer Kamera ([[PLUG-05]]) und hin
 ([0.216, 0.216, 0.216, 1.0], [0.502, 0.0, 0.0, 0.502])
 ```
 
-Was heller als 1 oder dunkler als 0 ist, schneidet er ab. So kommt von einem Fugator zum anderen dasselbe Bild an, bis auf die Rundung hier und das, was NDI beim Komprimieren weglässt:
+Was heller als 1 oder dunkler als 0 ist, schneidet er ab. Von einem Fugator zum anderen kommt so dasselbe Bild an, bis auf die Rundung hier, auf Licht, das heller ist, als es verdeckt ([[NDI-14]]), und auf das, was NDI beim Komprimieren weglässt:
 
 ```pycon
 >>> as_sent(Color((2.0, -0.5, 0.002, 1.0))), as_sent(math.nan)
@@ -31,17 +31,6 @@ True
 ## Modell
 
 ```python
-def curved(light):
-    """A channel of light, linear, as a number 0 to 255 with the curve of sRGB; the way back is linear in FILE-38."""
-    c = min(max(light, 0.0), 1.0)
-    return int(255 * (12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055) + 0.5)
-
-
-def as_sent(texel):
-    """What goes out over NDI for a point: red, green, blue and how much it covers, 0 to 255."""
-    return (*map(curved, beside(texel)), int(255 * coverage(texel) + 0.5))
-
-
 def as_received(four):
     """The Color a point that came over NDI is in the program."""
     covers = single(four[3] / 255)

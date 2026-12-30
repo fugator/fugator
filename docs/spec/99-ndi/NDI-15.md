@@ -5,7 +5,7 @@ title: "Was das Bild frei lässt"
 status: decided
 decisions:
   - "[[ADR-0204]]"
-implementation: "`coverage` in [[NDI-13]]"
+implementation: "`as_sent` in [[NDI-13]]"
 ---
 # NDI-15 Was das Bild frei lässt
 

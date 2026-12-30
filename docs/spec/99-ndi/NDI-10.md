@@ -31,11 +31,15 @@ Zwei, die gleich heißen, sind dasselbe Gerät ([[DEVICE-59]]), auch wo der eine
 (ok? a)
 ```
 
-Mit einem anderen `:name` ist er nach einem Swap ein anderes Gerät; wer zusieht, sieht eine kurze Lücke. Hier kommt es auf den Namen an und nicht darauf, ob er dasteht:
+Ändert ein Swap `:name`, `:size` oder `:fps`, öffnet der Host ihn neu ([[DEVICE-54]]), und wer zusieht, sieht eine kurze Lücke. Es kommt darauf an, was gilt, und nicht darauf, ob es dasteht:
 
 ```pycon
->>> [identity(d) == identity(e) for d, e in [read('(NdiOut a) (NdiOut a :name "a")'), read('(NdiOut a) (NdiOut a :name "b")')]]
-[True, False]
+>>> def stays(before, after):
+...     return opening(read(before)[0], {}) == opening(read(after)[0], {})
+>>> [stays('(NdiOut a)', f'(NdiOut a {options})') for options in (':name "a"', ':size [1920 1080]', ':fps 60')]
+[True, True, True]
+>>> [stays('(NdiOut a)', f'(NdiOut a {options})') for options in (':name "b"', ':size [1280 720]', ':fps 30')]
+[False, False, False]
 ```
 
 Was kein Text ist, liest das Modell nicht (Kasten `signatures` in [[20-expressions]]):

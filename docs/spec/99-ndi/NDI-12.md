@@ -54,7 +54,8 @@ Was keine Zahl ist, liest das Modell nicht (Kasten `signatures` in [[20-expressi
 
 ```python
 def leaves(islands, target, i):
-    """The picture an NdiOut sends as its i-th, from 0 on; None for a transparent one (NDI-16)."""
+    """The picture an NdiOut sends as its i-th, from 0 on, as long as no Panic is on (NDI-17); None for a transparent one
+    (NDI-16)."""
     written = option(read_parts(islands.heads.sinks[target].node, 1)[1], ':fps')
     n, d = exact('60' if written is None else written.text)[:2]
     return stands(islands, target, i * SECOND * d // n)

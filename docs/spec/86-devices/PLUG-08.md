@@ -86,5 +86,6 @@ def no_such_picture(facts):
         sink = None if where is None else heads_in(facts).sinks.get(text_of(where))
         may_come = sink is None and is_name(where) and venue_unfinished(facts)
         if where is not None and not is_blank(where) and not may_come and (sink is None or sink.what != 'image' or is_device(sink.node)):
-            yield Finding('E-GERAET-02', where.line, f'{text_of(where)} ist kein Bild-Ausgang des Programms')
+            why = 'ist kein Bild-Ausgang des Programms' if sink is None or sink.what != 'image' else 'schickt sein Bild nur hinaus, auf ihm kommt kein Finger an'
+            yield Finding('E-GERAET-02', where.line, f'{text_of(where)} {why}')
 ```

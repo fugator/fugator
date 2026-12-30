@@ -5,6 +5,7 @@ title: "Die Farbe neben der Durchsichtigkeit"
 status: decided
 decisions:
   - "[[ADR-0204]]"
+implementation: "`as_sent` in [[NDI-13]]"
 ---
 # NDI-14 Die Farbe neben der Durchsichtigkeit
 
@@ -13,22 +14,15 @@ decisions:
 Satz N14 zu F2 und P7 ([[ADR-0204]]). Eine `Color` trägt ihre Farbe mit der Deckung malgenommen ([[RASTER-53]]), NDI erwartet sie daneben. Halb durchsichtiges Rot geht darum als volles Rot mit halber Deckung hinaus; sonst hätte eine weiche Schrift beim Empfänger dunkle Ränder:
 
 ```pycon
->>> beside(Color((0.5, 0.0, 0.0, 0.5))), beside(Color((0.25, 0.5, 1.0, 1.0))), beside(0.5)
-((1.0, 0.0, 0.0), (0.25, 0.5, 1.0), (0.5, 0.5, 0.5))
+>>> as_sent(Color((0.5, 0.0, 0.0, 0.5))), as_sent(Color((1.0, 0.0, 0.0, 1.0))), as_sent(0.5)
+((255, 0, 0, 128), (255, 0, 0, 255), (188, 188, 188, 255))
 ```
 
-Ganz durchsichtiges Licht, das nur dazukommt, gibt es über NDI damit nicht:
+Ein Punkt kann heller sein, als er verdeckt, etwa ein Leuchten, das mit `:add` gemalt ist. Über NDI gibt es das nicht: Er kommt nur so hell an, wie er verdeckt, und Licht, das nichts verdeckt, kommt gar nicht an. An der Wand ist es zu sehen ([[DEVICE-70]]):
 
 ```pycon
->>> beside(Color((0.5, 0.0, 0.0, 0.0)))
-(0.0, 0.0, 0.0)
-```
-
-## Modell
-
-```python
-def beside(texel):
-    """The light of a point that goes out over NDI, without its coverage: red, green and blue, linear."""
-    covers = coverage(texel)
-    return tuple(c / covers for c in on_screen(texel)) if covers > 0.0 else (0.0, 0.0, 0.0)
+>>> as_sent(Color((0.5, 0.0, 0.0, 0.25))), [round(c, 2) for c in as_received((255, 0, 0, 64)).channels]
+((255, 0, 0, 64), [0.25, 0.0, 0.0, 0.25])
+>>> as_sent(Color((0.5, 0.0, 0.0, 0.0)))
+(0, 0, 0, 0)
 ```

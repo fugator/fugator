@@ -5,7 +5,7 @@ title: "Panic an einem NdiOut"
 status: decided
 decisions:
   - "[[ADR-0204]]"
-implementation: "`goes_out` in [[CUE-49]], `coverage` in [[NDI-13]]"
+implementation: "`goes_out` in [[CUE-49]], `as_sent` in [[NDI-13]]"
 ---
 # NDI-17 Panic an einem NdiOut
 

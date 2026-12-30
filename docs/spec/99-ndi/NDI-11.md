@@ -25,7 +25,7 @@ Hat das Bild eine andere Größe, gilt `:fit` am `output` und ohne `:fit` `:cont
 (0.0, 0.0, 1280.0, 720.0)
 ```
 
-NDI fasst je zwei Punkte nebeneinander zusammen und nimmt kein Bild mit einer ungeraden Breite. Mit einer solchen lässt sich der `NdiOut` nicht öffnen und ist nicht da ([[DEVICE-52]]).
+Die Engine schickt über NDI kein Bild mit einer ungeraden Breite, denn ihre Crate nimmt keines. Ein `NdiOut` mit `:size [1281 720]` ist dann nicht da ([[DEVICE-52]]), und die Engine sagt, warum; der Prüfer sagt nichts dazu.
 
 Schreibt `main` zuerst an ihn, ist seine Größe die Bezugsgröße ([[RASTER-16]]); wer `(output sende …)` im Text über `(output main …)` setzt, ändert damit jedes `(rel k)`. Das Modell zeigt es nicht, denn in ihm nennt das Attribut `size=` die Bezugsgröße.
 

@@ -5,7 +5,7 @@ title: "Vor dem ersten Bild geht nichts zu sehen hinaus"
 status: decided
 decisions:
   - "[[ADR-0204]]"
-implementation: "`coverage` in [[NDI-13]]"
+implementation: "`as_sent` in [[NDI-13]]"
 ---
 # NDI-16 Vor dem ersten Bild geht nichts zu sehen hinaus
 
