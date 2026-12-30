@@ -31,10 +31,14 @@ impl Desk {
     }
 
     fn of(file: PathBuf, others: &[PathBuf]) -> Desk {
+        Desk::with_shelves(file, others, &[])
+    }
+
+    pub fn with_shelves(file: PathBuf, others: &[PathBuf], shelves: &[PathBuf]) -> Desk {
         let mut table = Table::new("");
         table.sheet.judges(Size::read("640x360").unwrap());
         table.sheet.keeps_in(file.with_extension("layout.json"));
-        let (project, _) = Watched::gathered(&file, others, None).unwrap();
+        let (project, _) = Watched::gathered_with(&file, others, shelves, None).unwrap();
         table.sheet.begins(project);
         table.settles();
         Desk { file, table }

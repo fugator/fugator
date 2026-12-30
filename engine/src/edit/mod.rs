@@ -407,6 +407,56 @@ impl Change {
         Change { splices, ..change }
     }
 
+    /// The same with one more piece of the old text replaced, that lies in none of the others. None where it does.
+    pub(crate) fn and(mut self, piece: Splice) -> Option<Change> {
+        // Of two at one place this one stands first.
+        let first = self
+            .splices
+            .partition_point(|of| of.range.start < piece.range.start);
+        let (before, behind) = self.splices.split_at(first);
+        let is_free = before.iter().all(|of| of.range.end <= piece.range.start)
+            && behind.iter().all(|of| piece.range.end <= of.range.start);
+        if !is_free || !piece.range.is_empty() {
+            return None;
+        }
+        let new = before.iter().map(|of| of.text.len()).sum::<usize>();
+        let old = before.iter().map(|of| of.range.len()).sum::<usize>();
+        self.puts_in(piece.range.start + new - old, &piece.text);
+        self.splices.insert(first, piece);
+        Some(self)
+    }
+
+    /// The new text gets this at this place, as it gets another file between two.
+    pub fn puts_in(&mut self, at: usize, text: &str) {
+        self.text.insert_str(at, text);
+        let kept = std::mem::take(&mut self.kept).into_iter();
+        self.kept = kept
+            .flat_map(|of| {
+                let first = at.saturating_sub(of.to).min(of.from.len());
+                let middle = of.from.start + first;
+                let behind = Kept {
+                    from: middle..of.from.end,
+                    to: of.to + first + text.len(),
+                };
+                let before = Kept {
+                    from: of.from.start..middle,
+                    to: of.to,
+                };
+                [before, behind]
+            })
+            .filter(|of| !of.from.is_empty())
+            .collect();
+        let ranges = self.moved.iter_mut().flat_map(|of| &mut of.to);
+        for range in ranges.chain(&mut self.named) {
+            if range.start >= at {
+                range.start += text.len();
+            }
+            if range.end > at {
+                range.end += text.len();
+            }
+        }
+    }
+
     /// Where an expression of the old text stands in the new one, if that holds its first letter and its last.
     pub fn place_of(&self, of: &Range<usize>) -> Option<Range<usize>> {
         let now = |at: usize| {

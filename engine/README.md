@@ -1764,7 +1764,9 @@ wires and places as data. Without it the page goes to standard output.
   that are seen there. At a wire it holds only those that fit, which is what the checker says of the program with each
   of them in it, on up to half of the processor: a node fits where no error comes with it and it has none itself. The
   types of what a node takes and gives come from the checker, too; the list itself says only the names of the inputs.
-  They spare it the questions about nodes that cannot fit.
+  They spare it the questions about nodes that cannot fit. It holds the nodes of modules, too, that the program does not
+  use yet and a `use` would find (`files::beside`, `src/graph/offers/beside.rs`): who takes one gets the `use` in the same
+  change, with a prefix where one of its names means something there already, and the module comes into the program.
 - It says with which words one can go on that somebody types (`src/graph/offers/words.rs`), also where nobody can read
   the text yet: the names in the same form, what the program defines, the library, and behind a `:` the keywords of the
   form around it, but no values. Those that neither the checker nor a device nor the list of nodes says by itself stand

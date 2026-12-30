@@ -4,16 +4,20 @@
 //! What fits says the checker, which looks at the program with each node in its place ([`trial`]). Of a program that it
 //! does not know as a whole it says nothing, and the list holds everything then.
 
+mod beside;
 mod library;
 mod own;
 mod trial;
 pub mod words;
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::{End, Graph, Kind};
 use crate::edit::{Change, Gesture, Input as Goal, Refusal};
+use crate::project::File;
 use crate::{Program, Size};
+use beside::Brings;
 
 /// Where the new node goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +50,8 @@ pub struct Offer {
     hole: Option<usize>,
     /// Where this hole stands in the text of the node.
     at: Option<usize>,
+    /// What the program gets with it.
+    brings: Option<Arc<Brings>>,
 }
 
 /// An input of such a node.
@@ -72,6 +78,8 @@ struct Item {
     needs: Vec<Need>,
     /// What stands behind them for each input that it can do without, with its `_`.
     more: Vec<(Input, String)>,
+    /// What the program needs to have it.
+    brings: Option<Arc<Brings>>,
 }
 
 /// An input that a node needs.
@@ -97,6 +105,11 @@ impl Offer {
         library::TOPICS
             .iter()
             .any(|(topic, _)| *topic == self.topic)
+    }
+
+    /// The files that the program reaches only with it.
+    pub fn files(&self) -> &[File] {
+        self.brings.as_ref().map_or(&[], |of| &of.files)
     }
 }
 
@@ -150,6 +163,7 @@ impl Item {
             node,
             needs: Vec::new(),
             more: Vec::new(),
+            brings: None,
         }
     }
 
@@ -268,6 +282,7 @@ impl Item {
             node: with.map_or(self.node.clone(), |(node, _)| node),
             // The one that it could do without is the last of all.
             hole: wire.map(|of| of.min(self.needs.len())),
+            brings: self.brings.clone(),
         }
     }
 }
@@ -275,26 +290,53 @@ impl Item {
 impl Graph {
     /// The nodes that one can put there into the text that the graph was made from. Those of the program come first.
     pub fn offers(&self, text: &str, size: Size, spot: Spot) -> Result<Vec<Offer>, Refusal> {
-        self.offers_while(text, size, spot, || true)
+        self.offers_beside(text, size, spot, &[], || true)
     }
 
-    /// The same, as long as anybody waits for it. Else some of them are missing.
-    pub fn offers_while(
+    /// The same with the nodes of the modules in these files, which a `use` in the program would find
+    /// ([`files::beside`](crate::files::beside)), as long as anybody waits for it. Else some of them are missing.
+    pub fn offers_beside(
         &self,
         text: &str,
         size: Size,
         spot: Spot,
+        files: &[File],
         is_wanted: impl Fn() -> bool + Sync,
     ) -> Result<Vec<Offer>, Refusal> {
-        let put = |node: &str, hole: Option<usize>| self.put(text, spot, node, hole);
+        let put = |node: &str, hole: Option<usize>, brings: Option<&Brings>| {
+            let mut change = self.put_with(text, spot, node, hole, brings)?;
+            if let Some(brings) = brings {
+                change.text = brings.with_the_files(change.text);
+            }
+            Ok(change)
+        };
         let program = Program { text, size };
         let at = self.at(spot).ok_or(Refusal::Place)?.start;
-        trial::fitting(&program, own::items(text, at), spot, put, is_wanted)
+        let beside = beside::items(text, at, files);
+        trial::fitting(&program, own::items(text, at), beside, spot, put, is_wanted)
     }
 
-    /// Puts one of them there.
+    /// Puts one of them there, with the `use` that it needs. The change says nothing of its [files](Offer::files).
     pub fn take(&self, text: &str, spot: Spot, offer: &Offer) -> Result<Change, Refusal> {
-        self.put(text, spot, &offer.node, offer.hole)
+        self.put_with(text, spot, &offer.node, offer.hole, offer.brings.as_deref())
+    }
+
+    /// Puts this node there as [`Graph::put`] does, with what the program needs for it.
+    fn put_with(
+        &self,
+        text: &str,
+        spot: Spot,
+        node: &str,
+        hole: Option<usize>,
+        brings: Option<&Brings>,
+    ) -> Result<Change, Refusal> {
+        let change = self.put(text, spot, node, hole)?;
+        let Some(brings) = brings else {
+            return Ok(change);
+        };
+        let at = self.at(spot).ok_or(Refusal::Place)?.start;
+        let change = brings.with_the_use(change, text, at);
+        change.ok_or(Refusal::Place)
     }
 
     /// Puts this node there; the wire goes into its hole of this number. Without one the node comes in the place of what

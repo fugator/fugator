@@ -35,7 +35,7 @@ use fugator::graph::{
     wrong,
 };
 use fugator::play::{Head, Seen};
-use fugator::project::Project;
+use fugator::project::{File, Project};
 use fugator::read::in_a_line;
 use fugator::{Program, Size};
 
@@ -959,15 +959,17 @@ impl Sheet {
 
     /// Writes a gesture into the text, or says why there is none. This node of the graph stays where one sees it.
     fn changes(&mut self, change: Result<Change, Refusal>, node: Option<usize>) {
-        self.changes_with(change, node, None);
+        self.changes_with(change, node, None, &[]);
     }
 
     /// The same, for a gesture whose new node is to lie at this place of the sheet, on the ground of this region.
+    /// These files come into the program with it.
     fn changes_with(
         &mut self,
         change: Result<Change, Refusal>,
         node: Option<usize>,
         puts: Option<(usize, Pos2)>,
+        files: &[File],
     ) {
         let Some(Ok(drawn)) = &mut self.drawn else {
             return;
@@ -980,7 +982,8 @@ impl Sheet {
                 return;
             }
         };
-        let text = match self.written.changes(&change) {
+        let mut change = change;
+        let text = match self.written.changes(&mut change, files) {
             Ok(text) => text,
             Err(why) => {
                 self.refused = Some(why);
@@ -1556,7 +1559,8 @@ impl Sheet {
             Spot::Before(End::Output(region)) => Some(region),
             Spot::Before(End::Input(node, _)) => drawn.graph.nodes[node].parent,
         };
-        self.changes_with(change, None, region.map(|region| (region, list.at)));
+        let puts = region.map(|region| (region, list.at));
+        self.changes_with(change, None, puts, offer.files());
     }
 
     /// Writes the time of a part of a score that one has let go, or puts a new one in, or gives the way to a Key its next
