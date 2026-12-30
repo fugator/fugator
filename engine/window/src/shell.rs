@@ -3,15 +3,15 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::{FontDefinitions, ViewportId};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalSize};
+use winit::dpi::LogicalSize;
 use winit::event::{StartCause, Touch, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
 use fugator::Size;
@@ -23,10 +23,12 @@ use fugator::line::aside;
 use fugator::mode::Mode;
 
 use crate::areas::Areas;
-use crate::desk::{Asked, Desk};
+use crate::canvas::{Canvas, MOMENT, PAUSE, Search};
+use crate::desk::{Asked, Desk, Elsewhere, Onto};
 use crate::kept::{Kept, on_this_computer};
-use crate::paint::{Painter, Target, is_lost};
+use crate::paint::Target;
 use crate::performer::{Call, News, Parts, Performer};
+use crate::projector::{Bell, Projector, Screen};
 use crate::start::{Start, is_program};
 use crate::text::Text;
 use crate::{fonts, keys, report, texts, touch};
@@ -34,15 +36,8 @@ use crate::{fonts, keys, report, texts, touch};
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
 
-/// How long it waits before it looks for a GPU again after one went, or for the screen after that took no frame.
-const PAUSE: Duration = Duration::from_millis(500);
-
-/// How long it waits for a GPU that still draws the last frame, before it looks what else there is to do.
-const MOMENT: Duration = Duration::from_millis(50);
-
-/// How long the window waits for the GPU that it lost, before it takes any other. A driver that starts anew needs a
-/// moment, and the next one may be made of software, with which the window would stay.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// How often it looks which screens there are.
+const LOOK: Duration = Duration::from_secs(1);
 
 /// What the window begins with, and how each program performs in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,8 +104,13 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         drawing: None,
         is_alone: false,
         next: None,
-        waits_until: None,
-        lost: None,
+        search: Search::default(),
+        bell: Arc::default(),
+        projector: None,
+        screens: Vec::new(),
+        looks_again: None,
+        moves: None,
+        keeps_keys: None,
         problem: None,
     };
     if let Some(problem) = first.and_then(|call| shell.begins(&call).err()) {
@@ -161,10 +161,19 @@ struct Shell {
     is_alone: bool,
     /// When egui wants the next frame, if nothing happens before.
     next: Option<Instant>,
-    /// Before that it looks for no other GPU.
-    waits_until: Option<Instant>,
-    /// The GPU that drew into the window and is gone, by its name, and since when, until one draws again.
-    lost: Option<(String, Instant)>,
+    search: Search,
+    /// Rings when there is something new to see.
+    bell: Arc<Bell>,
+    /// The picture in a window of its own.
+    projector: Option<Projector>,
+    /// The screens of this computer, and when it is to look again.
+    screens: Vec<(Screen, MonitorHandle)>,
+    looks_again: Option<Instant>,
+    /// Where the picture is to be seen from now on, too, or only here.
+    moves: Option<Option<Onto>>,
+    /// Until then the keys come back to the desk if the system gives them to the window with the picture, as it does with
+    /// one that has just opened.
+    keeps_keys: Option<Instant>,
     /// Why it had to close.
     problem: Option<String>,
 }
@@ -175,154 +184,25 @@ struct Stage {
     performer: Performer,
 }
 
-/// What draws into the window. When its GPU is lost, another one takes its place.
+/// What draws the desk into the window. When its GPU is lost, another one takes its place.
 struct Drawing {
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    configuration: wgpu::SurfaceConfiguration,
-    painter: Painter,
+    canvas: Canvas,
     context: egui::Context,
     input: egui_winit::State,
-    is_lost: Arc<AtomicBool>,
-    /// The name of its GPU.
-    name: String,
-}
-
-/// A GPU that can draw into the window, opened for that.
-struct OnAGpu {
-    device: wgpu::Device,
-    configuration: wgpu::SurfaceConfiguration,
-    painter: Painter,
-    is_lost: Arc<AtomicBool>,
-    name: String,
 }
 
 impl Drawing {
-    /// Takes the first GPU that draws into the window, in the order in which the engine takes one to compute, or only
-    /// the one with this name. It tells of each that it passes over.
-    fn new(
-        window: &Arc<Window>,
-        fonts: &FontDefinitions,
-        only: Option<&str>,
-        mut tell: impl FnMut(String),
-    ) -> Result<Drawing, String> {
-        let instance = wgpu::Instance::default();
-        let surface = instance.create_surface(Arc::clone(window));
-        let surface = surface.map_err(|e| format!("nothing can be drawn into the window: {e}"))?;
-        let mut gpus = fugator_gpu::wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
-        gpus.retain(|gpu| only.is_none_or(|name| name == name_of(gpu)));
-        let mut no_use = Vec::new();
-        let on = |gpu: &wgpu::Adapter| OnAGpu::of(gpu, &surface, window.inner_size());
-        let opened = fugator_gpu::first(gpus, on, |of| no_use.push(of.to_string()));
-        let opened = opened.ok_or_else(|| match only {
-            _ if !no_use.is_empty() => {
-                format!("no GPU draws into the window: {}", no_use.join("; "))
-            }
-            Some(name) => format!("no GPU draws into the window: {name} is not there any more"),
-            None => "no GPU draws into the window: wgpu finds none on this computer".to_string(),
-        })?;
-        for of in no_use {
-            tell(format!("window   no use of {of}"));
-        }
-        let OnAGpu {
-            device,
-            configuration,
-            painter,
-            is_lost,
-            name,
-        } = opened;
-        tell(format!("window   {name}"));
-        let side = device.limits().max_texture_dimension_2d as usize;
+    fn new(canvas: Canvas, window: &Window, fonts: &FontDefinitions) -> Drawing {
+        let side = canvas.side() as usize;
         let (context, root) = (egui::Context::default(), ViewportId::ROOT);
         context.set_fonts(fonts.clone());
         let input = egui_winit::State::new(context.clone(), root, window, None, None, Some(side));
-        Ok(Drawing {
-            surface,
-            device,
-            configuration,
-            painter,
+        Drawing {
+            canvas,
             context,
             input,
-            is_lost,
-            name,
-        })
-    }
-
-    /// The next frame to draw into; none where the window shows nothing just now.
-    fn frame(&self) -> Option<wgpu::SurfaceTexture> {
-        use wgpu::CurrentSurfaceTexture as Frame;
-        // After it was set up anew there is one, unless the window changes just then once more.
-        for _ in 0..2 {
-            match self.surface.get_current_texture() {
-                Frame::Success(frame) | Frame::Suboptimal(frame) => return Some(frame),
-                Frame::Timeout | Frame::Occluded => return None,
-                Frame::Outdated | Frame::Lost | Frame::Validation => {
-                    self.surface.configure(&self.device, &self.configuration);
-                }
-            }
-        }
-        None
-    }
-
-    /// The window has another size now. One without any pixel, as a minimized one has, keeps the last.
-    fn is_sized(&mut self, width: u32, height: u32) {
-        let most = self.device.limits().max_texture_dimension_2d;
-        if width > 0 && height > 0 {
-            (self.configuration.width, self.configuration.height) =
-                (width.min(most), height.min(most));
-            self.surface.configure(&self.device, &self.configuration);
         }
     }
-}
-
-impl OnAGpu {
-    /// This GPU opened for a window of this size, or why it does not draw into it.
-    fn of(
-        gpu: &wgpu::Adapter,
-        surface: &wgpu::Surface<'_>,
-        size: PhysicalSize<u32>,
-    ) -> Result<OnAGpu, String> {
-        let configuration = surface.get_default_config(gpu, size.width.max(1), size.height.max(1));
-        let configuration = configuration.ok_or("it cannot draw into the window")?;
-        let offered = surface.get_capabilities(gpu).formats;
-        let format = Painter::FORMATS.into_iter().find(|of| offered.contains(of));
-        let configuration = wgpu::SurfaceConfiguration {
-            format: format.ok_or("the window takes no colours of 8 bits from it")?,
-            // Each frame waits for the screen, so that none is torn.
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 1,
-            ..configuration
-        };
-        let device = gpu.request_device(&wgpu::DeviceDescriptor {
-            required_limits: gpu.limits(),
-            ..Default::default()
-        });
-        let (device, queue) = fugator_gpu::wait(device).map_err(|e| e.to_string())?;
-        let is_lost = is_lost(&device);
-        // One that has a device can still lack something that the window needs of it.
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        surface.configure(&device, &configuration);
-        let painter = Painter::new(device.clone(), queue, configuration.format);
-        match fugator_gpu::wait(scope.pop()) {
-            // In one line, as wgpu takes several for it.
-            Some(lacks) => {
-                let lacks = lacks.to_string();
-                Err(lacks.split_whitespace().collect::<Vec<_>>().join(" "))
-            }
-            None => Ok(OnAGpu {
-                device,
-                configuration,
-                painter,
-                is_lost,
-                name: name_of(gpu),
-            }),
-        }
-    }
-}
-
-fn name_of(gpu: &wgpu::Adapter) -> String {
-    let wgpu::AdapterInfo { name, backend, .. } = gpu.get_info();
-    format!("{name} ({backend})")
 }
 
 impl Shell {
@@ -330,8 +210,9 @@ impl Shell {
     fn begins(&mut self, call: &Call) -> Result<(), String> {
         // That one ends first, so that its recording is whole and its device is free.
         self.ends();
-        let wakes = self.wakes.clone();
+        let (wakes, bell) = (self.wakes.clone(), Arc::clone(&self.bell));
         let performer = Performer::of(call, self.parts, &self.lighting, move || {
+            bell.rings();
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
         });
@@ -342,6 +223,7 @@ impl Shell {
         let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
         desk.keeps_places_in(beside(&call.program));
         desk.takes_over(std::mem::take(&mut self.unsent));
+        self.bell.has(Some(performer.view()));
         self.stage = Some(Stage { desk, performer });
         self.start.trouble(None);
         self.is_named();
@@ -351,6 +233,7 @@ impl Shell {
     /// Lets nothing perform any more. What is typed and not sent stays.
     fn ends(&mut self) {
         if let Some(Stage { desk, .. }) = self.stage.take() {
+            self.bell.has(None);
             self.unsent = desk.unsent();
         }
     }
@@ -381,6 +264,9 @@ impl Shell {
         if let Some(window) = &self.window {
             window.set_title(self.name());
         }
+        if let Some(projector) = &self.projector {
+            projector.is_named(self.name());
+        }
     }
 
     fn name(&self) -> &str {
@@ -396,15 +282,19 @@ impl Shell {
         if size.width == 0 || size.height == 0 || !self.has_a_gpu(&window) {
             return;
         }
+        let elsewhere = self.elsewhere();
+        if let Some(Stage { desk, .. }) = &mut self.stage {
+            desk.is_elsewhere(elsewhere);
+        }
         let Some(drawing) = &mut self.drawing else {
             return;
         };
         // A GPU that is slow, as one made of software, gets no more to do than it can show. What one does with the mouse
         // and the keys does not wait for it, so the desk goes on also where it takes no frame yet.
-        let is_busy = drawing.painter.is_busy(MOMENT);
+        let is_busy = drawing.canvas.painter.is_busy(MOMENT);
         let frame = match is_busy {
             true => None,
-            false => drawing.frame(),
+            false => drawing.canvas.frame(),
         };
         let mut shows_again = None;
         if frame.is_some()
@@ -415,7 +305,7 @@ impl Shell {
             }
             if let Some(picture) = performer.shows() {
                 desk.shows(&picture);
-                if let Err(problem) = drawing.painter.picture(&picture) {
+                if let Err(problem) = drawing.canvas.painter.picture(&picture) {
                     desk.trouble(problem);
                 }
             }
@@ -437,6 +327,7 @@ impl Shell {
                     Asked::Confirm => performer.confirm(),
                     Asked::Again => performer.again(),
                     Asked::Programs => leaves = true,
+                    Asked::On(on) => self.moves = Some(on),
                 }
             }
         }
@@ -449,7 +340,7 @@ impl Shell {
         self.next = next.and_then(|delay| Instant::now().checked_add(delay));
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
-        drawing.painter.take(&mut output.textures_delta);
+        drawing.canvas.painter.take(&mut output.textures_delta);
         if let Some(frame) = frame {
             let view = frame.texture.create_view(&Default::default());
             let target = Target {
@@ -457,14 +348,14 @@ impl Shell {
                 size: [frame.texture.width(), frame.texture.height()],
                 pixels_per_point,
             };
-            drawing.painter.paint(target, &primitives);
+            drawing.canvas.painter.paint(target, &primitives);
             window.pre_present_notify();
-            drawing.painter.present(frame);
+            drawing.canvas.painter.present(frame);
         } else {
             let pause = if is_busy { Duration::ZERO } else { PAUSE };
             self.next = Instant::now().checked_add(pause);
         }
-        drawing.painter.let_go(&mut output.textures_delta);
+        drawing.canvas.painter.let_go(&mut output.textures_delta);
         // The frame has the size that the window had until now.
         if let Some(Stage { desk, .. }) = &self.stage
             && self.is_alone != desk.is_alone()
@@ -493,11 +384,7 @@ impl Shell {
             return self.chooses(program.clone());
         }
         let problem = format!("{}: this is no file *.fuga", first.display());
-        match &mut self.stage {
-            Some(stage) => stage.desk.trouble(problem),
-            None => self.start.trouble(Some(problem)),
-        }
-        self.asks_for_a_frame();
+        self.says(problem);
     }
 
     /// The next program begins with everything beside its picture.
@@ -534,35 +421,27 @@ impl Shell {
     /// Whether a GPU draws into the window. Where it was lost, as when its driver starts anew, it looks from time to
     /// time whether that one is there again, and after a while takes any other; the program performs on meanwhile.
     fn has_a_gpu(&mut self, window: &Arc<Window>) -> bool {
-        let is_lost = |of: &mut Drawing| of.is_lost.load(Ordering::Relaxed);
-        let now = Instant::now();
         // The surface goes with it: a window has only one at a time.
-        if let Some(Drawing { name, .. }) = self.drawing.take_if(is_lost) {
-            self.lost = Some((name, now));
+        if let Some(Drawing { canvas, .. }) = self.drawing.take_if(|of| of.canvas.is_lost()) {
+            self.search.has_lost(canvas.name().to_string());
         }
         if self.drawing.is_some() {
             return true;
         }
-        if self.waits_until.is_some_and(|until| now < until) {
+        if self.search.waits_until().is_some() {
             return false;
         }
-        match self.opens_a_gpu(window) {
-            Ok(()) => {
-                self.waits_until = None;
-                true
-            }
-            Err(problem) => {
-                aside(&format!("{problem}\n"));
-                self.waits_until = Some(now + PAUSE);
-                self.next = self.waits_until;
-                false
-            }
+        let opened = self.opens_a_gpu(window);
+        if let Err(problem) = &opened {
+            aside(&format!("{problem}\n"));
+            self.next = self.search.waits_until();
         }
+        opened.is_ok()
     }
 
     /// Lets the program hear what happens to a key, and says whether that is for the program alone: else a space would
-    /// also press a button that has the focus.
-    fn strikes(&mut self, event: &WindowEvent) -> bool {
+    /// also press a button that has the focus. The window in which it happens is on the `whole` screen, or one types there.
+    fn strikes(&mut self, event: &WindowEvent, is_whole: bool, is_typed: bool) -> bool {
         if let WindowEvent::ModifiersChanged(now) = event {
             self.modifiers = now.state();
         }
@@ -597,8 +476,6 @@ impl Shell {
                     performer.is_struck(stroke);
                     return false;
                 }
-                let drawing = self.drawing.as_ref();
-                let is_typed = drawing.is_some_and(|of| of.context.text_edit_focused());
                 // One that was held before was not pressed for this window.
                 if is_held_before || is_typed {
                     return false;
@@ -613,7 +490,7 @@ impl Shell {
                 }
                 let is_for_the_window = match event.logical_key {
                     Key::Named(NamedKey::F11) => true,
-                    Key::Named(NamedKey::Escape) => desk.is_alone() && word.is_none(),
+                    Key::Named(NamedKey::Escape) => is_whole && word.is_none(),
                     _ => false,
                 };
                 !is_for_the_window && (performer.is_struck(stroke) || word.is_some())
@@ -633,16 +510,182 @@ impl Shell {
     }
 
     fn opens_a_gpu(&mut self, window: &Arc<Window>) -> Result<(), String> {
-        let lost = self.lost.as_ref();
-        let lost = lost.filter(|(_, since)| since.elapsed() < PATIENCE);
-        let only = lost.map(|(name, _)| name.as_str());
         let tell = |line: String| {
             aside(&format!("{line}\n"));
             self.start.about(line);
         };
-        self.drawing = Some(Drawing::new(window, &self.fonts, only, tell)?);
-        self.lost = None;
+        let canvas = self.search.opens(window, tell)?;
+        self.drawing = Some(Drawing::new(canvas, window, &self.fonts));
         Ok(())
+    }
+
+    /// The screens on which the picture can be, and where it is.
+    fn elsewhere(&mut self) -> Elsewhere {
+        let here = self.window.as_ref().and_then(|of| of.current_monitor());
+        let titles = Screen::titles(self.screens.iter().map(|(of, _)| of));
+        let all = self.screens.iter().zip(&titles);
+        let others = all.clone().filter(|((_, of), _)| here.as_ref() != Some(of));
+        let screens = others.map(|(_, title)| title.clone()).collect();
+        let title = |screen: &Screen| {
+            let there = all.clone().find(|((of, _), _)| of == screen);
+            there.map_or_else(|| screen.title(), |(_, title)| title.clone())
+        };
+        let Some(projector) = &mut self.projector else {
+            return Elsewhere {
+                screens,
+                ..Elsewhere::default()
+            };
+        };
+        Elsewhere {
+            screens,
+            on: Some(match projector.fills() {
+                Some(screen) => Onto::Screen(title(screen)),
+                None => Onto::Window,
+            }),
+            rate: projector.rate(),
+            is_gone: projector.is_gone(),
+        }
+    }
+
+    /// Shows the picture in a window of its own, at the place that was chosen, or closes that window.
+    fn moves(&mut self, on: Option<Onto>, events: &ActiveEventLoop) {
+        let screen = match on {
+            None => return self.closes_the_projector(),
+            Some(Onto::Window) => None,
+            Some(Onto::Screen(title)) => {
+                let titles = Screen::titles(self.screens.iter().map(|(of, _)| of));
+                let mut screens = self.screens.iter().zip(titles);
+                match screens.find(|(_, of)| *of == title) {
+                    Some(((_, monitor), _)) => Some(monitor.clone()),
+                    // It has gone meanwhile.
+                    None => return,
+                }
+            }
+        };
+        self.keeps_keys();
+        if let Some(projector) = &mut self.projector {
+            return projector.moves(screen.as_ref());
+        }
+        let (wakes, bell) = (self.wakes.clone(), Arc::clone(&self.bell));
+        let wake = move || {
+            let _ = wakes.send_event(());
+        };
+        match Projector::new(events, self.name(), screen.as_ref(), bell, wake) {
+            Ok(projector) => self.projector = Some(projector),
+            Err(problem) => self.says(problem),
+        }
+    }
+
+    /// The window with the picture goes. The system tells nobody any more that the keys have left it, so the program hears
+    /// it from here (PLUG-12).
+    fn closes_the_projector(&mut self) {
+        let projector = self.projector.take();
+        if projector.is_some_and(|of| of.has_keys())
+            && let Some(Stage { performer, .. }) = &self.stage
+        {
+            performer.is_struck(Stroke::Away);
+        }
+    }
+
+    /// The window with the picture opens or comes back now: whoever types at the desk goes on there.
+    fn keeps_keys(&mut self) {
+        let has_keys = self.window.as_ref().is_some_and(|of| of.has_focus());
+        let until = Instant::now().checked_add(LOOK);
+        self.keeps_keys = until.filter(|_| has_keys);
+    }
+
+    /// Says what went wrong, where one sees it.
+    fn says(&mut self, problem: String) {
+        match &mut self.stage {
+            Some(stage) => stage.desk.trouble(problem),
+            None => self.start.trouble(Some(problem)),
+        }
+        self.asks_for_a_frame();
+    }
+
+    /// Looks after the window with the picture, and from time to time which screens there are.
+    fn tends(&mut self, events: &ActiveEventLoop) {
+        if let Some(on) = self.moves.take() {
+            self.moves(on, events);
+            self.asks_for_a_frame();
+        }
+        let now = Instant::now();
+        if self.looks_again.is_none_or(|at| at <= now) {
+            // Not with each frame, as the system can take a while for it.
+            let monitors = events.available_monitors();
+            self.screens = monitors.map(|of| (Screen::of(&of), of)).collect();
+            self.looks_again = now.checked_add(LOOK);
+            let is_gone = |of: &Option<Projector>| of.as_ref().is_some_and(Projector::is_gone);
+            let was_gone = is_gone(&self.projector);
+            if was_gone {
+                self.keeps_keys();
+            }
+            if let Some(projector) = &mut self.projector {
+                projector.has_screens(&self.screens);
+            }
+            // The desk says how many pictures it shows, also while nothing else happens there.
+            if self.projector.is_some() {
+                self.asks_for_a_frame();
+            }
+        }
+        if let Some(projector) = &mut self.projector
+            && let Err(problem) = projector.tends()
+        {
+            self.closes_the_projector();
+            self.says(problem);
+        }
+        if let Some(problem) = self.projector.as_ref().and_then(Projector::trouble) {
+            self.says(problem);
+        }
+    }
+
+    /// What happens to the window with the picture.
+    fn is_at_the_projector(&mut self, event: &WindowEvent) {
+        let Some(projector) = &self.projector else {
+            return;
+        };
+        let is_whole = projector.fills().is_some();
+        let is_for_the_program = self.strikes(event, is_whole, false);
+        let Some(projector) = &mut self.projector else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested => self.closes_the_projector(),
+            WindowEvent::Resized(size) => {
+                projector.is_sized(*size);
+                self.looks_again = None;
+            }
+            WindowEvent::Focused(true) => {
+                if let Some(window) = self.window.as_ref()
+                    && self.keeps_keys.is_some_and(|until| Instant::now() < until)
+                {
+                    window.focus_window();
+                }
+            }
+            // Where its screen has gone, the system has just laid it over another one.
+            WindowEvent::Moved(_) => self.looks_again = None,
+            WindowEvent::RedrawRequested => projector.is_stale(),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state.is_pressed() && !event.repeat && !is_for_the_program =>
+            {
+                match event.logical_key {
+                    Key::Named(NamedKey::F11) => projector.turns(),
+                    Key::Named(NamedKey::Escape) if is_whole => projector.turns(),
+                    _ => {}
+                }
+            }
+            WindowEvent::Touch(touch) => {
+                if let Some(Stage { performer, .. }) = &self.stage
+                    && let Some((output, picture)) = performer.output().zip(performer.view().size())
+                    && let Some(touched) = touch::on(touch, &output, |at| {
+                        Some(projector.on_the_picture(at, picture))
+                    })
+                {
+                    performer.is_touched(touched);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn asks_for_a_frame(&self) {
@@ -681,11 +724,25 @@ impl ApplicationHandler<()> for Shell {
         self.asks_for_a_frame();
     }
 
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(window) = self.window.clone() else {
             return;
         };
-        if self.strikes(&event) {
+        if let WindowEvent::DroppedFile(file) = event {
+            // One event for each file; when all are there, about_to_wait looks at them.
+            return self.dropped.push(file);
+        }
+        if id != window.id() {
+            // One that was closed can still have something to say.
+            if self.projector.as_ref().is_some_and(|of| of.id() == id) {
+                self.is_at_the_projector(&event);
+            }
+            return;
+        }
+        let is_alone = self.stage.as_ref().is_some_and(|of| of.desk.is_alone());
+        let drawing = self.drawing.as_ref();
+        let is_typed = drawing.is_some_and(|of| of.context.text_edit_focused());
+        if self.strikes(&event, is_alone, is_typed) {
             return;
         }
         if let WindowEvent::Touch(touch) = &event {
@@ -698,13 +755,11 @@ impl ApplicationHandler<()> for Shell {
             WindowEvent::CloseRequested => window.request_redraw(),
             WindowEvent::Resized(size) => {
                 if let Some(drawing) = &mut self.drawing {
-                    drawing.is_sized(size.width, size.height);
+                    drawing.canvas.is_sized(size.width, size.height);
                 }
                 window.request_redraw();
             }
             WindowEvent::RedrawRequested => self.draws(),
-            // One event for each file; when all are there, about_to_wait looks at them.
-            WindowEvent::DroppedFile(file) => self.dropped.push(file),
             _ if answer.is_some_and(|of| of.repaint) => window.request_redraw(),
             _ => {}
         }
@@ -714,14 +769,20 @@ impl ApplicationHandler<()> for Shell {
         if let StartCause::ResumeTimeReached { .. } = cause {
             // Else the time that is over would wake it again and again.
             events.set_control_flow(ControlFlow::Wait);
-            self.asks_for_a_frame();
+            let now = Instant::now();
+            if self.next.take_if(|at| *at <= now).is_some() {
+                self.asks_for_a_frame();
+            }
         }
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         self.takes_dropped();
-        if let Some(next) = self.next.take() {
-            events.set_control_flow(ControlFlow::WaitUntil(next));
-        }
+        self.tends(events);
+        let projector = self.projector.as_ref();
+        let looks = projector.and(self.looks_again);
+        let tends = projector.and_then(Projector::next);
+        let next = self.next.into_iter().chain(looks).chain(tends).min();
+        events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
