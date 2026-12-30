@@ -297,6 +297,7 @@ def aggregate_type(result, collection, node, t):
     """What an aggregate gives: over a raster or a pool on the GPU a value on the GPU (RASTER-84, GPU-61)."""
     out = t.var(node.line, left=WAITS)
     out.texel, out.near = result, True
+    t.facts.notes.setdefault('follows', []).append(([collection], out))      # what a hole here leaves open (TYPE-35)
 
     def check():
         whole = seen(collection, t)

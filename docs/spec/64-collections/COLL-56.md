@@ -106,6 +106,12 @@ Ebenso, wo das falsch Geschriebene im Körper eines Operators, einer Methode ode
   (for-each [x [1 2] :key x] (f x)))
 ```
 
+```fuga finding=E-FORM-03@1
+(let [f (fn [k] (let [a] k))
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
 ```fuga finding=E-FORM-03@2
 (defrecord V (x Float))
 (defop + [(a V) (b)] -> V (V :x (+ a.x b.x)))
