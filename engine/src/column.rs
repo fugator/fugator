@@ -2537,6 +2537,8 @@ pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`], or those of which it has a field.
     whole: Rc<Data>,
+    /// What is known of `whole` and of its fields. All that share the texels share it.
+    known: Rc<RefCell<Vec<Rc<Known>>>>,
     /// The numbers of the fields that lead to its own texels, one in the other.
     fields: Vec<usize>,
     /// What tells it from another one with the same texels, such as the one that a swap found in a cell from what a `prev`
@@ -2545,6 +2547,19 @@ pub(crate) struct Raster {
     /// The tick in which a cell held it for the first time. What stands (INCR-06) gives in each tick the texels of the
     /// one before, but another raster, as if it had been computed.
     laid: Option<u64>,
+}
+
+/// What takes a look at every texel of a raster, or of a field of them, and is the same whoever asks: once someone has,
+/// it stands here.
+#[derive(Debug, Default)]
+pub(crate) struct Known {
+    fields: Vec<usize>,
+    /// Whether every number is finite.
+    pub(crate) is_finite: OnceCell<bool>,
+    /// Whether a part lies there that was never finite in a cell.
+    pub(crate) has_never: OnceCell<bool>,
+    /// The raster that stands for it as a start value (FINITE-15).
+    pub(crate) start: OnceCell<Raster>,
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2591,6 +2606,7 @@ impl Raster {
         Raster {
             size,
             whole: texels,
+            known: Rc::default(),
             fields: Vec::new(),
             other: None,
             laid: None,
@@ -2633,6 +2649,20 @@ impl Raster {
     pub(crate) fn texels(&self) -> &Data {
         let fields = self.fields.iter();
         fields.fold(&*self.whole, |of, &field| &of.fields()[field])
+    }
+
+    /// What is known of its texels, and the place for what someone finds out about them.
+    pub(crate) fn known(&self) -> Rc<Known> {
+        let mut all = self.known.borrow_mut();
+        if let Some(known) = all.iter().find(|known| known.fields == self.fields) {
+            return Rc::clone(known);
+        }
+        let known = Rc::new(Known {
+            fields: self.fields.clone(),
+            ..Known::default()
+        });
+        all.push(Rc::clone(&known));
+        known
     }
 
     /// What holds its texels. As long as someone has it, they lie where they are.
