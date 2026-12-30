@@ -1,6 +1,8 @@
 //! Drawings where a device computes the rasters around them, and where it draws some of them itself (ADR-0184): the
 //! picture is the one that comes out without a device. What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "drawings_on_a_device/corners.rs"]
+mod corners;
 #[path = "shared/device.rs"]
 mod device;
 #[path = "shared/drawings.rs"]

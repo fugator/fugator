@@ -9,10 +9,13 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
 
 use fugator::Texels;
-use fugator::drawing::{Drawing, FOR_THE_DEVICE};
-use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice};
+use fugator::drawing::{Corners, Drawing, FOR_THE_DEVICE, MOST_ENTRIES, Sheet, TILE};
+use fugator::kernel::{
+    self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice, There,
+};
 
-use crate::card::{Card, Travelled};
+use crate::card::{Card, OnTheCard, Travelled};
+use crate::corners;
 use crate::kernel::{Kernel, bits};
 use crate::lanes::{Kind, Lanes};
 use crate::pass::{Pass, Results, refused, slice_of};
@@ -27,13 +30,19 @@ pub struct Gpu {
     begun: Option<Begun>,
     /// Whether a drawing waits for its shader.
     waits: bool,
+    /// How many parts of shapes the lists of all tiles last had to name for so many triangles and a target of these sides, where
+    /// the device makes these lists; none where the CPU had to draw.
+    entries: HashMap<[usize; 3], Option<usize>>,
 }
 
-/// A shader that a thread compiles.
+/// Shaders that a thread compiles, one after the other.
 struct Begun {
-    shader: String,
-    thread: JoinHandle<Result<wgpu::ComputePipeline, Error>>,
+    shaders: Vec<String>,
+    thread: JoinHandle<Result<Vec<wgpu::ComputePipeline>, Error>>,
 }
+
+/// For how many sorts of drawings it knows that at most.
+const MOST_SORTS: usize = 256;
 
 /// A driver that still compiles while the program ends can break down.
 impl Drop for Gpu {
@@ -91,6 +100,7 @@ impl Gpu {
             info: adapter.get_info(),
             begun: None,
             waits: false,
+            entries: HashMap::new(),
         };
         tried(&mut gpu).map_err(Error::NoDevice)?;
         Ok(gpu)
@@ -209,36 +219,48 @@ impl Gpu {
         }
     }
 
-    /// Whether the shader of a drawing may run now. If it is not compiled, a thread begins with it, once it has none before
-    /// it: the compiler of Direct3D 12 can take seconds, in which no tick may stand still. One that the CPU cannot draw
+    /// Whether the shaders of a drawing may run now. Those that are not compiled a thread begins with, once it has none before
+    /// them: the compiler of Direct3D 12 can take seconds, in which no tick may stand still. One that the CPU cannot draw
     /// meanwhile is waited for.
-    fn has_ready(&mut self, shader: &str, is_light: impl FnOnce() -> bool) -> Result<bool, Error> {
-        let is_there = self.card.knows(shader);
-        let must = self.waits || !is_there && !is_light();
+    fn has_ready(
+        &mut self,
+        shaders: &[String],
+        is_light: impl FnOnce() -> bool,
+    ) -> Result<bool, Error> {
+        let are_there = |card: &Card| shaders.iter().all(|shader| card.knows(shader));
+        let must = self.waits || !are_there(&self.card) && !is_light();
         // Nobody compiles the same twice.
-        let is_done =
-            |begun: &mut Begun| begun.thread.is_finished() || must && begun.shader == shader;
+        let is_done = |begun: &mut Begun| {
+            let mut begins = begun.shaders.iter();
+            begun.thread.is_finished() || must && begins.any(|shader| shaders.contains(shader))
+        };
         if let Some(begun) = self.begun.take_if(is_done) {
-            let pipeline = begun
+            let pipelines = begun
                 .thread
                 .join()
                 .unwrap_or_else(|fault| resume_unwind(fault))?;
-            self.card.has_compiled(begun.shader, pipeline);
+            for (shader, pipeline) in begun.shaders.into_iter().zip(pipelines) {
+                self.card.has_compiled(shader, pipeline);
+            }
         }
-        if must || self.card.knows(shader) {
+        if must || are_there(&self.card) {
             return Ok(true);
         }
         if self.begun.is_none() {
             let card = Arc::clone(&self.card);
-            let shader = shader.to_string();
-            let text = shader.clone();
-            let work = move || card.ask_beside(|| Ok(card.compiled(&text)));
+            let missing = shaders.iter().filter(|shader| !card.knows(shader));
+            let shaders: Vec<String> = missing.cloned().collect();
+            let texts = shaders.clone();
+            let work = move || {
+                let compiled = |text: &String| card.compiled(text);
+                card.ask_beside(|| Ok(texts.iter().map(compiled).collect()))
+            };
             let thread = thread::Builder::new().spawn(work);
             // Without a thread it is compiled where it is needed.
             let Ok(thread) = thread else {
                 return Ok(true);
             };
-            self.begun = Some(Begun { shader, thread });
+            self.begun = Some(Begun { shaders, thread });
         }
         Ok(false)
     }
@@ -316,20 +338,114 @@ impl Gpu {
         let kernel = kernel.map(|of| (Kernel::of_a_fragment(of), of.takes));
         let kernel = kernel.as_ref().map(|(kernel, takes)| (kernel, *takes));
         // What has none the CPU draws also once the shader is ready, and then it counts.
-        let mut sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
+        let sheet = match drawing.corners {
+            Some(_) => None,
+            None => Some(drawing.sheet().ok_or(Refusal::TooLarge)?),
+        };
         let shader = wgsl::drawing(drawing, kernel);
-        let is_ready = self.has_ready(&shader, || drawing.is_light());
+        let mut shaders = vec![shader.clone()];
+        shaders.extend(drawing.corners.iter().flat_map(|_| corners::shaders()));
+        let is_ready = self.has_ready(&shaders, || drawing.is_light());
         if !is_ready.map_err(refused)? {
             return Err(Refusal::NotYet);
         }
+        match (&drawing.corners, sheet) {
+            (None, Some(sheet)) => self.painted(drawing, shader, &kinds, sheet, None),
+            (Some(corners), _) => self.with_corners(drawing, shader, &kinds, corners),
+            (None, None) => unreachable!("there is one of both"),
+        }
+    }
+
+    /// The same where the corners of the triangles lie there: the device says itself in which tiles each can cover something. How
+    /// much room that takes shows only then.
+    fn with_corners(
+        &mut self,
+        drawing: &Drawing<'_>,
+        shader: String,
+        kinds: &[Kind],
+        corners: &Corners<'_>,
+    ) -> Result<Vec<Computed>, Refusal> {
+        let [width, height] = drawing.sides.map(|side| side as usize);
+        let sort = [corners.triangles(), width, height];
+        let tiles = width.div_ceil(TILE) * height.div_ceil(TILE);
+        let last = self.entries.get(&sort).copied();
+        // Of one that moves the next picture needs a little more or less.
+        let mut room = match last.flatten() {
+            Some(last) => last + last / 4 + tiles,
+            None => 4 * (sort[0] + tiles),
+        };
+        // Where the CPU had to draw the last time, the shader that draws waits until one knows, and so it does where so many
+        // parts could be too many steps for the device.
+        let mut may_be_too_much = last == Some(None);
+        loop {
+            let sheet = drawing
+                .sheet_beside(room.min(MOST_ENTRIES))
+                .ok_or(Refusal::TooLarge)?;
+            let has_room_for = sheet.entries;
+            may_be_too_much |= !drawing.has_steps_for(has_room_for);
+            let made = corners::made(&self.card, &sheet, corners)?;
+            let painted = |gpu: &mut Gpu| {
+                let there = made.of(&gpu.card, &sheet);
+                gpu.painted(drawing, shader.clone(), kinds, sheet.clone(), Some(there))
+            };
+            let mut texels = None;
+            if may_be_too_much {
+                let waited = self.card.ask(|| self.card.answer(&[], |_| ()));
+                waited.map_err(refused)?;
+            } else {
+                texels = Some(painted(self));
+            }
+            let Some(said) = made.says() else {
+                // Then why there is no picture says the reason.
+                return Err(texels.and_then(Result::err).unwrap_or(Refusal::TooLarge));
+            };
+            let has_room = said.needs <= has_room_for;
+            let is_too_much =
+                said.needs > MOST_ENTRIES || has_room && !drawing.has_steps_for(said.entries);
+            let is_done = !said.is_lost && !is_too_much;
+            if self.entries.len() >= MOST_SORTS {
+                self.entries.clear();
+            }
+            self.entries.insert(sort, is_done.then_some(said.needs));
+            if !is_done {
+                return Err(match said.is_lost {
+                    true => Refusal::NotFinite,
+                    false => Refusal::TooLarge,
+                });
+            }
+            if has_room {
+                let texels = texels.unwrap_or_else(|| painted(self));
+                drawing.makes(said.entries);
+                return texels;
+            }
+            (room, may_be_too_much) = (said.needs, false);
+        }
+    }
+
+    /// The parts of all fields after these shapes, and the depths, which stay there. What the device has made of the shapes comes
+    /// behind the words of the sheet.
+    fn painted(
+        &mut self,
+        drawing: &Drawing<'_>,
+        shader: String,
+        kinds: &[Kind],
+        mut sheet: Sheet,
+        made: Option<OnTheCard>,
+    ) -> Result<Vec<Computed>, Refusal> {
+        let [width, height] = drawing.sides.map(|side| side as usize);
+        let lanes = width * height;
+        let made = made.map(|made| -> Rc<dyn There> { Rc::new(made) });
+        let own = sheet.words.len();
+        let all = own + sheet.made;
+        let mut rasters: Vec<_> = made.iter().map(|made| (Slice::There(made), own)).collect();
         let before = drawing.before.iter().enumerate();
-        let before = before.map(|(part, &texels)| (texels, sheet.words.len() + part * lanes));
-        let mut rasters: Vec<_> = before.collect();
+        rasters.extend(before.map(|(part, &texels)| (texels, all + part * lanes)));
+        let end = all + drawing.before.len() * lanes;
         // Behind them lies what the kernel takes from outside: its values, the table of its rasters and these.
         let outside = drawing.fragment.map(|of| of.outside);
         let (table, others) = match outside {
             Some(outside) => {
-                let first = sheet.words.len() + rasters.len() * lanes;
+                let first = end;
                 let values = outside.values.iter().map(|&value| bits(value));
                 let mut table: Vec<u32> = values.collect();
                 let places = [first, first + table.len()];
@@ -342,10 +458,7 @@ impl Gpu {
             None => (Vec::new(), Vec::new()),
         };
         let table: Vec<i32> = table.into_iter().map(u32::cast_signed).collect();
-        rasters.push((
-            Slice::Int(&table),
-            sheet.words.len() + rasters.len() * lanes,
-        ));
+        rasters.push((Slice::Int(&table), end));
         rasters.extend(others);
         let brought = self.card.brought(&rasters)?;
         for (place, texels) in &brought {
@@ -357,7 +470,7 @@ impl Gpu {
             rasters: &rasters,
             groups: sheet.tiles,
             lanes,
-            results: &kinds,
+            results: kinds,
             together: 1,
             // Where it says that the CPU has to draw, that comes now.
             asks: true,

@@ -544,7 +544,7 @@ impl Dice {
     /// A program that draws shapes with their own colours, and the size that it is for.
     pub fn colors(&mut self) -> (String, [u32; 2]) {
         let axes = 2 + self.below(2);
-        self.drawn(axes, None)
+        self.drawn(axes, None, Dice::shapes)
     }
 
     /// Strokes for several ticks, of which few are others in each than in the last one: onto nothing, or onto a picture that
@@ -621,11 +621,76 @@ impl Dice {
                 Gives::All,
             ]),
         };
-        self.drawn(axes, Some(gives))
+        self.drawn(axes, Some(gives), Dice::shapes)
     }
 
-    fn drawn(&mut self, axes: usize, slot: Option<Gives>) -> (String, [u32; 2]) {
-        let drawn = self.shapes(axes, slot);
+    /// A mesh once for each texel of a raster, which `:vertex` puts there, small or large and seldom at a place that is no
+    /// finite number; often also with `:fragment`.
+    pub fn crowd(&mut self) -> (String, [u32; 2]) {
+        let axes = 2 + self.below(2);
+        let slot = self.one_of(&[
+            None,
+            Some(Gives::Color),
+            Some(Gives::Color),
+            Some(Gives::Numbers),
+            Some(Gives::All),
+        ]);
+        self.drawn(axes, slot, Dice::mesh_of_a_crowd)
+    }
+
+    fn mesh_of_a_crowd(&mut self, axes: usize, slot: Option<Gives>) -> String {
+        let mesh = self.mesh(axes);
+        let side = self.one_of(&["0.02", "0.08", "0.2"]);
+        let wide = self.one_of(&[1.0, 2.5, 2.5, 9.0]);
+        let deep = self.one_of(&[0.0, 1.0, 12.0]);
+        let z = format!(" (* {deep:.1} (- (* p.uv.x p.uv.y) 0.5))");
+        let z = if axes == 3 { z } else { String::new() };
+        let at =
+            format!("(vec{axes} (* {wide:.1} (- p.uv.x 0.5)) (* {wide:.1} (- p.uv.y 0.5)){z})");
+        let size = self.one_of(&[0.03, 0.1, 0.3, 1.0]);
+        let mut numbers = vec!["outside", "f.color.r", "f.color.a", "f.uv.x", "f.pos.y"];
+        let (texel, vertex) = if self.one_in(3) {
+            numbers.extend(["i.x", "i.y"]);
+            let vertex = format!("(with v :pos (+ i (* {size} v.pos)))");
+            (at, vertex)
+        } else {
+            numbers.extend(["i.size", "i.at.x", "(float i.k)"]);
+            let color = self.color();
+            // Sometimes that of every fifth one is infinite.
+            let size = match self.one_in(5) {
+                true => format!("(/ {size} (float (mod p.px.x 5)))"),
+                false => format!("(* {size} p.uv.y)"),
+            };
+            let tone = "(if (< p.uv.y 0.4) (Rot) (Blau))";
+            let texel = format!(
+                "(I :at {at} :size {size} :color {color} :k p.px.x :on (< p.uv.x 0.7) :tone {tone})"
+            );
+            let vertex = self.one_of(&[
+                "(with v :pos (+ i.at (* i.size v.pos)))",
+                "(with v :pos (+ i.at (* i.size v.pos)) :color i.color :k (+ v.k i.k))",
+                "(if i.on (with v :pos (+ i.at (* i.size v.pos)) :on (= i.k v.k)) (with v :pos i.at))",
+                "(with v :pos (+ i.at (* (* i.size (float (mod (+ v.k i.k) 3))) v.pos)))",
+                "(match i.tone ((Rot) (with v :pos (+ i.at (* 0.1 v.pos)))) ((Gelb) v) ((Blau) (with v :pos (+ i.at (* i.size v.pos)))))",
+            ]);
+            (texel, vertex.to_string())
+        };
+        let mut drawn = format!(
+            "draw {mesh} :instances (generate (rel {side}) (fn [p] {texel})) :vertex (fn [v i] {vertex})"
+        );
+        if let Some(gives) = slot {
+            let value = self.value_of_a_texel(gives, &numbers, true);
+            let _ = write!(drawn, " :fragment (fn [f i] {value})");
+        }
+        drawn
+    }
+
+    fn drawn(
+        &mut self,
+        axes: usize,
+        slot: Option<Gives>,
+        shapes: fn(&mut Dice, usize, Option<Gives>) -> String,
+    ) -> (String, [u32; 2]) {
+        let drawn = shapes(self, axes, slot);
         let gives = slot.unwrap_or(Gives::Color);
         let mut more = String::new();
         if self.one_in(2) {
@@ -660,7 +725,7 @@ impl Dice {
             5 => write!(more, " :depth true"),
             // Two drawings whose depths meet.
             6 => {
-                let other = format!("({}{more} :depth true)", self.shapes(axes, slot));
+                let other = format!("({}{more} :depth true)", shapes(self, axes, slot));
                 write!(more, " :depth true :into {other}")
             }
             _ => write!(
@@ -799,6 +864,7 @@ fn program(axes: usize, gives: &str) -> String {
          (defrecord S (curve (Curve Vec{axes})) (width Float) (color Color) (id Int))\n\
          (defrecord T (curve (Curve P)) (width Float) (color Color) (id Int))\n\
          (defenum Tone (Rot) (Gelb) (Blau))\n\
+         (defrecord I (at Vec{axes}) (size Float) (color Color) (k Int) (on Bool) (tone Tone))\n\
          (defrecord N (wide Float) (color Color) (way Vec2) (two Color))\n\
          (defrecord A (nr Int) (on Bool) (color Color) (cell IVec2) (wide Float) (tone Tone))\n\
          (let [outside 0.75\n\

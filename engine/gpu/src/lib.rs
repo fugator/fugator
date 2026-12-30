@@ -13,6 +13,7 @@ mod card;
 #[cfg(test)]
 mod coarse;
 mod compared;
+mod corners;
 mod gpu;
 mod kernel;
 mod lanes;
