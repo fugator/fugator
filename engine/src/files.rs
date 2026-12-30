@@ -41,10 +41,9 @@ pub enum Root {
     Text(File),
 }
 
-/// The program with the modules it reaches, which lie in these files, and in the files `*.fuga` of
-/// these folders but for its `record`, or else on the [`shelves`]. What an answer calls a file leaves out the folder `within`, and that is the
-/// folder of a program that comes from no file. The error says which file cannot be read, or why they make no
-/// program.
+/// The program with the modules it reaches, which lie in these files, and in the files `*.fuga` of these folders but for
+/// its `record`, or else on the [`shelves`]. What an answer calls a file leaves out the folder `within`, and that is the
+/// folder of a program that comes from no file. The error says which file cannot be read, or why they make no program.
 pub fn gathered(
     root: Root,
     others: &[PathBuf],
@@ -63,7 +62,7 @@ pub fn gathered_with(
     record: Option<&Path>,
     within: Option<&Path>,
 ) -> Result<Project, String> {
-    let paths = files_of(others, record)?;
+    let (paths, named) = (files_of(others, record)?, others.to_vec());
     // Each file once, whichever way it was named.
     let mut seen = Vec::new();
     let mut is_new = |path: &Path| {
@@ -87,17 +86,63 @@ pub fn gathered_with(
             others.push(file(&path, within)?);
         }
     }
-    let mut on_shelves = Vec::new();
-    for shelf in shelves.iter().filter(|of| of.is_dir()) {
-        let files = files_of(std::slice::from_ref(shelf), record).unwrap_or_default();
-        let files = files.into_iter().filter(|path| is_new(path));
-        on_shelves.push(files.map(|path| on_a_shelf(&path, within)).collect());
-    }
+    let on_shelves = on_shelves(shelves, record, within, is_new);
     let project = Project::with_shelves(program, others, on_shelves)?;
+    let project = project.among(Around {
+        others: named,
+        shelves: shelves.to_vec(),
+        record: record.map(Path::to_path_buf),
+        within: within.map(Path::to_path_buf),
+    });
     Ok(match folder {
         Some(folder) => project.in_folder(&folder),
         None => project,
     })
+}
+
+/// The files that lie on each of these shelves, as far as they are new.
+fn on_shelves(
+    shelves: &[PathBuf],
+    record: Option<&Path>,
+    within: Option<&Path>,
+    mut is_new: impl FnMut(&Path) -> bool,
+) -> Vec<Vec<Shelved>> {
+    let shelves = shelves.iter().filter(|of| of.is_dir());
+    let shelves = shelves.map(|shelf| {
+        let files = files_of(std::slice::from_ref(shelf), record).unwrap_or_default();
+        let files = files.into_iter().filter(|path| is_new(path));
+        files.map(|path| on_a_shelf(&path, within)).collect()
+    });
+    shelves.collect()
+}
+
+/// Where the modules of a program were looked for: these files and folders, and these shelves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Around {
+    others: Vec<PathBuf>,
+    shelves: Vec<PathBuf>,
+    record: Option<PathBuf>,
+    within: Option<PathBuf>,
+}
+
+/// The modules that a `use` would bring to a program and that it does not have, each in its file as that stands now. One
+/// that cannot be read is none of them.
+pub fn beside(project: &Project) -> Vec<File> {
+    let Some(of) = project.around() else {
+        return Vec::new();
+    };
+    let (record, within) = (of.record.as_deref(), of.within.as_deref());
+    let mut seen = Vec::new();
+    let mut is_new = |path: &Path| {
+        let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let new = !seen.contains(&real);
+        seen.push(real);
+        new
+    };
+    let others = files_of(&of.others, record).unwrap_or_default();
+    let others = others.iter().filter(|path| path.is_file() && is_new(path));
+    let others = others.filter_map(|path| file(path, within).ok()).collect();
+    project.usable(others, on_shelves(&of.shelves, record, within, is_new))
 }
 
 /// These files, and in the place of each folder its files that hold Fuga; the recording of the program is
