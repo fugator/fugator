@@ -12,7 +12,7 @@ use rust_h264::threading::ThreadedDecoder;
 
 use crate::colours::{Coded, Differences};
 use crate::container::{Sample, Track, boxed, number};
-use crate::film::{Unpack, Unpacked};
+use crate::film::{Shot, Unpack, Unpacked};
 
 /// How long a packed picture may be.
 const LONGEST: u32 = 1 << 28;
@@ -212,7 +212,10 @@ impl Unpack for H264 {
             while let Some(frame) = self.out.pop_front() {
                 self.place += 1;
                 if self.place == place + 1 {
-                    return Ok(Some(Box::new(Planes::of(frame, self.stream.coded)?)));
+                    return Ok(Some(Shot::Whole(Box::new(Planes::of(
+                        frame,
+                        self.stream.coded,
+                    )?))));
                 }
             }
             if !is_wanted(self.place) {

@@ -1,0 +1,47 @@
+; Übergänge: von einem Bild zum nächsten. at ist der Weg: 0 zeigt das erste, 1 das zweite
+(module fx.wipe :private [between])
+
+; Welches Bild ein Punkt zeigt, der bei order an der Reihe ist (0 zuerst, 1 zuletzt), mit einem Rand von soft
+(defop between [(from Color) (to Color) (order Float) (at Float) (soft Float)] -> Color
+  (let [edge (max 0.001 soft)
+        now  (* (clamp at 0.0 1.0) (+ 1.0 edge))]
+    (lerp to from (smoothstep (- now edge) now order))))
+
+; Blendet über
+(defop fade-over [(from (Texture Color)) (to (Texture Color)) (at Float)] -> (Texture Color)
+  (generate (size-of from) (fn [p]
+    (lerp (texel from p.px) (sample to p.uv) (clamp at 0.0 1.0)))))
+
+; Wischt das erste Bild weg. turn: 0 geht nach rechts, 0.25 nach unten; soft: wie breit der Rand ist
+(defop wipe [(from (Texture Color)) (to (Texture Color)) (at Float)
+             :turn (turn Float :default 0.0) :soft (soft Float :default 0.05)] -> (Texture Color)
+  (generate (size-of from) (fn [p]
+    (let [x (cos (* tau turn))
+          y (sin (* tau turn))
+          order (+ 0.5 (/ (+ (* x (- p.uv.x 0.5)) (* y (- p.uv.y 0.5))) (+ (abs x) (abs y))))]
+      (between (texel from p.px) (sample to p.uv) order at soft)))))
+
+; Öffnet das zweite Bild als Kreis aus der Mitte
+(defop iris [(from (Texture Color)) (to (Texture Color)) (at Float) :soft (soft Float :default 0.05)] -> (Texture Color)
+  (generate (size-of from) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          far   (length (vec2 (* shape (- p.uv.x 0.5)) (- p.uv.y 0.5)))
+          last  (* 0.5 (length (vec2 shape 1.0)))]
+      (between (texel from p.px) (sample to p.uv) (/ far last) at soft)))))
+
+; Löst das erste Bild in Flecken auf. size: wie groß sie sind
+(defop dissolve [(from (Texture Color)) (to (Texture Color)) (at Float)
+                 :size (size Float :default 0.15) :soft (soft Float :default 0.1)] -> (Texture Color)
+  (generate (size-of from) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          n     (/ 1.0 (max 0.001 size))
+          h     (noise2 (* n (vec2 (* shape p.uv.x) p.uv.y)))]
+      (between (texel from p.px) (sample to p.uv) (clamp (+ 0.5 (* 0.7 h)) 0.0 1.0) at soft)))))
+
+; Schiebt das erste Bild nach links hinaus und das zweite hinterher
+(defop push [(from (Texture Color)) (to (Texture Color)) (at Float)] -> (Texture Color)
+  (generate (size-of from) (fn [p]
+    (let [x (+ p.uv.x (clamp at 0.0 1.0))]
+      (if (< x 1.0)
+        (sample from (vec2 x p.uv.y))
+        (sample to (vec2 (- x 1.0) p.uv.y)))))))

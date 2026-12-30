@@ -14,8 +14,8 @@ use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 use crate::command::{
-    Answer, At, CONFIRM, Changed, Gap, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal,
-    Shown, State, Taken, Told, as_text, computes, in_short, perform, rehearse,
+    Answer, At, CONFIRM, Changed, END, Gap, Keep, LOSS, Opens, Performance, Placed, Reason,
+    Rehearsal, Shown, State, Taken, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, gathered, told};
 use crate::graph::draw;
@@ -25,13 +25,16 @@ use crate::mcp::{Apart, Server};
 use crate::media::Media;
 use crate::mode::Mode;
 use crate::project::{File, Project};
+use crate::sight::beside::windows;
+use crate::together::{Follower, Leader, PORT, Together};
 use crate::{Size, Value};
 
 /// How `fugator` is called; another program puts its own name there.
 const USAGE: &str = "\
 usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
-                    [--record FILE] [--confirm] [--quiet] [--mode MODE]
+                    [--record FILE] [--confirm] [--quiet] [--mode MODE] [--lead] [--port N]
+       fugator play --follow ADDRESS [FOLDER] [--ticks N] [--pictures FOLDER] [--json] [--quiet]
        fugator mcp [FOLDER]
        fugator graph PROGRAM [GRAPH]
 
@@ -50,7 +53,8 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   PROGRAM            a file, or - for standard input, which only run and graph can read
   GRAPH              the file for the graph: a page as .html, a picture as .svg or data as .json;
                      without it the page goes to standard output
-  FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga
+  FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga;
+                     each program finds those in my-nodes and nodes beside fugator, too
   --ticks N          how many ticks to compute; without it run computes four, and play goes on
   --size WxH         how large the picture of the program is, as in 640x360
   --pictures FOLDER  writes the picture of each tick there, as 000001.png and so on
@@ -62,6 +66,15 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --mode MODE        develop, rehearsal, show or installation, else develop; only in develop something
                      may go out that hangs on a hole _ or on a match or an xfade that lacks a case, and
                      in the last two only a file with :watch true is read anew when it changes
+  --lead             other computers can follow this one: they get the program from it, compute the same
+                     show and show it at the same time, also when the program changes; what comes in here
+                     counts for all of them, a moment (33 ms) later than without them; everyone in the
+                     network can follow, so do this only in a network of your own
+  --port N           at which port they reach it, else 7341
+  --follow ADDRESS   follows the computer that leads there, as in 192.168.0.10 or 192.168.0.10:7341, and
+                     waits for it; it has to be the same Fugator, and FOLDER, else the one it is called
+                     in, has to hold the same pictures, films, sounds and fonts; light, sound and all
+                     that is sent or written come from the leader alone
 
 MEDIA
 
@@ -126,7 +139,8 @@ impl Engine {
         let mut server = Server::default()
             .named(self.name)
             .on(self.device)
-            .reading(self.media.map(|media| media()));
+            .reading(self.media.map(|media| media()))
+            .beside(windows());
         server = match folder {
             [] => server,
             [folder] if !folder.starts_with("--") => {
@@ -194,6 +208,10 @@ struct Call {
     confirm: bool,
     quiet: bool,
     mode: Mode,
+    /// The port at which others can follow, if they can.
+    lead: Option<u16>,
+    /// Where the leader is, if this one follows. The program is then the folder of the pictures, films and sounds.
+    follow: Option<Follower>,
 }
 
 impl Call {
@@ -202,6 +220,8 @@ impl Call {
         let (mut ticks, mut size) = (None, Size::Unknown);
         let (mut pictures, mut json, mut record, mut confirm) = (None, false, None, false);
         let (mut quiet, mut mode) = (false, None);
+        let (mut leads, mut port, mut follow) = (false, None, None);
+        let mut has_a_size = false;
         let mut named = Vec::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -214,6 +234,7 @@ impl Call {
                 }
                 "--size" => {
                     let sides_of = args.next().ok_or(None)?;
+                    has_a_size = true;
                     size = Size::read(sides_of).ok_or_else(|| {
                         Some(format!(
                             "--size takes a size such as 640x360, not {sides_of}"
@@ -226,13 +247,29 @@ impl Call {
                 "--confirm" => confirm = true,
                 "--quiet" => quiet = true,
                 "--mode" => mode = Some(Mode::read(args.next().ok_or(None)?)?),
+                "--lead" => leads = true,
+                "--port" => {
+                    let n = args.next().ok_or(None)?;
+                    let number = n.parse();
+                    port =
+                        Some(number.map_err(|_| Some(format!("--port takes a number, not {n}")))?);
+                }
+                "--follow" => follow = Some(Follower::of(args.next().ok_or(None)?)),
                 option if option.starts_with("--") => return Err(None),
                 name => named.push(name),
             }
         }
+        // All of these the leader says.
+        let says_it_itself = has_a_size || record.is_some() || confirm || mode.is_some() || leads;
+        if port.is_some() && !leads || follow.is_some() && says_it_itself {
+            return Err(None);
+        }
         let (plays, program, others) = match named.as_slice() {
+            ["play"] if follow.is_some() => (true, &".", &[][..]),
+            ["play", folder] if follow.is_some() => (true, folder, &[][..]),
+            _ if follow.is_some() => return Err(None),
             ["run", program, others @ ..]
-                if record.is_none() && !confirm && !quiet && mode.is_none() =>
+                if record.is_none() && !confirm && !quiet && mode.is_none() && !leads =>
             {
                 (false, program, others)
             }
@@ -252,6 +289,8 @@ impl Call {
             confirm,
             quiet,
             mode: mode.unwrap_or_default(),
+            lead: leads.then(|| port.unwrap_or(PORT)),
+            follow,
         })
     }
 
@@ -259,6 +298,13 @@ impl Call {
     /// the engine did not stop at it.
     fn answered(&self, engine: Engine) -> Result<bool, String> {
         let (project, watched) = match self.plays {
+            true if self.follow.is_some() => {
+                let folder = Path::new(&self.program);
+                if !folder.is_dir() {
+                    return Err(format!("{}: this is no folder", self.program));
+                }
+                (Project::empty().in_folder(folder), None)
+            }
             true => {
                 let program = Path::new(&self.program);
                 let read = Watched::gathered(program, &self.others, self.record.as_deref())?;
@@ -268,6 +314,11 @@ impl Call {
         };
         let project = project.with_media(engine.media.map(|media| media()));
         let project = project.with_mode(self.mode);
+        let leader = self.lead.map(Leader::at).transpose()?;
+        if let Some(leader) = &leader {
+            aside(&format!("others can follow at port {}\n", leader.port()));
+        }
+        let project = project.with_together(leader.map(Together::Leads));
         let mut device = engine.device.map(|opens| opens()).transpose()?;
         let show = if self.json { in_short } else { as_text };
         // Whether each picture that a tick had is in its file.
@@ -297,9 +348,9 @@ impl Call {
             None => None,
         };
         let device = computes(&mut device);
-        match watched {
-            Some(watched) => self.play(&project, watched, device, show, keep, &is_all_kept),
-            None => self.run(&project, device, show, keep),
+        match self.plays {
+            true => self.play(&project, watched, device, show, keep, &is_all_kept),
+            false => self.run(&project, device, show, keep),
         }
     }
 
@@ -328,10 +379,10 @@ impl Call {
     fn play(
         &self,
         project: &Project,
-        watched: Watched,
-        device: Option<&mut (dyn Device + 'static)>,
+        watched: Option<Watched>,
+        mut device: Option<&mut (dyn Device + 'static)>,
         show: fn(&Value) -> String,
-        keep: Option<Keep<'_>>,
+        mut keep: Option<Keep<'_>>,
         is_all_kept: &Cell<bool>,
     ) -> Result<bool, String> {
         let record = self.record.as_deref();
@@ -362,7 +413,7 @@ impl Call {
             Ok(())
         };
         let (send, changes) = channel();
-        let performance = Performance {
+        let mut performance = Performance {
             size: self.size,
             ticks: self.ticks,
             lines: &incoming(send.clone()),
@@ -370,8 +421,45 @@ impl Call {
             confirm: self.confirm,
             changes: Some(&changes),
         };
-        watched.tells(send, self.confirm);
-        perform(project, &performance, device, show, keep, &mut hear)?;
+        if let Some(watched) = watched {
+            watched.tells(send, self.confirm);
+        }
+        match &self.follow {
+            None => perform(project, &performance, device, show, keep, &mut hear)?,
+            Some(leader) => loop {
+                let waits = |why: Option<&str>| {
+                    let told = why.map_or(Ok(()), |why| {
+                        let state = State::Gone(why.to_string());
+                        let name = leader.address().to_string();
+                        hear(Told::Device { name, state })
+                    });
+                    for line in performance.lines.try_iter() {
+                        let line = line.unwrap_or_else(|line| line);
+                        if line.trim() == END {
+                            return false;
+                        }
+                        let reason = "no show is there yet that could take it".to_string();
+                        let _ = hear(Told::Refused { line, reason });
+                    }
+                    told.is_ok()
+                };
+                let Some((project, size)) = leader.waits(project, waits)? else {
+                    break;
+                };
+                performance.size = size;
+                let device = device.as_deref_mut();
+                let keep = keep.as_mut().map(|keep| &mut **keep as Keep<'_>);
+                let performed = perform(&project, &performance, device, show, keep, &mut hear);
+                // The next show of the leader is another one, or this one from its beginning.
+                if !project.has_lost_the_leader() {
+                    performed?;
+                    break;
+                }
+                if let Err(why) = performed {
+                    aside(&format!("{why}\n"));
+                }
+            },
+        }
         // What was told in between may be hours ago.
         let record = record.filter(Record::is_over);
         let record = record.map(|record| record.to().display().to_string());
@@ -739,6 +827,7 @@ mod tests {
     use crate::command::{Opened, Opens};
     use crate::kernel::{Device, Given, Kernel, Outside, Refusal};
     use crate::mode::Mode;
+    use crate::together::{Follower, PORT};
 
     /// How often [`Refuses`] was asked.
     static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -799,6 +888,40 @@ mod tests {
             "play --mode a.fuga",
             "play a.fuga --mode",
             "run --mode show a.fuga",
+        ] {
+            assert!(call(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn one_leads_or_follows() {
+        let call = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_string).collect();
+            Call::of(&args)
+        };
+        assert_eq!(call("play a.fuga").unwrap().lead, None);
+        assert_eq!(call("play a.fuga --lead").unwrap().lead, Some(PORT));
+        assert_eq!(call("play a.fuga --lead --port 80").unwrap().lead, Some(80));
+        for (line, folder) in [
+            ("play --follow saal --quiet", "."),
+            ("play bilder --follow saal", "bilder"),
+        ] {
+            let call = call(line).unwrap();
+            assert_eq!(call.follow, Some(Follower::of("saal")));
+            assert_eq!(call.program, folder);
+        }
+        for line in [
+            "run a.fuga --lead",
+            "run a.fuga --follow saal",
+            "play a.fuga --port 80",
+            "play a.fuga --lead --port x",
+            "play --follow",
+            "play --follow saal --lead",
+            "play --follow saal --mode show",
+            "play --follow saal --size 4x2",
+            "play --follow saal --confirm",
+            "play --follow saal --record r",
+            "play --follow saal a b",
         ] {
             assert!(call(line).is_err(), "{line}");
         }

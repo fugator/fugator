@@ -124,12 +124,18 @@ def imports(program):
             entry += step
 
 
+# Simulations that are too much for the processor alone, which says so and stops.
+FOR_A_CARD = ('sim-physics', 'sim-softbody')
+
+
 def commands(folder, ticks=30):
     """Every program of the folder, computed by both commands."""
-    programs = sorted((folder / 'beispiele').glob('*.fuga'))
-    holds(programs, 'there is no program to compute')
+    programs = sorted(folder.glob('beispiele*/*.fuga'))
+    holds({program.parent.name for program in programs} == {'beispiele', 'beispiele-nodes'}, 'programs are missing')
     for command in ('fugator', 'fugator-gpu'):
         for program in programs:
+            if command == 'fugator' and program.stem in FOR_A_CARD:
+                continue
             whose = f'{command} {program.name}'
             pictures = folder / 'bilder' / command / program.stem
             call = [folder / 'befehle' / f'{command}.exe', 'run', program, '--size', '320x180', '--ticks', str(ticks),
@@ -146,7 +152,7 @@ def commands(folder, ticks=30):
             holds(done.returncode == 0, f'{whose} ends with {done.returncode}: {done.stderr.strip()}')
             written = len(list(pictures.glob('*.png')))
             holds(written == ticks, f'{whose} gives {written} pictures instead of {ticks}')
-    return f'{len(programs)} programs, each with both'
+    return f'{len(programs)} programs, each with both, but {len(FOR_A_CARD)} only on the GPU'
 
 
 def bare():

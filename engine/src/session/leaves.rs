@@ -185,7 +185,7 @@ impl Leaves {
         // One that is written behind each tick needs no more.
         let says = state.len() > EACH && !self.says_nothing;
         *session.post.book.journal() = match says {
-            true => Journal::Written(Writes::of(islands)),
+            true => Journal::Written(Box::new(Writes::of(islands))),
             false => Journal::Closed,
         };
         self.last = Some((k, session.has_begun(version)));

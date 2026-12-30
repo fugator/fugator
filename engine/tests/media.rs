@@ -16,18 +16,19 @@ use fugator::Size;
 use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
+use fugator::figure::{Corner, Figure, Joint, Lie, Motion, Part};
 use fugator::media::{
     Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
     SECOND, Samples, Sight, Sounding, Speaker, Stretch, Synth,
 };
-use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
 /// Reads files of one line, such as `Image 4 2`, `Video 4 2 25 100` with the pictures in a second and their count, and
 /// `Sound 1.5` in seconds. Behind a picture or a film, `late` says that most of it is not unpacked in time, and `takes 20`
-/// that it takes so many milliseconds to open it.
+/// that it takes so many milliseconds to open it. `Model 3` has so many joints.
 #[derive(Debug, Default)]
 struct Lines {
     opened: AtomicUsize,
@@ -136,6 +137,47 @@ fn number<T: std::str::FromStr>(words: &[&str], k: usize) -> Result<T, String> {
     word.parse().map_err(|_| format!("{word} is no number"))
 }
 
+/// A figure with a chain of so many joints, a motion that has a posture for each of them, a triangle and a picture.
+fn figure(joints: usize) -> Figure {
+    let lie = |k: usize| Lie {
+        pos: [0.1 * k as f32, -0.0, 1.0e-9],
+        rot: [0.6, 0.0, -0.8, 0.0],
+        scale: 1.0 / 3.0,
+    };
+    let chain = (0..joints).map(|k| Joint {
+        name: format!("of \"{k}\""),
+        parent: k as i32 - 1,
+        rest: if k == 0 { Lie::NONE } else { lie(k) },
+    });
+    let corner = |x: f32, y: f32| Corner {
+        pos: [x, y, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        uv: [x, y],
+        joints: [0; 4],
+        weights: [1.0, 0.0, 0.0, 0.0],
+    };
+    let onto = Onto {
+        size: [2, 1],
+        fit: Fit::Contain,
+    };
+    let grey = Placed::of(&Grey(0, onto.size), onto, 1);
+    Figure {
+        joints: chain.collect(),
+        motions: vec![Motion {
+            name: "goes".to_string(),
+            postures: joints,
+            poses: (0..joints * joints).map(lie).collect(),
+        }],
+        parts: vec![Part {
+            corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
+            bind: (0..joints).map(lie).collect(),
+            color: [0.1, 0.2, 0.3, 1.0],
+            image: 0,
+        }],
+        images: vec![Arc::new(grey)],
+    }
+}
+
 impl Lines {
     fn medium(&self, kind: &str, line: &str) -> Result<Medium, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -160,6 +202,7 @@ impl Lines {
                     Medium::film(size()?, [number(&words, 3)?, 1], number(&words, 4)?, inside);
                 film.ok_or("it has no picture".to_string())
             }
+            "Model" => Ok(Medium::figure(Arc::new(figure(number(&words, 1)?)))),
             _ => {
                 let units = number::<f64>(&words, 1)? * 254_016_000_000.0;
                 Ok(Medium::sound(
@@ -641,6 +684,78 @@ fn a_file_that_no_one_can_read_is_told() {
     }
 }
 
+/// Reads what a program can say of a figure.
+const OF_A_FIGURE: &str = "(Model x :file \"a.glb\" :watch true)
+(let [m (model x)]
+  [(for-each [j m.joints] (str j.name j.parent))
+   (for-each [b m.motions] (str b.name (seconds b.step) (count b.poses)))
+   (for-each [p m.parts] (str p.image (count p.bind)))
+   [(str (count m.images))]])";
+
+/// MODEL-01, MODEL-03, MODEL-04: what stands in a model file is there in the first tick; a file that changes is read anew,
+/// and while no one can read it the figure stays. ZS-10: a recording gives the same.
+#[test]
+fn a_figure_stays_until_the_next_can_be_read() {
+    let folder = Folder::new("figure");
+    folder.write("a.glb", "Model 3");
+    let mut stage = 0;
+    let told = folder.performed_with(OF_A_FIGURE, LONG, |told, lines, _| {
+        let Some(Told::Tick { .. }) = told.last() else {
+            return;
+        };
+        match (stage, states(told, "x").last()) {
+            (0, Some(State::Open(_))) => folder.write("a.glb", "no figure"),
+            (1, Some(State::Gone(_))) => folder.write("a.glb", "Model 12"),
+            (2, Some(State::Open(_))) => fs::remove_file(folder.path.join("a.glb")).unwrap(),
+            (3, Some(State::Gone(_))) => lines.send(Ok(END.to_string())).unwrap(),
+            _ => return,
+        }
+        stage += 1;
+    });
+    assert_eq!(stage, 4);
+    let mut each = values(&told);
+    is_as_recorded(OF_A_FIGURE, &told);
+    each.dedup();
+    assert_eq!(each.len(), 2, "{each:?}");
+    assert_ne!(each[0], rehearsed(OF_A_FIGURE, 1)[0]);
+}
+
+/// ZS-10, MODEL-12: the line of a recording says every number of a figure.
+#[test]
+fn a_recording_has_every_number_of_a_figure() {
+    let folder = Folder::new("numbers");
+    folder.write("a.glb", "Model 4");
+    let numbers =
+        "(for-each [p ps] [p.pos.x p.pos.y p.pos.z p.rot.w p.rot.x p.rot.y p.rot.z p.scale])";
+    for poses in [
+        "(for-each [j m.joints] j.rest)",
+        "(or-else (at (for-each [p m.parts] p.bind) 0) (list Pose))",
+        "(or-else (at (or-else (at (for-each [b m.motions] b.poses) 0) (list (List Pose))) 2) (list Pose))",
+    ] {
+        let text = format!("(Model x :file \"a.glb\")\n(let [m (model x) ps {poses}] {numbers})");
+        let told = folder.performed(&text, 2);
+        assert_ne!(values(&told), rehearsed(&text, 2), "{poses}");
+        is_as_recorded(&text, &told);
+    }
+    let text = "(Model x :file \"a.glb\")\n(for-each [p (let [m (model x)] m.parts)] (let [c p.color] [c.r c.g c.b c.a]))";
+    is_as_recorded(text, &folder.performed(text, 2));
+    let text = "(Model x :file \"a.glb\")\n(for-each [i (let [m (model x)] m.images)] (size-of i))";
+    let told = folder.performed(text, 2);
+    is_as_recorded(text, &told);
+    // A line that someone has touched is read as every value of a script, and says the same.
+    let mut lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } => script_line(*at, line),
+        _ => None,
+    });
+    let line = lines.next_back().unwrap();
+    let touched = line.replace("(mesh (list Corner))", "(mesh  (list Corner))");
+    assert_ne!(line, touched);
+    for reads in [text, OF_A_FIGURE] {
+        let [a, b] = [&line, &touched].map(|line| rehearsed(&format!("{reads}\n{line}"), 1));
+        assert_eq!(a, b);
+    }
+}
+
 /// FILE-65, FILE-66: a file that changes is read anew, and one that then cannot be read, or is gone, says so.
 #[test]
 fn a_picture_that_changes_is_read_anew() {
@@ -820,6 +935,39 @@ fn what_a_version_brings_is_there_in_its_first_tick() {
         let as_scripted = rehearsed(&format!("{brings}{script}"), since.len());
         assert_eq!(since, as_scripted, "{reads}");
     }
+}
+
+/// FILE-34: a wall of which each texel chooses its picture of a folder shows the same after a swap as in a program that
+/// begins so, whether the version before had all pictures there, one of them or none.
+#[test]
+fn a_wall_of_pictures_goes_on_over_a_swap() {
+    let folder = Folder::new("wall");
+    for name in ["a.png", "b.png", "c.png"] {
+        folder.write(&format!("fotos/{name}"), "Image 4 2");
+    }
+    let wall = |place: &str| {
+        format!(
+            "(Images x :folder \"fotos/\" :size :original)
+             [(mean (generate (pixels 24 16) (fn [p] (let [c (sample (texture x {place}) p.uv)] (* c.r p.uv.y)))) :else 0.0)]"
+        )
+    };
+    let places = ["p.px.x", "(+ 1 (/ p.px.y 6))", "2", "(* p.px.x p.px.y)"];
+    let mut versions = places.map(wall).to_vec();
+    versions.push("[1]".to_string());
+    versions.push(wall("p.px.x"));
+    let told = performed_over(&folder, &versions);
+    let is_a_swap = |of: &Told| matches!(of, Told::Swapped { .. });
+    let of_each: Vec<Vec<&str>> = told.split(is_a_swap).map(values).collect();
+    assert_eq!(of_each.len(), versions.len(), "{told:?}");
+    let script = "\n;; @ 0 x (Images :size 4 2 :names \"a.png\" \"b.png\" \"c.png\")";
+    for (version, values) in versions.iter().zip(&of_each) {
+        let script = script.repeat(version.matches("(Images").count());
+        let as_scripted = rehearsed(&format!("{version}{script}"), values.len());
+        assert_eq!(*values, as_scripted, "{version}");
+    }
+    let mut first: Vec<_> = of_each.iter().map(|of| of[0]).collect();
+    first.dedup();
+    assert_eq!(first.len(), versions.len(), "{first:?}");
 }
 
 /// MEDIA-01: over a swap a voice goes on as long as its file is the same one, and another one under the same name ends it.

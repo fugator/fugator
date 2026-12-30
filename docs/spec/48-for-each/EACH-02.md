@@ -71,8 +71,12 @@ Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was e
 
 ```python
 def in_element(place, run):
-    """This place, and before it the element that computes, where it does not lie in that: the body of a fn stands elsewhere."""
-    return place if lies_in(place, run.element) else run.element + place
+    """This place, and before it as much of the element that computes as it does not name itself: the body of a fn stands
+    elsewhere, and what stands in an element of a for-each in it begins with that one."""
+    n = 0
+    while not lies_in(place, run.element[n:]):
+        n += 1
+    return run.element[:n] + place
 
 
 @form('for-each')

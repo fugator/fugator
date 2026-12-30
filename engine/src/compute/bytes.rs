@@ -55,6 +55,9 @@ impl InBytes for CaseName {
 
 impl InBytes for Cells {
     fn puts(&self, out: &mut Out) -> Puts {
+        if self.open.is_some() {
+            return self.settled().puts(out);
+        }
         let Cells {
             ways,
             elements,
@@ -76,13 +79,15 @@ impl InBytes for Cells {
             computed,
             unread,
             resized,
+            open: _,
             // What follows is no state: without it the next tick computes the same.
             arranged: _,
             stood: _,
             restless: _,
             pictures: _,
+            meshes: _,
             habits: _,
-            known: _,
+            literals: _,
             frames: _,
             // That is for whoever reads them to say.
             keeps: _,

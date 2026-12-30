@@ -20,7 +20,7 @@ pub(crate) fn separators(text: &str) -> Vec<u32> {
     cuts.map(|(number, _)| number).collect()
 }
 
-fn is_of_a_script(line: &str) -> bool {
+pub(crate) fn is_of_a_script(line: &str) -> bool {
     words(line).take(2).eq([";;", "@"])
 }
 
