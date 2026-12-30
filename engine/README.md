@@ -881,6 +881,7 @@ src/sampled.rs        the samples that islands in the clock of samples give to t
 src/pan.rs            how loud a sound or a sample is on the left and on the right where `pan` puts it
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
+src/timecode.rs       where a show is that follows a timecode; src/timecode/ reads LTC and MIDI timecode
 src/level.rs          how loud it is at a microphone in each tick of `show`
 src/heard.rs          the samples of a microphone for the islands in the clock of samples
 src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
@@ -1273,7 +1274,7 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   other one gets as long as the version performs, and where it is counts in the world of the camera without options
   (DEVICE-33): the middle of the picture is (0, 0), and its height goes from -1 to 1. With `:output` only the picture of
   that output counts, without it whichever the window shows (PLUG-07).
-- An `AudioIn`, a `MidiIn`, a `MidiOut` and a `Camera` are there where the command knows the devices of the computer, as
+- An `AudioIn`, a `MidiIn`, a `MidiOut`, a `Camera` and a `Timecode` are there where the command knows the devices of the computer, as
   `fugator-media` does (see "Pictures, films and sound"). One that is not there, or goes, is gone for the program, and
   every second the engine looks for it, or every half minute where it did not answer at all.
 - What stands behind the `:device` of each of them is read in `src/named.rs`: a text means the devices of just this name,
@@ -1295,6 +1296,18 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   Every note that began there ends once an island that sends to the device has not come to a tick for a second, or has
   lacked a value for it so long (FALLBACK-13), and when the program ends or no longer has the device; a program that the
   system breaks off leaves its notes.
+- **A timecode** (`src/timecode.rs`). With `:source :ltc` a `Timecode` hears one channel of an input for sound, which
+  `:channel` counts from 1 (TC-12), with `:source :mtc` the instruments that `:device` means, or whichever sends first
+  (TC-25). The part for it, [media/](media/README.md), brings samples and messages, each with the moment at which it was
+  there; what they name is read here (`src/timecode/ltc.rs`, `mtc.rs`).
+  - For each picture that counts the program gets a `ClockReading` with the next tick of `show`: where the tape is at the
+    begin of that tick, and how fast it goes on (`src/timecode/follow.rs`, TC-02 to TC-04, TC-18 to TC-23). A tape runs on
+    while its picture is being read, and that time is counted in, so the show does not lag behind by it. How long a sound
+    takes until the system hands it on, some milliseconds, is not.
+  - LTC does not say how many pictures a second has. The engine sees it at the end of the first second and takes it from
+    the speed until then. So a tape that runs much too slowly may be some hundredths of a second off for the first two or
+    three seconds (TC-17).
+  - The recording holds each `ClockReading`, 24 to 30 lines in a second, and so `run` gives the same places (ZS-10).
 - **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
   a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
   line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
@@ -1525,7 +1538,7 @@ cameras. What the engine does with them is the same for whoever reads them:
   camera, and `run` gives of it what the program makes of silence. With `:read :all` it brings no events, there as here,
   as nobody sends a sample (PORT-03).
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound, microphone, instrument and camera, which device it is and how it goes.
+  each output for sound, microphone, instrument, camera and timecode, which device it is and how it goes.
 
 #### In which mode
 

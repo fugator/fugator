@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Device, FromSample, I24, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
 use fugator::media::{Input, Microphone, Stretch};
+use fugator::named::Named;
 
 use crate::device::{Held, OPENS, Way, config, fails, opened, says, with_at_once};
 use crate::later::Later;
@@ -20,13 +21,14 @@ const AT_ONCE: u64 = 256;
 /// nothing gives silence.
 const SILENT: Duration = Duration::from_secs(3);
 
+/// Samples of two channels, and when they came.
+type Came = (Vec<[f32; 2]>, Instant);
+
 /// A microphone that is open.
-struct Open {
-    says: String,
-    rate: u32,
-    heard: Receiver<Vec<[f32; 2]>>,
-    /// What the islands hear of it that compute with its samples.
-    later: Later,
+pub(crate) struct Open {
+    pub(crate) says: String,
+    pub(crate) rate: u32,
+    pub(crate) heard: Receiver<Came>,
     /// How many samples it gives at once.
     at_once: Arc<AtomicUsize>,
     /// When something came from it last.
@@ -36,9 +38,30 @@ struct Open {
     stream: Held,
 }
 
+/// One that the program hears.
+struct Heard {
+    open: Open,
+    /// What the islands hear of it that compute with its samples.
+    later: Later,
+}
+
 /// Opens a microphone.
 pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
-    let (named, channels, rate) = (of.device.cloned(), of.channels, of.rate);
+    // Of a device that has two channels a program with one is to hear the first, not what the system makes of both.
+    let both = [0, u16::from(of.channels != 1)];
+    let open = opens(of.device, of.channels, of.rate, both)?;
+    let later = Later::of(open.rate);
+    Ok(Box::new(Heard { open, later }))
+}
+
+/// Opens a device that has so many channels, if there is one, and hears these two of them.
+pub(crate) fn opens(
+    named: Option<&Named>,
+    channels: u16,
+    rate: u32,
+    both: [u16; 2],
+) -> Result<Open, String> {
+    let named = named.cloned();
     let opens = move |device: &Device| {
         let (hears, heard) = channel();
         let problem = Arc::new(Mutex::new(None));
@@ -48,35 +71,38 @@ pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
             hears,
             at_once: Arc::clone(&at_once),
             last: Arc::clone(&last),
-            is_mono: channels == 1,
+            both: both.map(usize::from),
         };
-        // Of a device that has two channels the program is to hear the first, not what the system makes of both.
         let config = config(Way::In, device, channels.max(2), rate)?;
+        let there = config.channels();
+        if both[0] >= there {
+            let says = says(device, &config);
+            return Err(format!("{says}: there is no channel {}", both[0] + 1));
+        }
         let stream = begins(device, &config, of, Arc::clone(&problem))?;
         let (says, rate) = (says(device, &config), config.sample_rate());
         Ok((stream, (says, rate, heard, at_once, last, problem)))
     };
     let opens = move || opened(Way::In, named.as_ref(), opens);
     let (stream, (says, rate, heard, at_once, last, problem)) = Held::opens(Duration::ZERO, opens)?;
-    Ok(Box::new(Open {
+    Ok(Open {
         says,
         rate,
         heard,
-        later: Later::of(rate),
         at_once,
         last,
         problem,
         stream,
-    }))
+    })
 }
 
 /// What the thread of the device needs.
 struct Hearing {
-    hears: Sender<Vec<[f32; 2]>>,
+    hears: Sender<Came>,
     at_once: Arc<AtomicUsize>,
     last: Arc<Mutex<Instant>>,
-    /// The program has one channel for it.
-    is_mono: bool,
+    /// Which of its channels count; where there is no second one, the first counts twice.
+    both: [usize; 2],
 }
 
 fn begins(
@@ -122,37 +148,49 @@ impl Hearing {
     where
         f32: FromSample<T>,
     {
-        let second = usize::from(!self.is_mono && channels > 1);
+        let [first, second] = self.both;
+        let second = if second < channels { second } else { first };
         let samples = samples.chunks_exact(channels);
         // A device can also give what is no number.
         let finite = |sample: f32| if sample.is_finite() { sample } else { 0.0 };
-        let samples = samples.map(|of| [0, second].map(|k| finite(f32::from_sample_(of[k]))));
+        let samples = samples.map(|of| [first, second].map(|k| finite(f32::from_sample_(of[k]))));
         let samples: Vec<[f32; 2]> = samples.collect();
         // One that gives more just once is taken for one that does so always, and for less and less of that.
         let before = self.at_once.load(Ordering::Relaxed);
-        let now = samples.len().max(before - before / 128);
-        self.at_once.store(now, Ordering::Relaxed);
-        *locked(&self.last) = Instant::now();
+        let most = samples.len().max(before - before / 128);
+        self.at_once.store(most, Ordering::Relaxed);
+        let now = Instant::now();
+        *locked(&self.last) = now;
         // Who does not listen any more is about to close it.
-        let _ = self.hears.send(samples);
+        let _ = self.hears.send((samples, now));
     }
 }
 
-impl Microphone for Open {
+impl Open {
+    /// Why it hears nothing any more, if so.
+    pub(crate) fn problem(&self) -> Option<String> {
+        let says = locked(&self.problem).take();
+        let is_silent = locked(&self.last).elapsed() > SILENT;
+        says.or_else(|| is_silent.then(|| "nothing comes from it any more".to_string()))
+    }
+}
+
+impl Microphone for Heard {
     fn says(&self) -> String {
-        self.says.clone()
+        self.open.says.clone()
     }
 
     fn rate(&self) -> u32 {
-        self.rate
+        self.open.rate
     }
 
     fn at_once(&self) -> usize {
-        self.at_once.load(Ordering::Relaxed)
+        self.open.at_once.load(Ordering::Relaxed)
     }
 
     fn hears(&mut self) -> Vec<[f32; 2]> {
-        let heard: Vec<[f32; 2]> = self.heard.try_iter().flatten().collect();
+        let heard = self.open.heard.try_iter().flat_map(|(samples, _)| samples);
+        let heard: Vec<[f32; 2]> = heard.collect();
         self.later.hears(&heard);
         heard
     }
@@ -165,9 +203,7 @@ impl Microphone for Open {
     }
 
     fn problem(&mut self) -> Option<String> {
-        let says = locked(&self.problem).take();
-        let is_silent = locked(&self.last).elapsed() > SILENT;
-        says.or_else(|| is_silent.then(|| "nothing comes from it any more".to_string()))
+        self.open.problem()
     }
 }
 
@@ -181,30 +217,32 @@ impl Drop for Open {
 mod tests {
     use super::*;
 
-    /// What a program with one channel or with two hears of these samples.
-    fn heard(is_mono: bool, samples: &[i16], channels: usize) -> Vec<[f32; 2]> {
+    /// What one hears that listens to these two channels.
+    fn heard(both: [usize; 2], samples: &[i16], channels: usize) -> Vec<[f32; 2]> {
         let (hears, heard) = channel();
         let at_once = Arc::new(AtomicUsize::new(0));
         let of = Hearing {
             hears,
             at_once: Arc::clone(&at_once),
             last: Arc::new(Mutex::new(Instant::now())),
-            is_mono,
+            both,
         };
         of.hears(samples, channels);
         assert_eq!(at_once.load(Ordering::Relaxed), samples.len() / channels);
-        heard.recv().unwrap()
+        heard.recv().unwrap().0
     }
 
     #[test]
     fn a_program_hears_the_first_channels() {
         let samples = [i16::MIN, 0, 16384, 0, 8192, -16384];
-        assert_eq!(heard(true, &samples, 2), [[-1.0; 2], [0.5; 2], [0.25; 2]]);
+        assert_eq!(heard([0; 2], &samples, 2), [[-1.0; 2], [0.5; 2], [0.25; 2]]);
         assert_eq!(
-            heard(false, &samples, 2),
+            heard([0, 1], &samples, 2),
             [[-1.0, 0.0], [0.5, 0.0], [0.25, -0.5]]
         );
-        assert_eq!(heard(false, &samples, 3), [[-1.0, 0.0], [0.0, 0.25]]);
-        assert_eq!(heard(false, &samples[..2], 1), [[-1.0; 2], [0.0; 2]]);
+        assert_eq!(heard([0, 1], &samples, 3), [[-1.0, 0.0], [0.0, 0.25]]);
+        assert_eq!(heard([0, 1], &samples[..2], 1), [[-1.0; 2], [0.0; 2]]);
+        // The channel of a timecode.
+        assert_eq!(heard([2; 2], &samples, 3), [[0.5; 2], [-0.5; 2]]);
     }
 }

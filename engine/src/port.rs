@@ -22,7 +22,7 @@ use crate::check;
 use crate::civil::Setting;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::{self, Side};
-use crate::device::{self, CAMERA_FILL, CONTENT, Declaration, Sink, Sounding};
+use crate::device::{self, CAMERA_FILL, CLOCK, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
@@ -38,6 +38,7 @@ use crate::scope::{Declared, Scoped, Spelling, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
+use crate::timecode;
 use crate::timeline::Timeline;
 use crate::{Events, Value};
 
@@ -1716,6 +1717,15 @@ impl Turn<'_> {
             Status::Ready => Value::Bool(heard.is_some()),
             // TIME-49.
             Status::Age => Value::Duration(time::bounded(heard.unwrap_or(now - since))),
+            Status::Position => {
+                let clock = of.brings(CLOCK).expect("the checker saw a timecode");
+                let last = self.arrived(clock, |_| false);
+                let place = last.map(|letter| {
+                    let gone = (now - letter.sent).min(of.freewheel(tree).into());
+                    timecode::place(&letter.value, gone)
+                });
+                Value::Duration(place.unwrap_or(timecode::BEFORE_THE_SHOW))
+            }
         };
         let known = || Known::Small(value.clone());
         self.post

@@ -112,6 +112,7 @@ mod stateful;
 mod stored;
 mod text;
 mod time;
+mod timecode;
 mod timeline;
 pub mod touch;
 pub mod typeface;

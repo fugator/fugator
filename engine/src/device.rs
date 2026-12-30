@@ -15,6 +15,7 @@ use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::time;
+use crate::timecode;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
 /// (DEVICE-51), that it delivered something, with whether that was an event (DEVICE-46), and what stands in the
@@ -35,6 +36,8 @@ pub(crate) const NOTES: &str = "notes";
 pub(crate) const SAMPLES: &str = "audio";
 /// The output of a camera that brings its picture (DEVICE-34).
 pub(crate) const PICTURE: &str = "image";
+/// The output of a `Timecode` that says where it is (TC-01).
+pub(crate) const CLOCK: &str = "clock";
 /// How large that is where the declaration does not say it (DEVICE-35).
 pub(crate) const OF_A_PICTURE: [u32; 2] = [1920, 1080];
 
@@ -89,6 +92,8 @@ enum Carries {
     Strings,
     /// A value of the module `input`.
     One(Input),
+    /// Where a timecode is (TC-01).
+    Reading,
     /// A list of them.
     Each(Input),
 }
@@ -141,6 +146,7 @@ impl Brought {
             Carries::String => Declared::String,
             Carries::Strings => Declared::List(Arc::new(Declared::String)),
             Carries::One(of) => named(of),
+            Carries::Reading => named(Input::ClockReading),
             Carries::Each(of) => Declared::List(Arc::new(named(of))),
         })
     }
@@ -155,6 +161,8 @@ impl Brought {
                 Vector::STEREO.value(vec![Value::Float(0.0); 2])
             }
             Carries::Level | Carries::Samples => Value::Float(0.0),
+            // TC-08.
+            Carries::Reading => timecode::reading(timecode::BEFORE_THE_SHOW, 0.0),
             Carries::Strings | Carries::Each(_) => Value::List(Vec::new()),
             Carries::Strokes | Carries::Unit | Carries::String | Carries::One(_) => return None,
         };
@@ -231,6 +239,11 @@ impl Ports {
         }
     }
 
+    /// Whether it follows a timecode, whose place `position` reads (TC-10).
+    pub(crate) fn has_a_place(self) -> bool {
+        matches!(self, Ports::Brings(outputs) if outputs.iter().any(|of| of.carries == Carries::Reading))
+    }
+
     /// Whether it takes messages (PORT-45).
     pub(crate) fn takes_messages(self) -> bool {
         matches!(
@@ -240,7 +253,7 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 22] = [
+static KINDS: [Kind; 23] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -286,6 +299,14 @@ static KINDS: [Kind; 22] = [
             events(NOTES, Carries::One(Input::NoteEvent)),
             events("controls", Carries::One(Input::ControlChange)),
         ]),
+    },
+    Kind {
+        name: "Timecode",
+        options: &[":source", ":device", ":channel", ":freewheel", ":timeout"],
+        needed: &[":source"],
+        known_by: &[":source", ":device", ":channel"],
+        left_out: &[(":channel", "1"), (":freewheel", "2")],
+        ports: Ports::Brings(&[values(CLOCK, Carries::Reading)]),
     },
     Kind {
         name: "Gpio",
@@ -627,7 +648,18 @@ impl Declaration {
 
     /// How long a message may be old while it is `ok?` (DEVICE-45), in units of time.
     pub(crate) fn timeout(&self, tree: &Tree<'_>) -> Option<i64> {
-        self.option(":timeout").map(|node| {
+        self.seconds(tree, ":timeout")
+    }
+
+    /// How long a `Timecode` goes on without a new reading (TC-05, TC-07), in units of time.
+    pub(crate) fn freewheel(&self, tree: &Tree<'_>) -> i64 {
+        let written = self.seconds(tree, ":freewheel");
+        written.unwrap_or_else(|| time::of_int(timecode::FREEWHEEL))
+    }
+
+    /// The seconds behind this option, in units of time.
+    fn seconds(&self, tree: &Tree<'_>, option: &str) -> Option<i64> {
+        self.option(option).map(|node| {
             let text = tree.leaf(node).unwrap_or_default();
             match text.contains('.') {
                 true => time::of_float(text.parse().unwrap_or(f32::MAX)),

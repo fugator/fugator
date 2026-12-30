@@ -291,11 +291,32 @@ impl<L> Drop for Listener<L> {
     }
 }
 
+/// What a message says that has come from one of this number; none for one that nobody needs.
+fn read(message: &[u8], from: u32, at: Instant) -> Option<Midi> {
+    match *message {
+        [0xF1, says] => Some(Midi::Quarter { from, says, at }),
+        // For all devices or for this one, a whole time at once (MIDI Time Code, RP-004/008).
+        [0xF0, 0x7F, _, 1, 1, hours, minutes, seconds, picture, 0xF7] => {
+            let says = [hours, minutes, seconds, picture];
+            Some(Midi::Whole { from, says, at })
+        }
+        [0xF0, ..] => None,
+        [a, b, c] => {
+            let bytes = [a, b, c];
+            Some(Midi::Message { from, bytes })
+        }
+        _ => None,
+    }
+}
+
 /// All of them hear this.
-fn all_hear(ears: &Ears, bytes: [u8; 3]) {
+fn all_hear(ears: &Ears, message: &[u8]) {
+    let now = Instant::now();
     for Ear { from, hears } in locked(ears).iter().map(|ear| &**ear) {
-        // Who does not listen any more is about to go.
-        let _ = hears.send(Midi::Message { from: *from, bytes });
+        if let Some(says) = read(message, *from, now) {
+            // Who does not listen any more is about to go.
+            let _ = hears.send(says);
+        }
     }
 }
 
@@ -329,13 +350,10 @@ impl Desk for Computer {
         OPEN.listens(&to.id, Ear { from, hears }, |ears| {
             // One of them has one device.
             let mut input = MidiInput::new(OURS).map_err(|problem| problem.to_string())?;
-            input.ignore(Ignore::All);
+            // A timecode is among what the system leaves out otherwise.
+            input.ignore(Ignore::ActiveSense);
             let port = input.find_port_by_id(&to.id).ok_or("it is gone")?;
-            let hears = move |_: u64, message: &[u8], (): &mut ()| {
-                if let Ok(bytes) = message.try_into() {
-                    all_hear(&ears, bytes);
-                }
-            };
+            let hears = move |_: u64, message: &[u8], (): &mut ()| all_hear(&ears, message);
             let link = input.connect(&port, OURS, hears, ());
             link.map_err(|problem| refusal(problem.kind()))
         })
@@ -677,7 +695,7 @@ mod tests {
         }
 
         fn plays(&self, note: u8) {
-            all_hear(&locked(&self.ears), [0x90, note, 1]);
+            all_hear(&locked(&self.ears), &[0x90, note, 1]);
         }
     }
 
@@ -731,6 +749,29 @@ mod tests {
         assert!(third.is_ok());
         single.plays(62);
         assert_eq!(heard(&third_hears), [note(2, 62)]);
+    }
+
+    /// Of all that an instrument sends, notes, controls and timecode count.
+    #[test]
+    fn a_timecode_is_heard_beside_the_notes() {
+        let at = Instant::now();
+        let heard = |message: &[u8]| read(message, 3, at);
+        assert_eq!(heard(&[0x90, 60, 1]), Some(note(3, 60)));
+        let (from, says) = (3, 0x17);
+        assert_eq!(heard(&[0xF1, says]), Some(Midi::Quarter { from, says, at }));
+        let says = [97, 2, 3, 4];
+        let whole = [0xF0, 0x7F, 0x7F, 1, 1, 97, 2, 3, 4, 0xF7];
+        assert_eq!(heard(&whole), Some(Midi::Whole { from, says, at }));
+        for other in [
+            &[0xF8][..],
+            &[0xFE],
+            &[0xF0, 1, 0xF7],
+            &whole[..9],
+            &[0xC0, 5],
+            &[],
+        ] {
+            assert_eq!(heard(other), None);
+        }
     }
 
     /// A device whose driver does not answer keeps nobody from another one.

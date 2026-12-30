@@ -12,9 +12,9 @@ pub(super) const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"
 
 /// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, DEVICE-44,
 /// DEVICE-46, LINE-38).
-const BY_NAME: [&str; 11] = [
+const BY_NAME: [&str; 12] = [
     "control", "fired?", "stored", "file", "texture", "audio", "ended?", "duration", "ok?",
-    "ready?", "age",
+    "ready?", "age", "position",
 ];
 
 /// The other forms that read something from outside, or of the place where they stand (PURE-49).
