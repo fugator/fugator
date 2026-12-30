@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TextureId, Vec2};
-use fugator::command::{Shown, Told};
+use fugator::command::{Reason, Shown, Told};
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
 use fugator::versions::Versions;
@@ -14,7 +14,7 @@ use fugator::{Size, Texels, Value};
 use fugator_window::areas::{Area, Areas};
 use fugator_window::desk::{Desk, SHOW};
 use fugator_window::performer::{Latest, News};
-use fugator_window::versions::{GOES, NOW};
+use fugator_window::versions::{GOES, NOW, Versions as Shows};
 
 const FIRST: &str = "(let [a 1.0]\n  (+ a 2.0))\n";
 const SECOND: &str = "(let [a 1.0]\n  (+ a 3.0))\n";
@@ -278,17 +278,64 @@ fn one_goes_back_with_the_mouse() {
     let is_now = |of: &&&str| of.ends_with(NOW);
     let other = table.times().into_iter().find(|of| !is_now(&of));
     let other = other.unwrap().to_string();
-    // Two clicks in a row go there at once.
+    // Two clicks in a row go nowhere, wherever the second one comes to: only the button does.
     let all = table.texts.iter();
     let at = all.clone().find(|(of, _)| *of == other).unwrap().1.center();
-    table.clicks(at);
-    assert_eq!(table.text(), FIRST);
-    table.clicks(at);
+    (0..2).for_each(|_| table.clicks(at));
     table.settles();
+    assert_eq!(table.text(), FIRST);
+    if !table.shows(GOES) {
+        table.time += 1.0;
+        table.clicks_on(&other);
+    }
+    table.clicks_on(GOES);
     assert_eq!(table.text(), SECOND);
     // Where nothing is another one there is nothing to press.
     table.clicks_on(GOES);
     assert_eq!(table.kept().len(), 2);
+}
+
+/// What stands in the files counts, also where it does not perform, as a bracket is missing.
+#[test]
+fn one_goes_back_from_what_does_not_perform() {
+    let mut table = Table::new("refused", Duration::ZERO);
+    table.writes(SECOND);
+    table.writes(FIRST);
+    let mut times = table.times().into_iter();
+    let now = times.find(|of| of.ends_with(NOW)).unwrap().to_string();
+    table.clicks_on(&now);
+    assert!(table.shows("what stands in the files"));
+    let broken = "(+ 1";
+    std::fs::write(table.folder.join("a.fuga"), broken).unwrap();
+    let reason = Reason::from("it cannot be read");
+    let findings = Vec::new();
+    table
+        .desk()
+        .hears(News::Told(Told::Kept { reason, findings }));
+    table.settles();
+    assert!(table.shows("- (+ 1"));
+    table.clicks_on(GOES);
+    assert_eq!(table.text(), FIRST);
+    assert!(table.kept().contains(&broken.to_string()));
+}
+
+/// A file that does not answer keeps nobody from closing the window: here the program is a pipe that nobody writes into.
+#[cfg(unix)]
+#[test]
+fn the_window_closes_without_an_answer() {
+    let folder = std::env::temp_dir().join(format!("fugator-pipe-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let pipe = folder.join("a.fuga");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let (name, text) = (pipe.to_str().unwrap().to_string(), FIRST.to_string());
+    let project = Project::new(File { name, text }, Vec::new()).unwrap();
+    let mut versions = Shows::of(&pipe, Duration::ZERO);
+    versions.performs(&project);
+    let begin = Instant::now();
+    drop(versions);
+    assert!(begin.elapsed() < Duration::from_secs(10));
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// Where one cannot go back, the reason stands there, and the program stays as it is.

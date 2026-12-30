@@ -782,6 +782,8 @@ impl Desk {
             }
             Told::Kept { reason, findings } => {
                 (self.findings, self.kept) = (findings, Some(reason));
+                // Its files stand there though it does not perform.
+                self.before.compares();
             }
             Told::Stops(reason) => {
                 let mut says = format!("the engine stops: {}", in_words(&reason));

@@ -476,9 +476,17 @@ pub fn rewrite(path: &Path, shown: &str, splices: &[Splice]) -> Result<(String, 
 /// What stands in the file that has this text in a program: the same, unless a line of it would divide a block, which stands
 /// in the program with another sign. Where the file holds another text by now, or none, it is the text of the program.
 pub(crate) fn as_it_stands(path: &Path, shown: &str) -> String {
-    let text = std::fs::read_to_string(path).ok();
+    let text = text_of(path).ok();
     let text = text.filter(|text| block::undivided(text) == shown);
     text.unwrap_or_else(|| shown.to_string())
+}
+
+/// What stands in a file. Nothing else is read, such as a pipe, of which nobody knows when it ends.
+pub(crate) fn text_of(path: &Path) -> io::Result<String> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "it is no file"));
+    }
+    std::fs::read_to_string(path)
 }
 
 /// Puts a text back into a file where one stands that a gesture made of it.
@@ -504,7 +512,43 @@ pub struct Rewritten {
 /// Writes into several files at once, each of which still holds the text that it is said to hold. A program that is
 /// [`Watched`] here has all of them or none. Where one cannot be written, all stay as they are, and the error says why.
 pub fn put_all_back(files: &[Rewritten]) -> Result<(), String> {
+    put_together(&[], files)
+}
+
+/// The same with files that are not there yet, each with its text, in folders that need not be there either.
+pub(crate) fn put_together(new: &[(PathBuf, String)], files: &[Rewritten]) -> Result<(), String> {
     let _together = TOGETHER.write().unwrap_or_else(PoisonError::into_inner);
+    for (k, (path, text)) in new.iter().enumerate() {
+        let written = match path.exists() {
+            true => Err(format!("{}: {ANOTHER_TEXT}", path.display())),
+            false => writes_new(path, text),
+        };
+        if written.is_err() {
+            takes_away(&new[..k]);
+            return written;
+        }
+    }
+    let written = put_each_back(files);
+    if written.is_err() {
+        takes_away(new);
+    }
+    written
+}
+
+fn takes_away(new: &[(PathBuf, String)]) {
+    for (path, _) in new {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Writes a file that is not there yet, with the folders on the way to it.
+pub(crate) fn writes_new(path: &Path, text: impl AsRef<[u8]>) -> Result<(), String> {
+    let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    let written = folder.and_then(|()| writes_whole(path, text));
+    written.map_err(|e| told(path, &e))
+}
+
+fn put_each_back(files: &[Rewritten]) -> Result<(), String> {
     for (k, of) in files.iter().enumerate() {
         let Err(mut problems) = put_back(&of.path, &of.from, &of.to) else {
             continue;

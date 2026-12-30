@@ -12,7 +12,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf, absolute};
 
 use crate::disk::sum;
-use crate::files::{Rewritten, as_it_stands, put_all_back, shelves, told, writes_whole};
+use crate::files::{Rewritten, as_it_stands, put_together, shelves, text_of, told, writes_new};
 use crate::medium::{Fit, Onto, Placed};
 use crate::picture::{self, Picture};
 use crate::project::{File, Project};
@@ -25,6 +25,7 @@ const PICTURE: &str = "picture.png";
 const SIDE: u32 = 192;
 /// Why one cannot go back to a version.
 const NOT_WHOLE: &str = "its files are not all there as they were kept";
+const ELSEWHERE: &str = "it leads to somewhere else, so it stays as it is";
 
 /// A version that is kept. The first in their order is the one that began first.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,48 +71,72 @@ pub struct Versions {
     /// The name of its own file.
     program: String,
     kept: PathBuf,
+    /// Where the modules lie that every program finds.
+    shelves: Vec<PathBuf>,
 }
 
 impl Versions {
     /// Those of the program in this file.
     pub fn of(program: &Path) -> Versions {
+        Versions::beside(program, &shelves())
+    }
+
+    /// The same where the modules for every program lie on these [`shelves`].
+    pub fn beside(program: &Path, shelves: &[PathBuf]) -> Versions {
         let folder = program.parent().unwrap_or(Path::new("")).to_path_buf();
         let program = program.file_name().unwrap_or_default().to_string_lossy();
         Versions {
             kept: folder.join(KEPT).join(&*program),
             program: program.into_owned(),
             folder,
+            shelves: shelves.iter().map(|of| whole(of)).collect(),
         }
     }
 
-    /// The files of this program as they stand in its folder. One that lies elsewhere belongs to other programs, too, and is
-    /// none of them.
+    /// The files of this program as they stand in its folder: its own, and each module that lies there, but not on a shelf.
+    /// One that lies elsewhere, or that a link leads to, belongs to other programs, too, and is none of them.
     pub fn files_of(&self, project: &Project) -> Vec<File> {
-        let whole = |path: &Path| absolute(path).unwrap_or_else(|_| path.to_path_buf());
         // The one of a program without a folder in its name is where the engine was called.
         let folder = whole(&self.folder.join("."));
-        let shelves: Vec<PathBuf> = shelves().iter().map(|of| whole(of)).collect();
         let files = project.files().filter_map(|of| {
             let path = whole(Path::new(&of.name));
-            if shelves.iter().any(|shelf| path.starts_with(shelf)) {
-                return None;
-            }
             let parts = path.strip_prefix(&folder).ok()?.components();
             let parts = parts.map(|part| match part {
                 Component::Normal(part) => part.to_str(),
                 _ => None,
             });
             let name = parts.collect::<Option<Vec<_>>>()?.join("/");
+            let is_on_a_shelf = self.shelves.iter().any(|shelf| path.starts_with(shelf));
+            let is_shared = name != self.program && (is_on_a_shelf || !self.lies_here(&name));
+            if is_shared || !self.counts(&name) {
+                return None;
+            }
             let text = as_it_stands(&path, &of.text);
-            self.counts(&name).then_some(File { name, text })
+            Some(File { name, text })
         });
         files.collect()
     }
 
+    /// Whether the file of this name lies in the folder, or would lie there, and no link leads from it to elsewhere. The one of
+    /// the program does, wherever that is.
+    fn lies_here(&self, name: &str) -> bool {
+        let folder = self.folder.join(".");
+        let path = folder.join(name);
+        let mut there = path.ancestors();
+        let there = there.find(|of| fs::symlink_metadata(of).is_ok());
+        let real = there.and_then(|of| fs::canonicalize(of).ok());
+        name == self.program
+            || match fs::canonicalize(&folder) {
+                Ok(folder) => real.is_some_and(|of| of.starts_with(folder)),
+                // Some drives of a network cannot say it.
+                Err(_) => true,
+            }
+    }
+
     /// Whether a file of this name belongs to a version, and is not the picture or something that the system has put there.
     fn counts(&self, name: &str) -> bool {
-        let last = name.rsplit('/').next().unwrap_or(name);
-        name == self.program || last.ends_with(".fuga") && !last.starts_with('.')
+        let is_hidden = name.split('/').any(|part| part.starts_with('.'));
+        name == self.program || name.ends_with(".fuga") && !is_hidden
     }
 
     /// All that are kept, the one that began first first.
@@ -128,7 +153,8 @@ impl Versions {
     }
 
     /// Keeps these files, which began at this moment as in `2026-12-30 18:05:59`, with what one saw last of them. Where a
-    /// version has them already it is that one, which gets the picture if it has none.
+    /// version has them already it is that one, which gets the picture if it has none. A new one is there as a whole or not at
+    /// all.
     pub fn keeps(
         &self,
         files: &[File],
@@ -143,16 +169,23 @@ impl Versions {
             None => {
                 let name = format!("{} {sum}", when.replace(':', "-"));
                 let version = Version { name };
-                let folder = self.folder_of(&version);
-                for of in files {
-                    writes(&folder.join(&of.name), of.text.as_bytes())?;
+                // What has another ending is no version.
+                let part = format!("{}.{}.part", version.name, std::process::id());
+                let (part, folder) = (self.kept.join(part), self.folder_of(&version));
+                let mut files = files.iter();
+                let written = files.try_for_each(|of| writes_new(&part.join(&of.name), &of.text));
+                let written = written
+                    .and_then(|()| fs::rename(&part, &folder).map_err(|e| told(&folder, &e)));
+                if written.is_err() {
+                    let _ = fs::remove_dir_all(&part);
                 }
+                written?;
                 version
             }
         };
         let path = self.folder_of(&version).join(PICTURE);
         if let Some(picture) = picture.filter(|_| !path.exists()) {
-            writes(&path, &small(picture).png())?;
+            writes_new(&path, small(picture).png())?;
         }
         Ok(version)
     }
@@ -180,10 +213,13 @@ impl Versions {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            let (name, of) = (format!("{within}{name}"), entry.file_type()?);
-            if of.is_dir() {
-                self.reads(&entry.path(), &format!("{name}/"), files)?;
-            } else if of.is_file() && self.counts(&name) {
+            let of = entry.file_type()?;
+            if of.is_dir() && !name.starts_with('.') {
+                self.reads(&entry.path(), &format!("{within}{name}/"), files)?;
+                continue;
+            }
+            let name = format!("{within}{name}");
+            if of.is_file() && self.counts(&name) {
                 let text = fs::read_to_string(entry.path())?;
                 files.push(File { name, text });
             }
@@ -201,18 +237,28 @@ impl Versions {
     /// What stands in the file of this name now; none where it is not there.
     pub fn stands(&self, name: &str) -> Result<Option<String>, String> {
         let path = self.folder.join(name);
-        match fs::read_to_string(&path) {
+        match text_of(&path) {
             Ok(text) => Ok(Some(text)),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(told(&path, &e)),
         }
     }
 
-    /// Goes back to a version, while the program has the files of these names: writes each file of it that is another one now,
-    /// all of them or none. What stands there until then is kept before, from this moment on, unless a version has it, so
-    /// that nothing gets lost. A file that the version does not have stays as it is.
-    pub fn goes_back(&self, to: &Version, now: &[File], when: &str) -> Result<(), String> {
+    /// Goes back to a version, while the program has these files: writes each file of it that is another one now, all of them
+    /// or none. What stands there until then is kept before, unless a version has it, so that nothing gets lost: from the
+    /// first of these moments on if it is what the program has, or else from the second one. A file that the version does not
+    /// have stays as it is.
+    pub fn goes_back(
+        &self,
+        to: &Version,
+        now: &[File],
+        [began, is_now]: [&str; 2],
+    ) -> Result<(), String> {
         let back = self.files(to)?;
+        if let Some(of) = back.iter().find(|of| !self.lies_here(&of.name)) {
+            let path = self.folder.join(&of.name);
+            return Err(format!("{}: {ELSEWHERE}", path.display()));
+        }
         let names = now.iter().chain(&back).map(|of| &of.name);
         let names: BTreeSet<&String> = names.collect();
         let mut stand = Vec::new();
@@ -243,28 +289,19 @@ impl Versions {
         if !others.is_empty() {
             // A file that no version of the program would have by now comes in only where something in it would get lost.
             stand.retain(|of| !has_all || is_own(of));
+            let when = match sum_of(&stand) == sum_of(now) {
+                true => began,
+                false => is_now,
+            };
             self.keeps(&stand, when, None)?;
         }
-        // Nothing reads a new one before the others are written.
-        let mut done = Ok(());
-        for (path, text) in &new {
-            done = done.and_then(|()| writes(path, text.as_bytes()));
-        }
-        let done = done.and_then(|()| put_all_back(&others));
-        if done.is_err() {
-            for (path, _) in &new {
-                let _ = fs::remove_file(path);
-            }
-        }
-        done
+        put_together(&new, &others)
     }
 }
 
-/// Writes a new file, with the folders on the way to it.
-fn writes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let folder = path.parent().map_or(Ok(()), fs::create_dir_all);
-    let written = folder.and_then(|()| writes_whole(path, bytes));
-    written.map_err(|e| told(path, &e))
+/// The path from the root of the disk on.
+fn whole(path: &Path) -> PathBuf {
+    absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// What tells these files from others, in whatever order they come.

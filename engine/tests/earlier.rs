@@ -12,6 +12,8 @@ use fugator::{Texels, Value};
 
 const FIRST: &str = "(+ 1 2)\n";
 const SECOND: &str = "(+ 1 3)\n";
+/// When what performs began, and when one goes back.
+const WHEN: [&str; 2] = ["2026-12-30 19:00:00", "2026-12-30 20:00:00"];
 
 /// A folder with programs, which goes with it.
 struct Folder(PathBuf);
@@ -61,7 +63,7 @@ impl Folder {
 
     fn goes_back(&self, to: &Version) -> Result<(), String> {
         let versions = self.versions();
-        versions.goes_back(to, &self.files(), "2026-12-30 19:00:00")
+        versions.goes_back(to, &self.files(), WHEN)
     }
 }
 
@@ -132,7 +134,7 @@ fn one_goes_back_and_on_again() {
     assert_eq!(folder.versions().all().unwrap().len(), 2);
 }
 
-/// What is no program just now, as a bracket is missing, is kept as well.
+/// What is no program just now, as a bracket is missing, is kept as well: from now on, as it never was what performs.
 #[test]
 fn what_is_broken_does_not_get_lost() {
     let folder = Folder::new("broken");
@@ -140,12 +142,11 @@ fn what_is_broken_does_not_get_lost() {
     let (first, files) = (folder.keeps(1), folder.files());
     folder.write("a.fuga", "(+ 1");
     let versions = folder.versions();
-    versions
-        .goes_back(&first, &files, "2026-12-30 19:00:00")
-        .unwrap();
+    versions.goes_back(&first, &files, WHEN).unwrap();
     assert_eq!(folder.text("a.fuga"), FIRST);
     let broken = versions.all().unwrap().pop().unwrap();
     assert_eq!(versions.files(&broken).unwrap()[0].text, "(+ 1");
+    assert_eq!(broken.when().1, "20:00:00");
 }
 
 const USES: &str = "(module a)\n(use b)\n(b/x)\n";
@@ -182,6 +183,10 @@ fn all_files_of_a_program_go_back() {
         (folder.text("a.fuga"), folder.text("b.fuga")),
         (FIRST.into(), MODULE.into())
     );
+    assert_eq!(folder.versions().all().unwrap().len(), 2);
+    // What is the same in both is no reason to keep the one that performs with it a second time.
+    assert_eq!(folder.goes_back(&first), Ok(()));
+    assert_eq!(folder.goes_back(&second), Ok(()));
     assert_eq!(folder.versions().all().unwrap().len(), 2);
     // This one the program does not reach now, and it is another one than in the version: that is kept, too.
     let other = MODULE.replace("1.0", "2.0");
@@ -244,6 +249,35 @@ fn a_file_that_nobody_may_write_stays() {
     let why = folder.goes_back(&first).unwrap_err();
     assert!(why.contains("b.fuga"), "{why}");
     assert_eq!([folder.text("a.fuga"), folder.text("b.fuga")], is_now);
+    // One that was written before, as it was not there, goes again.
+    let path = folder.0.join("a.fuga");
+    fs::remove_file(folder.0.join("b.fuga")).unwrap();
+    folder.write("a.fuga", FIRST);
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+    let why = folder.goes_back(&first).unwrap_err();
+    assert!(why.contains("a.fuga"), "{why}");
+    assert!(folder.text("a.fuga") == FIRST && !folder.0.join("b.fuga").exists());
+}
+
+/// Where a version cannot be kept, nothing of it is there, and one that is there stays.
+#[test]
+fn half_a_version_is_none() {
+    let folder = Folder::new("half");
+    folder.write("a.fuga", FIRST);
+    let first = folder.keeps(1);
+    let mut files = folder.files();
+    // Nobody can write a file into one that is no folder.
+    for name in ["b.fuga", "b.fuga/c.fuga"] {
+        let (name, text) = (name.to_string(), MODULE.to_string());
+        files.push(File { name, text });
+    }
+    let versions = folder.versions();
+    assert!(versions.keeps(&files, WHEN[0], None).is_err());
+    let kept = fs::read_dir(folder.0.join(".fugator/versions/a.fuga")).unwrap();
+    assert_eq!(kept.count(), 1);
+    assert_eq!(versions.all(), Ok(vec![first]));
 }
 
 /// What someone has changed in a version is no version any more that one goes back to, and stays as it is. What else lies
@@ -264,6 +298,9 @@ fn a_version_that_is_not_whole_is_found_out() {
     };
     fs::write(lies(&first).join("Thumbs.db"), [0xff, 0]).unwrap();
     fs::write(lies(&first).join(".a.fuga"), "x").unwrap();
+    // Someone has opened it there as a program.
+    let there = Versions::of(&lies(&first).join("a.fuga"));
+    there.keeps(&folder.files(), WHEN[0], None).unwrap();
     assert!(folder.versions().files(&first).is_ok());
     assert_eq!(folder.versions().all(), Ok(vec![first.clone()]));
     fs::write(lies(&first).join("a.fuga"), "mine").unwrap();
@@ -280,16 +317,64 @@ fn a_version_that_is_not_whole_is_found_out() {
     assert_eq!(folder.versions().picture(&again), None);
 }
 
-/// A module that lies elsewhere belongs to other programs, too, and is no part of a version.
+/// A module that lies elsewhere belongs to other programs, too, and is no part of a version. So does one on a shelf, also of a
+/// program that lies there itself: this one is kept.
 #[test]
 fn what_lies_elsewhere_stays_as_it_is() {
     let (folder, elsewhere) = (Folder::new("own"), Folder::new("shared"));
     folder.write("a.fuga", USES);
     elsewhere.write("b.fuga", MODULE);
-    let root = fugator::files::Root::Path(folder.0.join("a.fuga"));
-    let project = gathered(root, std::slice::from_ref(&elsewhere.0), None, None).unwrap();
+    let from = |of: &Folder| {
+        let root = fugator::files::Root::Path(folder.0.join("a.fuga"));
+        gathered(root, std::slice::from_ref(&of.0), None, None).unwrap()
+    };
+    let project = from(&elsewhere);
     assert_eq!(project.files().count(), 2);
-    let files = folder.versions().files_of(&project);
-    let names: Vec<&str> = files.iter().map(|of| of.name.as_str()).collect();
+    let names = |versions: &Versions, project: &Project| {
+        let files = versions.files_of(project).into_iter();
+        files.map(|of| of.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&folder.versions(), &project), ["a.fuga"]);
+    folder.write("b.fuga", MODULE);
+    let project = from(&folder);
+    assert_eq!(names(&folder.versions(), &project), ["a.fuga", "b.fuga"]);
+    let on_a_shelf = Versions::beside(&folder.0.join("a.fuga"), std::slice::from_ref(&folder.0));
+    assert_eq!(names(&on_a_shelf, &project), ["a.fuga"]);
+}
+
+/// A module that a link leads to lies elsewhere: it is no part of a version, and one does not go back to a file there.
+#[cfg(unix)]
+#[test]
+fn a_link_leads_elsewhere() {
+    use std::os::unix::fs::symlink;
+    let (folder, elsewhere) = (Folder::new("links"), Folder::new("linked"));
+    folder.write("a.fuga", USES);
+    folder.write("b.fuga", MODULE);
+    let first = folder.keeps(1);
+    let other = MODULE.replace("1.0", "2.0");
+    elsewhere.write("b.fuga", &other);
+    fs::remove_file(folder.0.join("b.fuga")).unwrap();
+    symlink(elsewhere.0.join("b.fuga"), folder.0.join("b.fuga")).unwrap();
+    let names: Vec<String> = folder.files().into_iter().map(|of| of.name).collect();
     assert_eq!(names, ["a.fuga"]);
+    folder.write("a.fuga", &USES.replace("(b/x)", "(+ 1.0 (b/x))"));
+    let files = folder.files();
+    let now = folder.text("a.fuga");
+    for is_there in [true, false] {
+        if !is_there {
+            fs::remove_file(elsewhere.0.join("b.fuga")).unwrap();
+        }
+        let why = folder.versions().goes_back(&first, &files, WHEN);
+        assert!(why.unwrap_err().contains("somewhere else"));
+        assert_eq!(folder.text("a.fuga"), now);
+        assert_eq!(elsewhere.0.join("b.fuga").exists(), is_there);
+    }
+    // The program itself may be one: that is the file that performs.
+    let through = Folder::new("through");
+    symlink(folder.0.join("a.fuga"), through.0.join("a.fuga")).unwrap();
+    folder.write("a.fuga", FIRST);
+    let kept = through.keeps(1);
+    folder.write("a.fuga", SECOND);
+    assert_eq!(through.goes_back(&kept), Ok(()));
+    assert_eq!(folder.text("a.fuga"), FIRST);
 }

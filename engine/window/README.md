@@ -522,21 +522,23 @@ window, that says first what would be lost, and closes with the next time.
 the program was before. Each is kept that has performed for three seconds, once another one takes its place, in
 whichever way it came, so not each stop of a slider, and the last one when the window lets the program go. A program
 that nobody changes leaves nothing behind. The picture is what the program gave last. A click on one shows the lines
-that would be other ones in the files, and "go back to it", or two clicks in a row, writes them, all files at once, like
-any other change: the program goes on as that version, with what it holds, as with one that is saved
-(`../src/versions.rs`). What stands in the files until then is kept before, also where it has an error and does not
-perform, or was there only for a moment. So nothing gets lost, and one goes on again in the same way. The same text is
-kept once, however often it comes back, and the one that performs is marked. What is typed in the text area and not sent
-stays there.
+that would be other ones in the files, and the button "go back to it" writes them, all files at once, like any other
+change: the program goes on as that version, with what it holds, as with one that is saved (`../src/versions.rs`). What
+stands in the files until then is kept before, also where it has an error and does not perform, or was there only for a
+moment. So nothing gets lost, and one goes on again in the same way. A picture never goes back by itself, however often
+one clicks on it: the lines that open below move the pictures, and the next click could come to another one. The same
+text is kept once, however often it comes back, and the one that performs is marked. What is typed in the text area and
+not sent stays there.
 
 They lie beside the program in the hidden folder `.fugator/versions`, which has a folder for each program by the name of
 its file, and there in a folder for each version, such as `2026-12-30 18-05-59 0123456789abcdef`: its files as they
 stood and `picture.png`, at most 192 texels wide and high. One can take a file from there with any other program. The
 time is that at which the version began, by the clocks of the computer, and the last word is a sum of its files: where
 someone has changed one of them, the window says so and does not go back to it. It takes none away. Only what lies in
-the folder of the program belongs to a version: a module from elsewhere, as from `my-nodes`, stays as it is, and so do
-pictures, films, what is `Stored`, the places of the nodes and the mapping. All of it is read and written beside the
-window, so neither that nor the show waits for a disk. Where nothing can be written, the area says why. In the view for
+the folder of the program belongs to a version: a module from elsewhere, as from `my-nodes` or behind a link, stays as
+it is, and so do pictures, films, what is `Stored`, the places of the nodes and the mapping. All of it is read and
+written beside the window, so neither that nor the show waits for a disk; only when the window lets the program go, it
+waits for the last version, for two seconds at most. Where nothing can be written, the area says why. In the view for
 the show there is nothing of it, and neither at a window that follows another one.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins

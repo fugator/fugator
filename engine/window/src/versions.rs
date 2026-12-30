@@ -1,10 +1,13 @@
 //! What the program was before, each version as a picture with its time, and the way back to it. A version that has performed
 //! for a while is kept once another one takes its place, so not each stop of a slider, and the last one when the window
-//! lets the program go. All that is read and written for it goes on beside the window, on a thread of its own.
+//! lets the program go. All that is read and written for it goes on beside the window, on a thread of its own, and only at
+//! the end the window waits for that, and not for long.
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -46,6 +49,8 @@ const LINES: usize = 12;
 const MOST: usize = 300;
 /// How long it is until it looks for what was read.
 const SOON: Duration = Duration::from_millis(30);
+/// How long the window waits at most until what is still to be kept is written, when it lets the program go.
+const WAITS: Duration = Duration::from_secs(2);
 
 /// What is to be done beside the window.
 enum Job {
@@ -82,6 +87,8 @@ struct Keeper {
     done: Receiver<Done>,
     /// How many jobs are not done yet.
     waits: usize,
+    /// Nobody looks at anything any more: only what is to be kept is still written.
+    is_let_go: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -90,6 +97,8 @@ impl Keeper {
         let (jobs, jobs_in) = channel();
         let (done_out, done) = channel();
         let versions = fugator::versions::Versions::of(program);
+        let is_let_go = Arc::new(AtomicBool::new(false));
+        let is_over = Arc::clone(&is_let_go);
         let thread = std::thread::spawn(move || {
             let mut works = Works {
                 versions,
@@ -99,6 +108,10 @@ impl Keeper {
             // It fails only where the window has let the program go, and then what is still to be kept is kept all the same.
             let _ = done_out.send(works.all());
             for job in jobs_in {
+                let is_to_be_seen = matches!(job, Job::Looks(_) | Job::Compares(_));
+                if is_to_be_seen && is_over.load(Ordering::Relaxed) {
+                    continue;
+                }
                 for done in works.does(job).into_iter().chain([Done::Ready]) {
                     let _ = done_out.send(done);
                 }
@@ -108,6 +121,7 @@ impl Keeper {
             jobs: Some(jobs),
             done,
             waits: 0,
+            is_let_go,
             thread: Some(thread),
         }
     }
@@ -122,10 +136,21 @@ impl Keeper {
 }
 
 impl Drop for Keeper {
-    /// What is to be kept is written before the window goes on.
+    /// What is to be kept is written before the window goes on, unless a disk does not answer.
     fn drop(&mut self) {
         self.jobs = None;
-        if let Some(thread) = self.thread.take() {
+        self.is_let_go.store(true, Ordering::Relaxed);
+        let ends = Instant::now() + WAITS;
+        // The thread ends once all is done, and nothing comes from it then.
+        let last = loop {
+            let left = ends.saturating_duration_since(Instant::now());
+            if let Err(last) = self.done.recv_timeout(left) {
+                break last;
+            }
+        };
+        if last == RecvTimeoutError::Disconnected
+            && let Some(thread) = self.thread.take()
+        {
             let _ = thread.join();
         }
     }
@@ -169,8 +194,9 @@ impl Works {
                 vec![Done::Compared(version, others)]
             }
             Job::Goes(version, began) => {
-                let when = self.clocks.show(began);
-                let went = self.versions.goes_back(&version, &self.now, &when);
+                let when = [began, SystemTime::now()].map(|of| self.clocks.show(of));
+                let when = [when[0].as_str(), when[1].as_str()];
+                let went = self.versions.goes_back(&version, &self.now, when);
                 vec![self.all(), Done::Went(went)]
             }
         }
@@ -308,8 +334,8 @@ impl Versions {
         }
     }
 
-    /// The lines of the version that one has chosen are compared with the files anew.
-    fn compares(&mut self) {
+    /// The lines of the version that one has chosen are compared with the files anew, as something else stands there now.
+    pub fn compares(&mut self) {
         if let Some(chosen) = &self.chosen {
             self.sends(Job::Compares(chosen.version.clone()));
         }
@@ -385,7 +411,7 @@ impl Versions {
         ui.spacing_mut().item_spacing = Vec2::splat(8.0);
         let is_now = |of: &Version| self.sum.as_deref() == Some(of.sum());
         let is_kept = self.all.iter().any(is_now);
-        let (mut clicked, mut goes, mut wants) = (None, false, Vec::new());
+        let (mut clicked, mut wants) = (None, Vec::new());
         ui.horizontal_wrapped(|ui| {
             if !is_kept && self.now.is_some() {
                 let picture = picture.map(|size| (PICTURE, size));
@@ -422,7 +448,6 @@ impl Versions {
                 if hand.clicked() {
                     clicked = Some(version.clone());
                 }
-                goes |= hand.double_clicked();
             }
         });
         if self.all.is_empty() {
@@ -437,8 +462,9 @@ impl Versions {
         }
         if let Some(version) = clicked {
             let is_it = |of: &Chosen| of.version == version;
-            // A second click lets it go; of two that follow each other fast the second one goes back to it.
-            if self.chosen.as_ref().is_some_and(is_it) && !goes {
+            // A second click lets it go. Only the button goes back: what stands below moves the pictures, so that a click can
+            // come to another one than the click before.
+            if self.chosen.as_ref().is_some_and(is_it) {
                 self.chosen = None;
             } else {
                 self.chosen = Some(Chosen {
@@ -450,9 +476,6 @@ impl Versions {
                 self.compares();
             }
             ui.ctx().request_repaint();
-        }
-        if goes {
-            self.goes();
         }
     }
 
