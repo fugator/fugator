@@ -24,6 +24,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::behind::Behind;
 use crate::bytes::ENGINE;
 use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
@@ -351,6 +352,34 @@ pub trait Host {
     /// this line says so (MEDIA-05), and which one stood in its place. It is said once for each picture and each such
     /// `k`, behind those ticks.
     fn lacks(&mut self, _k: u64, _line: &str) {}
+
+    /// How much later than it is to begin (see [`begins_at`]) tick `k` of `show` can begin now, before it is asked for with
+    /// [`Host::comes_in`]. Where that is so late that an island leaves out ticks (LAG-02, LAG-08), none of them computes
+    /// what is too old, and the run goes on with the tick of `show` that is to begin now. A host that does not say it has a
+    /// computer that always keeps up, as in a rehearsal (LAG-30).
+    fn is_late(&mut self, _k: u64) -> Duration {
+        Duration::ZERO
+    }
+
+    /// How many pictures a second the screen shows on which this output is seen, as a line of a script says it (LAG-28);
+    /// none without a screen. That can change.
+    fn shows(&mut self, _output: &str) -> Option<String> {
+        None
+    }
+
+    /// The time of the run at which the tick of `main` begins that is given next, where that is later than the tick of
+    /// `show` with which it was computed: who shows it waits until then.
+    fn waits(&mut self, _until: Duration) {}
+
+    /// This line of a script says how the computer runs from tick `k` of `show` on, so that a rehearsal computes the same
+    /// ticks: for how long it has stood still (LAG-27), or how many pictures a second a screen shows (LAG-28).
+    fn runs_like(&mut self, _k: u64, _line: &str) {}
+
+    /// In each of the last seconds this island has left out ticks (LAG-32).
+    fn is_behind(&mut self, _of: Behind) {}
+
+    /// For a minute the island of this name, which was behind, has left out none.
+    fn is_behind_no_more(&mut self, _island: &str) {}
 
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.

@@ -175,6 +175,14 @@ impl Screen {
     }
 }
 
+/// How many pictures in a thousand seconds the screen shows on which this window is; none where it is minimized, and so on
+/// none, or nobody knows it.
+pub fn rate_of(window: &Window) -> Option<u32> {
+    let is_hidden = window.is_minimized() == Some(true);
+    let screen = window.current_monitor().filter(|_| !is_hidden)?;
+    screen.refresh_rate_millihertz()
+}
+
 /// The window, as the thread that has the windows sees it.
 pub struct Projector {
     window: Arc<Window>,
@@ -283,6 +291,15 @@ impl Projector {
     /// Whether its screen is not there just now.
     pub fn is_gone(&self) -> bool {
         !self.is_there
+    }
+
+    /// How many pictures in a thousand seconds the screen shows on which it is seen; none where it is on none (LAG-25), or
+    /// nobody knows it.
+    pub fn refreshes(&self) -> Option<u32> {
+        match &self.fills {
+            Some(screen) => screen.rate.filter(|_| self.is_there),
+            None => rate_of(&self.window),
+        }
     }
 
     /// Fills this screen from now on, or none.

@@ -17,6 +17,7 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::refresh::Refresh;
 use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
@@ -44,6 +45,7 @@ struct Performance {
     call: Call,
     /// As the window has it.
     lighting: Lighting,
+    refresh: Refresh,
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
@@ -98,8 +100,8 @@ impl Performance {
             std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
-        let lighting = Lighting::default();
-        let performer = Performer::of(&call, parts, &lighting, move || {
+        let (lighting, refresh) = (Lighting::default(), Refresh::default());
+        let performer = Performer::of(&call, parts, &lighting, &refresh, move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
@@ -107,6 +109,7 @@ impl Performance {
             folder,
             call,
             lighting,
+            refresh,
             performer,
             woken,
             news: Vec::new(),
@@ -362,6 +365,7 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
     let (_lines, lines) = channel();
     let performance = command::Performance {
         size: call.size,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,
@@ -459,7 +463,13 @@ fn what_cannot_begin_says_why() {
         mode: Mode::Develop,
     };
     let problem = |call: &Call| {
-        let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
+        let performer = Performer::of(
+            call,
+            Parts::default(),
+            &Lighting::default(),
+            &Refresh::default(),
+            || {},
+        );
         performer.err().unwrap()
     };
     assert!(problem(&call).contains("a.fuga"));
@@ -823,4 +833,24 @@ fn the_light_goes_on_without_the_program() {
     next(|level, is_last| level == 4 && !is_last);
     drop(lighting);
     next(|_, is_last| is_last);
+}
+
+/// LAG-21, LAG-26, LAG-29: `main` computes as many pictures as the window says that its screen shows, also where that
+/// changes, and the recording says it, too.
+#[test]
+fn the_window_says_how_many_pictures_a_second_there_are() {
+    let program = "(Venue F (Output wall :display 1))
+(output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (/ 1.0 (seconds tick-dt)))";
+    let mut performance = Performance::of("refresh", program);
+    for rate in [240, 24] {
+        performance.refresh.is(Some(1000 * rate), Vec::new());
+        let rate = rate.to_string();
+        performance
+            .until(|_, latest| latest.is_some_and(|of| of.shown.value.as_deref() == Some(&*rate)));
+    }
+    let record = performance.closed();
+    let lines = record.lines().filter_map(|line| line.split_once(":shows "));
+    let lines: Vec<&str> = lines.map(|(_, rate)| rate).collect();
+    assert_eq!(lines, ["240", "24"], "{record}");
 }

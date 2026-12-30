@@ -1363,6 +1363,7 @@ fn each_output_gives_its_pictures() {
             lines: &lines,
             writes: false,
             confirm: false,
+            keeps_up: false,
             changes: None,
         };
         let mut pictures = Vec::new();
@@ -1416,6 +1417,7 @@ fn performed_as(
     changes.into_iter().for_each(|of| change.send(of).unwrap());
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(if is_read { ticks + LONG } else { ticks }),
         lines: &lines,
         writes: false,
@@ -1452,6 +1454,7 @@ fn performed_once_told(text: &str, ticks: usize) -> Vec<Told> {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
@@ -1484,6 +1487,7 @@ fn a_line_ends_the_performance() {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,

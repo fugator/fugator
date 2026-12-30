@@ -14,7 +14,7 @@ use crate::island::{Clock, Display};
 use crate::kept::Saved;
 use crate::kernel::By;
 use crate::module::Called;
-use crate::pace::Computer;
+use crate::pace::{Computer, Rate};
 use crate::play::Snapshot;
 use crate::port::{Outside, Owner, Post};
 use crate::source::Show;
@@ -273,11 +273,12 @@ impl Session {
     }
 
     /// The run of this version that goes on after what is left of the run before; `number` gives it a number after that of
-    /// this one.
+    /// this one. The screens of these outputs show so many pictures a second, or there is none.
     pub(super) fn after(
         version: &Version<'_>,
         Snapshot { state, journal, .. }: &Snapshot,
         number: impl FnOnce(u64) -> u64,
+        screens: impl IntoIterator<Item = (String, Option<Rate>)>,
         by: By<'_>,
     ) -> Result<GoesOn, &'static str> {
         let mut left = version.reads(state);
@@ -308,7 +309,12 @@ impl Session {
             clock,
             display,
         } = stands;
-        let computer = Computer::with_display(display);
+        // The screen can show another number of pictures now.
+        let mut computer = Computer::with_display(display);
+        for (output, rate) in screens {
+            computer.shows(&output, rate, at);
+        }
+        let computer = version.on(&computer, at);
         let go_on: BTreeSet<&str> = islands.iter().map(|name| &**name).collect();
         let now = version
             .begins_together(&computer, at, &go_on)

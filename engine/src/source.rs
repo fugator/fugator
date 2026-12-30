@@ -18,7 +18,7 @@ use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
 use crate::earlier::Times;
 use crate::effect::SIGNATURES;
 use crate::finite;
-use crate::island::{Clock, Moment, Pulse};
+use crate::island::{CATCHUP, Clock, Moment, Pulse};
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
@@ -1179,6 +1179,21 @@ impl Show {
     /// When the next tick begins that it computes.
     pub(crate) fn moment(&self) -> Moment {
         self.pulse.moment()
+    }
+
+    /// Its clock as the computer keeps up with it from now on.
+    pub(crate) fn goes_on(&mut self, clock: Clock) {
+        self.pulse.goes_on(clock);
+    }
+
+    /// Whether it leaves out a tick where it computes again at this time.
+    pub(crate) fn would_leave_out(&self, now: i128) -> bool {
+        self.pulse.would_leave_out(now, CATCHUP)
+    }
+
+    /// Whether no tick has begun yet that is due at this time or later.
+    pub(crate) fn has_begun_none_from(&self, time: i128) -> bool {
+        self.pulse.has_begun_none_from(time)
     }
 
     /// It computes no more what was due before this time.

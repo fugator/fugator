@@ -593,6 +593,9 @@ impl<'t> Walk<'t, '_, '_> {
         let mut needs = Vec::new();
         while let Some(next) = todo.last_mut() {
             let (at, by, mut part_of) = (next.task.at, next.by, next.part_of);
+            if let Some(costs) = &mut self.turn.costs {
+                costs.goes_to(at.1);
+            }
             let mut is_new = std::mem::take(&mut next.is_new);
             let waits_in = next.waits_in.take();
             let mut active: Mask = match self.column(at) {

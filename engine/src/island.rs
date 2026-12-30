@@ -207,33 +207,38 @@ impl Clock {
 
     fn next_behind(&self, pace: &Pace, mut k: u64) -> u64 {
         loop {
-            let Moment { begins, due } = self.moment(k);
-            if begins - due <= pace.catchup {
-                return k;
-            }
-            // Nobody knows yet of a change that comes later.
-            let last = self.last_change(|of| of.known <= begins).after(begins) - 1;
-            let last = last - last % self.block;
-            let young = self.first_from(begins - pace.catchup);
-            let of_version = pace.ends.map(|(end, first)| (self.first_known(end), first));
-            let to = match of_version {
-                // Behind the last tick of this version lies the first one of the next.
-                Some((next, first)) if k < next && next <= last + self.block => {
-                    let is_followed = first.is_some_and(|first| first <= begins);
-                    let last = next - self.block;
-                    if young > last && is_followed {
-                        next
-                    } else {
-                        last.min(young)
-                    }
-                }
-                _ => last.min(young),
-            };
-            if to <= k {
+            let to = self.catches_up(k, self.moment(k).begins, pace.catchup);
+            if to == k {
                 return k;
             }
             k = to;
         }
+    }
+
+    /// The first tick from `k` on that is not left out where the island computes again at this time.
+    pub(crate) fn catches_up(&self, k: u64, now: i128, catchup: i128) -> u64 {
+        if now - self.due(k) <= catchup {
+            return k;
+        }
+        // Nobody knows yet of a change that comes later.
+        let last = self.last_change(|of| of.known <= now).after(now) - 1;
+        let last = last - last % self.block;
+        let young = self.first_from(now - catchup);
+        let ends = self.pace.as_ref().and_then(|pace| pace.ends);
+        let to = match ends.map(|(end, first)| (self.first_known(end), first)) {
+            // Behind the last tick of this version lies the first one of the next.
+            Some((next, first)) if k < next && next <= last + self.block => {
+                let is_followed = first.is_some_and(|first| first <= now);
+                let last = next - self.block;
+                if young > last && is_followed {
+                    next
+                } else {
+                    last.min(young)
+                }
+            }
+            _ => last.min(young),
+        };
+        to.max(k)
     }
 
     /// The first of the ticks right before tick `k` that the island leaves out; `k` itself where there is none. Only for a
@@ -461,6 +466,11 @@ impl Pulse {
         &self.clock
     }
 
+    /// The same island as the computer keeps up with it now.
+    pub(crate) fn goes_on(&mut self, clock: Clock) {
+        *self = Pulse::new(clock, self.begun);
+    }
+
     pub(crate) fn begun(&self) -> u64 {
         self.begun
     }
@@ -503,6 +513,26 @@ impl Pulse {
             self.clock.pace = Some(Arc::new(pace));
             self.goes_to(self.begun);
         }
+    }
+
+    /// Whether no tick has begun yet that is due at this time or later.
+    pub(crate) fn has_begun_none_from(&self, time: i128) -> bool {
+        let last = self.begun.checked_sub(1);
+        last.is_none_or(|last| self.clock.due(last) < time)
+    }
+
+    /// Whether the next tick can depend on it that the computer has stood still from the first of these times to the second
+    /// one, where the last tick that the island has computed lies at that time: which tick reads what was sent then is certain
+    /// once it has computed one that was due behind it. A clock none of whose ticks were due in it knows nothing of it.
+    pub(crate) fn needs(&self, [from, to]: [i128; 2], last: Option<i128>) -> bool {
+        let clock = &self.clock;
+        let is_behind = |last: i128| clock.due(clock.after(last) - 1) >= to;
+        clock.due(clock.first_from(from)) < to && !last.is_some_and(is_behind)
+    }
+
+    /// Whether the island leaves out a tick where it computes again at this time.
+    pub(crate) fn would_leave_out(&self, now: i128, catchup: i128) -> bool {
+        self.clock.catches_up(self.next, now, catchup) != self.next
     }
 
     /// From now on so many ticks have begun or are left out.

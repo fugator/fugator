@@ -20,8 +20,10 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod asleep;
 mod audio;
 mod bare;
+pub mod behind;
 mod beside;
 mod block;
 mod bytes;
@@ -100,6 +102,7 @@ mod port;
 pub mod project;
 pub mod read;
 pub mod reading;
+pub mod refresh;
 mod row;
 mod sampled;
 mod scope;
@@ -1272,7 +1275,16 @@ fn at_its_place(
     };
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
     let node = node.or_else(of_a_hint);
-    let at = node.map(|node| Place {
+    let at = node.map(|node| place_of(tree, node));
+    Stopped {
+        at,
+        ..reason.into()
+    }
+}
+
+/// Where this stands.
+fn place_of(tree: &read::Tree<'_>, node: usize) -> Place {
+    Place {
         // A text in quotes is no word, and it can hold more than one line.
         word: tree
             .leaf(node)
@@ -1280,10 +1292,6 @@ fn at_its_place(
             .filter(|word| !word.starts_with('"'))
             .map(|word| module::without_a_mark(word).into_owned()),
         line: tree.nodes()[node].line,
-    });
-    Stopped {
-        at,
-        ..reason.into()
     }
 }
 

@@ -65,6 +65,7 @@ fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Tol
     let (_, lines) = channel();
     let performance = Performance {
         size: SIZE,
+        keeps_up: false,
         ticks: Some(3),
         lines: &lines,
         writes: false,

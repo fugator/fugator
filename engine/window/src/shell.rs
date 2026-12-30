@@ -22,6 +22,7 @@ use fugator::lighting::Lighting;
 use fugator::line::aside;
 use fugator::mapping;
 use fugator::mode::Mode;
+use fugator::refresh::Refresh;
 
 use crate::areas::Areas;
 use crate::beamers::{Beamer, Beamers};
@@ -30,7 +31,7 @@ use crate::desk::{Asked, Desk, Elsewhere, Onto, Projected};
 use crate::kept::{Kept, on_this_computer};
 use crate::paint::Target;
 use crate::performer::{Call, News, Parts, Performer};
-use crate::projector::{Projector, Screen};
+use crate::projector::{Projector, Screen, rate_of};
 use crate::start::{Start, is_program};
 use crate::text::Text;
 use crate::{fonts, keys, report, texts, touch};
@@ -94,6 +95,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         wakes: events.create_proxy(),
         start,
         lighting: Lighting::default(),
+        refresh: Refresh::default(),
         stage: None,
         unsent: Text::default(),
         areas: kept.areas(),
@@ -106,6 +108,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         drawing: None,
         is_alone: false,
         next: None,
+        looked: None,
         search: Search::default(),
         beamers: Beamers::default(),
         screens: Vec::new(),
@@ -141,6 +144,8 @@ struct Shell {
     start: Start,
     /// The light of what performs or has performed last. It goes on also where one sees the page again.
     lighting: Lighting,
+    /// How many pictures a second the screens show on which the outputs are seen.
+    refresh: Refresh,
     /// What performs; without it one sees the page on which a program is chosen.
     stage: Option<Stage>,
     /// What was typed there and not sent, until another program performs.
@@ -162,6 +167,8 @@ struct Shell {
     is_alone: bool,
     /// When egui wants the next frame, if nothing happens before.
     next: Option<Instant>,
+    /// When it has looked last on which screens the outputs are seen.
+    looked: Option<Instant>,
     search: Search,
     /// The pictures in windows of their own.
     beamers: Beamers,
@@ -210,7 +217,8 @@ impl Shell {
         // That one ends first, so that its recording is whole and its device is free.
         self.ends();
         let (wakes, bells) = (self.wakes.clone(), self.beamers.bells());
-        let performer = Performer::of(call, self.parts, &self.lighting, move || {
+        let (lighting, refresh) = (&self.lighting, &self.refresh);
+        let performer = Performer::of(call, self.parts, lighting, refresh, move || {
             bells.ring();
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
@@ -272,11 +280,22 @@ impl Shell {
         self.stage.as_ref().map_or("Fugator", |of| of.desk.name())
     }
 
+    /// Lets the program know how many pictures a second the screens show on which its outputs are seen: those of the
+    /// projectors, and the one with the desk for what none of them throws. A window can be moved to another one, someone can
+    /// set it anew, and of a minimized window no screen shows anything (LAG-21, LAG-25, LAG-26).
+    fn looks_at_the_screen(&mut self, window: &Window) {
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOK) {
+            self.refresh.is(rate_of(window), self.beamers.refreshes());
+            self.looked = Some(Instant::now());
+        }
+    }
+
     /// Shows the desk as it is now, or the page without one, and does what is asked for there.
     fn draws(&mut self) {
         let Some(window) = self.window.clone() else {
             return;
         };
+        self.looks_at_the_screen(&window);
         let size = window.inner_size();
         if size.width == 0 || size.height == 0 || !self.has_a_gpu(&window) {
             return;
@@ -605,6 +624,7 @@ impl Shell {
         let opened = self
             .beamers
             .opens(|bell| Projector::new(events, &name, screen.as_ref(), &self.fonts, bell, wake));
+        self.looked = None;
         match opened {
             Ok(()) => self.throws(),
             Err(problem) => self.says(problem),
@@ -615,6 +635,7 @@ impl Shell {
     /// it from here (PLUG-12).
     fn closes(&mut self, id: usize) {
         let projector = self.beamers.takes(id);
+        self.looked = None;
         if projector.is_some_and(|of| of.has_keys())
             && let Some(Stage { performer, .. }) = &self.stage
         {
@@ -742,6 +763,7 @@ impl ApplicationHandler<()> for Shell {
         let window = events.create_window(attributes);
         let window = window.map_err(|e| format!("no window opens here: {e}"));
         let opened = window.map(Arc::new).and_then(|window| {
+            self.looks_at_the_screen(&window);
             self.opens_a_gpu(&window)?;
             Ok(window)
         });
@@ -757,6 +779,10 @@ impl ApplicationHandler<()> for Shell {
     /// The performance has something new.
     fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
         self.hears();
+        // A minimized window has no frame to draw.
+        if let Some(window) = self.window.clone() {
+            self.looks_at_the_screen(&window);
+        }
         self.asks_for_a_frame();
     }
 

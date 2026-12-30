@@ -30,6 +30,8 @@ struct Known {
     devices: Vec<Told>,
     /// The islands that go on where a run before has left them.
     resumed: Vec<Told>,
+    /// The islands that leave out ticks, the last message of each.
+    behind: Vec<Told>,
     /// The messages that no device took.
     missed: Vec<Told>,
     /// What can no longer be written.
@@ -106,6 +108,7 @@ impl Performing {
             let shared = &ending.0;
             let performance = Performance {
                 size,
+                keeps_up: true,
                 ticks: None,
                 lines: &lines,
                 writes: false,
@@ -133,6 +136,11 @@ impl Performing {
                         Told::Device { name, state } => known.is_with_a_device(name, state),
                         Told::Missed { .. } | Told::Dropped { .. } => known.missed.push(of),
                         Told::Resumed { .. } => known.resumed.push(of),
+                        Told::Behind(ref behind) => {
+                            known.keeps_up(&behind.island);
+                            known.behind.push(of);
+                        }
+                        Told::KeepsUp { island } => known.keeps_up(&island),
                         Told::Lost { .. } => known.lost.push(of),
                         Told::Begins
                         | Told::Found { .. }
@@ -266,10 +274,17 @@ impl Known {
         }
     }
 
-    /// The devices, where the program has one, what they missed, and what can no longer be written.
+    /// There is nothing to say of this island any more.
+    fn keeps_up(&mut self, island: &str) {
+        let is_of_it = |of: &Told| matches!(of, Told::Behind(of) if of.island == island);
+        self.behind.retain(|of| !is_of_it(of));
+    }
+
+    /// The devices, where the program has one, which islands do not keep up, what the devices missed, and what can no longer be written.
     fn beside_the_ticks(&self) -> impl Iterator<Item = (&'static str, Json)> {
         let of = [
             ("devices", &self.devices),
+            ("behind", &self.behind),
             ("missed", &self.missed),
             ("lost", &self.lost),
         ];

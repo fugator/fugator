@@ -696,6 +696,7 @@ fn performed_in(
     let (change, changes) = channel();
     let performance = Performance {
         size,
+        keeps_up: false,
         ticks: Some(ticks),
         lines: &lines,
         writes,
