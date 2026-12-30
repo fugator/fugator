@@ -7,9 +7,10 @@ mod device;
 mod gpus;
 
 use std::ops::ControlFlow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use device::StepByStep;
+use fugator::blocks::{InBlocks, Kind, Texture};
 use fugator::kernel::Device;
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::{Host, Incoming, play};
@@ -128,7 +129,15 @@ fn played(
     medium: Option<Medium>,
     device: Option<&mut (dyn Device + 'static)>,
 ) -> Vec<Tick> {
-    let [width, height] = SIZE;
+    played_on(SIZE, text, medium, device)
+}
+
+fn played_on(
+    [width, height]: [u32; 2],
+    text: &str,
+    medium: Option<Medium>,
+    device: Option<&mut (dyn Device + 'static)>,
+) -> Vec<Tick> {
     let program = Program {
         text,
         size: Size::Of(width, height),
@@ -301,5 +310,138 @@ fn a_gpu_draws_onto_what_came() {
         let drawn = &compared.drawn;
         assert!(drawn.drawings >= ONTO.len(), "{drawn:?}");
         assert_eq!([drawn.refused, drawn.other], [0, 0], "{drawn:?}");
+    }
+}
+
+/// Pictures in blocks in which everything stands by chance, and what became of them.
+#[derive(Debug)]
+struct Blocks {
+    size: [u32; 2],
+    kinds: &'static [Kind],
+    placed: Mutex<Vec<Arc<Placed>>>,
+}
+
+impl Blocks {
+    fn film(size: [u32; 2], kinds: &'static [Kind]) -> (Arc<Blocks>, Option<Medium>) {
+        let blocks = Arc::new(Blocks {
+            size,
+            kinds,
+            placed: Mutex::default(),
+        });
+        let film = Medium::film(size, [60, 1], 100, Arc::clone(&blocks) as Arc<dyn Inside>);
+        assert!(film.is_some());
+        (blocks, film)
+    }
+
+    fn picture(&self, number: usize) -> InBlocks {
+        let mut state = 88_172_645_463_325_252 + number as u64;
+        let mut chance = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) as i32
+        };
+        let blocks: u32 = self.size.iter().map(|side| side.div_ceil(4)).product();
+        let texture = |&kind: &Kind| {
+            let words = blocks as usize * kind.words();
+            let words = (0..words).map(|_| chance()).collect();
+            Texture { kind, words }
+        };
+        let textures = self.kinds.iter().map(texture).collect();
+        let curve = (0..256).map(|k| (k as f32 / 255.0).powf(2.2)).collect();
+        InBlocks::new(self.size, textures, curve).expect("no block is missing")
+    }
+}
+
+impl Inside for Blocks {
+    fn stands(&self, number: usize, _: Onto, _: u64) -> Option<usize> {
+        Some(number)
+    }
+
+    fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
+        let placed = Arc::new(Placed::in_blocks(self.picture(number), onto, 1));
+        self.placed.lock().unwrap().push(Arc::clone(&placed));
+        Some(placed)
+    }
+}
+
+const TEXTURES: &[&[Kind]] = &[
+    &[Kind::Colours],
+    &[Kind::WithOpacity],
+    &[Kind::Differences],
+    &[Kind::Differences, Kind::Opacity],
+    &[Kind::Opacity],
+];
+
+/// FILE-28, RASTER-50, GPU-09: a GPU unpacks a picture that came in blocks itself, and lays it on the raster, and finds what the
+/// CPU finds, to the bit. Only the blocks go up, once for all channels, and the CPU unpacks none.
+#[test]
+fn a_gpu_unpacks_a_picture_in_blocks() {
+    const FITS: [&str; 3] = [":contain", ":cover", ":stretch"];
+    // As large as the raster, larger and smaller ones, and one that is far from it.
+    let sizes = [SIZE, [600, 333], [61, 130], [3, 40]];
+    for mut gpu in gpus() {
+        for (k, kinds) in TEXTURES.iter().enumerate() {
+            for (n, size) in sizes.into_iter().enumerate() {
+                let (blocks, film) = Blocks::film(size, kinds);
+                let fit = FITS[(k + n) % 3];
+                let text = format!(
+                    "(Video x :file \"a.mov\" :fit {fit})
+                     (let [c (texture x)
+                           r (generate (rel 1.0) (fn [p] (texel c.g p.px)))]
+                       (generate (rel 1.0) (fn [p] (+ (texel c p.px) (rgba 0.0 (texel r p.px) 0.0 0.0)))))"
+                );
+                let without = played(&text, film.clone(), None);
+                let are_read = |of: &Blocks| {
+                    let placed = std::mem::take(&mut *of.placed.lock().unwrap());
+                    assert!(!placed.is_empty(), "{text}");
+                    placed.iter().filter(|placed| placed.is_read()).count()
+                };
+                assert!(are_read(&blocks) > 0, "{text}");
+                let begun = gpu.travelled();
+                let with = played(&text, film, Some(&mut gpu));
+                let up = gpu.travelled().up - begun.up;
+                assert!(with == without, "{kinds:?} of {size:?}: {text}");
+                assert_eq!(are_read(&blocks), 0, "{text}");
+                let words: usize = blocks
+                    .picture(0)
+                    .textures()
+                    .iter()
+                    .map(|of| of.words.len())
+                    .sum();
+                let most = with.len() * (4 * words + 24_000);
+                assert!(up <= most as u64, "{up} bytes go up: {text}");
+            }
+        }
+    }
+}
+
+/// The same where the CPU unpacks it: a texel of the raster shows very many of the picture, there are more textures than
+/// any film has, or a part of the program that the CPU computes reads it.
+#[test]
+fn the_cpu_unpacks_a_picture_in_blocks_where_it_has_to() {
+    const READS: &str = "(generate (rel 1.0) (fn [p] (texel c p.px)))";
+    const BOTH: &str =
+        "(let [b (texel c.b (ivec2 0 0))] (generate (rel 1.0) (fn [p] (* b (texel c.r p.px)))))";
+    const MANY: &[Kind] = &[Kind::Colours, Kind::Opacity, Kind::Opacity];
+    let films = [
+        ([3, 2], [400, 300], TEXTURES[0], READS),
+        (SIZE, [64, 40], MANY, READS),
+        (SIZE, SIZE, TEXTURES[3], BOTH),
+        (SIZE, SIZE, TEXTURES[1], "c"),
+    ];
+    for mut gpu in gpus() {
+        for (raster, size, kinds, body) in films {
+            let (blocks, film) = Blocks::film(size, kinds);
+            let text = format!("(Video x :file \"a.mov\")\n(let [c (texture x)] {body})");
+            let without = played_on(raster, &text, film.clone(), None);
+            blocks.placed.lock().unwrap().clear();
+            let with = played_on(raster, &text, film.clone(), Some(&mut gpu));
+            assert!(with == without, "{text}");
+            let placed = std::mem::take(&mut *blocks.placed.lock().unwrap());
+            assert!(placed.iter().all(|placed| placed.is_read()), "{text}");
+            let slowly = played_on(raster, &text, film, Some(&mut StepByStep::default()));
+            assert!(slowly == without, "{text}");
+        }
     }
 }

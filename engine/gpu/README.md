@@ -31,6 +31,8 @@ src/trial.rs        the program with NaN and infinity that a device has to compu
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/came.rs         a picture of a file or a camera on its way to a device
+src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
+src/blocks.wgsl     the shader that unpacks these
 src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
@@ -112,6 +114,14 @@ this tick or, with `prev` or because it stays, in a later one. So a picture of 1
 CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
 28 now; no card was measured.
+
+A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
+once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the
+raster in the same steps. It takes no compressed texture for that, as each card has its own way to round between the colours
+of a block. On the card it takes 16 bytes for each texel of the raster, also where the program reads one channel alone. The
+CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of the raster shows
+more than 4096 of the picture, where more than two textures make a picture, and where the blocks or the four channels find no
+room in one buffer.
 
 So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
 with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:

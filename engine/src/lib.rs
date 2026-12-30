@@ -24,6 +24,7 @@ mod audio;
 mod bare;
 mod beside;
 mod block;
+pub mod blocks;
 mod bytes;
 mod calls;
 mod came;

@@ -326,7 +326,7 @@ fn larger(a: f32, b: f32) -> f32 { return select(a, b, holds(a < other(b)) || is
 ";
 
 /// A number rounded to binary16: see [`LIBRARY`].
-const HALF: &str = "
+pub(crate) const HALF: &str = "
 fn half(x: f32) -> f32 {
   let bits = bitcast<u32>(x) & 0x7fffffffu;
   let shorter = (bits + 0xfffu + ((bits >> 13u) & 1u)) & 0xffffe000u;
