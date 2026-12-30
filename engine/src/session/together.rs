@@ -179,7 +179,7 @@ fn a_fault_of_the_engine_waits_for_its_turn() {
                             apart: None,
                         };
                         let given = &mut super::Given::default();
-                        session.compute(less, now, given, By::Cpu(blocks), Some(together))
+                        session.compute(less, now, given, &mut By::Cpu(blocks), Some(together))
                     })
                 };
                 let given = catch_unwind(AssertUnwindSafe(tick));

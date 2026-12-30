@@ -665,6 +665,8 @@ pub(crate) struct Show {
     devices: Vec<Delivering>,
     /// What the script lets it send in the ticks to come, in the order of its lines, each with its tick.
     sends: VecDeque<(u64, Sends)>,
+    /// The last of its ticks in which `Panic` has gone on or off (CUE-46).
+    panicked: Option<Moment>,
     /// What comes from outside in the ticks to come, in the same order, whether it computes them or not.
     comes: VecDeque<(u64, Comes)>,
     /// How the last line that sets the wall clock sets it.
@@ -825,6 +827,7 @@ impl Show {
             faders,
             devices,
             sends: VecDeque::new(),
+            panicked: None,
             comes: VecDeque::new(),
             clock: None,
             room: Load::default(),
@@ -1213,7 +1216,7 @@ impl Show {
         }
     }
 
-    /// Whether `Panic` is on (CUE-46).
+    /// Whether `Panic` is on now (CUE-46).
     pub(crate) fn is_dark(&self) -> bool {
         self.desk.is_dark()
     }
@@ -1223,6 +1226,30 @@ impl Show {
         let board = &version.scoped.outside.sources.board;
         self.desk
             .on_cues(board, self.pulse.begun().saturating_sub(1))
+    }
+
+    /// Whether `Panic` has gone on or off since this moment.
+    pub(crate) fn has_panicked_since(&self, moment: Moment) -> bool {
+        self.panicked > Some(moment)
+    }
+
+    /// Whether `Panic` is on (CUE-46) in what is seen from this time on (CUE-49), as far as the ticks of `show` that are still
+    /// to come before that have to do with it: a tick of `main` is seen when it has ended (ISLAND-07).
+    pub(crate) fn is_dark_at(&self, time: i128, version: &Version<'_>) -> bool {
+        let clock = self.pulse.clock();
+        let does = |sends: &Sends| match sends {
+            Sends::Panic => true,
+            Sends::Press(bind) => version.scoped.outside.sources.board.binds[*bind].is_for_panic(),
+            _ => false,
+        };
+        // Those of the ticks that it leaves out before that are lost (LAG-13).
+        let is_seen = |&k: &u64| {
+            let by = clock.next_run(k).max(self.pulse.next());
+            clock.begins(by) <= time && clock.left_out(by) <= k
+        };
+        let to_come = self.sends.iter().filter(|(_, sends)| does(sends));
+        let presses = to_come.filter(|(k, _)| is_seen(k)).count();
+        self.desk.is_dark() != (presses % 2 == 1)
     }
 
     /// The Controls whose faders a cue or a control of the desk, and no line of their own behind it, has moved since the
@@ -1313,7 +1340,7 @@ impl Show {
     ) -> Result<(), Halt> {
         let until = (Clock::SHOW.first_from(now + 1) - 1).max(self.first);
         if self.seen.replace(until) != Some(until) {
-            post.stands.get_mut().unwrap().begins();
+            post.stands.get_mut().unwrap().begins(until);
         }
         while let Some((k, of)) = self.comes.pop_front_if(|of| of.0 <= until) {
             match of {
@@ -1346,7 +1373,11 @@ impl Show {
         let (k, leaves) = (self.pulse.next(), self.pulse.moment());
         let times = (self.pulse.clock().sends(k), leaves);
         self.pulse.goes_to(k + 1);
+        let was_dark = self.desk.is_dark();
         let acts = self.act(k, version)?;
+        if self.desk.is_dark() != was_dark {
+            self.panicked = Some(leaves);
+        }
         for fader in &mut self.faders {
             if fader.shown.is_none() && fader.sent.is_none() {
                 fader.sent = post.last(fader.output).cloned();

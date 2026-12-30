@@ -1,5 +1,6 @@
 //! An island whose tick takes long, where a program plays: the tick goes on beside the others while they compute what
 //! comes behind it, so that the show does not wait for it (LAG-29). What it sends leaves once it has ended (ISLAND-07).
+//! So does `main`, and with it the device that draws: however long a picture takes, the sound goes on (LAG-10).
 //!
 //! Which tick has seen what it sent then hangs on how fast the computer was. So a line of a script says for how long it has
 //! computed (LAG-34), wherever another tick has begun since: with it a rehearsal computes the same.
@@ -11,19 +12,24 @@ use std::time::{Duration, Instant};
 use super::hands::Hands;
 use super::together::{self, Lent};
 use super::{Given, Reckoned, Running, Session, Version};
+use crate::device::Shows;
+use crate::effect::Goal;
 use crate::island::{Clock, Moment, SECOND};
 use crate::kernel::{Blocks, By};
 use crate::module::without_a_mark;
 use crate::pace::{Computer, seconds_between};
-use crate::port::{Owner, Post};
+use crate::port::{Outside, Owner, Post};
 use crate::row;
 
 /// For how many ticks behind one that has taken long an island counts as one whose ticks take long: with one that does so
 /// only now and then, the show is to wait for none of these.
 const LATELY: u64 = 60;
 
+/// How much longer than one of another island a tick of `main` has to take for that: see [`Blocks::apart`].
+const OF_MAIN: u32 = 4;
+
 /// A tick that has ended beside the others.
-struct Back {
+struct Back<'s> {
     /// Which hand has computed it.
     hand: usize,
     /// The island as the tick has left it, and what the tick has read.
@@ -32,6 +38,8 @@ struct Back {
     given: together::Given,
     /// How long it has taken since it was begun, also until a hand was free for it.
     lasted: Duration,
+    /// What has computed it: with `main` goes the device.
+    by: By<'s>,
 }
 
 /// The ticks that go on beside the others.
@@ -39,10 +47,10 @@ pub(super) struct Apart<'s, 'e> {
     hands: Hands<'s, 'e>,
     /// How many of them each hand has still to compute.
     todo: Vec<usize>,
-    says: Sender<Back>,
-    said: Receiver<Back>,
+    says: Sender<Back<'s>>,
+    said: Receiver<Back<'s>>,
     /// Those that have ended and are not taken back yet.
-    back: Vec<Back>,
+    back: Vec<Back<'s>>,
 }
 
 impl<'s, 'e> Apart<'s, 'e> {
@@ -64,22 +72,31 @@ impl<'s, 'e> Apart<'s, 'e> {
         run: u64,
         island: &mut Running,
         post: &mut Post,
-        blocks: Blocks,
+        by: &mut By<'s>,
     ) {
-        // One processor stays for those who do not wait.
-        self.todo.resize(blocks.threads.max(2) - 1, 0);
-        let hands = self.todo.iter().enumerate();
-        let (hand, _) = hands.min_by_key(|of| of.1).expect("there is one");
+        let blocks = by.on_the_cpu();
+        // `main` has a hand of its own: only that keeps the memory of its long rows, and no other island is to wait for a
+        // picture (LAG-10). The others leave one processor for those who do not wait.
+        self.todo.resize(blocks.threads.max(2), 0);
+        let hands = self.todo.iter().enumerate().skip(1);
+        let hand = match island.owner {
+            Owner::Main => 0,
+            _ => hands.min_by_key(|of| of.1).expect("there is one").0,
+        };
         self.todo[hand] += 1;
+        let mut by = match island.owner {
+            Owner::Main => std::mem::replace(by, By::Cpu(blocks)),
+            _ => By::Cpu(blocks),
+        };
         // Until it is back nobody can look into it.
         island.seen = looks.then(|| island.is_seen(&version));
-        let reads = post.for_a_tick(&island.reads());
+        let reads = post.for_a_tick(island.owner, &island.reads());
         let begun = island.begins(post);
         let mut there = island.as_it_leaves();
         island.away = Some(begun);
         let (says, since) = (self.says.clone(), Instant::now());
         let work = move || {
-            let tick = || there.reckons(&version, run, &begun, &reads, By::Cpu(blocks), true);
+            let tick = || there.reckons(&version, run, &begun, &reads, by.again(), true);
             let given = together::given_by(tick);
             row::a_tick_is_over();
             drop(version);
@@ -90,6 +107,7 @@ impl<'s, 'e> Apart<'s, 'e> {
                 post: reads,
                 given,
                 lasted: since.elapsed(),
+                by,
             });
         };
         self.hands.does(hand, Box::new(work));
@@ -99,6 +117,24 @@ impl<'s, 'e> Apart<'s, 'e> {
     fn hears(&mut self, waits: bool) {
         let first = (waits && self.back.is_empty()).then(|| self.said.recv().ok());
         for back in first.flatten().into_iter().chain(self.said.try_iter()) {
+            self.todo[back.hand] -= 1;
+            self.back.push(back);
+        }
+    }
+
+    /// Waits at most for so long until the tick of `main` has ended that goes on beside the others, and says whether it has.
+    pub(super) fn has_main_within(&mut self, at_most: Duration) -> bool {
+        let until = Instant::now() + at_most;
+        let is_main = |of: &Back<'_>| of.island.owner == Owner::Main;
+        loop {
+            self.hears(false);
+            if self.back.iter().any(is_main) {
+                return true;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let Ok(back) = self.said.recv_timeout(left) else {
+                return false;
+            };
             self.todo[back.hand] -= 1;
             self.back.push(back);
         }
@@ -165,19 +201,35 @@ impl Running {
         }
     }
 
+    /// It has computed a tick: whether that has taken so long that the next ones are to go on beside the others.
+    pub(super) fn is_long_on(&mut self, Blocks { threads, apart, .. }: Blocks) {
+        let least = match self.owner {
+            Owner::Main => apart.saturating_mul(OF_MAIN),
+            _ => apart,
+        };
+        if threads > 1 && self.takes >= least {
+            self.long = LATELY;
+        }
+    }
+
+    /// Whether one of its last ticks has taken long.
+    fn has_taken_long(&self) -> bool {
+        self.long > 0
+    }
+
     /// Whether its next tick is to go on beside the others, as one of its last ones has taken long. A line of a script means
     /// the first tick from a tick of `show` on that none before it means (LAG-34), so there must be none between the two
     /// that no line tells of; and no script can say who waits where several have stood still at once and this one still has
     /// to catch up with that (LAG-11).
     pub(super) fn is_to_leave(&self, computer: &Computer) -> bool {
-        let is_long = self.long.is_some_and(|at| self.ticks <= at + LATELY);
-        if !self.can_leave || !is_long || self.away.is_some() {
+        if !self.can_leave || !self.has_taken_long() || self.away.is_some() {
             return false;
         }
         let (clock, now) = (self.pulse.clock(), self.pulse.moment());
         let of_show = Clock::SHOW.time(tick_of_show(now.begins));
-        // That it has ended is noticed with the next tick of `show`: one with a quicker clock would fall behind.
-        let is_slow = clock.rate <= Clock::SHOW.rate * clock.step;
+        // That it has ended is noticed with the next tick of `show`: one with a quicker clock would fall behind. For the end
+        // of one of `main` someone waits.
+        let is_slow = self.owner == Owner::Main || clock.rate <= Clock::SHOW.rate * clock.step;
         let is_told = self.quiet.is_none_or(|quiet| quiet < of_show);
         let others = || computer.others_go_on_while(&self.name, clock, now, i128::MAX);
         is_slow && is_told && others().is_empty()
@@ -185,9 +237,9 @@ impl Running {
 }
 
 impl Version<'_> {
-    /// Whether the ticks of this island can go on beside the others: `main` computes with the device, in a block each reads
-    /// what the one before has sent, sound comes in its order, and what an island reads that goes on over a restart is
-    /// written down behind each tick.
+    /// Whether the ticks of this island can go on beside the others: in a block each reads what the one before has sent, sound
+    /// comes in its order, and what an island reads that goes on over a restart is written down behind each tick. Of `main` see
+    /// [`Session::lets_main_go`].
     fn can_leave(&self, owner: Owner) -> bool {
         let Owner::Island(k) = owner else {
             return false;
@@ -213,29 +265,46 @@ impl Session {
         }
     }
 
+    /// Whether the next ticks of `main` that take long do so, too.
+    pub(super) fn lets_main_go(&mut self, does: bool) {
+        let mut islands = self.running.iter_mut();
+        let main = islands.find(|of| of.owner == Owner::Main);
+        main.expect("main runs").can_leave = does;
+    }
+
     /// Whether a tick still computes beside the others.
     pub(super) fn is_any_away(&self) -> bool {
         self.running.iter().any(|of| of.away.is_some())
+    }
+
+    /// The same for one of `main`.
+    pub(super) fn is_main_away(&self) -> bool {
+        self.main().away.is_some()
     }
 
     /// Takes back each island whose tick has ended beside the others, and what that has sent goes on its way; where someone
     /// waits for one, at least one. Each has computed for as long as it took, but until behind every tick that has begun
     /// since, which did not see what it sends, and until before the next one. What it sends to a device is behind what others
     /// have sent there since, for of those that leave at one time the first is the one of the island with the first name
-    /// (ISLAND-04). Where nobody has noticed that it took long, it is as if it had taken no time (LAG-29): so where only
-    /// `show` has computed since, nothing goes to a device, and the next tick of the island is still to come.
-    pub(super) fn welcomes(
+    /// (ISLAND-04). Where one of `main` sends nothing, no other tick makes a difference, and it is only behind the last one of
+    /// `show`: so the next picture does not wait for those that the others have computed ahead. That one then goes on beside
+    /// them, too, for what it sends they have not seen either. Where nobody has noticed that it took long, it is as if it had
+    /// taken no time (LAG-29): so where only `show` has computed since, nothing goes to a device, and the next tick of the
+    /// island is still to come.
+    pub(super) fn welcomes<'s>(
         &mut self,
         version: &Version<'_>,
-        apart: &mut Apart<'_, '_>,
+        apart: &mut Apart<'s, '_>,
         given: &mut Given,
         waits: bool,
+        by: &mut By<'s>,
     ) -> Result<(), &'static str> {
         apart.hears(waits && self.is_any_away());
         loop {
             let next = self.next_before(None).map(|next| next.begins);
             // Those that begin at the time of the last one do so first, unless nobody computes them before this has ended.
-            let last = self.last.max(self.went.map(|went| went.0));
+            let latest = self.last;
+            let last = latest.max(self.went.map(|went| went.0));
             if !waits && next <= last.map(|last| last.begins) {
                 return Ok(());
             }
@@ -243,7 +312,11 @@ impl Session {
                 let mut islands = self.running.iter();
                 islands.position(|island| island.owner == of.island.owner)
             };
+            // Each picture is told by itself, with what there is to see behind it.
+            let is_next =
+                |of: &Back<'_>| waits || of.island.owner != Owner::Main || given.ticks.is_empty();
             let all = apart.back.iter().enumerate();
+            let all = all.filter(|(_, of)| is_next(of));
             let Some((first, _)) = all.min_by_key(|(_, of)| place(of)) else {
                 return Ok(());
             };
@@ -252,25 +325,60 @@ impl Session {
             let island = &mut self.running[place];
             let mut begun = island.away.take().expect("it has left for a tick");
             island.takes_back(version, back.island);
-            self.is_measured(By::of(None));
+            self.post.takes_back(island.owner, back.post);
+            let is_main = island.owner == Owner::Main;
+            if is_main {
+                *by = back.by;
+            }
+            self.is_measured(by.again());
             let island = &mut self.running[place];
-            self.post.takes_back(back.post);
             let tick = Moment {
                 begins: begun.begins,
                 due: begun.leaves.due,
             };
-            let goes_out = |of: &Reckoned| of.goes_out(&version.scoped.outside);
-            let goes_out = matches!(&back.given, Ok(Ok(reckoned)) if goes_out(reckoned));
+            let reckoned = back.given.as_ref().ok().and_then(|of| of.as_ref().ok());
+            let outside = &version.scoped.outside;
+            let goes_out = reckoned.is_some_and(|of| of.goes_out(outside));
+            let is_silent = is_main
+                && reckoned.is_some_and(|of| of.is_silent(outside))
+                && island.has_taken_long()
+                && island.can_leave
+                && !self.computer.has_stood_since(tick.begins);
+            // What it shows is black as long as `Panic` is on when it ends (CUE-49).
+            let is_seen = goes_out || is_main && self.show.has_panicked_since(tick);
             let is_noticed =
-                |last: &Moment| self.read > Some(tick) || goes_out || island.pulse.moment() < *last;
-            let last = self.last.filter(|last| *last > tick && is_noticed(last));
+                |last: &Moment| self.read > Some(tick) || is_seen || island.pulse.moment() < *last;
+            let last = latest.filter(|last| *last > tick && is_noticed(last));
+            // The others have stood still while it computed: then it has not kept up either, and shows only its last picture
+            // (LAG-08).
+            let has_stood = is_main && self.computer.has_stood_since(tick.begins);
+            let last = last.or(latest.filter(|_| has_stood));
+            // Where its next one begins in the same tick of `show`, that can go on beside the others only if a line tells of this
+            // one, too.
+            let of_show = |of: Moment| tick_of_show(of.begins);
+            let is_followed = island.can_leave
+                && island.has_taken_long()
+                && of_show(island.pulse.moment()) == of_show(tick);
+            let last = last.or(is_followed.then_some(tick));
             let went = self.went.filter(|went| goes_out && *went > (tick, place));
             if let Some(last) = last.max(went.map(|went| went.0)) {
-                let least = last.begins + 1 - tick.begins;
+                let behind = match is_silent {
+                    true => tick.begins,
+                    false => last.begins,
+                };
+                // Where the others have stood still since, nobody has noticed before the end of that.
+                let shows = self.show.moment().begins;
+                let behind = match is_main {
+                    true => behind.max(shows - Clock::SHOW.due(1)),
+                    false => behind,
+                };
+                let least = behind + 1 - tick.begins;
                 let most = match next {
-                    Some(next) if next > last.begins => (next - 1 - tick.begins).max(least),
+                    Some(next) if next > last.begins && !is_silent => next - 1 - tick.begins,
+                    _ if is_main => shows - 1 - tick.begins,
                     _ => least + SECOND,
                 };
+                let most = most.max(least);
                 let lasted = i128::try_from(back.lasted.as_micros()).unwrap_or(i128::MAX);
                 let lasted = lasted.saturating_mul(SECOND / 1_000_000);
                 let (seconds, lasted) = seconds_between([least, most], lasted);
@@ -290,14 +398,26 @@ impl Session {
                 .unwrap_or_else(|fault| std::panic::resume_unwind(fault))?;
             let out = given.out.as_mut().map(|out| (&mut self.sounds, out));
             let out = (&mut self.post, &mut self.lights, out);
-            island.tells(
-                version,
-                self.number,
-                &begun,
-                reckoned,
-                out,
-                self.show.is_dark(),
-            )?;
+            let is_dark = self.show.is_dark_at(begun.leaves.begins, version);
+            let does = island.tells(version, self.number, &begun, reckoned, out, is_dark)?;
+            if is_main {
+                given.ticks.push(does);
+                given.lie.push([tick.begins, island.moment().begins]);
+                row::a_tick_is_over();
+            }
         }
+    }
+}
+
+impl Reckoned {
+    /// Whether nobody but who sees its pictures can say when it has ended: it sends nothing to an island or to another
+    /// device, and saves nothing.
+    fn is_silent(&self, outside: &Outside) -> bool {
+        let (_, sent, _) = &self.of;
+        sent.iter().all(|(goal, _)| match *goal {
+            Goal::Shown(sink) => outside.sinks[sink].shows == Shows::Picture,
+            Goal::Main(_) | Goal::Own(_) | Goal::Told(_) | Goal::Stored(_) => false,
+            Goal::None => true,
+        })
     }
 }
