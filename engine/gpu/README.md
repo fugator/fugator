@@ -93,7 +93,8 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
 its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, the shapes of a drawing whose instances do not lie there, the probes that a text covers, and a raster that the CPU has computed, which
+with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very many corners, twice at
+most as long as it stands, the probes that a text covers, and a raster that the CPU has computed, which
 only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the
 noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come
 the few words that the shader says for all lanes together, what it gives for a

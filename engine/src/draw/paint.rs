@@ -251,7 +251,7 @@ impl Band {
         let mut steps: usize = 0;
         while self.shapes < shapes.len() && self.hits.len() < HITS && steps <= left {
             if let Some(those) = &mut those {
-                // Each that reaches nothing here counts as one step, as where it is looked at.
+                // Each that reaches nothing here counts as one step.
                 let next = those.next().map_or(shapes.len(), |&number| number as usize);
                 steps = steps.saturating_add(next - self.shapes);
                 self.shapes = next;

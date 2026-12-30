@@ -69,7 +69,7 @@ enum Does {
 /// Keeps all that it computes.
 struct Keeps {
     does: Does,
-
+    /// How many numbers in rasters have come to it from here.
     given: usize,
     /// How many vertices each kernel over the vertices of several instances may give at most.
     most: usize,
@@ -302,6 +302,31 @@ fn a_large_mesh_that_stands_goes_to_the_device_once() {
     let mut device = Keeps::new(Does::Draws);
     assert_the_same((&figure(100, "", MOVES), SIZE), 3, &mut device);
     assert_eq!((device.with_corners, device.given), (0, 0));
+}
+
+/// IF-02: a device wants all that a slot reads from outside before it begins. Where a port has no value yet, the CPU draws, as
+/// perhaps nothing needs that.
+#[test]
+fn what_nothing_needs_may_lack_a_value() {
+    let port = "(defisland a :tick 60 :out [(w Float :init (at! [0.5] 3))]
+        (let [m (+ (prev m 0) 1)] (if (> m 3) (send 0.2 -> w) (nothing))))";
+    let vertex =
+        ":vertex (fn [c i] (with c :pos (if (> c.a 99) (* (port a w) c.pos) (* t c.pos))))";
+    let fragment = ":fragment (fn [f i] (if (> f.uv.x 99.0) (rgb (port a w) 0.0 0.0) ";
+    let moves = ":vertex (fn [v i] (with v :pos (if (> v.pos.x 99.0) (* (port a w) i) (+ i (* 0.1 v.pos)))))";
+    let reads = figure(1500, "", MOVES).replace(":fragment (fn [f i] ", fragment);
+    for text in [
+        figure(1500, "", vertex),
+        figure(1500, ":instances [0.0 1.0]", vertex),
+        reads.replace("t))))", "t)))))"),
+        crowd(6, &format!("{moves} {FRAGMENT}")),
+    ] {
+        let text = format!("{port} {text}");
+        let mut device = Keeps::new(Does::Draws);
+        assert_the_same((&text, SIZE), 6, &mut device);
+        // The port has a value from the fifth tick on.
+        assert_eq!(device.with_corners, 2, "{text}");
+    }
 }
 
 /// GPU-05, DRAW-29, NUM-20: a `:vertex` that a card would only come near to is computed here, also where it reads what lies there.

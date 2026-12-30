@@ -76,6 +76,9 @@ impl Walk<'_, '_, '_> {
         let (Ok(of), Ok(row)) = (built, u32::try_from(lanes)) else {
             return Ok(None);
         };
+        if of.ready.made.saturating_mul(lanes as u64) > self.steps_left_on_the_device() {
+            return Ok(None);
+        }
         self.more_on_the_device(&of.ready, lanes)?;
         match self.of_the_device(&of.ready, Extent::of(&[row, 1]), true) {
             Ok(given) => {

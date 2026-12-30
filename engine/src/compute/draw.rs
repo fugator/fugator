@@ -76,8 +76,9 @@ struct Current {
     lasting: usize,
     /// Why it has no value, where a slot has none for an element (FAIL-02).
     why: Option<Lack>,
-    /// What must be computed before a device can draw it.
+    /// What must be computed before a device can draw it, and whether the CPU does so, as something of that lacks a value.
     outside: Vec<Task>,
+    stays_here: bool,
     /// Whether nothing is left to draw: a device has drawn all of it, or it comes out as the last one here.
     is_drawn: bool,
     /// What its picture hangs on, if that is to be kept for the next tick, and the last picture where it comes out as that.
@@ -174,7 +175,7 @@ impl Scene {
         }
     }
 
-    /// Whether a device has the instances of a mesh, or their vertices.
+    /// Whether a device has the corners of a mesh, or shall compute them.
     fn lies_there(&self) -> bool {
         matches!(self, Scene::Mesh(of) if of.are_there())
     }
@@ -522,6 +523,7 @@ impl<'t> Walk<'t, '_, '_> {
             lasting: 0,
             why: None,
             outside: Vec::new(),
+            stays_here: false,
             is_drawn: false,
             of: None,
             again: None,
@@ -560,6 +562,7 @@ impl<'t> Walk<'t, '_, '_> {
             lasting: 0,
             why: None,
             outside: Vec::new(),
+            stays_here: false,
             is_drawn: false,
             of: None,
             again: None,
@@ -615,7 +618,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Triangles, &'static str> {
         let [vertices, _] = of.given();
         let vertices = match vertices.len() >= CORNERS_FOR_A_DEVICE {
-            true => self.mesh_there(at, &vertices.clone())?,
+            true => self.mesh_there(at, vertices)?,
             false => None,
         };
         // Without a slot only a mesh that stands is worth it.
@@ -757,8 +760,8 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(true)
     }
 
-    /// Lets the device compute this slot for the instances that lie there, or brings them. Or not yet, where something outside
-    /// the slot must be computed before.
+    /// Lets the device compute this slot for the corners of all triangles, or brings what lies there. Or not yet, where something
+    /// outside the slot must be computed before.
     fn vertices_there(
         &mut self,
         (at, slot): (Key, usize),
@@ -826,7 +829,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         if current.bands.is_empty() {
             // Else a device has waited with them.
-            if std::mem::take(&mut current.outside).is_empty() {
+            if std::mem::take(&mut current.outside).is_empty() && !current.stays_here {
                 if let Scene::Texts(of) = &mut current.scene {
                     self.look_at_signs(of, &current.rays)?;
                 }
@@ -925,7 +928,7 @@ impl<'t> Walk<'t, '_, '_> {
         slot: Option<Key>,
     ) -> Result<OnADevice, &'static str> {
         let (target, shapes, rays) = (&current.target, &current.shapes[..], &current.rays);
-        if !self.turn.by.is_a_device() {
+        if !self.turn.by.is_a_device() || current.stays_here {
             return Ok(OnADevice::Not);
         }
         let are_there = current.scene.lies_there();
@@ -1215,21 +1218,29 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// Goes on with a drawing of which all that the slot needs is done that the blocks compute, but something lacks a value:
-    /// now the walk computes it, as not each lane may need that. Whether it did.
-    pub(super) fn draws_without_the_blocks(&mut self, at: Key) -> bool {
+    /// Goes on with a drawing for which all is done that the blocks or a device want before they compute a slot, but something
+    /// of that lacks a value: now the walk computes the slot, or the CPU, as not each lane may need it (IF-02). Whether it did.
+    pub(super) fn draws_another_way(&mut self, at: Key) -> Result<bool, &'static str> {
         let current = self.drawn.get(&at).and_then(|of| of.current.as_ref());
-        let call = current.and_then(|current| current.call.as_ref());
-        let Some(of) = call.and_then(|call| call.at_once.as_ref()) else {
-            return false;
-        };
-        if self.are_all_there(&of.outside) {
-            return false;
+        let outside = current.and_then(|current| match &current.call {
+            Some(call) => call.at_once.as_ref().map(|of| &of.outside),
+            None => Some(&current.outside).filter(|outside| !outside.is_empty()),
+        });
+        if outside.is_none_or(|outside| self.are_all_there(outside)) {
+            return Ok(false);
         }
-        let drawings = self.drawn.get_mut(&at).expect("it draws");
+        let mut drawings = self.drawn.remove(&at).expect("it draws");
         let current = drawings.current.as_mut().expect("it draws");
-        current.call.as_mut().expect("a slot computes").at_once = None;
-        true
+        current.outside.clear();
+        match &mut current.call {
+            Some(call) => call.at_once = None,
+            None if current.scene.slots()[current.slots] == Says::Fragment => {
+                current.stays_here = true;
+            }
+            None => self.comes_here(current)?,
+        }
+        self.drawn.insert(at, drawings);
+        Ok(true)
     }
 
     pub(super) fn compute_draw(&self, at: Key, active: Mask) -> Column {

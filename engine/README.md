@@ -325,7 +325,8 @@ of them reach its rows (`src/draw/rows.rs`). A slot is a function like others: `
 and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
 each texel that a shape covers (DRAW-29, DRAW-59). For 256 values or more the blocks compute what it gives
 (`src/compute/slots.rs`, "Rasters in blocks"), and the walk in parts of 1024 where it has no kernel, such as one that gives a
-text, or where a value from outside lacks that it reads: only some elements may need it (FAIL-02). `curve`, `mesh` and `fit-curve` give values of the CPU,
+text, or where something outside it lacks a value that not each element may need, such as the start value of a port (IF-02).
+`curve`, `mesh` and `fit-curve` give values of the CPU,
 which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
@@ -350,12 +351,14 @@ texts (ADR-0184). The CPU still computes where they are, with all slots but `:fr
 it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,
 and which cover all of it (`src/draw/sheet.rs`). Where there are many, all threads share this. The device asks only for
 probes near an edge, and mixes, into each field of the target. Of a text it gets the probes that this covers in a tile, as a sign can have hundreds of edges,
-and the CPU goes along them. Where the instances of a mesh are the texels of a raster that lies on the device, or where the
-triangles have 4096 corners or more, it does this work, too: `:vertex` is a kernel over the vertices of all instances (`src/compute/corners.rs`), and the device cuts the triangles
+and the CPU goes along them. Where the instances of a mesh are the texels of a raster that lies on the device, or where its
+triangles have 4096 corners or more, the device does this work,
+too: `:vertex` is a kernel over the vertices of all instances (`src/compute/corners.rs`), and the device cuts the triangles
 and makes the lists of the tiles, with the steps of the CPU, so that each corner has the same bits. Then neither the
 instances nor the corners come to the CPU, and they count as no elements. A large mesh that is the same one as in the last
-tick, such as a figure whose joints alone move, lies there from then on and goes over no more (`src/compute/meshes.rs`); without
-a `:vertex` the device draws only such a one from there. The CPU computes the corners as before with an `:order`; where `:vertex` gives something else than numbers and Bools, or could lack a value; and where a
+tick, such as a figure of which only the joints move, lies there from then on and goes over no more (`src/compute/meshes.rs`);
+without a `:vertex` the device draws only such a one from there. The CPU computes the corners as before with an `:order`;
+where `:vertex` gives something else than numbers and Bools, or could lack a value; and where a
 step of it may be off by a last digit on a card, such as a quotient, a root or a sine. It also takes over where the shaders are not
 ready yet, where the device has no room, where the triangles have more than four million tiles in the rectangles around
 them, and where a corner of one that is seen lies more than 512 times the side of the target beside it, or has numbers with
@@ -373,7 +376,8 @@ does to see what the texts of a tick cover counts apart, up to as many steps as 
 the CPU draws, and stops where it does without a device. What a device gets has an end of its own, eight million words
 of lists for the tiles, where one for a piece of a stroke counts as sixteen with `:depth true` and as three where its
 colour changes, and a tile that a text covers only in part takes 64; what needs more, the CPU draws.
-All other drawings the CPU draws, too: those whose `:fragment` is nothing for a device, such as one with a `readback`,
+All other drawings the CPU draws, too: those whose `:fragment` is nothing for a device, such as one with a `readback`, or
+could read something outside it that has no value,
 what is too large for the device or for a number of binary32, or too small for all its digits, and any that comes for
 the first time, until the device has its shader ready, if all such drawings of a tick take the CPU less than about a
 second, which it guesses before (`src/draw/light.rs`). Then what is drawn into comes from the device before that, and

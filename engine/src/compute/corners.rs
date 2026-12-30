@@ -1,7 +1,7 @@
-//! The vertices of a `draw` on a device (`77-draw`). Where its instances are the texels of a raster that lies there, the
-//! device also computes what `:vertex` gives for each vertex of each of them (DRAW-26, DRAW-29), and that stays there: neither
-//! the instances nor the corners of their triangles come to the CPU. It does so only where each step of the slot gives the bits
-//! of the CPU, on a graphics card too.
+//! The vertices of a `draw` on a device (`77-draw`). Where its instances are the texels of a raster that lies there, or where
+//! its triangles have very many corners, the device also computes what `:vertex` gives for each vertex of each instance
+//! (DRAW-26, DRAW-29), and that stays there: the corners of the triangles do not come to the CPU, nor do such instances. It does
+//! so only where each step of the slot gives the bits of the CPU, on a graphics card too.
 
 use std::rc::Rc;
 

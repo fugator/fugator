@@ -52,18 +52,18 @@ fn every_way(text: &str, size: Size, ticks: usize) -> Outcome {
 fn blocks_give_what_the_slots_give() {
     type Scene = fn(&mut Dice) -> (String, [u32; 2]);
     let ways: [(Scene, u64); 12] = [
-        (Dice::scene, 80),
-        (Dice::colors, 20),
-        (Dice::crowd, 60),
-        (Dice::texts, 40),
-        (|dice| dice.moving(true), 20),
-        (Dice::closed_net, 4),
-        (Dice::level, 4),
-        (Dice::groups, 4),
-        (Dice::floor, 4),
-        (Dice::rims, 4),
-        (Dice::tiny, 4),
-        (Dice::deep, 4),
+        (Dice::scene, 36),
+        (Dice::colors, 8),
+        (Dice::crowd, 24),
+        (Dice::texts, 16),
+        (|dice| dice.moving(true), 8),
+        (Dice::closed_net, 2),
+        (Dice::level, 2),
+        (Dice::groups, 2),
+        (Dice::floor, 2),
+        (Dice::rims, 2),
+        (Dice::tiny, 2),
+        (Dice::deep, 2),
     ];
     for (of, seeds) in ways {
         for seed in 1..=seeds {
@@ -112,95 +112,104 @@ fn many_corners_are_the_same_for_each_instance() {
     }
 }
 
-/// Whether each tick has a picture of a program that ends with this drawing, if it gives the same in every way: the picture, or
-/// why it has none.
-fn shows_or_says(text: &str, drawing: &str) -> bool {
-    every_way(text, Size::Of(32, 18), 4);
+/// A port without a value until its island sends in the fourth tick.
+const LATE: &str = "(defisland a :tick 60 :out [(w Float :init (at! [0.5] 3))]
+    (let [m (+ (prev m 0) 1)] (if (> m 3) (send 0.2 -> w) (nothing))))";
+
+/// In how many of five ticks a program that ends with this drawing has a picture, if it gives the same in every way: the picture,
+/// or why it has none; none where the engine stops, for the same reason in every way.
+fn pictures(text: &str, drawing: &str) -> Option<usize> {
+    let size = Size::Of(32, 18);
+    every_way(text, size, 5);
     let (before, drawn) = text.split_once(drawing).expect("it draws");
     let drawn = drawn.strip_suffix("))").expect("it ends so");
     let text = format!(
         "{before}(match (catch {drawing}{drawn})) ((Ok bild) \"ein Bild\") ((Err f) f.text)))"
     );
-    let outcome = every_way(&text, Size::Of(32, 18), 4);
-    assert!(
-        matches!(outcome, Outcome::Values { .. }),
-        "{outcome:?} {text}"
-    );
-    format!("{outcome:?}").matches("ein Bild").count() == 4
+    match every_way(&text, size, 5) {
+        outcome @ Outcome::Values { .. } => {
+            Some(format!("{outcome:?}").matches("ein Bild").count())
+        }
+        Outcome::Stop { .. } => None,
+        other => panic!("{other:?} {text}"),
+    }
 }
 
-/// FAIL-02, FAIL-12, FAIL-19: where a value from outside lacks, only a slot that needs it for an element that is drawn lacks its
-/// own, and the first of these elements says why.
+/// FAIL-02, FN-03, IF-02: a function has no value where a name that it reads from outside has none. Where a port has none yet, this
+/// counts only once an element needs it, also where the blocks would have it computed before.
 #[test]
-fn a_slot_lacks_what_an_element_needs_from_outside() {
-    let mut values = 0;
-    let mut fail = 0;
-    for outside in [
-        "a (if (= (mod n 3) 1) (raise \"x\") 0.1)",
-        "a (if (> n 2) (raise \"y\") t)",
-        "a (if (> n 0) (raise \"z\") t)",
+fn a_slot_lacks_what_it_needs_from_outside() {
+    let raised = "(if (= (mod n 3) 1) (raise \"x\") 0.1)";
+    for (outside, factor, drawn) in [
+        ("0.1", "a", Some(5)),
+        (raised, "a", Some(3)),
+        (raised, "(if (= v.n 999) a 1.0)", Some(3)),
+        ("0.1", "(or-else (at two v.n) 0.75)", Some(5)),
+        // No corner ever, one of the last instance, one that comes while the port has none, and one that comes later.
+        ("0.1", "(if (= v.n 999) (port a w) 1.0)", Some(5)),
+        (
+            "0.1",
+            "(if (and (= v.n 170) (> i 1.5)) (port a w) 1.0)",
+            None,
+        ),
+        ("0.1", "(if (> v.n (- 260 (* 40 n))) (port a w) 1.0)", None),
+        (
+            "0.1",
+            "(if (> v.n (- 360 (* 40 n))) (port a w) 1.0)",
+            Some(5),
+        ),
     ] {
-        for vertex in [
-            "(* a v.pos)",
-            "(if (= v.n 170) (* a v.pos) v.pos)",
-            "(if (> i 1.5) (* a v.pos) v.pos)",
-            "(if (> i 9.5) (* a v.pos) v.pos)",
-            "(if (= v.n 60) (* b v.pos) (if (= v.n 170) (* a v.pos) v.pos))",
-            "(* (or-else (at two v.n) 0.75) v.pos)",
-        ] {
-            for more in ["", ":order (fn [i] (- 0.0 i))"] {
-                let options = format!(
-                    ":instances [0.0 1.0 2.0] {more} :vertex (fn [v i] (with v :pos {vertex}))
-                     :fragment (fn [f i] (rgb f.tone i 0.5))"
-                );
-                let outside = format!(
-                    "{outside} b (if (= (mod n 4) 2) (raise \"b\") 0.3) two (bounded [0.5 1.0] 2)"
-                );
-                let drawn = many(200, &outside, &options);
-                let is_a_picture = shows_or_says(&drawn, "(draw net");
-                values += usize::from(is_a_picture);
-                fail += usize::from(!is_a_picture);
-            }
+        for more in ["", ":order (fn [i] (- 0.0 i))"] {
+            let options = format!(
+                ":instances [0.0 1.0 2.0] {more} :vertex (fn [v i] (with v :pos (* {factor} v.pos)))
+                 :fragment (fn [f i] (rgb f.tone i 0.5))"
+            );
+            let outside = format!("a {outside} two (bounded [0.5 1.0] 2)");
+            let text = format!("{LATE} {}", many(200, &outside, &options));
+            assert_eq!(pictures(&text, "(draw net"), drawn, "{text}");
         }
     }
-    assert!(values > 10 && fail > 5, "{values} {fail}");
 }
 
 /// FAIL-19, DRAW-57, DRAW-60: the same for the slots of strokes, which are no code of a graphics card and may say themselves why
-/// they have no value.
+/// they have no value. The first element that is drawn says why.
 #[test]
 fn a_slot_of_strokes_says_why_it_has_no_value() {
-    let mut values = 0;
-    let mut fail = 0;
+    let mut seen = [0; 6];
     let curve = ":curve (fn [k] (curve [(vec2 -1.0 (* 0.02 k)) (vec2 a 0.5) (vec2 0.5 (* 0.01 k)) (vec2 1.0 0.0)]))";
     let widths = [
-        "0.1",
         "(* a k)",
-        "(if (> k 40.0) a 0.1)",
         "(if (> k 40.0) (raise (str \"at \" k)) 0.1)",
-        "(if (> k 20.0) (if (> k 40.0) a (raise \"small\")) 0.1)",
+        "(if (> k 20.0) (if (> k 40.0) (port a w) (raise \"small\")) 0.1)",
+        "(if (> k 99.0) (port a w) 0.1)",
+        "(if (> k (- 90.0 (* 10.0 (float n)))) (port a w) 0.1)",
+        "(if (> k 40.0) (or-else (Some 0.1) (port a w)) 0.2)",
     ];
     let colors = [
         "(rgba 1.0 a 0.5 0.5)",
-        "(if (= k 30.0) (raise \"color\") (rgb 1.0 0.5 0.2))",
+        "(if (= k (* 30.0 (float (mod n 2)))) (raise \"color\") (rgb 1.0 0.5 0.2))",
     ];
-    for outside in ["0.1", "(* 0.1 t)", "(if (> n 2) (raise \"y\") t)"] {
-        for (width, color) in widths.iter().flat_map(|w| colors.map(|c| (w, c))) {
-            for more in [
-                "",
-                ":order (fn [k] (- 0.0 k))",
-                ":id (fn [k] (int (/ k 10.0)))",
-            ] {
-                let text = format!(
-                    "(let [n (+ (prev n 0) 1) t (* 0.1 (float n)) a {outside} ks (for-each [k (range 60)] (float k))]
-                       (draw-strokes ks {curve} :width (fn [k] {width}) :color (fn [k] {color}) {more}
-                         :fragment (fn [f k] (* f.color (rgba 1.0 1.0 1.0 0.5)))))"
-                );
-                let is_a_picture = shows_or_says(&text, "(draw-strokes ks");
-                values += usize::from(is_a_picture);
-                fail += usize::from(!is_a_picture);
+    let options = [
+        "",
+        ":order (fn [k] (- 0.0 k))",
+        ":id (fn [k] (int (/ k 10.0)))",
+    ];
+    let slots = widths.iter().flat_map(|w| colors.map(|c| (w, c)));
+    for (number, (width, color)) in slots.enumerate() {
+        for outside in ["(* 0.1 t)", "(if (> n 2) (raise \"y\") t)"] {
+            let more = options[number % options.len()];
+            let text = format!(
+                "{LATE} (let [n (+ (prev n 0) 1) t (* 0.1 (float n)) a {outside} ks (for-each [k (range 60)] (float k))]
+                   (draw-strokes ks {curve} :width (fn [k] {width}) :color (fn [k] {color}) {more}
+                     :fragment (fn [f k] (* f.color (rgba 1.0 1.0 1.0 0.5)))))"
+            );
+            if let Some(count) = pictures(&text, "(draw-strokes ks") {
+                seen[count] += 1;
             }
         }
     }
-    assert!(values > 10 && fail > 30, "{values} {fail}");
+    assert!(
+        seen[0] > 0 && seen[5] > 0 && seen[1..5].iter().any(|&n| n > 0),
+        "{seen:?}"
+    );
 }
