@@ -75,6 +75,6 @@ def swapped_with_files(s, text):
     for g in {g for g, tree in new.islands.heads.devices.items() if from_a_file(tree)} - sources_kept(s.islands, new.islands):
         new.islands.present[g] = fresh.present[g]
         new.islands.loaded.update({q: content for q, content in fresh.loaded.items() if q == g})
-        new.islands.late.update({(at_show(DISPLAY.begins(s.done['main'])), q, picture): stands for (_, q, picture), stands in fresh.late.items() if q == g})
+        new.islands.late.update({(at_show(new.islands.now), q, picture): stands for (_, q, picture), stands in fresh.late.items() if q == g})
     return new
 ```
