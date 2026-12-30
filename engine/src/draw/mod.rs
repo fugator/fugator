@@ -8,6 +8,7 @@
 
 pub(crate) mod angle;
 mod bound;
+mod changes;
 mod curve;
 mod edge;
 mod fit;
@@ -21,6 +22,7 @@ mod stroke;
 mod tree;
 mod triangle;
 mod tube;
+mod turns;
 mod vector;
 mod view;
 
@@ -32,17 +34,21 @@ use outline::Region;
 use tube::Tube;
 
 pub(crate) use angle::double_tangent;
+pub(crate) use changes::{Changes, Reach};
 pub(crate) use curve::{
     Cuts, Point, grown, is_finite, length, measured, mixed, normal, pieces, share, weights,
 };
 pub(crate) use fit::{Piece, fit, handles};
 pub(crate) use flat::{BESIDE, Room, contours};
 pub(crate) use letters::{Letters, Seen};
-pub(crate) use paint::{Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean};
+pub(crate) use paint::{
+    Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean, rows_of_a_band,
+};
+pub use sheet::{Are, FOR_THE_DEVICE, Sheet, TILE};
 pub(crate) use sheet::{Drawn, Values};
-pub use sheet::{FOR_THE_DEVICE, Sheet, TILE};
-pub(crate) use stroke::{Passed, Stroke};
+pub(crate) use stroke::{Passed, Stroke, one_color};
 pub(crate) use triangle::Triangle;
+pub(crate) use turns::each;
 pub(crate) use vector::{V3, plus, times};
 pub(crate) use view::{Camera, FAR, MIDDLE, NEAR, PROBES, Rays, View};
 

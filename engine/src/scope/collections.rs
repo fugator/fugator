@@ -66,11 +66,6 @@ impl Kinds {
         }
     }
 
-    /// Whether it can be a pool that lies on one of the two sides.
-    fn is_on_a_side(self) -> bool {
-        self.on_the_sides() != Kinds::NONE
-    }
-
     /// Of its kinds those of a pool on one of the two sides.
     pub(crate) fn on_the_sides(self) -> Kinds {
         Kinds(self.0 & (Kinds::POOL.0 | Kinds::GPU_POOL.0))
@@ -167,20 +162,13 @@ fn find_kinds(
             Role::Name(used) if is_plain(tree, id) => {
                 of[scoped.bindings[scoped.uses[*used].binding].expression]
             }
-            // Where a `Seq` goes into a cell, it becomes a list (COLL-08). A pool that it writes may lie on the other
-            // side than the one it begins with (NR-247).
+            // Where a `Seq` goes into a cell, it becomes a list (COLL-08). A pool there lies on the side of the start value
+            // (COLL-78).
             Role::Prev {
-                target,
                 start: Some(start),
                 delay: None,
-            } => {
-                let begins = of[*start].seq_as(Kinds::LIST);
-                let writes = match begins.is_on_a_side() {
-                    true => of[scoped.looked_at(*target)].on_the_sides(),
-                    false => Kinds::NONE,
-                };
-                begins.or(writes)
-            }
+                ..
+            } => of[*start].seq_as(Kinds::LIST),
             Role::If {
                 then, otherwise, ..
             } => of[*then].or(of[*otherwise]),
@@ -197,11 +185,15 @@ fn find_kinds(
 /// For each expression the sides on which a pool can lie that it gives, as far as the text shows where it comes from
 /// (GPU-03), with [`Kinds::UNKNOWN`] where it does not, and none where nobody knows it. This goes further than [`kinds`],
 /// which tells a pool from a list: also through what gives the value of its last expression, and through a `match`.
-/// What the `prev` `without` gives counts as nothing.
-pub(crate) fn sides_of_pools(
+pub(crate) fn sides_of_pools(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Kinds> {
+    sides_besides(tree, scoped, None)
+}
+
+/// The same without the pools that this `prev` gives.
+pub(crate) fn sides_besides(
     tree: &Tree<'_>,
     scoped: &Scoped,
-    without: Option<usize>,
+    left_out: Option<usize>,
 ) -> Vec<Kinds> {
     let mut of = vec![Kinds::UNKNOWN; scoped.roles.len()];
     let uses = scoped.uses.iter().filter(|used| is_plain(tree, used.node));
@@ -220,7 +212,7 @@ pub(crate) fn sides_of_pools(
             of[name] = of[expression];
         }
         for &id in &scoped.order {
-            let side = match without == Some(id) {
+            let side = match left_out == Some(id) {
                 true => Kinds::NONE,
                 false => side_here(tree, scoped, &of, id),
             };
@@ -282,15 +274,12 @@ fn side_here(tree: &Tree<'_>, scoped: &Scoped, of: &[Kinds], id: usize) -> Kinds
         Role::Name(used) if is_plain(tree, id) => {
             of[scoped.bindings[scoped.uses[*used].binding].expression]
         }
-        // What it writes may lie on the other side than its start value (NR-247).
+        // Its cell lies where its start value does (COLL-78).
         Role::Prev {
-            target,
             start: Some(start),
             delay: None,
-        } => match of[*start] {
-            Kinds::NONE => Kinds::NONE,
-            begins => begins.or(of[scoped.looked_at(*target)].without(Kinds::UNKNOWN)),
-        },
+            ..
+        } => of[*start],
         Role::If {
             then, otherwise, ..
         } => of[*then].or(of[*otherwise]),
@@ -460,35 +449,32 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Leaf(text) => {
                 leaf::begins_with_a_capital(text)
                     && leaf::kind(text) == Kind::Name
-                    && self.sight.get(text).is_none_or(Vec::is_empty)
+                    && !self.is_hidden_here(node, text)
                     && self.is_no_value(text)
             }
             Item::Seq {
                 bracket: Bracket::Round,
                 children,
             } => {
-                let head = children.first().and_then(|&k| self.leaf(k));
-                head.is_some_and(|head| {
+                let head = children.first().and_then(|&k| Some((k, self.leaf(k)?)));
+                head.is_some_and(|(at, head)| {
                     TYPE_HEADS.contains(&head)
-                        && self.sight.get(head).is_none_or(Vec::is_empty)
-                        && !self.definitions.meanings.contains_key(head)
+                        && !self.is_hidden_here(at, head)
+                        && self.defined(at, head).is_none()
                 })
             }
             Item::Seq { .. } => false,
         }
     }
 
-    /// Whether a record or an enum and an operator have the name that stands here.
+    /// Whether a record or an enum and an operator have the name that stands here; a record also where it is not written as
+    /// it must be.
     fn is_a_record_and_an_operator(&self, node: usize) -> bool {
         let Some(name) = self.name(node) else {
             return false;
         };
-        let has_it = |&of: &usize| self.leaf(of) == Some(name);
-        let is_a_record = self.definitions.types.contains_key(name);
-        is_a_record
-            && self
-                .operators()
-                .any(|of| self.tree.children(of).get(1).is_some_and(has_it))
+        let is_one = self.definitions.types.contains_key(name) || self.names_a_record(name);
+        is_one && self.names_an_operator(name)
     }
 
     fn type_written(&mut self, node: usize) -> Declared {

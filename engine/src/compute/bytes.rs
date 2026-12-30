@@ -68,7 +68,6 @@ impl InBytes for Cells {
             seen,
             ticks,
             forced,
-            dropped,
             partly,
             computed,
             unread,
@@ -77,6 +76,7 @@ impl InBytes for Cells {
             arranged: _,
             stood: _,
             restless: _,
+            pictures: _,
             habits: _,
             known: _,
             frames: _,
@@ -102,7 +102,6 @@ impl InBytes for Cells {
         seen.puts(out)?;
         ticks.puts(out)?;
         forced.puts(out)?;
-        dropped.puts(out)?;
         partly.puts(out)?;
         computed.puts(out)?;
         resized.puts(out)
@@ -126,7 +125,6 @@ impl InBytes for Cells {
             seen: InBytes::takes(from)?,
             ticks: InBytes::takes(from)?,
             forced: InBytes::takes(from)?,
-            dropped: InBytes::takes(from)?,
             partly: InBytes::takes(from)?,
             computed: InBytes::takes(from)?,
             resized: InBytes::takes(from)?,

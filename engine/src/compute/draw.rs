@@ -7,8 +7,9 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use super::again::{Beside, Found, Of};
 use super::cells::Key;
-use super::collections::ELEMENTS;
+use super::collections::{ELEMENTS, MOST_STEPS};
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::limits::Aside;
@@ -19,7 +20,7 @@ use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, LOST, Mask, Piece};
-use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Room, Shape, V3, Values, View};
+use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View};
 use crate::drawing::{Drawing, Mixes, Steps};
 use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
@@ -68,8 +69,13 @@ struct Current {
     why: Option<Lack>,
     /// What must be computed before a device can draw it.
     outside: Vec<Task>,
-    /// Whether a device has drawn all of it.
+    /// Whether nothing is left to draw: a device has drawn all of it, or it comes out as the last one here.
     is_drawn: bool,
+    /// What its picture hangs on, if that is to be kept for the next tick, and the last picture where it comes out as that.
+    of: Option<Of>,
+    again: Option<Data>,
+    /// The last picture where only a part of it comes out as another.
+    beside: Option<Box<Beside>>,
     /// What counted before the CPU began to draw it in the place of a device that is not ready yet.
     aside: Option<Aside>,
 }
@@ -81,8 +87,8 @@ enum OnADevice {
     Needs(Vec<Task>),
     /// The CPU draws it.
     Not,
-    /// The CPU draws it until the device is ready.
-    NotYet,
+    /// The CPU draws it until the device is ready, and that takes it so many seconds.
+    NotYet(f64),
 }
 
 enum Scene {
@@ -231,6 +237,46 @@ impl Current {
         }
     }
 
+    /// The strokes, built on so many threads: all, or beside the last picture those that can cover something where it changes.
+    fn strokes(&mut self, threads: usize) -> Vec<Shape> {
+        let Scene::Strokes(strokes) = &mut self.scene else {
+            unreachable!("it draws strokes")
+        };
+        let (shapes, reach) = match self.beside.take() {
+            Some(beside) => {
+                let last = (beside.strokes(), &beside.partly);
+                let (shapes, changes, reach) = strokes.shapes_beside(last, (&self.rays, threads));
+                if changes.is_empty() {
+                    let again = beside.picture.as_others();
+                    self.again = Some(again.expect("it is a raster (`Target::may_keep_tiles`)"));
+                    self.is_drawn = true;
+                } else {
+                    self.target.keeps_but(&beside.picture, changes);
+                }
+                (shapes, reach)
+            }
+            None => {
+                let shapes = strokes.shapes(&self.rays, threads);
+                let reach = self.of.iter().flat_map(|_| shapes.iter().map(Reach::of));
+                let reach = reach.collect();
+                (shapes, reach)
+            }
+        };
+        if let Some(of) = &mut self.of {
+            of.strokes().reach(reach);
+        }
+        shapes
+    }
+
+    /// Lets all of it be drawn where only a part was to be, with all strokes, built on so many threads. Whether that is new.
+    fn draws_all(&mut self, threads: usize) -> bool {
+        let Some(of) = self.of.as_mut().filter(|_| self.target.keeps_nothing()) else {
+            return false;
+        };
+        self.shapes = of.strokes().all(&self.rays, threads);
+        true
+    }
+
     /// Adds the bands behind the first one that several threads cover with it.
     fn look_ahead(&mut self) {
         let many = if self.threads > 1 {
@@ -307,11 +353,7 @@ impl<'t> Walk<'t, '_, '_> {
                     self.drawn.insert(at, drawings);
                     return Ok(false);
                 }
-                if let Some(aside) = current.aside.take() {
-                    self.counts_again(aside);
-                    current.elements = current.lasting;
-                }
-                self.elements -= current.elements;
+                self.no_longer_counts(&mut current);
                 if current.why.is_some() {
                     let mut why = vec![None; active.len()];
                     why[current.lane] = current.why;
@@ -319,7 +361,8 @@ impl<'t> Walk<'t, '_, '_> {
                     self.drawn.insert(at, drawings);
                     return Ok(false);
                 }
-                drawings.given[current.lane] = Some(current.target.done());
+                let lane = current.lane;
+                drawings.given[lane] = Some(self.picture_of(at, current));
             }
             let mut lanes = active.iter().zip(&drawings.given);
             let Some(lane) = lanes.position(|(&a, given)| a && given.is_none()) else {
@@ -328,6 +371,44 @@ impl<'t> Walk<'t, '_, '_> {
             };
             drawings.current = Some(self.drawing_in(at, drawing, lane)?);
         }
+    }
+
+    /// What a drawing gives that is done.
+    fn picture_of(&mut self, at: Key, current: Current) -> Data {
+        let picture = match current.again {
+            Some(picture) => picture,
+            None => current.target.done(),
+        };
+        if let Some(of) = current.of {
+            self.cells.pictures.keep((at, current.lane), of, &picture);
+        }
+        picture
+    }
+
+    /// Whether these strokes come out as the last ones at this place. Else they may say what their picture hangs on.
+    fn come_again(&mut self, at: Key, current: &mut Current) -> bool {
+        let Scene::Strokes(strokes) = &current.scene else {
+            return false;
+        };
+        // In an instance that is gone with the tick the next one finds nothing.
+        if !self.lets_stand || !self.frames[&at.0].lets_stand() {
+            return false;
+        }
+        let (at, drawn) = (
+            (at, current.lane),
+            (strokes, &current.rays, &current.target),
+        );
+        let by_a_device = self.turn.by.is_a_device();
+        let pictures = &mut self.cells.pictures;
+        match pictures.find(at, drawn, by_a_device, self.cells.ticks) {
+            Found::Again(picture) => {
+                current.again = Some(picture);
+                current.is_drawn = true;
+            }
+            Found::Another(of, beside) => (current.of, current.beside) = (Some(of), beside),
+            Found::Alone => {}
+        }
+        current.is_drawn
     }
 
     /// The drawing of this lane before its first slot computes.
@@ -400,6 +481,9 @@ impl<'t> Walk<'t, '_, '_> {
             why: None,
             outside: Vec::new(),
             is_drawn: false,
+            of: None,
+            again: None,
+            beside: None,
             aside: None,
         };
         if view.is_none() {
@@ -434,6 +518,9 @@ impl<'t> Walk<'t, '_, '_> {
             why: None,
             outside: Vec::new(),
             is_drawn: false,
+            of: None,
+            again: None,
+            beside: None,
             aside: None,
         };
         loop {
@@ -443,7 +530,7 @@ impl<'t> Walk<'t, '_, '_> {
                 break;
             }
         }
-        self.elements -= current.elements;
+        self.no_longer_counts(&mut current);
         Ok(current.target.done())
     }
 
@@ -503,7 +590,10 @@ impl<'t> Walk<'t, '_, '_> {
                 (_, Some(_)) => {}
                 (Says::Fragment, None) => {
                     let slot = drawing.option(says).map(|slot| (at.0, slot));
-                    if !self.shapes_cover(current, slot)? {
+                    let begins = current.bands.is_empty() && slot.is_none();
+                    if !(begins && self.come_again(at, current))
+                        && !self.shapes_cover(current, slot)?
+                    {
                         return Ok(false);
                     }
                 }
@@ -557,6 +647,15 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(true)
     }
 
+    /// Nothing of a drawing that is done counts any more but what it gives.
+    fn no_longer_counts(&mut self, current: &mut Current) {
+        if let Some(aside) = current.aside.take() {
+            self.counts_again(aside);
+            current.elements = current.lasting;
+        }
+        self.elements -= current.elements;
+    }
+
     /// Counts what a drawing makes and holds while it goes on, before it makes it.
     fn hold(&mut self, current: &mut Current, elements: usize) -> Result<(), &'static str> {
         current.elements += self.room_for(elements)?;
@@ -583,13 +682,23 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 self.hold(current, current.scene.makes(Says::Fragment))?;
                 current.lasting = current.elements;
+                let threads = self.threads();
                 current.shapes = match &mut current.scene {
-                    Scene::Mesh(of) => of.shapes(&current.rays),
-                    Scene::Strokes(of) => of.shapes(&current.rays),
+                    Scene::Mesh(of) => of.shapes(&current.rays, threads),
+                    Scene::Strokes(_) => current.strokes(threads),
                     Scene::Texts(of) => of.shapes(&current.rays),
                 };
+                if current.is_drawn {
+                    return Ok(true);
+                }
             }
-            match self.drawn_by_a_device(current, slot)? {
+            let mut drawn = self.drawn_by_a_device(current, slot)?;
+            // It may have no room for the last picture beside this one. And the CPU never draws a part of what is the device's.
+            let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
+            if is_refused && self.turn.by.is_a_device() && current.draws_all(self.threads()) {
+                drawn = self.drawn_by_a_device(current, slot)?;
+            }
+            match drawn {
                 OnADevice::IsDrawn => {
                     current.is_drawn = true;
                     return Ok(true);
@@ -598,8 +707,12 @@ impl<'t> Walk<'t, '_, '_> {
                     current.outside = tasks;
                     return Ok(false);
                 }
-                OnADevice::NotYet => current.aside = Some(self.counts_not()),
-                OnADevice::Not => {}
+                OnADevice::NotYet(takes) => {
+                    self.in_its_place -= takes;
+                    current.aside = Some(self.counts_not());
+                    current.of = None;
+                }
+                OnADevice::Not => current.of.iter_mut().for_each(Of::is_by_the_cpu),
             }
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
@@ -650,7 +763,11 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let content = target.content();
         let before: Vec<_> = content.before.iter().map(Holds::one).collect();
-        let rasters_before = content.before.iter().filter_map(Holds::each);
+        let last = content
+            .last
+            .iter()
+            .flat_map(|(parts, _)| parts.iter().copied());
+        let rasters_before = content.before.iter().filter_map(Holds::each).chain(last);
         let is_a_color = matches!(content.fields[..], [Mixes::AsAColor]);
         let of_the_corners = match &current.scene {
             Scene::Mesh(of) if fragment.is_none() && !shapes.is_empty() => {
@@ -669,7 +786,7 @@ impl<'t> Walk<'t, '_, '_> {
                 reads_the_color: fragment.reads_the_color(),
                 reads_the_place: fragment.reads_the_place(),
             },
-            (Scene::Texts(_), _) => return Ok(OnADevice::Not),
+            (Scene::Texts(of), _) => Values::OfTheTexts(of.colors_of_all()),
         };
         let drawn = Drawn {
             rays,
@@ -679,12 +796,16 @@ impl<'t> Walk<'t, '_, '_> {
             before: &before,
             has_depths: content.has_depths,
             asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
+            changes: content.last.as_ref().map(|&(_, changes)| changes),
+            has_colors: matches!(&current.scene, Scene::Strokes(of) if of.has_colors()),
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
             numbers: current.scene.of_a_hit(),
             most: self.steps_left_on_the_device(),
             made: Cell::new(0),
+            most_for_the_sheet: MOST_STEPS.saturating_sub(self.for_the_sheets),
+            for_the_sheet: Cell::new(0),
             left: self.in_its_place,
             takes: Cell::new(0.0),
         };
@@ -696,7 +817,7 @@ impl<'t> Walk<'t, '_, '_> {
             texels.map_err(str::to_string)
         };
         let sides = [target.width, target.height].map(|side| side as u32);
-        let threads = Blocks::default().threads;
+        let threads = self.threads();
         let drawing = Drawing::new(
             (drawn, kernel),
             (sides, content.fields.clone(), rasters_before.collect()),
@@ -707,13 +828,12 @@ impl<'t> Walk<'t, '_, '_> {
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device draws it")
         };
-        let parts = match device.draw(&drawing) {
+        let drawn = device.draw(&drawing);
+        self.for_the_sheets += steps.for_the_sheet.get();
+        let parts = match drawn {
             Ok(parts) => parts,
             Err(Refusal::TooLarge | Refusal::NotFinite(_)) => return Ok(OnADevice::Not),
-            Err(Refusal::NotYet) => {
-                self.in_its_place -= steps.takes.get();
-                return Ok(OnADevice::NotYet);
-            }
+            Err(Refusal::NotYet) => return Ok(OnADevice::NotYet(steps.takes.get())),
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
         self.on_the_device = self.on_the_device.saturating_add(steps.made.get());
@@ -738,12 +858,17 @@ impl<'t> Walk<'t, '_, '_> {
         self.fragment(functions[current.lane], of, &current.target.drawn())
     }
 
-    /// How many threads are worth the shapes of a drawing.
-    fn threads_for(&self, current: &Current) -> usize {
-        let threads = match &self.turn.by {
+    /// How many threads it may take.
+    fn threads(&self) -> usize {
+        match &self.turn.by {
             By::Cpu(blocks) => blocks.threads,
             By::Device(_) => Blocks::default().threads,
-        };
+        }
+    }
+
+    /// How many threads are worth the shapes of a drawing.
+    fn threads_for(&self, current: &Current) -> usize {
+        let threads = self.threads();
         let Some(first) = current.bands.front().filter(|_| threads > 1) else {
             return 1;
         };

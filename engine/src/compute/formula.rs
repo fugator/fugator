@@ -172,8 +172,7 @@ impl Walk<'_, '_, '_> {
                     && self.typed.stays.of[node] != Stay::Stands
                     && !self.typed.gpu_values.contains_key(&node)
                     && !self.typed.filled.contains(&node)
-                    && !self.is_an_unfinished_kernel(node)
-                    && !self.typed.unfinished.doubtful.contains(&node) =>
+                    && !self.is_an_unfinished_kernel(node) =>
             {
                 Some(op)
             }

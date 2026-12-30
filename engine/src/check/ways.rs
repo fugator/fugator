@@ -43,8 +43,6 @@ struct Use {
     open: Vec<Vec<usize>>,
     /// It is a form with which the library mixes: no instance has to compute there.
     mixes: bool,
-    /// The model goes to another instance too, the one for what another type variable of the method stands for.
-    is_led_elsewhere: bool,
 }
 
 impl Use {
@@ -198,16 +196,6 @@ impl Ways {
         open.flat_map(|of| of.forms.iter().copied())
     }
 
-    /// Whether the model goes to another instance too at this place.
-    pub(super) fn leads_elsewhere(&self, node: usize) -> bool {
-        self.uses.get(&node).is_some_and(|of| of.is_led_elsewhere)
-    }
-
-    /// The same at one of these places.
-    pub(super) fn lead_elsewhere(&self) -> bool {
-        self.uses.values().any(|of| of.is_led_elsewhere)
-    }
-
     /// The places from which a method runs, each with the calls that give its type: by its name, and where the
     /// library mixes, but not texel by texel.
     pub(crate) fn to(&self, method: usize) -> Vec<(usize, Vec<usize>)> {
@@ -262,7 +250,8 @@ impl Checker<'_, '_> {
                     tree.head(form) == Some("xfade") && !scoped.mixes(tree, form)
                 })
             }
-            (Some("lerp" | "mix" | "smooth" | "xfade"), Role::Hole { .. }) => true,
+            (Some("lerp" | "mix" | "smooth"), Role::Hole { .. }) => true,
+            (Some("xfade"), Role::Apart(_)) => true,
             _ => false,
         };
         let mut uses = HashMap::new();
@@ -309,26 +298,12 @@ impl Checker<'_, '_> {
                     of.forms = methods.iter().filter(is_named).copied().collect();
                     let named = of.forms.clone();
                     let interface = &scoped.interfaces[interface].name;
-                    let taken = |checker: &Self, typ: Type| {
-                        let written = checker.types.written(checker.types.off_the_gpu(typ));
-                        let is_taken = |of: &&Instance| {
-                            Some(&of.of) == written.as_ref() && of.interface == *interface
-                        };
-                        let taken = instances.iter().find(is_taken).map(|of| of.form);
-                        let mut forms = named.clone();
-                        forms.retain(|&form| Some(instance(form)) == taken);
-                        forms
-                    };
-                    for other in self.other_variables(node) {
-                        let led = taken(self, other);
-                        let is_there = |&(typ, _): &(Type, _)| taken(self, typ) == led;
-                        of.is_led_elsewhere |= !led.is_empty() && !types.iter().any(is_there);
-                    }
                     // Of one type that is known it is that of its instance.
-                    let written = typ.and_then(|typ| self.types.written(typ));
-                    let met = instances
-                        .iter()
-                        .filter(|of| Some(&of.of) == written.as_ref());
+                    let written = typ.map(|typ| [typ, self.types.in_a_gpu_body(typ)]);
+                    let written: Vec<Declared> = (written.into_iter().flatten())
+                        .filter_map(|typ| self.types.written(typ))
+                        .collect();
+                    let met = instances.iter().filter(|of| written.contains(&of.of));
                     let met: Vec<usize> = met.map(|of| of.form).collect();
                     if of.forms.iter().any(|&form| met.contains(&instance(form))) {
                         of.forms.retain(|&form| met.contains(&instance(form)));
@@ -339,8 +314,14 @@ impl Checker<'_, '_> {
                         calls,
                         by_texel: false,
                     };
+                    let mut taken = |typ: Type| {
+                        let taken = self.instance_for(interface, typ, &instances);
+                        let mut forms = named.clone();
+                        forms.retain(|&form| Some(instance(form)) == taken);
+                        forms
+                    };
                     for (typ, calls) in types {
-                        let forms = taken(self, typ);
+                        let forms = taken(typ);
                         if !forms.is_empty() {
                             of.by_types.push(way(forms, calls));
                         }
@@ -471,10 +452,10 @@ impl Checker<'_, '_> {
         let typ = self.types.substituted(typ, worth);
         let taken = match interface {
             Some((interface, _)) => {
-                let written = self.types.written(self.types.off_the_gpu(typ));
-                let forms = scoped.interfaces[interface].forms.iter();
-                let forms = forms.filter(|&(of, _)| Some(of) == written.as_ref());
-                forms.map(|(_, &form)| form).collect()
+                let interface = &scoped.interfaces[interface].name;
+                let instances = self.instances_written();
+                let taken = self.instance_for(interface, typ, &instances);
+                taken.into_iter().collect()
             }
             None => {
                 let instances = self.instances_written();
@@ -504,7 +485,7 @@ impl Checker<'_, '_> {
 
     /// For each call of a method and for each bare name of one those that it may run: that of the instance for its type,
     /// or where the type is a type variable, that of each instance (IFACE-42).
-    pub(super) fn method_calls(&self) -> HashMap<usize, Vec<usize>> {
+    pub(super) fn method_calls(&mut self) -> HashMap<usize, Vec<usize>> {
         let (tree, scoped) = (self.tree, self.scoped);
         let name = |form: usize, part: usize| {
             let part = tree.children(form).get(part);
@@ -523,15 +504,16 @@ impl Checker<'_, '_> {
         }
         let methods = scoped.defops.iter().filter(|of| of.free);
         let methods: Vec<usize> = methods.map(|of| of.node).collect();
+        let instances = self.instances_written();
         let run = calls.into_iter().filter_map(|(node, defop, interface)| {
             let of = &scoped.defops[defop];
             let typ = *self.instantiated.get(&node)?.get(&of.variables.start)?;
-            let typ = self.types.off_the_gpu(typ);
             let is_a_variable = matches!(self.types.name(typ), Some(Name::Rigid(_)));
-            let written = self.types.written(typ);
-            let forms = scoped.interfaces[interface].forms.iter();
-            let forms = forms.filter(|&(of, _)| is_a_variable || Some(of) == written.as_ref());
-            let forms: Vec<usize> = forms.map(|(_, &form)| form).collect();
+            let interface = &scoped.interfaces[interface];
+            let taken = self.instance_for(&interface.name, typ, &instances);
+            let forms = interface.forms.values().copied();
+            let forms = forms.filter(|&form| is_a_variable || Some(form) == taken);
+            let forms: Vec<usize> = forms.collect();
             let called = name(of.node, 0);
             let is_one = |&&method: &&usize| {
                 name(method, 0) == called
@@ -547,6 +529,7 @@ impl Checker<'_, '_> {
     /// Finds which functions each call runs.
     pub(super) fn find_meant(&mut self) {
         self.meant = Arc::new(Meant::new(self.tree, self.scoped, &self.method_calls()));
+        self.flow.is_settled = true;
     }
 
     /// The hints on a function that reads something where it stands and is called elsewhere (`W-HINWEIS-03`), and those on
@@ -566,25 +549,6 @@ impl Checker<'_, '_> {
         if let Some(reason) = cues.open {
             self.leave_open(reason);
         }
-    }
-
-    /// What the type variables of the method that stands here are at its place, beside that of its interface.
-    fn other_variables(&mut self, node: usize) -> Vec<Type> {
-        let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[node] else {
-            return Vec::new();
-        };
-        let mut others = self.scoped.defops[defop].variables.clone();
-        others.next();
-        let fresh = self.instantiated.get(&node);
-        let others: Vec<Type> = fresh.map_or_else(Vec::new, |fresh| {
-            others.filter_map(|of| fresh.get(&of).copied()).collect()
-        });
-        let mut found = Vec::new();
-        for other in others {
-            found.push(other);
-            found.extend(self.at_calls(other, node).into_iter().map(|(of, _)| of));
-        }
-        found
     }
 
     fn over_raster(&self, of: Type) -> bool {
@@ -608,20 +572,29 @@ impl Checker<'_, '_> {
         written.collect()
     }
 
+    /// The instance that the program writes for this type. In a GPU body a value on the GPU counts as its texel, as a part of
+    /// another type too (GPU-79); on the top level a type that has only that one has a finding.
+    fn instance_for(&mut self, interface: &str, of: Type, written: &[Instance]) -> Option<usize> {
+        let inside = self.types.in_a_gpu_body(of);
+        [of, inside].into_iter().find_map(|of| {
+            let of = self.types.written(of)?;
+            let mut written = written.iter();
+            let own = written.find(|one| one.interface == interface && one.of == of);
+            own.map(|one| one.form)
+        })
+    }
+
     /// The instances of `Lerp` that compute where values of this type are mixed: its own, and without one, for a raster,
     /// a value on the GPU or a record, those of its parts (IFACE-28, FADE-52).
     fn instances_at(&mut self, of: Type, instances: &[Instance]) -> Vec<usize> {
         let (mut todo, mut met, mut found) = (vec![of], HashSet::new(), Vec::new());
         while let Some(of) = todo.pop() {
-            let written = self.types.written(of);
-            let is_one =
-                |one: &&Instance| one.interface == "Lerp" && Some(&one.of) == written.as_ref();
-            if let Some(own) = instances.iter().find(is_one) {
-                found.push(own.form);
+            if let Some(own) = self.instance_for("Lerp", of, instances) {
+                found.push(own);
                 continue;
             }
             match self.types.name(of) {
-                Some(Name::Raster(_)) => todo.extend(self.types.args(of).to_vec()),
+                Some(Name::Raster(_) | Name::Pair) => todo.extend(self.types.args(of).to_vec()),
                 Some(Name::Defined(record)) if met.insert(record) => {
                     // An enum has none by its parts, and neither has a record without a `derive`.
                     let lerp = self.scoped.common(Common::Lerp);

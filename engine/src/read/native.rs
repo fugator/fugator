@@ -19,6 +19,12 @@ impl<'a> Tree<'a> {
         })
     }
 
+    /// Whether this `defop` stands in the text as a `defnative`: its head came in for the whole form.
+    pub(crate) fn was_a_native(&self, node: usize) -> bool {
+        let head = self.children(node).first();
+        head.is_some_and(|&head| self.nodes[head].from == self.nodes[node].from)
+    }
+
     fn as_a_defop(&self, node: usize) -> Part<'a> {
         let children = self.children(node);
         let (written, options) = children.split_at(children.len().min(WRITTEN));

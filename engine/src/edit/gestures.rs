@@ -25,7 +25,7 @@ pub(super) fn written(text: &str, gesture: &Gesture) -> Result<Change, Refusal> 
 }
 
 /// The one expression of a text that a gesture brings along.
-fn one(text: &str) -> Result<Tree<'_>, Refusal> {
+pub(super) fn one(text: &str) -> Result<Tree<'_>, Refusal> {
     let tree = read::read(text).ok().filter(|tree| tree.tops().len() == 1);
     tree.ok_or_else(|| Refusal::Text(text.to_string()))
 }
@@ -37,7 +37,7 @@ fn typed(text: &str) -> Result<Piece, Refusal> {
 }
 
 /// Whether a text can be a name that something binds.
-fn name(text: &str) -> Result<&str, Refusal> {
+pub(super) fn name(text: &str) -> Result<&str, Refusal> {
     let tree = one(text).map_err(|_| Refusal::Name(text.to_string()))?;
     let is_a_name = tree.leaf(0) == Some(text) && leaf::kind(text) == Kind::Name;
     // MOD: a name with `/` is one of another module. LET-10: a core form is never bound.
@@ -48,7 +48,7 @@ fn name(text: &str) -> Result<&str, Refusal> {
 }
 
 /// Whether a text can be the name of a `defop` (DEFOP-12).
-fn name_of_a_definition(text: &str) -> Result<&str, Refusal> {
+pub(super) fn name_of_a_definition(text: &str) -> Result<&str, Refusal> {
     let fits = leaf::initial(name(text)?) == Initial::Small && !text.starts_with("def");
     fits.then_some(text)
         .ok_or_else(|| Refusal::Name(text.to_string()))

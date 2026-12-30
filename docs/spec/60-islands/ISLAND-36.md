@@ -95,7 +95,7 @@ Ebenso mit Events, auch wenn die Island dabei auf das Raster wechselt:
 ```python
 def own_clock(turn, sender):
     """The clock by which a tick reads what `sender` sent: its own; its own output as with blocks of one sample."""
-    return Clock(turn.clock.rate, turn.clock.step, 1) if sender == turn.name else turn.clock
+    return replace(turn.clock, block=1) if sender == turn.name else turn.clock
 
 
 def own_offset(turn, sender, written):

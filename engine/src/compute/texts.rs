@@ -293,6 +293,11 @@ impl Texts {
         self.looks.iter().map(shape).collect()
     }
 
+    /// The colours of all texts, as [`Texts::shapes`] gives their shapes.
+    pub(super) fn colors_of_all(&self) -> &[[f32; 4]] {
+        &self.colors
+    }
+
     /// The colours of these hits.
     pub(super) fn colors(&self, hits: &[Hit]) -> Data {
         let colors = hits.iter().map(|hit| self.colors[hit.shape as usize]);

@@ -70,3 +70,21 @@ Bei einem anderen Namen, den das Programm nicht definiert, hält das Modell weit
   ((Q x) x)
   (_ 0))
 ```
+
+Hat ein Name zwei Definitionen ([[TYPE-33]]) und ist er in keiner ein Fall, bleibt er auch nach der Reparatur keiner. Ist er in einer der beiden ein Fall, ist er hier kein Fehler; der andere Fall in Zeile 5 ist einer, denn `7` ist kein `M`:
+
+```fuga finding=E-NAME-02@2,E-MUSTER-02@4
+(defrecord P (a Int))
+(defrecord P (a Float))
+(match (P :a 1)
+  ((P x) x)
+  (_ 0))
+```
+
+```fuga finding=E-NAME-02@2,E-MUSTER-02@5
+(defrecord R (x Int))
+(defenum M (R) (W))
+(match 7
+  ((R) 0)
+  ((W) 1))
+```

@@ -66,6 +66,22 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(data, active))
     }
 
+    /// The value of a parameter that its call leaves out: its default, which the instance has computed (DEFOP-33).
+    pub(super) fn compute_param(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
+        let (instance, param) = at;
+        let default = self.scoped.default_of(param).expect("it has one");
+        let column = Column {
+            active,
+            ..self.computed((instance, default)).clone()
+        };
+        let is_stateless = self.frames[&instance].is_stateless();
+        if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
+            let column = self.shows(at, column.clone().into())?;
+            self.write((instance, name), column);
+        }
+        Ok(column)
+    }
+
     /// What the fields on this path give of one of these values, and the lane in which it stands there.
     pub(super) fn in_a_lane<'d>(
         &self,

@@ -260,6 +260,7 @@ const ONTO: &[&str] = &[
     "(draw-strokes strich :into c)",
     // Onto one of the tick before too, and then again.
     "(draw-strokes strich :into (draw dreieck :into (prev c c) :blend :add) :blend :max)",
+    "(hud (text \"ab\" :size 0.8 :into c) \"fps 60\")",
     // And its colours in the shapes, too.
     "(draw dreieck :fragment (fn [f i] (* (sample c (vec2 f.color.a 0.5)) f.color)))",
     "(draw-strokes strich :into c
