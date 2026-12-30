@@ -618,6 +618,8 @@ struct Stopped {
     at: Option<Place>,
     /// What is found all the same, where it does not know the rest.
     sure: Vec<Finding>,
+    /// How many versions had come, in a run over several ones.
+    came: Option<usize>,
 }
 
 impl Stopped {
@@ -636,6 +638,7 @@ impl From<&'static str> for Stopped {
             reason,
             at: None,
             sure: Vec::new(),
+            came: None,
         }
     }
 }
@@ -814,8 +817,8 @@ fn of_versions(
     let readable = &versions[..are_readable.count()];
     let of_hints =
         hinted(readable, stages, &mut anew, &script.computer).map_err(|of| stop(of, Vec::new()))?;
-    findings.extend(of_hints);
-    let findings = passed(&versions, findings)?;
+    findings.extend(of_hints.iter().map(|(_, of)| of.clone()));
+    let mut findings = passed(&versions, findings)?;
     if let Some(of) = versions.iter().find(|of| of.scoped.leaves_a_lamp_open) {
         return Err(stop(of.stopped(part::HOLES), findings));
     }
@@ -827,12 +830,20 @@ fn of_versions(
         stages,
         anew: &mut anew,
     };
-    match computed(block, &script, &findings) {
+    let computed = computed(block, &script, &findings);
+    if let Err(Stopped {
+        came: Some(came), ..
+    }) = &computed
+    {
+        // What a run finds at the hints of a version it finds when that comes.
+        findings.retain(|of| !of_hints.iter().any(|(k, later)| k >= came && later == of));
+    }
+    match computed {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
         }),
-        Err(of) if of.at.is_some() || of.reason == part::HINTS => Err(stop(of, findings)),
+        Err(of) if of.at.is_some() || part::is_of_a_hint(of.reason) => Err(stop(of, findings)),
         // In a tick: of several versions the first that has such a place.
         Err(of) => {
             let mut stopped = versions.iter().map(|version| version.stopped(of.reason));
@@ -850,9 +861,13 @@ fn at_a_stage(
     came: usize,
     reason: &'static str,
 ) -> Stopped {
-    match stages[..came].last() {
-        Some(stage) if reason == part::HINTS => versions[stage.version].stopped(reason),
+    let of = match stages[..came].last() {
+        Some(stage) if part::is_of_a_hint(reason) => versions[stage.version].stopped(reason),
         _ => reason.into(),
+    };
+    Stopped {
+        came: Some(came),
+        ..of
     }
 }
 
@@ -1166,13 +1181,14 @@ fn renamed(versions: [&Version<'_>; 2]) -> Vec<Finding> {
 
 /// What is found at the hints of each version that a stage brings, seen from the version that runs when it comes: where a
 /// swap was refused that is the one before (SWAP-48). Behind a version that does not run nothing is found, and nothing
-/// where the engine does not know what a hint names, as the swap itself stops there.
+/// where the engine does not know what a hint names, as the swap itself stops there. Each stands with the number of its
+/// stage.
 fn hinted<'v>(
     versions: &[Version<'v>],
     stages: &[block::Stage],
     anew: Anew<'_, 'v>,
     says: &[pace::Host],
-) -> Result<Vec<Finding>, Stopped> {
+) -> Result<Vec<(usize, Finding)>, Stopped> {
     let runs = |of: &Version<'_>| {
         let is_open = of.checked.open.is_some() || of.scoped.leaves_a_lamp_open;
         !is_open && !of.checked.findings.iter().any(Finding::is_error)
@@ -1219,7 +1235,7 @@ fn hinted<'v>(
         let script = (Vec::new(), says.to_vec());
         ran = session::run(block, inputs, script, by, &mut running, go_on);
     }
-    let mut out = Vec::new();
+    let mut out: Vec<(usize, Finding)> = Vec::new();
     for (k, is_open) in with_hints {
         let running = match (is_open, running.get(k)) {
             (true, Some(&running)) => running,
@@ -1232,8 +1248,11 @@ fn hinted<'v>(
         let Some(found) = of(running, k) else {
             break;
         };
-        let new: Vec<Finding> = found.into_iter().filter(|of| !out.contains(of)).collect();
-        out.extend(new);
+        for of in found {
+            if !out.iter().any(|(_, known)| *known == of) {
+                out.push((k, of));
+            }
+        }
     }
     Ok(out)
 }
@@ -1307,7 +1326,7 @@ fn at_its_place(
 ) -> Stopped {
     let of_a_type = checked.place.filter(|of| of.0 == reason);
     let of_a_hint = || match reason {
-        part::HINTS => moved::at_which_it_stops(tree),
+        part::HINTS | part::HINT_OUT => moved::at_which_it_stops(tree),
         _ => None,
     };
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
@@ -1457,7 +1476,9 @@ fn unreadable(line: u32) -> Finding {
 }
 
 fn stop(of: impl Into<Stopped>, mut findings: Vec<Finding>) -> Outcome {
-    let Stopped { reason, at, sure } = of.into();
+    let Stopped {
+        reason, at, sure, ..
+    } = of.into();
     findings.extend(sure);
     Outcome::Stop {
         reason: reason.to_string(),
