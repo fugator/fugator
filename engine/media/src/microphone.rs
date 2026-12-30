@@ -9,7 +9,7 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Device, FromSample, I24, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
 use fugator::media::{Input, Microphone, Stretch};
 
-use crate::device::{Held, OPENS, Way, config, device, fails, says, with_at_once};
+use crate::device::{Held, OPENS, Way, config, fails, opened, says, with_at_once};
 use crate::later::Later;
 use crate::{locked, seconds};
 
@@ -38,25 +38,26 @@ struct Open {
 
 /// Opens a microphone.
 pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
-    let (hears, heard) = channel();
-    let problem = Arc::new(Mutex::new(None));
-    let at_once = Arc::new(AtomicUsize::new(0));
-    let last = Arc::new(Mutex::new(Instant::now()));
-    let (named, channels, rate) = (of.device.map(str::to_string), of.channels, of.rate);
-    let of = Hearing {
-        hears,
-        at_once: Arc::clone(&at_once),
-        last: Arc::clone(&last),
-        is_mono: channels == 1,
-    };
-    let told = Arc::clone(&problem);
-    let (stream, (says, rate)) = Held::opens(Duration::ZERO, move || {
-        let device = device(Way::In, named.as_deref())?;
+    let (named, channels, rate) = (of.device.cloned(), of.channels, of.rate);
+    let opens = move |device: &Device| {
+        let (hears, heard) = channel();
+        let problem = Arc::new(Mutex::new(None));
+        let at_once = Arc::new(AtomicUsize::new(0));
+        let last = Arc::new(Mutex::new(Instant::now()));
+        let of = Hearing {
+            hears,
+            at_once: Arc::clone(&at_once),
+            last: Arc::clone(&last),
+            is_mono: channels == 1,
+        };
         // Of a device that has two channels the program is to hear the first, not what the system makes of both.
-        let config = config(Way::In, &device, channels.max(2), rate)?;
-        let stream = begins(&device, &config, of, told)?;
-        Ok((stream, (says(&device, &config), config.sample_rate())))
-    })?;
+        let config = config(Way::In, device, channels.max(2), rate)?;
+        let stream = begins(device, &config, of, Arc::clone(&problem))?;
+        let (says, rate) = (says(device, &config), config.sample_rate());
+        Ok((stream, (says, rate, heard, at_once, last, problem)))
+    };
+    let opens = move || opened(Way::In, named.as_ref(), opens);
+    let (stream, (says, rate, heard, at_once, last, problem)) = Held::opens(Duration::ZERO, opens)?;
     Ok(Box::new(Open {
         says,
         rate,

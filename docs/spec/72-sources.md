@@ -153,6 +153,8 @@ HEAD_PARTS.append(with_sources)
 
 ![[NR-222]]
 
+![[SRC-36]]
+
 ![[SRC-06]]
 
 ![[SRC-07]]
@@ -160,6 +162,8 @@ HEAD_PARTS.append(with_sources)
 ![[SRC-26]]
 
 ![[SRC-27]]
+
+![[SRC-37]]
 
 ## Was die Show an einen Eingang schickt
 
@@ -373,7 +377,7 @@ def by_itself(nodes, facts, computed=True):
 def on_own_lines(node, lines):
     line = next(lines)
     if isinstance(node, Atom):
-        return type(node)(node.text, line)
+        return replace(node, line=line)
     return Seq(node.open, tuple(on_own_lines(item, lines) for item in node.items), line)
 
 
@@ -447,7 +451,7 @@ Was sie aufruft, rechnet das Modell mit:
 Was ein Startwert ist, der endlich sein muss, und welche Literale darin stehen, sagt [[FINITE-19]]; die Funktionen stehen hier, weil sie Köpfe, Leser und Controls lesen:
 
 ```python
-BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim'}    # what makes a value of the values one writes in it, beside records and enums
+BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim', 'clip', 'score', 'Insert', 'Remove', 'Replace'}    # what makes a value of the values one writes in it, beside records and enums
 
 
 def written_starts(facts):
@@ -654,9 +658,10 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z`; hinter Kommas folgen die Umstellungen ihrer Zone ([[74-time]]) |
 | `;; @ 0 x :stored v` | als der Lauf begann, lag unter dem Namen `x` für ein `Stored` der Wert `v` ([[STORE-34]]) |
 | `;; @ k :stands s`, `;; @ k i :stands s` | ab Tick `k` rechnet `s` Sekunden lang nichts, oder die Island `i` nicht ([[LAG-27]]) |
+| `;; @ k i :takes s` | der Tick der Island `i`, der ab Tick `k` als nächster beginnt, rechnet `s` Sekunden lang ([[LAG-34]]) |
 | `;; @ k g :shows r` | ab Tick `k` zeigt der Bildschirm des `Output` `g` `r` Bilder in der Sekunde, bei 0 keines ([[LAG-28]]) |
 
-`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control, kein Trigger und keine Belegung des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]), das mehr sagt als `:stands`, `:shows` und `:stored`, lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. In einem Block mit Trennzeilen nennen die drei, was in der ersten Fassung steht. An einem Eingang mit `:from` ist `Send` ein Fehler ([[CUE-38]]); eine Zeile für ihn hält den Lauf am Kasten `show-engine` in [[63-transitions]] an.
+`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control, kein Trigger und keine Belegung des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]), das mehr sagt als `:stands`, `:takes`, `:shows` und `:stored`, lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. In einem Block mit Trennzeilen nennen die vier, was in der ersten Fassung steht. An einem Eingang mit `:from` ist `Send` ein Fehler ([[CUE-38]]); eine Zeile für ihn hält den Lauf am Kasten `show-engine` in [[63-transitions]] an.
 
 ```python
 SCRIPT, BEFORE = ';; @', ':stored'      # what a line of the script begins with; the word of one that says what a Stored held before the run (STORE-34)
@@ -802,7 +807,9 @@ def content_line(k, n, word, tree, text, wrong):
         value = DEVICES[tree.items[0].text].content(written)
     except ValueError:
         raise wrong from None
-    return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else None, value)
+    if value is None or isinstance(value, type(written)):    # an expression: as it is written, or written out (870-models)
+        return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else value)
+    return ScriptLine(k, n, 'device', word, CONTENT, None, value)
 ```
 
 ```pycon
@@ -877,7 +884,7 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 
 Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
 
-Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Werte vom Typ `PenEvent` kennt das Modell erst mit den Typen von [[SRC-04]] und hält an einer Zeile für den Stift an. Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
+Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Einen Strich liefert ein `Pen` auch, während es weg ist, denn dann zeichnet die Maus ([[SRC-35]]). Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
 
 ```python
 def begin_script(islands, text):
@@ -963,7 +970,7 @@ def deliver(islands, line):
         for out, v in last:
             post_from(islands, g, line.k, out, v)
         return
-    if not there:
+    if not there and islands.heads.devices[g].items[0].text != 'Pen':     # the mouse draws without a tablet, too (SRC-35)
         raise ValueError(f'Zeile {line.line}: {g} ist nicht da und liefert nichts')
     entry = islands.heads.outside[(g, port)]
     known = () if entry.node is islands.heads.devices[g] else islands.trees        # its kind names types of the library
@@ -1008,6 +1015,9 @@ def post_from(islands, sender, k, port, value):
     islands.post(Letter(Message(sender, k, n, SHOW.time(k)), port, value, SHOW.moment(k)))
 
 
+ONLY_IN_SCRIPT = []       # the heads of values that a line of the script writes and no program (86-devices)
+
+
 def script_value(islands, line, own):
     """The value of a line, read as the module of its line reads it, checked as an expression of the program and computed
     like an :init (PORT-22): what reads, has state or acts, also in the body of an operator it calls, and what has a
@@ -1032,7 +1042,7 @@ def script_value(islands, line, own):
     for code in unseen + [f.code for f in findings if f.line == line.line]:     # the line of a script is a comment of the program
         raise ValueError(f'{said} hat den Befund {code} und ist kein Wert des Drehbuchs')
     for open_ in [f'{LIBRARY}: {word} in Zeile {line.line}' for code, p, word, m in forced if code == LIBRARY] + facts.undetermined:
-        if open_ not in own:
+        if open_ not in own and open_ not in [f'{LIBRARY}: Operator {head} in Zeile {line.line}' for head in ONLY_IN_SCRIPT]:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
     for a in atoms(value):

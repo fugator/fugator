@@ -131,13 +131,13 @@ pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
 }
 
 /// Whether a time, which is not below zero, is at least so many seconds, exactly (STATE-28).
-pub(crate) fn is_at_least(units: i64, seconds: f32) -> bool {
-    !is_shorter(units.into(), seconds)
+pub(crate) fn is_at_least(units: i128, seconds: f32) -> bool {
+    !is_shorter(units, seconds)
 }
 
 /// Whether so many seconds lie as near to the older of two ages as to the newer, or nearer, exactly (NATIVE-06): not before
 /// the middle between them. No age is below zero, and the seconds are a number.
-pub(crate) fn is_as_near_to_the_older(newer: i64, older: i64, seconds: f32) -> bool {
+pub(crate) fn is_as_near_to_the_older(newer: i128, older: i128, seconds: f32) -> bool {
     let (whole, exponent) = parts(seconds);
     let twice = 2 * whole * SECOND;
     let twice = match exponent {
@@ -145,20 +145,22 @@ pub(crate) fn is_as_near_to_the_older(newer: i64, older: i64, seconds: f32) -> b
         0.. => twice << exponent.min(60),
         _ => twice >> (-exponent).min(127),
     };
-    newer == older || seconds > 0.0 && i128::from(newer) + i128::from(older) <= twice
+    newer == older || seconds > 0.0 && newer + older <= twice
 }
 
 /// Whether a time that goes on from `before` to `now` reaches another multiple of one over `rate` seconds, exactly
 /// (STATE-34). The rate is above zero; an infinite one has a multiple in each unit.
-pub(crate) fn reaches_another(before: i64, now: i64, rate: f32) -> bool {
+pub(crate) fn reaches_another(before: i128, now: i128, rate: f32) -> bool {
     let (whole, exponent) = parts(rate);
-    let (before, now) = (i128::from(before), i128::from(now));
     match exponent {
         // So high a rate has a multiple in each unit.
         15.. => now > before,
         _ => {
+            // From one point to the next the same multiples come again, so what lies before the last of these does not count.
+            let again = SECOND << (-exponent).clamp(0, 60);
+            let gone = before.div_euclid(again) * again;
             let multiples = |units: i128| {
-                let all = units * (whole << exponent.max(0));
+                let all = (units - gone) * (whole << exponent.max(0));
                 all.div_euclid(SECOND) >> (-exponent).clamp(0, 127)
             };
             multiples(now) > multiples(before)
@@ -171,6 +173,11 @@ pub(crate) fn of_int(seconds: i32) -> i64 {
     bounded(i128::from(seconds) * SECOND)
 }
 
+/// A time that the engine counts and a program sees, so much longer: it does not go beyond its bound (TIME-49).
+pub(crate) fn longer(before: i64, length: i128) -> i64 {
+    bounded(length.saturating_add(before.into()))
+}
+
 /// So many units as a `Duration`, outside its range the nearer bound.
 pub(crate) fn bounded(units: i128) -> i64 {
     let units = units.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
@@ -180,17 +187,38 @@ pub(crate) fn bounded(units: i128) -> i64 {
 /// So many seconds as the nearest whole number of units, at a tie the even one (TIME-11), outside
 /// the range of a `Duration` the nearer bound (LIB-25); NaN is 0 (LIB-26).
 pub(crate) fn of_float(seconds: f32) -> i64 {
-    if seconds.is_nan() {
-        return 0;
+    match seconds.is_infinite() {
+        true if seconds > 0.0 => i64::MAX,
+        true => i64::MIN,
+        false => bounded(later(0, SECOND, seconds)),
     }
-    let (whole, exponent) = parts(seconds);
-    let units = whole * SECOND;
-    let units = match exponent {
-        // From here on every `Float` lies outside the range, infinity among them.
-        64.. => i128::from(i64::MAX) + 1,
-        0.. => units << exponent,
+}
+
+/// A time that goes on by a span, which is not below zero, times a number: by the nearest whole number of units, at a tie
+/// the even one (STATE-49), and by none where the number is not finite (STATE-50). Beyond its bounds it does not go
+/// (TIME-49), so the step itself may be as long as from one of them to the other.
+pub(crate) fn later(before: i128, span: i128, by: f32) -> i128 {
+    let step = match by.is_finite() {
+        true => stretched(span.unsigned_abs(), by),
+        false => 0,
+    };
+    match by < 0.0 {
+        true => before.saturating_sub_unsigned(step),
+        false => before.saturating_add_unsigned(step),
+    }
+}
+
+/// How many units a span times the amount of a finite number has; the most that can be said where there are more.
+fn stretched(span: u128, by: f32) -> u128 {
+    let (whole, exponent) = parts(by);
+    let units = span * whole.unsigned_abs();
+    match exponent {
+        0.. if units == 0 || exponent.unsigned_abs() <= units.leading_zeros() => {
+            units << exponent.min(127)
+        }
+        0.. => u128::MAX,
         // Less than half a unit.
-        ..-100 => 0,
+        ..-120 => 0,
         _ => {
             let (kept, rest) = (units >> -exponent, units & ((1 << -exponent) - 1));
             match rest.cmp(&(1 << (-exponent - 1))) {
@@ -199,8 +227,7 @@ pub(crate) fn of_float(seconds: f32) -> i64 {
                 Ordering::Greater => kept + 1,
             }
         }
-    };
-    bounded(if seconds < 0.0 { -units } else { units })
+    }
 }
 
 /// The share of the period that the time has reached (TIME-12), 0.0 without one (TIME-13); where it
@@ -294,5 +321,56 @@ mod tests {
         assert_eq!(share(5, 0), 0.0);
         assert_eq!(share(5, -1), 0.0);
         assert_eq!(share(-1, i64::MAX), 1f32.next_down());
+    }
+
+    /// STATE-49, STATE-50: so many times as long, to the nearest unit and at a tie to the even one; nothing for what is no
+    /// finite number, and what is too much stays at the bound.
+    #[test]
+    fn a_span_is_stretched_to_the_nearest_unit() {
+        let stretched = |span, by| later(0, span, by);
+        for span in [0i128, 1, 2, 3, 5, 4_233_600_000, 1 << 76] {
+            for by in [1u8, 2, 3, 200] {
+                let whole = span * i128::from(by);
+                assert_eq!(stretched(span, by.into()), whole);
+                assert_eq!(stretched(span, -f32::from(by)), -whole);
+                // Half of it, a quarter and so on: never further than half a unit away.
+                for places in [1, 2, 7, 60] {
+                    let least = f32::from(by) * 2f32.powi(-places);
+                    let near = stretched(span, least);
+                    let away = (near << places) - whole;
+                    assert!(away.abs() <= 1 << (places - 1), "{span} times {least}");
+                    assert!(away.abs() < 1 << (places - 1) || near % 2 == 0);
+                    assert_eq!(stretched(span, -least), -near);
+                }
+            }
+            for none in [0.0, -0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e-45] {
+                assert_eq!(stretched(span, none), 0);
+            }
+        }
+        assert_eq!(stretched(SECOND, f32::MAX), i128::MAX);
+        assert_eq!(stretched(SECOND, -f32::MAX), i128::MIN);
+        // From one bound a step of any length goes as far as its two halves, the first of which reaches no other.
+        for by in [1e20f32, 6e26, 7e26, 9e26, 1.2e27, 1.3e27, 1.4e27, 1e30] {
+            let twice = |bound, by: f32| later(later(bound, SECOND, by / 2.0), SECOND, by / 2.0);
+            assert_eq!(later(i128::MIN, SECOND, by), twice(i128::MIN, by), "{by}");
+            assert_eq!(later(i128::MAX, SECOND, -by), twice(i128::MAX, -by), "{by}");
+        }
+    }
+
+    /// STATE-34: as many multiples come after any whole number of them, however far out.
+    #[test]
+    fn a_rate_beats_far_out_as_at_the_start() {
+        let tick = SECOND / 60;
+        for rate in [0.3f32, 1.0, 7.5, 59.0, 60.0, 1e6, 1e-7] {
+            let (whole, exponent) = parts(rate);
+            // After so many seconds every rate has come to a multiple again.
+            let far = SECOND << (-exponent).max(0);
+            assert!(whole > 0);
+            for k in 0..200 {
+                let here = reaches_another(k * tick, (k + 1) * tick, rate);
+                let there = reaches_another(far + k * tick, far + (k + 1) * tick, rate);
+                assert_eq!(here, there, "{rate}, {k}");
+            }
+        }
     }
 }

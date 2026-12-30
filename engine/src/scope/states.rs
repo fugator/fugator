@@ -222,7 +222,7 @@ impl Walk<'_, '_> {
                 // `let` binds it.
                 [_, name]
                     if self.is_a_name_nobody_binds(name)
-                        && matches!(self.out.roles[name], Role::Hole { .. })
+                        && matches!(self.out.roles[name], Role::Hole { .. } | Role::Apart(_))
                         && !self.is_given(name) =>
                 {
                     continue;
@@ -308,10 +308,11 @@ impl Walk<'_, '_> {
         names && !matches!(self.out.roles[leaf], Role::Name(_)) && !self.out.defined.contains(&leaf)
     }
 
-    /// Whether the language or the library gives the name at this leaf, also one before a field.
+    /// Whether the language or the library gives the name at this leaf, also one before a field. A `frame` is only a step of
+    /// a sequence.
     fn is_given(&self, leaf: usize) -> bool {
         let text = self.tree.leaf(leaf).unwrap_or_default();
-        module::is_given(super::name_before(text).unwrap_or(text))
+        text != "frame" && module::is_given(super::name_before(text).unwrap_or(text))
     }
 
     /// The group of the innermost `states` around a node, where the node stands behind the `:when` of one of its

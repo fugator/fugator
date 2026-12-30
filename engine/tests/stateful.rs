@@ -25,9 +25,10 @@ fn shown(values: &[Value]) -> Vec<String> {
     values.iter().map(|value| format!("{value:?}")).collect()
 }
 
-/// A program over the number of its tick, which begins with 1.
+/// A program over the number of its tick, which begins with 1. In it `(own x)` is how far a time with this tempo has come.
 fn over_ticks(body: &str) -> String {
-    format!("(let [t (+ (prev t 0) 1)]\n  {body})")
+    let own = "(defop own [(x Float)] -> Duration (- (time-scaled x) (time-scaled 0.0)))";
+    format!("(let [t (+ (prev t 0) 1)]\n  {body})\n{own}")
 }
 
 /// Conditions that change over the ticks, and those that do not.
@@ -339,6 +340,26 @@ fn a_gather_holds_the_events_since_its_condition() {
     }
 }
 
+/// STATE-48, STATE-50: a `time-scaled` goes on by `tick-dt` times the tempo of each tick; where that is no finite number it
+/// stands. The tempos here are whole, so that no step is rounded.
+#[test]
+fn a_tempo_leads_a_time_of_its_own() {
+    let start = "(- (- now now) (seconds 0))";
+    let by_hand =
+        |step: &str| format!("(let [s (if (first?) {start} (+ (prev s {start}) {step}))] s)");
+    let of = |tempo: &str| format!("(own {tempo})");
+    same_everywhere(&of("1.0"), &by_hand("tick-dt"));
+    same_everywhere(&of("2.0"), &by_hand("(+ tick-dt tick-dt)"));
+    same_everywhere(&of("-1.0"), &by_hand("(- tick-dt)"));
+    for none in ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)", "-0.0"] {
+        same_everywhere(&of(none), &of("0.0"));
+        same_everywhere(
+            &of(&format!("(if (= (mod t 3) 1) {none} -2.0)")),
+            &by_hand("(if (= (mod t 3) 1) (seconds 0) (- (- tick-dt) tick-dt))"),
+        );
+    }
+}
+
 /// STATE-34: a `pulse-rate` begins with a beat, and none is lost at a rate up to that of the ticks.
 #[test]
 fn a_pulse_rate_beats_as_often_as_it_says() {
@@ -396,6 +417,7 @@ const HELD: &[&str] = &[
     "(added [t (/ t 2)] :key (fn [x] x))",
     "(removed [t (/ t 2)] :key (fn [x] x))",
     "(pulse-rate 25.0)",
+    "(own (- 2.5 (float (mod t 5))))",
     "(delay t 0.05)",
     "(delay [t (/ t 2)] (if (< (mod t 4) 2) 0.02 0.09) :max 0.06)",
 ];
@@ -502,4 +524,50 @@ fn a_history_keeps_its_values_with_another_depth() {
             assert_eq!(swapped[6..], always[6..], "{before} {after}");
         }
     }
+}
+
+/// Pools with one or two places over the ticks. Mostly they show the same in some of them, but came there otherwise.
+const POOLS: &[&str] = &[
+    "(append leer [1 2])",
+    "(prev p (append leer [1 2]))",
+    "(append (prev p ring) [1])",
+    "(append (prev p ring) (if (< (mod t 4) 2) [1 1] []))",
+    "(append (filter (prev p leer) (fn [x] (< 1 x))) [1 2])",
+    "(append (filter (append leer [1 2]) (fn [x] (< t 4))) [1 2])",
+    "(filter (append leer [1 2]) (fn [x] (= x (mod t 3))))",
+    "(if (< (mod t 4) 2) (append leer [1 2]) (append ring [1 2]))",
+    "(append (filter (append leer (if (< t 5) [1 2] [2 1])) (fn [x] false)) [1 2])",
+];
+
+/// INCR-41, EACH-14: where a pool is the value from the tick before, each of its elements goes on.
+#[test]
+fn a_pool_that_does_not_change_keeps_its_elements() {
+    let (mut kept, mut others) = (0, 0);
+    for pool in POOLS {
+        let over = |body: &str| {
+            let empty = "leer (pool Int :capacity 2 :domain :cpu)";
+            let ring = "ring (pool Int :capacity 2 :domain :cpu :overflow :ring)";
+            over_ticks(&format!("(let [{empty} {ring} p {pool}] {body})"))
+        };
+        let changed = values(&over("(changed? p)"));
+        let places = shown(&values(&over("p")));
+        // How long each element is there, and how long it will have been in the next tick if it goes on.
+        let ages = shown(&values(&over(
+            "(for-each [x p] (let [n (+ (prev n 0) 1)] n))",
+        )));
+        let next = shown(&values(&over(
+            "(for-each [x p] (let [n (+ (prev n 0) 1)] (+ n 1)))",
+        )));
+        for k in 1..TICKS {
+            match changed[k] {
+                Value::Bool(false) => {
+                    assert_eq!(places[k], places[k - 1], "{pool}: tick {k}");
+                    assert_eq!(ages[k], next[k - 1], "{pool}: tick {k}");
+                    kept += 1;
+                }
+                _ => others += usize::from(places[k] == places[k - 1]),
+            }
+        }
+    }
+    assert!(kept > 0 && others > 0, "{kept} and {others}");
 }

@@ -17,7 +17,7 @@ needs:
 
 Eine Island rechnet in ihrem eigenen Takt, und Islands schicken einander Nachrichten (kern 7). Dieses Kapitel enthält, wie man eine Island schreibt, ihren Takt, `tick-dt` und `tick-rate` und die Zustellung zwischen Islands: wann ein Tick liegt, welche Sendezeit eine Nachricht trägt, wann sie abgeht, welcher Tick des Empfängers sie liest und in welcher Reihenfolge. Die Sätze stehen in [[ADR-0056]]. Wie eine Island ihre Ports liest und beschreibt und wie die Islands eines Programms nebeneinander laufen, steht in [[61-ports]].
 
-Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit: Er beginnt, liest, was ihm zugestellt ist, rechnet, und was er sendet, geht im selben Augenblick ab. Was in einem Augenblick beginnt, hat begonnen, bevor etwas abgeht, das in diesem Augenblick gerechnet wird. Wie lange ein Tick wirklich dauert, lässt das Modell offen; der Automat am Ende des Kapitels zeigt, was jede Dauer ändern kann, und was gilt, wenn der Rechner nicht mitkommt, sagt [[68-lag]] ([[ADR-0181]]).
+Im Modell rechnet jeder Tick ohne Dauer zu seiner Zeit, wenn das Drehbuch nicht sagt, dass er eine Weile rechnet ([[LAG-34]]): Er beginnt, liest, was ihm zugestellt ist, rechnet, und was er sendet, geht im selben Augenblick ab. Was in einem Augenblick beginnt, hat begonnen, bevor etwas abgeht, das in diesem Augenblick gerechnet wird. Wie lange ein Tick wirklich dauert, lässt das Modell offen; der Automat am Ende des Kapitels zeigt, was jede Dauer ändern kann, und was gilt, wenn der Rechner nicht mitkommt, sagt [[68-lag]] ([[ADR-0181]]).
 
 Der Treiber `model/drivers/islands.py` geht für einige Paare von Islands jeden Zustand dieses Automaten durch, bis kein neuer mehr kommt (KR22 in `brainstorming/formal.md` 13.5), und legt jede Lesung den Zusagen [[ZS-19]] und [[ZS-25]] vor. Weil der Takt ohne Ende weiterläuft, begrenzt der Treiber die Show-Zeit: Jede Island rechnet die Ticks, die vor dieser Grenze liegen.
 
@@ -208,7 +208,7 @@ Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Is
 
 Den Takt einer Island beschreibt im Modell eine Uhr: wann ihr Tick k liegt und wann er beginnt. Auf dem Raster liegt Tick k bei ⌊k·254.016.000.000/f⌋ und beginnt dort. Im Block-Takt ist ein Tick ein Block von n Samples ([[ISLAND-21]]); im Sample-Takt beginnen die Ticks eines Blocks zusammen ([[ISLAND-22]]). `after(t)` zählt die Ticks, deren Zeit bei t oder davor liegt, und ist damit der erste Tick nach t.
 
-Kommt der Rechner nicht mit, beginnt ein Tick später, als er liegt, oder fällt aus, und der Bildtakt kann sich im Lauf ändern; beides steht in [[68-lag]]. Eine Uhr hält dafür, wann die Island nichts rechnet (`stands`), wie weit sie aufholt (`catchup`) und ab welchem Tick der Bildtakt ein anderer ist (`turns`); ohne das beginnt jeder Tick, wo er liegt. Beginnen mehrere Ticks im selben Augenblick, weil sie gewartet haben, geht es nach der Zeit, zu der sie fällig waren ([[LAG-11]]); ein Augenblick (`moment`) ist deshalb ein Paar aus beidem.
+Kommt der Rechner nicht mit, beginnt ein Tick später, als er liegt, oder fällt aus, und der Bildtakt kann sich im Lauf ändern; beides steht in [[68-lag]]. Eine Uhr hält dafür, wann die Island nichts rechnet (`stands`), welcher Tick wie lange rechnet (`busy`), wie weit sie aufholt (`catchup`) und ab welchem Tick der Bildtakt ein anderer ist (`turns`); ohne das beginnt jeder Tick, wo er liegt. Beginnen mehrere Ticks im selben Augenblick, weil sie gewartet haben, geht es nach der Zeit, zu der sie fällig waren ([[LAG-11]]); ein Augenblick (`moment`) ist deshalb ein Paar aus beidem.
 
 ```python
 import math
@@ -224,6 +224,8 @@ class Clock:
     stands: tuple = ()     # (from, to) for each time in which the island computes nothing (LAG-27)
     catchup: int = 0       # how far back a tick that waited may be due and is still computed (LAG-02)
     screen: bool = False   # is this the display clock, whose ticks send when they begin (ISLAND-24)?
+    busy: tuple = field(default=(), repr=False)           # (moment, end) for each tick that computes for a while (LAG-34)
+    swap: tuple = field(default=(math.inf, math.inf), repr=False)     # (when the next version begins, when the first tick of the island in it is due, inf for none) (LAG-12)
 
     def part(self, k):
         """(tick, its time, rate and step after it, since when it is known) for the last change before tick k."""
@@ -242,14 +244,18 @@ class Clock:
         return max(self.due(k), self.part(k)[4])
 
     def begins(self, k):
-        """When it begins: when it is due, or when the island computes again."""
-        now = self.known(k)
-        while any(start <= now < end for start, end in self.stands):
-            now = max(end for start, end in self.stands if start <= now < end)
+        """When it begins: when it is due, or when the island computes again and has ended the tick before."""
+        now, due = self.known(k), self.due(k)
+        while waits := [end for start, end in self.stands if start <= now < end] + [end for moment, end in self.busy if moment < (now, due) and now < end]:
+            now = max(waits)
         return now
 
     def moment(self, k):
         return self.begins(k), self.due(k)
+
+    def leaves(self, k):
+        """The moment at which what the tick sends leaves: when it ends (ISLAND-07), at once where nothing says how long it computes."""
+        return dict(self.busy).get(self.moment(k), self.begins(k)), self.due(k)
 
     def sends(self, k):
         """The send time of what the tick sends: its time (ISLAND-02), on the display clock when it begins (ISLAND-24)."""
@@ -258,9 +264,14 @@ class Clock:
     def next_run(self, k):
         """The first tick from k on that the island computes. It leaves out one that was due longer ago than it catches up,
         unless it is the last one due (LAG-02, LAG-08)."""
-        while self.begins(k) - self.due(k) > self.catchup and self.known(k - k % self.block + self.block) <= self.begins(k):
+        while self.begins(k) - self.due(k) > self.catchup and self.follows(k) <= self.begins(k):
             k += self.block - k % self.block
         return k
+
+    def follows(self, k):
+        """When the tick after it, or after its block, is due and known: behind the last one before a swap that of the next version."""
+        after = k - k % self.block + self.block
+        return self.swap[1] if self.known(k) < self.swap[0] <= self.known(after) else self.known(after)
 
     def left_out(self, k):
         """The first of the ticks right before tick k that the island leaves out; k where there is none."""

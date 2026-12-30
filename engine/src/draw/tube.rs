@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use super::bound::{Bound, Certain, bound, bound_for, is_certain};
+use super::bound::{Bound, Certain, Stands, bound, bound_of_a_tile, is_certain};
 use super::curve::Point;
 use super::vector::{self, V3, clamp};
 use super::view::{Rays, View};
@@ -155,6 +155,7 @@ pub(super) struct Tube {
     columns: [u32; 2],
     rows: [u32; 2],
     bound: Bound,
+    stands: Stands,
 }
 
 impl Tube {
@@ -178,6 +179,7 @@ impl Tube {
             columns: ends(columns),
             rows: ends(rows),
             bound,
+            stands: Stands::of(&piece, &rays.view),
         }
     }
 
@@ -220,15 +222,14 @@ impl Tube {
     }
 
     /// What the ray through the middle of a texel says of the probes of this texel.
-    pub(super) fn certain(&self, view: &View, middle: V3) -> Option<Certain> {
-        self.bound.certain(&self.piece, view, middle)
+    pub(super) fn certain(&self, middle: V3) -> Option<Certain> {
+        self.bound.certain(&self.stands, middle)
     }
 
     /// What the ray through the middle of a tile of so many texels to each side says of the probes of the tile.
     pub(super) fn of_a_tile(&self, rays: &Rays, side: usize) -> impl Fn(V3) -> Option<Certain> {
-        let (_, bound) = bound_for(&self.piece, rays, side);
-        let (piece, view) = (self.piece, rays.view);
-        move |middle| bound.certain(&piece, &view, middle)
+        let bound = bound_of_a_tile(&self.piece, rays, side);
+        move |middle| bound.certain(&self.stands, middle)
     }
 
     /// Its ends, each with its width, and what is certain of it for one who computes in binary32

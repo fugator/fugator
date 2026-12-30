@@ -72,7 +72,7 @@ impl Walk<'_, '_, '_> {
             };
             for (leaf, data) in caught {
                 let column = Rc::new(Column::new(data, lanes.clone()));
-                let column = self.shows((instance, leaf), column)?;
+                let column = self.shows((instance, leaf), column);
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(leaf, column);
             }

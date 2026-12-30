@@ -5,7 +5,7 @@ title: "In der Aufnahme"
 status: decided
 decisions:
   - "[[ADR-0181]]"
-implementation: "keiner: Eine Aufnahme schreibt der Host; das Drehbuch eines Beispiels schreibt es mit [[LAG-27]] und [[LAG-28]]"
+implementation: "keiner: Eine Aufnahme schreibt der Host; das Drehbuch eines Beispiels schreibt es mit [[LAG-27]], [[LAG-28]] und [[LAG-34]]"
 ---
 # LAG-29 In der Aufnahme
 
@@ -20,4 +20,4 @@ Satz D2 ([[ADR-0181]]). Beides ist entschieden: 6.6 Punkt 3 sagt es von den ausg
 ;; @ 4 welt :stands 0.05
 ```
 
-Rückstand ist damit ein Eingang wie eine Taste oder ein Bild, das zu spät kam ([[MEDIA-05]]), und [[ZS-10]] bleibt wahr. Auch die Bildrate jedes Schirms hält sie fest ([[LAG-28]]). Wie die Aufnahme es schreibt, gehört zum Kasten `journal` ([[74-time]]); im Drehbuch schreibt man [[LAG-27]].
+Rückstand ist damit ein Eingang wie eine Taste oder ein Bild, das zu spät kam ([[MEDIA-05]]), und [[ZS-10]] bleibt wahr. Auch die Bildrate jedes Schirms hält sie fest ([[LAG-28]]). Wie die Aufnahme es schreibt, gehört zum Kasten `journal` ([[74-time]]); im Drehbuch schreibt man [[LAG-27]] und [[LAG-34]].
