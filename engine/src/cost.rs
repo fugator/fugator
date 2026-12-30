@@ -203,7 +203,7 @@ pub struct Takes {
     /// How many bytes go to the graphics card for it and come back.
     pub up: u64,
     pub down: u64,
-    /// Whether a time is an estimate, by the steps of what was timed as a whole.
+    /// Whether the two times are an estimate, by the steps of what was timed as a whole. How long it waits never is.
     pub is_an_estimate: bool,
 }
 
@@ -218,7 +218,7 @@ impl Takes {
             waits: nanoseconds(spent.waits),
             up: spent.up as u64,
             down: spent.down as u64,
-            is_an_estimate: spent.guessed + spent.guessed_there > A_GUESS * (spent.cpu + spent.gpu),
+            is_an_estimate: is_a_guess(spent),
         }
     }
 
@@ -334,11 +334,17 @@ impl Costs {
         }
         let seen = at.iter().zip(own.iter().zip(&whole));
         let seen = seen.filter(|(_, (_, whole))| !is_little(whole));
+        // What has all of it was measured as a whole, whatever of that is whose.
+        let has_all = |of: &Spent| of.cpu + of.gpu > 0.999 * (known.cpu + known.gpu);
+        let takes = |of: &Spent| Takes {
+            is_an_estimate: is_a_guess(of) && !has_all(of),
+            ..Takes::of(of)
+        };
         let seen = seen.filter_map(|(at, (own, whole))| {
             Some(Cost {
                 at: at.clone()?,
-                own: Takes::of(own),
-                whole: Takes::of(whole),
+                own: takes(own),
+                whole: takes(whole),
                 gives: own.gives as u64,
             })
         });
@@ -377,6 +383,11 @@ impl Costs {
         let found = find(at.end).or_else(|| find(at.start))?;
         Some(&self.of[found])
     }
+}
+
+/// Whether its times are an estimate.
+fn is_a_guess(of: &Spent) -> bool {
+    of.guessed + of.guessed_there > A_GUESS * (of.cpu + of.gpu)
 }
 
 /// Whether nobody would see it.

@@ -154,7 +154,8 @@ pub fn asks(folder: &Path, question: &Question) -> Result<Json, String> {
         }
     }
     files.sort_unstable();
-    let mut problem = None;
+    // Why a window says nothing, and what stands for one that does not even say that.
+    let (mut problem, mut other) = (None, None);
     for (_, file) in files.iter().rev() {
         match asks_one(file, question) {
             Ok(Ok(data)) => return Ok(data),
@@ -168,11 +169,11 @@ pub fn asks(folder: &Path, question: &Question) -> Result<Json, String> {
             // One that has just been closed.
             Err(of) if of.kind() == io::ErrorKind::NotFound => {}
             Err(_) => {
-                problem.get_or_insert("a window is there, but it does not answer".to_string());
+                other = Some("a window is there, but it does not answer".to_string());
             }
         }
     }
-    Err(problem.unwrap_or_else(none))
+    Err(problem.or(other).unwrap_or_else(none))
 }
 
 /// Asks the window of this file: what it says, or its reason not to.

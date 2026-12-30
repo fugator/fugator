@@ -256,6 +256,12 @@ fn of_several_windows_one_that_performs_is_seen() {
     let file = folder.join("1-1.json");
     let says = format!(r#"{{"port": {port}, "word": "a", "answers": "b"}}"#);
     std::fs::write(&file, says).expect("a file");
+    // It is asked first, however finely the disk tells times apart.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let opened = std::fs::File::options().append(true).open(&file);
+    opened
+        .and_then(|of| of.set_modified(later))
+        .expect("a time");
     let ports = std::fs::read_dir(&folder).expect("a folder").map(|of| {
         let text = std::fs::read_to_string(of.expect("a file").path()).expect("a text");
         let says = Json::read(&text).expect("JSON");

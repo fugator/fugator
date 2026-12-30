@@ -315,4 +315,12 @@ fn an_estimate_says_that_it_is_one() {
         !all.own.is_an_estimate && !all.whole.is_an_estimate,
         "{all:?}"
     );
+    // The plan of a whole tick, too, is measured as one.
+    let text = "(let [n (+ (prev n 0) 1)] (+ (* n 2) (mod n 7)))";
+    let costs = self::costs(text);
+    assert!(!of(text, &costs, text).whole.is_an_estimate, "{costs:?}");
+    assert!(
+        of(text, &costs, "(* n 2)").whole.is_an_estimate,
+        "{costs:?}"
+    );
 }
