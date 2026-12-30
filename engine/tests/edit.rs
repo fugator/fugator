@@ -1569,7 +1569,7 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
         _ => None,
     });
     let types = names.map(|name| (name.to_string(), "Float".to_string()));
-    match chance.below(16) {
+    match chance.below(17) {
         0 => Gesture::Set {
             input: to,
             text: "(f 1.0 ; so\n   b)".into(),
@@ -1613,6 +1613,7 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
         },
         12 => Gesture::Dissolve { call: node },
         13 => Gesture::Move { at: node, to },
+        15 => Gesture::Pass { node },
         14 => {
             let (new, hole) = NEW[chance.below(NEW.len())];
             let new = new.into();
@@ -1869,7 +1870,7 @@ fn a_gesture_counts_in_its_module() {
             .iter()
             .map(|of| of.len() + "\n;; ---\n".len())
             .sum();
-        for _ in 0..200 {
+        for _ in 0..250 {
             let gesture = any(module, &mut chance);
             let within = begins + chance.below(module.len());
             let (alone, whole) = (change(module, &gesture), change_at(&text, within, &gesture));

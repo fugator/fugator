@@ -103,6 +103,19 @@ Auch eine Zelle hat den Typ ihres Startwerts ([[PREV-07]]), und was der `prev` i
 (let [a 3000000000 b 7 h (+ a _)] (+ 1 (prev b a)))
 ```
 
+Ebenso, wo der Startwert selbst am Loch hängt und erst ein Gebrauch der Zelle sagt, was in ihr steht. Hier ist `x` ein `Float`, also auch `a`:
+
+```fuga clean value=_,3.5,3.5 unfinished=2
+(let [a 7
+      b _
+      x (prev a b)]
+  (/ x 2.0))
+```
+
+```fuga clean value=_,3000000000.0 unfinished=1
+(let [a 1 b _] (+ (prev a b) 3000000000))
+```
+
 Kommt die große Zahl erst mit einem Swap dazu, ändert sich damit der Typ der Zelle ([[SWAP-11]]):
 
 ```fuga clean open=shapes unfinished=1,3 ticks=4
@@ -117,6 +130,22 @@ Weil eine solche Zahl als `Int` ein Fehler wäre, ist sie ein `Float`, was im Lo
 (let [n 3000000000
       a (+ n _)]
   {n 1})
+```
+
+Der Befund steht, wo er auch ohne das Loch steht ([[TYPE-24]]). Was der `prev` in die Zelle schreibt, ist ein `Float`, und ihr Startwert ein `Int`:
+
+```fuga finding=E-TYP-05@4 unfinished=1
+(let [a (* _ 1.5)
+      b (if true a 0)
+      c (/ a 1)]
+  (prev a 2))
+```
+
+```fuga finding=E-TYP-05@4
+(let [a (* 2.0 1.5)
+      b (if true a 0)
+      c (/ a 1)]
+  (prev a 2))
 ```
 
 An eine Zahl, die kein Loch erreicht, kommt auch kein `Float`; dort bleibt es der Fehler, der es ist:

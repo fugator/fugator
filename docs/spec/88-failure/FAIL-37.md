@@ -675,6 +675,14 @@ Ebenso, wo erst das Loch sagt, worauf ein `prev` zurückblickt, welche Instanz e
   (send (+ r s) -> p))
 ```
 
+Im Loch kann auch der einzige Name stehen, den es dort gibt:
+
+```fuga clean value=(),_ effects=1x1[2.0]->p,- unfinished=3
+(let [n 3]
+  (send (+ (fill (pixels (prev n 1) 1) 1.0)
+           (fill (pixels (prev _ 1) 1) 1.0)) -> p))
+```
+
 Was auf eine Zahl im Text zurückblickt oder auf anderes, was dort fest steht, bleibt gleich. Hier kann im Loch `n` stehen, im dritten Programm kein solcher Name:
 
 ```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0] unfinished=2

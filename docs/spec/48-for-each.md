@@ -86,14 +86,14 @@ EMPTY = Empty()
 class Pool:
     """A pool: a fixed number of places, each with a value or empty."""
     places: tuple         # per place its value, or EMPTY
-    fills: tuple          # each place each time it was filled, in that order; how often a place was filled is its generation
+    fills: tuple = field(compare=False, repr=False)      # each place each time it was filled, also one that a swap cut off (SWAP-31); how often is its generation
     filled: tuple         # the filled places in the order they were filled, the oldest first
     ring: bool            # :overflow :ring
     gpu: bool = False     # a pool on the GPU (chapter 66)
+    often: tuple = field(init=False)     # of the fillings what counts for a change (INCR-41): how many each place that is there had
 
-    def __repr__(self):
-        """What counts for a change (INCR-41): of the fillings only how many each place had."""
-        return f'Pool({self.places}, {sorted(self.fills)}, {self.filled}, {self.ring}, {self.gpu})'
+    def __post_init__(self):
+        object.__setattr__(self, 'often', tuple(sorted(i for i in self.fills if i < len(self.places))))
 
     def __str__(self):
         return ('gpu' if self.gpu else '') + '<' + '|'.join('_' if v is EMPTY else show_value(v) for v in self.places) + '>'

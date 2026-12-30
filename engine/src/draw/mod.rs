@@ -17,6 +17,7 @@ mod letters;
 mod light;
 mod outline;
 mod paint;
+mod rows;
 mod sheet;
 mod stroke;
 mod tree;
@@ -44,7 +45,8 @@ pub(crate) use letters::{Letters, Seen};
 pub(crate) use paint::{
     Band, Blend, Depths, Hit, MANY, ONE, Shape, Touched, cover, mean, rows_of_a_band,
 };
-pub use sheet::{Are, FOR_THE_DEVICE, Sheet, TILE};
+pub(crate) use rows::ByRows;
+pub use sheet::{Are, FOR_THE_DEVICE, MOST_ENTRIES, OF_A_TRIANGLE, Sheet, TILE};
 pub(crate) use sheet::{Drawn, Values};
 pub(crate) use stroke::{Passed, Stroke, one_color};
 pub(crate) use triangle::Triangle;

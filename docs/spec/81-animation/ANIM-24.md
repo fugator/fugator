@@ -62,23 +62,27 @@ Ein Feld fester Größe daneben liest der GPU-Körper ([[GPU-28]]); was eine Ani
 ## Modell
 
 ```python
-@rule('ANIM-24')
-def anim_on_the_gpu(facts):
-    """An animation that a GPU body reads from outside, as GPU-41 a list, or as a field, as GPU-28 a field."""
+def on_the_gpu_as_a_list(facts, kind, what):
+    """A value of this type of the library that a GPU body reads from outside, as GPU-41 a list, or as a field, as GPU-28 a field."""
     t = typing(facts)
     bodies = gpu_bodies(facts)
     captured, fields = set(), set()
     for use in facts.uses:
         typ = seen(t.types.get(use.path, ANY), t)
-        if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name == ANIM:
+        if use.binding is not None and not is_field_path(node_at(facts, use.path)) and isinstance(typ, Con) and typ.name == kind:
             captured |= {use.line if line is None else line for place, line in bodies
                          if lies_in(use.path, place) and not belongs_to(use.binding.place, place)}
     for path, typ in t.types.items():
         node = node_at(facts, path)
-        if is_field_path(node) and unfixed(typ, t, kinds=(ANIM,)) is not None:
+        if is_field_path(node) and unfixed(typ, t, kinds=(kind,)) is not None:
             fields |= {node.line if line is None else line for place, line in bodies if lies_in(path, place)}
     for line in sorted(captured):
-        yield Finding('E-GPU-04', line, 'eine Animation im GPU-Körper gilt wie eine Liste wechselnder Länge; auf der CPU lesen')
+        yield Finding('E-GPU-04', line, f'{what} im GPU-Körper gilt wie eine Liste wechselnder Länge; auf der CPU lesen')
     for line in sorted(fields):
-        yield Finding('E-GPU-03', line, 'eine Animation als Feld im GPU-Körper; Felder fester Größe')
+        yield Finding('E-GPU-03', line, f'{what} als Feld im GPU-Körper; Felder fester Größe')
+
+
+@rule('ANIM-24')
+def anim_on_the_gpu(facts):
+    return on_the_gpu_as_a_list(facts, ANIM, 'eine Animation')
 ```

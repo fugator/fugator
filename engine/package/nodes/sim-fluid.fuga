@@ -1,0 +1,68 @@
+; Tinte und Rauch auf der Grafikkarte: Farbe, die in einer Flüssigkeit strömt und wirbelt. Fertig zum Benutzen ist ink.
+(module sim.fluid :private [aspect at-source carry calm])
+
+; Der Zustand: vel ist das Tempo in Bildhöhen je Sekunde, press der Druck, dye die Farbe
+(defrecord Fluid (vel (Texture Vec2)) (press (Texture Float)) (dye (Texture Color)))
+
+; Rechnet Bildhöhen in Anteile des Bildes um
+(defop aspect [(size IVec2)] -> Vec2 :pure (vec2 (/ (float size.y) (float size.x)) 1.0))
+
+; Wie stark die Quelle um at an der Stelle uv ist: 1 in der Mitte, fast 0 ab zweimal width, in Bildhöhen
+(defop at-source [(uv Vec2) (size IVec2) (at Vec2) (width Float)] -> Float :pure
+  (let [d (/ (/ (- uv at) (aspect size)) (max width 0.0001))] (exp (* -1.0 (dot d d)))))
+
+; Das Tempo nach einem Tick ohne Druck: mitgetragen von sich selbst, an der Quelle angeschoben, kleine Wirbel verstärkt
+(defop carry [(vel (Texture Vec2)) (at Vec2) (push Vec2) (width Float) (swirl Float) (dt Float)] -> (Texture Vec2)
+  (let [curl (generate (size-of vel)
+               (fn [p]
+                 (let [l (texel vel (- p.px (ivec2 1 0))) r (texel vel (+ p.px (ivec2 1 0)))
+                       o (texel vel (- p.px (ivec2 0 1))) u (texel vel (+ p.px (ivec2 0 1)))]
+                   (* 0.5 (- (- r.y l.y) (- u.x o.x))))))]
+    (generate (size-of vel)
+      (fn [p]
+        (let [v  (texel vel p.px)
+              w  (* (exp (- (* 0.2 dt))) (sample vel (- p.uv (* dt (* v (aspect p.size))))))
+              l  (abs (texel curl (- p.px (ivec2 1 0)))) r (abs (texel curl (+ p.px (ivec2 1 0))))
+              o  (abs (texel curl (- p.px (ivec2 0 1)))) u (abs (texel curl (+ p.px (ivec2 0 1))))
+              g  (vec2 (- r l) (- u o))
+              n  (/ g (+ (length g) 0.00001))
+              c  (texel curl p.px)
+              s  (at-source p.uv p.size at width)]
+          (+ (mix w push (clamp (* s (* 8.0 dt)) 0.0 1.0)) (* (* (* 60.0 dt) (* swirl c)) (vec2 n.y (- n.x)))))))))
+
+; ein Durchgang zum Druck, der alles Zusammenlaufen aufhebt
+(defop calm [(p0 (Texture Float)) (div (Texture Float))] -> (Texture Float)
+  (generate (size-of p0)
+    (fn [p]
+      (* 0.25 (- (+ (texel p0 (- p.px (ivec2 1 0))) (texel p0 (+ p.px (ivec2 1 0)))
+                    (texel p0 (- p.px (ivec2 0 1))) (texel p0 (+ p.px (ivec2 0 1)))) (texel div p.px))))))
+
+; Ein Tick für die Flüssigkeit in old: Um at, so breit wie width, kommt Farbe color hinzu und schiebt push an; swirl verstärkt
+; Wirbel (0 glatt, 0.3 kräftig), und die Farbe verblasst in etwa fade Sekunden. at zählt wie p.uv, von 0 bis 1, oben links beginnend.
+(defop move-fluid [(old Fluid) (at Vec2) (push Vec2) (color Color) (width Float) (swirl Float) (fade Float)] -> Fluid
+  (let [dt    (seconds tick-dt)
+        v     (carry old.vel at push width swirl dt)
+        div   (generate (size-of v)
+                (fn [p]
+                  (let [l (texel v (- p.px (ivec2 1 0)) :edge :zero) r (texel v (+ p.px (ivec2 1 0)) :edge :zero)
+                        o (texel v (- p.px (ivec2 0 1)) :edge :zero) u (texel v (+ p.px (ivec2 0 1)) :edge :zero)]
+                    (* 0.5 (+ (- r.x l.x) (- u.y o.y))))))
+        druck (iterate old.press 24 (fn [q i] (calm q div)))
+        vel   (generate (size-of v)
+                (fn [p]
+                  (- (texel v p.px)
+                     (* 0.5 (vec2 (- (texel druck (+ p.px (ivec2 1 0))) (texel druck (- p.px (ivec2 1 0))))
+                                  (- (texel druck (+ p.px (ivec2 0 1))) (texel druck (- p.px (ivec2 0 1)))))))))
+        slow  (exp (- (/ dt (max fade 0.001))))
+        dye   (generate (size-of old.dye)
+                (fn [p]
+                  (let [c (sample old.dye (- p.uv (* dt (* (sample vel p.uv) (aspect p.size)))))]
+                    (+ (* slow c) (* (* (* 4.0 dt) (at-source p.uv p.size at width)) color)))))]
+    (Fluid :vel vel :press druck :dye dye)))
+
+; Fertig zum Benutzen: ein Bild aus strömender Farbe. Die Regler sind die von move-fluid. detail sagt, wie fein die Strömung
+; rechnet, als Teil der Größe des Bildes: 0.25 reicht fast immer.
+(defop ink [(at Vec2) (push Vec2) (color Color) (width Float) (swirl Float) (fade Float) (detail Float)] -> (Texture Color)
+  (let [old (prev f (Fluid :vel (fill (rel detail) (vec2 0.0 0.0)) :press (fill (rel detail) 0.0) :dye (fill (rel 1.0) (rgba 0.0 0.0 0.0 0.0))))
+        f   (move-fluid old at push color width swirl fade)]
+    f.dye))

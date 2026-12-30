@@ -1,0 +1,10 @@
+; Zeigt fx.blur: Streifen, die weich werden, verwischen und zu Strahlen werden
+(use fx.blur fx.pattern)
+(Control weich    :default 0.3 :range [0.0 1.0] :slew 0.2)
+(Control wischen  :default 0.0 :range [0.0 1.0] :slew 0.2)
+(Control strahlen :default 0.0 :range [0.0 1.0] :slew 0.2)
+
+(|> (stripes (rgb 0.0 0.01 0.03) (rgb 1.0 0.5 0.1) 6.0 :turn 0.1)
+    (blur (control weich))
+    (smear (control wischen) :turn 0.35)
+    (rays (control strahlen)))

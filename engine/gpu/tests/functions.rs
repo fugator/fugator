@@ -139,7 +139,7 @@ impl Chance {
 }
 
 /// Numbers at which something begins or ends.
-const EDGES: [f32; 35] = [
+const EDGES: [f32; 38] = [
     0.0,
     -0.0,
     1.0,
@@ -176,10 +176,13 @@ const EDGES: [f32; 35] = [
     1.25 * f32::MIN_POSITIVE,
     -1.5 * f32::MIN_POSITIVE,
     1e-30,
+    f32::NAN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
 ];
 
-/// The arguments of `name`: every two of the edges, then numbers by chance.
-fn numbers(name: &str) -> [Vec<f32>; 2] {
+/// Arguments: every two of the edges, then numbers by chance.
+fn numbers() -> [Vec<f32>; 2] {
     let mut chance = Chance(0x9e37_79b9_7f4a_7c15);
     let edges = EDGES.iter().flat_map(|&a| EDGES.map(|b| [a, b]));
     let mut both: Vec<[f32; 2]> = edges.collect();
@@ -196,14 +199,7 @@ fn numbers(name: &str) -> [Vec<f32>; 2] {
         };
         both.push(one);
     }
-    let both = [0, 1].map(|k| both.iter().map(|two| two[k]).collect::<Vec<f32>>());
-    // Where the function has no value the program stops, and nothing is compared.
-    let near = Call::of_function(name).near(&both);
-    both.map(|mut numbers| {
-        let all = numbers.iter_mut().zip(&near.not_finite);
-        all.for_each(|(x, &is_without)| *x = if is_without { 0.5 } else { *x });
-        numbers
-    })
+    [0, 1].map(|k| both.iter().map(|two| two[k]).collect())
 }
 
 fn floats(of: &Given) -> &[f32] {
@@ -211,6 +207,11 @@ fn floats(of: &Given) -> &[f32] {
         [Texels::Float(of)] => of,
         _ => panic!("the function gives a Float"),
     }
+}
+
+/// Whether they are the same number: no rule says which bits a NaN has.
+fn are_the_same(a: f32, b: f32) -> bool {
+    a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan()
 }
 
 /// How many `Float` lie between two numbers of the same sign.
@@ -223,7 +224,7 @@ fn apart(a: f32, b: f32) -> u32 {
 fn the_functions_are_near() {
     for (name, misses) in MISSES {
         let call = Call::of_function(name);
-        let numbers = numbers(name);
+        let numbers = numbers();
         let [exact, near] = [call.exact(&numbers), call.near(&numbers)];
         let mut most = 0;
         for (lane, (&a, &b)) in floats(&exact.given)
@@ -233,8 +234,11 @@ fn the_functions_are_near() {
         {
             let at = [numbers[0][lane], numbers[1][lane]];
             // So it is for these numbers. By the greatest `Float` of all, `pow` may give one where the CPU has
-            // none, and the other way round.
-            assert!(a.is_finite() == b.is_finite(), "{name} at {at:?}");
+            // an infinity, and the other way round.
+            assert!(
+                a.is_finite() && b.is_finite() || are_the_same(a, b),
+                "{name} at {at:?}: {a} and {b}"
+            );
             if a.is_subnormal() || b.is_subnormal() || !a.is_finite() {
                 continue;
             }
@@ -259,8 +263,7 @@ fn the_gpu_gives_these_bits() {
     let mut other = Vec::new();
     for mut gpu in gpus() {
         for (name, _) in MISSES {
-            let numbers = numbers(name);
-            if !gives_them(&mut gpu, &Call::of_function(name), name, &numbers) {
+            if !gives_them(&mut gpu, &Call::of_function(name), name, &numbers()) {
                 other.push(name);
             }
         }
@@ -290,7 +293,7 @@ fn gives_them(gpu: &mut Gpu, call: &Call, name: &str, numbers: &[Vec<f32>]) -> b
     let both = floats(&near.given).iter().zip(floats(&given));
     let (mut other, mut first) = (0, None);
     for (lane, (a, b)) in both.enumerate() {
-        if a.to_bits() != b.to_bits() && !near.subnormal[lane] {
+        if !are_the_same(*a, *b) && !near.subnormal[lane] {
             other += 1;
             first.get_or_insert((
                 numbers.iter().map(|of| of[lane]).collect::<Vec<f32>>(),
@@ -303,9 +306,9 @@ fn gives_them(gpu: &mut Gpu, call: &Call, name: &str, numbers: &[Vec<f32>]) -> b
     other == 0 || !gpu.is_software()
 }
 
-/// MATH-15, MATH-18, MATH-19: where one texel needs a number that is not finite, the GPU says so.
+/// MATH-15, MATH-18, MATH-19: where a function has no finite value, the GPU gives the same number that is not finite.
 #[test]
-fn one_number_without_a_value_stops_the_raster() {
+fn a_function_without_a_finite_value_gives_the_same() {
     let without = [
         ("asin", 1.000_000_1, 0.0),
         ("acos", -1.5, 0.0),
@@ -322,16 +325,18 @@ fn one_number_without_a_value_stops_the_raster() {
     for mut gpu in gpus() {
         for (name, a, b) in without {
             let call = Call::of_function(name);
-            let mut numbers = [vec![0.5; NUMBERS], vec![0.5; NUMBERS]];
-            for (numbers, x) in numbers.iter_mut().zip([a, b]) {
-                numbers[NUMBERS / 3] = x;
-            }
-            assert!(call.exact(&numbers).not_finite[NUMBERS / 3], "{name}");
+            let numbers = [vec![a; NUMBERS], vec![b; NUMBERS]];
             let given = call.over(&numbers, |kernel, outside| {
                 gpu.texels(kernel, &SIDES, outside)
             });
-            let stops = matches!(given, Err(Refusal::NotFinite(_)));
-            assert!(stops, "{name} at {a}, {b}");
+            let given = given.unwrap_or_else(|refusal| panic!("{name}: {refusal:?}"));
+            let [cpu, gpu] =
+                [&call.exact(&numbers).given, &given].map(|of| floats(of)[NUMBERS / 3]);
+            assert!(!cpu.is_finite(), "{name} at {a}, {b}: {cpu}");
+            assert!(
+                are_the_same(cpu, gpu),
+                "{name} at {a}, {b}: {cpu} and {gpu}"
+            );
         }
     }
 }

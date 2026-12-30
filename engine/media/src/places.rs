@@ -172,6 +172,10 @@ mod tests {
             }
             self.0.opens(name)
         }
+
+        fn beside(&self, name: &str) -> io::Result<fs::File> {
+            self.0.beside(name)
+        }
     }
 
     impl Drop for Kept {

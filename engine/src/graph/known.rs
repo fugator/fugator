@@ -4,24 +4,23 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::leaf::{Initial, Kind, initial, kind};
-use crate::meaning::{Meaning, Meanings, Slot, before_the_point, defines_an_operator};
+use crate::meaning::{
+    ENTERED, KEEPERS, Meaning, Meanings, Slot, before_the_point, defines_an_operator,
+};
 use crate::read::Tree;
 
 /// The names that stand for something from outside (PURE-49, TIME-22).
 pub(super) const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"];
 
-/// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, DEVICE-44,
+/// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, MODEL-01, DEVICE-44,
 /// DEVICE-46, LINE-38).
-const BY_NAME: [&str; 11] = [
-    "control", "fired?", "stored", "file", "texture", "audio", "ended?", "duration", "ok?",
-    "ready?", "age",
+const BY_NAME: [&str; 12] = [
+    "control", "fired?", "stored", "file", "model", "texture", "audio", "ended?", "duration",
+    "ok?", "ready?", "age",
 ];
 
 /// The other forms that read something from outside, or of the place where they stand (PURE-49).
 const READERS: [&str; 6] = ["port", ENTERED, "new-id", "random", "random2", "random3"];
-
-/// The form that reads whether its context begins (ENTER-01).
-const ENTERED: &str = "entered?";
 
 /// The effects (EFFECT-01).
 const EFFECTS: [&str; 4] = ["send", "output", "emit", "Save"];
@@ -48,23 +47,6 @@ const OF_ANY_NUMBER: [&str; 14] = [
     "random3",
     "new-id",
     "id-of",
-];
-
-/// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
-/// PURE-03, PURE-13, LINE-21, LINE-26, NATIVE-15, STATES-05, STEP-04, FADE-43).
-const KEEPERS: [&str; 12] = [
-    "readback",
-    "every-when",
-    "every",
-    "pulse-every",
-    "hold-when",
-    "retain",
-    "sequence",
-    "smooth",
-    "delay",
-    "states",
-    "playhead",
-    "passed?",
 ];
 
 /// Whether a call with this head reads something from outside or of its place. A `texture` with a name that

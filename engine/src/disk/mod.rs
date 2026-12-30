@@ -5,7 +5,7 @@
 //! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20), and in a third
 //! one what the islands leave that go on over a restart (STORE-24).
 
-mod media;
+pub(crate) mod media;
 mod snapshots;
 mod stored;
 mod watch;
@@ -29,6 +29,7 @@ use crate::picture::Picture;
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Snapshot, Unreadable};
 use crate::project::Project;
 use crate::shown::shown_value;
+use crate::together::Together;
 use crate::typeface::Face;
 use crate::{Size, Value};
 use media::{Reader, Shown};
@@ -62,6 +63,10 @@ pub(crate) struct Disk {
     /// Whether anything is written.
     writes: bool,
     mode: Mode,
+    /// Whether other computers read the same files, which are to be held against theirs.
+    is_together: bool,
+    /// Whether all else lies at the one that leads.
+    has_only_media: bool,
     /// What reads pictures, films, sounds and fonts, if there is something, and how large the picture of the program
     /// is.
     media: Option<Arc<dyn Media>>,
@@ -302,6 +307,8 @@ impl Disk {
             is_confined: project.is_confined(),
             writes,
             mode: project.mode(),
+            is_together: project.together().is_some(),
+            has_only_media: matches!(project.together(), Some(Together::Follows(_))),
             media: project.media().cloned(),
             size,
             show: Show::default(),
@@ -366,6 +373,9 @@ impl Disk {
         let of = &source.of;
         if media::is_one(of.kind) {
             return self.can_read_medium(of);
+        }
+        if self.has_only_media {
+            return true;
         }
         if !self.has(of) {
             return false;
@@ -447,12 +457,11 @@ impl Disk {
         let place = self.place(of)?;
         let media = self.media.as_ref();
         let media = media.ok_or("this program reads no pictures, films, sounds and fonts")?;
-        Ok(Reader::of(
-            of,
-            place,
-            media,
-            (self.size, &self.show, self.mode),
-        ))
+        let reader = Reader::of(of, place, media, (self.size, &self.show, self.mode));
+        Ok(match self.is_together {
+            true => reader.with_sums(),
+            false => reader,
+        })
     }
 
     /// Where a file of the program lies in which it writes.

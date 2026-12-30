@@ -44,7 +44,10 @@ Ruft `main` ihn auf, misst er an `main` ([[RASTER-62]], [[RASTER-63]]):
 ## Modell
 
 ```python
+READ_ELSEWHERE = []       # functions(node, facts) -> True for what stands in a declaration and computes only where something reads it (chapter 95)
+
+
 def measured_at_main(node, facts):
     """Is this (rel k) or target measured at the reference size of main: does main reach it, and no other island?"""
-    return not in_other_island(node, facts) and not in_uncalled_defop(node, facts)
+    return not in_other_island(node, facts) and not in_uncalled_defop(node, facts) and not any(read(node, facts) for read in READ_ELSEWHERE)
 ```
