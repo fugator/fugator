@@ -416,21 +416,27 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         stay: bool,
     ) -> Result<Kept, Refusal> {
+        let number = self.costs_a_pass(Some(ready));
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device computes it")
         };
+        device.times(number);
         let rasters = ready.rasters_of_a_kernel();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
         };
-        match stay {
+        let given = match stay {
             true => device.keep(&ready.kernel, size.sides(), outside),
             false => {
                 let given = device.texels(&ready.kernel, size.sides(), outside);
                 given.map(Kept::from)
             }
+        };
+        if let Some(costs) = self.turn.costs {
+            costs.goes_on_beside(&mut self.turn.by);
         }
+        given
     }
 
     /// Whether the blocks may compute a raster of this size.
@@ -499,10 +505,10 @@ impl<'t> Walk<'t, '_, '_> {
             idle,
         };
         self.does_more_than_steps();
-        in_blocks(
-            ready,
-            blocks::texels(&ready.kernel, size.sides(), outside, how, left),
-        )
+        let given = self.costs_of_a_kernel(ready, || {
+            blocks::texels(&ready.kernel, size.sides(), outside, how, left)
+        });
+        in_blocks(ready, given)
     }
 
     /// The value that this kernel gives for the only texel of a raster ([`alone::one`]). It says what the texel needs,
@@ -519,7 +525,9 @@ impl<'t> Walk<'t, '_, '_> {
         };
         self.does_more_than_steps();
         let mut left = self.in_blocks;
-        let given = alone::one(&ready.kernel, outside, traces_all, &mut left);
+        let given = self.costs_of_a_kernel(ready, || {
+            alone::one(&ready.kernel, outside, traces_all, &mut left)
+        });
         self.in_blocks = left;
         match in_blocks(ready, given) {
             InBlocks::Computed(given) => {

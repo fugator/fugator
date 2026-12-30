@@ -25,6 +25,7 @@ use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
 use fugator_window::press::HELD;
+use fugator_window::sheet::Over;
 use fugator_window::texts::{of_a_finding, of_a_reason, plain};
 use fugator_window::touch::touched;
 use winit::dpi::PhysicalPosition;
@@ -1765,7 +1766,7 @@ fn a_locked_desk_only_plays() {
     });
     table.stands(None, Some("1"), false);
     assert!(table.desk.sheet().place().is_none() && table.desk.text().place().is_none());
-    assert!(!table.desk.watches());
+    assert_eq!(table.desk.watches(), Over::Nothing);
     let names = ["flash", "w", "GO   1  Doors", PANIC, UNLOCK];
     assert!(
         names

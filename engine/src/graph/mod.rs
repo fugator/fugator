@@ -15,6 +15,7 @@
 
 mod build;
 mod command;
+mod costs;
 mod data;
 pub mod diagram;
 pub mod drawing;
@@ -50,6 +51,7 @@ use timeline::Timeline;
 
 pub use build::of_text;
 pub use command::draw;
+pub use costs::{cost_at, cost_in_a_word, cost_in_lines, costs, costs_in_a_line};
 pub use data::json;
 pub use hand::rename;
 pub use layout::{Layout, Point, Rect};
