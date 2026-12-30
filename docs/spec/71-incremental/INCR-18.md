@@ -628,7 +628,7 @@ def computing(node):
     elif is_call(node) and node.items[0].text == 'xfade' and xfade_parts(node) is not None:
         weights, options, branches = xfade_parts(node)
         kids = [weights, *options.values()] + [b.items[1] for b in branches]
-    kids = [*kids] + [e for word, fn in zip(kids, kids[1:]) if isinstance(word, Beside) for e in fn_parts(fn)[1]]      # the form that reads a Track runs the fn of its Clip (chapter 95)
+    kids = [*kids] + [e for word, fn in zip(kids, kids[1:]) if isinstance(word, Beside) and fn_parts(fn) for e in fn_parts(fn)[1]]      # the form that reads a Track runs the fn of its Clip (chapter 95)
     for kid in kids:
         yield from computing(kid)
 
