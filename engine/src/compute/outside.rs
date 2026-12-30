@@ -390,6 +390,14 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(self.images.len() - 1)
     }
 
+    /// The shape of numbers that one pass has given, which need not be in the format of a raster.
+    pub(super) fn shape_of_a_whole(&mut self, of: &Data) -> Result<Shape, &'static str> {
+        let first = self.rasters.len();
+        let shape = self.shape_of(of, Type::Unknown)?;
+        self.wholes.push(first..self.rasters.len());
+        Ok(shape)
+    }
+
     fn shape_of_a_raster(&mut self, raster: &Raster) -> Result<Shape, &'static str> {
         self.more_parts(1)?;
         Ok(match raster.texels() {

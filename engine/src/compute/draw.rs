@@ -1098,10 +1098,7 @@ impl<'t> Walk<'t, '_, '_> {
                 is_near_an_edge: &is_near_an_edge,
             },
         );
-        let By::Device(device) = &mut self.turn.by else {
-            unreachable!("a device draws it")
-        };
-        let drawn = device.draw(&drawing);
+        let drawn = self.turn.by.device().draw(&drawing);
         self.for_the_sheets += steps.for_the_sheet.get();
         let parts = match drawn {
             Ok(parts) => parts,
@@ -1109,7 +1106,8 @@ impl<'t> Walk<'t, '_, '_> {
             Err(Refusal::NotYet) => return Ok(OnADevice::NotYet(steps.takes.get())),
             Err(Refusal::Lost(_)) => return Err(LOST),
         };
-        self.on_the_device = self.on_the_device.saturating_add(steps.made.get());
+        self.on_the_device
+            .set(self.on_the_device.get().saturating_add(steps.made.get()));
         let parts = parts.into_iter().map(Data::computed).collect();
         current.target.is_drawn(parts);
         Ok(OnADevice::IsDrawn)

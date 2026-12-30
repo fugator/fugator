@@ -32,6 +32,10 @@ struct Counts {
     kept: Cell<usize>,
     /// How many of them someone has read.
     read: Cell<usize>,
+    /// How many texels that were.
+    texels: Cell<usize>,
+    /// Whether it computes nothing in a single row.
+    refuses_rows: Cell<bool>,
     /// How many it can give before it is gone, where it goes.
     goes_after: Cell<Option<usize>>,
 }
@@ -71,6 +75,7 @@ impl There for Mine {
             return Err("it went".to_string());
         }
         self.counts.read.set(read + 1);
+        self.counts.texels.update(|texels| texels + self.len());
         Ok(self.texels.clone())
     }
 
@@ -90,6 +95,9 @@ impl Device for Keeps {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
+        if self.counts.refuses_rows.get() && matches!(sides, [_, 1]) {
+            return Err(Refusal::TooLarge);
+        }
         let rasters = outside.rasters.iter();
         let rasters = rasters.map(|&raster| match raster.texels {
             Slice::There(there) => Raster {
@@ -338,6 +346,115 @@ fn only_what_the_cpu_reads_comes_there() {
         );
         let counts = [&device.counts.kept, &device.counts.read].map(|of| of.get());
         assert_eq!(counts, [kept, read], "{text}");
+    }
+}
+
+/// RASTER-33, RASTER-54, RASTER-55, COLL-52, COLL-53, COLL-77, RASTER-42: of many texels the device takes together what an
+/// aggregate needs, and gives alone those that the CPU reads. That is the same as over all of them, which come where the
+/// device does not do it, or where a program reads too many.
+#[test]
+fn what_the_cpu_needs_of_many_texels_is_computed_there() {
+    let many = 300 * 220;
+    let nine: String = (0..9)
+        .map(|k| format!(" (texel r (ivec2 {k} 3))"))
+        .collect();
+    // How many texels come back in a tick, at most.
+    let bodies = [
+        ("(sum r)", 256),
+        ("(mean r :else 0.0)", 256),
+        (
+            "(+ (min-of r :else 0.0) (max-of w :else 0.0) (sum w))",
+            3 * 256,
+        ),
+        ("(float (count r))", 0),
+        (
+            "[(any (> r 0.9)) (all (> r -1.0)) (any (> r 2000.0))]",
+            3 * 256,
+        ),
+        ("(sum i)", 256),
+        ("(mean i :else 0)", 256),
+        ("(+ (sum c) (mean c :else (rgba 0.0 0.0 0.0 0.0)))", 8 * 256),
+        ("(+ (sum c.g) (sum v.y))", 2 * 256),
+        ("(texel r (ivec2 70 (* 9 t)))", 1),
+        ("(sample c (vec2 (* 0.2 h) 0.3))", 4),
+        ("(texel r (ivec2 (* 40 t) 0) :edge :zero)", 1),
+        (
+            "(for-each [k (range 100)] (texel r (ivec2 k k) :edge :wrap))",
+            100,
+        ),
+        (
+            "(for-each [k (range 300)] (texel r (ivec2 k k) :edge :wrap))",
+            many,
+        ),
+        (&format!("(+{nine})"), many),
+        ("(for-each [x [r w r]] (texel x (ivec2 7 t)))", 2 * many),
+        (
+            "(for-each [k (range 9)] (select (< k 4) (texel r (ivec2 k t)) 0.5))",
+            9,
+        ),
+        (
+            "(for-each [k (range 3)] (if (< k 2) (sum r) (max-of w :else 0.0)))",
+            2 * 256,
+        ),
+    ];
+    for (of, most) in bodies {
+        let text = format!(
+            "(let [t (+ (prev t 0) 1) h (* 0.3 (float t))
+                   i (generate (pixels 300 220) (fn [p] (- (mod (* 7919 (+ t p.px.x (* 300 p.px.y))) 10007) 5000)))
+                   r (generate (pixels 300 220) (fn [p] (* h p.uv.x (float (texel i p.px)))))
+                   w (generate (pixels 300 220) (fn [p] (/ (float (texel i p.px)) (float (- p.px.x p.px.y)))))
+                   v (generate (pixels 300 220) (fn [p] (vec2 (texel r p.px) (texel w p.px))))
+                   c (generate (pixels 300 220) (fn [p] (rgba (* 0.01 (texel r p.px)) 0.3 (texel r p.px) 1.0)))] {of})"
+        );
+        let program = Program::new(&text);
+        let ticks = 2;
+        let recording = Recording::ticks(ticks);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        let mut device = Keeps::default();
+        assert_eq!(
+            shown(&run_on(&program, &recording, &mut device)),
+            shown(&without),
+            "{text}"
+        );
+        let texels = device.counts.texels.get();
+        assert!(texels <= most * ticks, "{of}: {texels} texels come back");
+        if let Some(after) = device.counts.read.get().checked_sub(1) {
+            let mut device = Keeps::default();
+            device.counts.goes_after.set(Some(after));
+            match run_on(&program, &recording, &mut device) {
+                Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU", "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+        let mut device = Keeps::default();
+        device.counts.refuses_rows.set(true);
+        assert_eq!(
+            shown(&run_on(&program, &recording, &mut device)),
+            shown(&without),
+            "{text}"
+        );
+    }
+}
+
+/// GPU-09: what the CPU has already it reads itself.
+#[test]
+fn what_the_cpu_has_does_not_go_there_to_be_added() {
+    for of in [
+        "(sum (fill (pixels 300 220) h))",
+        "(texel (fill (pixels 300 220) h) (ivec2 3 t))",
+    ] {
+        let text = format!("(let [t (+ (prev t 0) 1) h (float t)] {of})");
+        let program = Program::new(&text);
+        let recording = Recording::ticks(3);
+        let mut device = Keeps::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+        assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+        assert_eq!(device.counts.kept.get(), 0, "{text}");
     }
 }
 

@@ -1,0 +1,204 @@
+//! What little the CPU needs of a raster that lies on a device, without all of its texels: what an aggregate gives over them
+//! (RASTER-55), and the ones that a `texel` or a `sample` outside a GPU body reads.
+//!
+//! `sum` and `mean` add neighbours in pairs, step by step (COLL-52). So a pass in which each lane takes sixteen texels that lie
+//! side by side does four of these steps, and the next pass goes on with what the lanes give. The last few numbers come to the
+//! CPU, which takes the steps that are left. Each step gives the bits of the CPU, as every step of a kernel.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use super::Walk;
+use super::held::{Held, What};
+use super::kernel::Builder;
+use super::outside::Shape;
+use crate::collection::Operation;
+use crate::column::{Data, Extent, LOST, Raster};
+use crate::kernel::{Field, Kept, Refusal, Scalar, Step};
+use crate::library::Head;
+use crate::op::Op;
+use crate::reading::Reading;
+
+/// How many texels a lane takes: a power of two, so that the pairs are those of COLL-52.
+const TOGETHER: usize = 16;
+/// So many numbers come to the CPU as soon as one, and it needs no pass for them.
+const FEW: usize = 256;
+/// From so many texels on it is worth to ask the device for less than all: each pass has a price of its own, about that of
+/// these texels.
+const MUCH: usize = 1 << 16;
+
+impl Walk<'_, '_, '_> {
+    /// Fewer values over which this aggregate gives the same as over all of these texels, which lie on a device, or the sum of
+    /// which is theirs; none where the CPU takes all.
+    pub(super) fn gathered(
+        &self,
+        of: Operation,
+        texels: &Data,
+    ) -> Result<Option<Data>, &'static str> {
+        if of == Operation::Count || !self.is_gathered(texels) {
+            return Ok(None);
+        }
+        // As a list they stand in one row (RASTER-55).
+        let Ok(row) = u32::try_from(texels.len()) else {
+            return Ok(None);
+        };
+        let row = Raster::new(Extent::of(&[row, 1]), Rc::new(texels.clone()));
+        let mut left = self.fewer(of, texels.len(), |builder| {
+            let image = builder.image(row.clone())?;
+            Ok(Rc::clone(&builder.image_of(image).shape))
+        })?;
+        while let Some(all) = &left
+            && all.len() > FEW
+        {
+            // They are no texels any more: a sum of colours is not in the format of a raster (RASTER-51).
+            let shape =
+                |builder: &mut Builder<'_, '_, '_, '_>| builder.shape_of_a_whole(all).map(Rc::new);
+            let Some(fewer) = self.fewer(of, all.len(), shape)? else {
+                break;
+            };
+            left = Some(fewer);
+        }
+        if let Some(left) = &left {
+            left.bring()?;
+        }
+        Ok(left)
+    }
+
+    /// Whether the device takes the texels of this raster together, and not the CPU.
+    pub(super) fn is_gathered(&self, texels: &Data) -> bool {
+        texels.len() >= MUCH && self.lies_there(texels)
+    }
+
+    /// What each lane of a pass gives for those of so many values of this shape that it takes; none where the device cannot.
+    fn fewer(
+        &self,
+        of: Operation,
+        all: usize,
+        shape: impl Fn(&mut Builder<'_, '_, '_, '_>) -> Result<Rc<Shape>, &'static str>,
+    ) -> Result<Option<Data>, &'static str> {
+        let Ok(count) = i32::try_from(all) else {
+            return Ok(None);
+        };
+        let given = self.given_there(all.div_ceil(TOGETHER), true, |builder| {
+            let shape = shape(builder)?;
+            let count = builder.outside(Scalar::Int(count))?;
+            let count = builder.number(&count)?;
+            let lane = builder.push(Step::Place(Field::Px, 0))?;
+            let together = builder.int(TOGETHER)?;
+            let first = builder.push(Step::Call(Op::Multiply, vec![lane, together]))?;
+            let mut values = Vec::new();
+            for k in 0..TOGETHER {
+                let k = builder.int(k)?;
+                let place = builder.push(Step::Call(Op::Add, vec![first, k]))?;
+                let is_there = builder.push(Step::Call(Op::Less, vec![place, count]))?;
+                values.push((builder.element_at(&shape, place)?, is_there));
+            }
+            while values.len() > 1 {
+                let pairs = values.chunks(2).map(|pair| {
+                    let [(a, is_there), (b, is_b_there)] = pair else {
+                        unreachable!("their number is a power of two");
+                    };
+                    Ok((builder.gathered((of, *is_b_there), a, b)?, *is_there))
+                });
+                values = pairs.collect::<Result<_, _>>()?;
+            }
+            Ok(values.remove(0).0)
+        })?;
+        Ok(given)
+    }
+
+    /// What a `texel` or a `sample` reads of a raster on a device at some places, in each lane of these; none where the CPU
+    /// reads it.
+    pub(super) fn some_texels(
+        &self,
+        raster: &Raster,
+        place: &[Data],
+        how: Reading,
+    ) -> Result<Option<Data>, &'static str> {
+        let lanes = place[0].len();
+        let is_worth_it = raster.texels().len() >= MUCH && lanes <= FEW;
+        if !is_worth_it || !self.lies_there(raster.texels()) {
+            return Ok(None);
+        }
+        // Each time the CPU waits for the device.
+        if !self.aggregates.borrow_mut().asks(raster) {
+            return Ok(None);
+        }
+        self.given_there(lanes, false, |builder| {
+            let image = builder.image(raster.clone())?;
+            let shape = Rc::clone(&builder.image_of(image).shape);
+            let place = place.iter().map(|of| {
+                let row = builder.row(of.clone())?;
+                builder.push(Step::Texel(row))
+            });
+            let place = place.collect::<Result<Vec<_>, _>>()?;
+            builder.read_at(&shape, None, &place, how)
+        })
+    }
+
+    /// Whether a device has these texels and the CPU not.
+    fn lies_there(&self, texels: &Data) -> bool {
+        self.turn.by.is_a_device() && texels.is_away()
+    }
+
+    /// What this gives in so many lanes on the device, where that stays or comes at once; none where the device cannot.
+    fn given_there(
+        &self,
+        lanes: usize,
+        stays: bool,
+        gives: impl Fn(&mut Builder<'_, '_, '_, '_>) -> Result<Held, &'static str>,
+    ) -> Result<Option<Data>, &'static str> {
+        let built = self.built(|mut builder| {
+            let held = gives(&mut builder)?;
+            builder.that_gives(held)
+        });
+        let (Ok(of), Ok(row)) = (built, u32::try_from(lanes)) else {
+            return Ok(None);
+        };
+        if of.ready.made.saturating_mul(lanes as u64) > self.steps_left_on_the_device() {
+            return Ok(None);
+        }
+        self.more_on_the_device(&of.ready, lanes)?;
+        match self.of_the_device(&of.ready, Extent::of(&[row, 1]), stays) {
+            Ok(Kept { texels, .. }) => {
+                let mut leaves = texels.into_iter().map(Data::computed).map(Rc::new);
+                Ok(Some(self.data_of(&of.value, &mut leaves, lanes)))
+            }
+            Err(Refusal::Lost(_)) => Err(LOST),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+impl Builder<'_, '_, '_, '_> {
+    fn int(&mut self, of: usize) -> Result<usize, &'static str> {
+        let of = i32::try_from(of).expect("it is small");
+        self.push(Step::Literal(Scalar::Int(of)))
+    }
+
+    /// What an aggregate makes of two neighbours, component by component (COLL-71), or the first one where there is no second.
+    fn gathered(
+        &mut self,
+        (of, is_there): (Operation, usize),
+        a: &Held,
+        b: &Held,
+    ) -> Result<Held, &'static str> {
+        if let (What::Record(a), What::Record(b)) = (&a.what, &b.what) {
+            let fields = a.fields.iter().zip(b.fields.iter());
+            let fields = fields.map(|(a, b)| self.gathered((of, is_there), a, b));
+            let fields = fields.collect::<Result<_, _>>()?;
+            return self.record(Arc::clone(&a.names), fields);
+        }
+        let [a, b] = [self.number(a)?, self.number(b)?];
+        let op = match of {
+            Operation::Sum | Operation::Mean => Op::Add,
+            Operation::MinOf => Op::Library(Head::Min),
+            Operation::MaxOf => Op::Library(Head::Max),
+            Operation::Any => Op::Library(Head::Or),
+            Operation::All => Op::Library(Head::And),
+            _ => unreachable!("it is an aggregate over the texels"),
+        };
+        let both = self.push(Step::Call(op, vec![a, b]))?;
+        self.push(Step::If(is_there, both, a)).map(Held::of_step)
+    }
+}

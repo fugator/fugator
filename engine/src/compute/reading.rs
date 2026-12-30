@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::Walk;
+use super::collections::mean_of;
 use super::lifted::Texel;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Mask, Raster};
@@ -35,10 +36,14 @@ pub(super) struct Aggregates {
 struct Aggregated {
     holder: Rc<Data>,
     by: Vec<(Operation, *const Data, Data)>,
+    /// How often the CPU has asked for some of the texels.
+    asked: usize,
 }
 
 /// What a raster of one texel weighs beside its texel, about.
 const RASTER: usize = 32;
+/// So often in a tick the CPU asks the device for some texels of a raster; then it takes all.
+const ASKED: usize = 8;
 /// How much of texels that no one else has any more may lie there.
 const LEFT: usize = 1 << 20;
 
@@ -53,6 +58,17 @@ impl Aggregates {
     }
 
     fn keep(&mut self, of: Operation, raster: &Raster, data: Data) {
+        self.over(raster).by.push((of, raster.texels(), data));
+    }
+
+    /// Whether the CPU still asks for some texels of this raster alone, as it does now.
+    pub(super) fn asks(&mut self, raster: &Raster) -> bool {
+        let asked = &mut self.over(raster).asked;
+        *asked += 1;
+        *asked <= ASKED
+    }
+
+    fn over(&mut self, raster: &Raster) -> &mut Aggregated {
         let weight = |texels: &Data| texels.len().saturating_mul(texels.size()) + RASTER;
         // A raster that arises for a single texel is gone with that.
         if self.holds > self.held + LEFT {
@@ -62,14 +78,14 @@ impl Aggregates {
             self.held = self.holds;
         }
         let holder = raster.holder();
-        let given = self.given.entry(Rc::as_ptr(holder)).or_insert_with(|| {
+        self.given.entry(Rc::as_ptr(holder)).or_insert_with(|| {
             self.holds += weight(holder);
             Aggregated {
                 holder: Rc::clone(holder),
                 by: Vec::new(),
+                asked: 0,
             }
-        });
-        given.by.push((of, raster.texels(), data));
+        })
     }
 }
 
@@ -118,6 +134,11 @@ impl Walk<'_, '_, '_> {
         let lanes = active.iter().enumerate();
         let of_lanes = lanes.map(|(lane, &a)| &rasters[if a { lane } else { first }]);
         let of_lanes: Vec<&Raster> = of_lanes.collect();
+        if let Some(raster) = the_same(&of_lanes)
+            && let Some(data) = self.some_texels(raster, place, how)?
+        {
+            return Ok(Column::new(in_format(data, &active), active));
+        }
         for raster in &of_lanes {
             raster.texels().bring()?;
         }
@@ -162,7 +183,8 @@ impl Walk<'_, '_, '_> {
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             let raster = &rasters[lane];
-            if self.aggregates.borrow().of(of, raster).is_none() {
+            let is_new = self.aggregates.borrow().of(of, raster).is_none();
+            if is_new && !self.is_gathered(raster.texels()) {
                 self.more_steps(raster.texels().len())?;
             }
             values[lane] = Some(self.aggregate_of_texels(id, of, raster)?);
@@ -187,13 +209,37 @@ impl Walk<'_, '_, '_> {
             return Ok(given.clone());
         }
         let texels = raster.texels();
-        texels.bring()?;
-        let all = [(0, texels.len())];
-        let given = self.aggregate(id, of, (&all, texels), &[true])?;
+        let given = match self.gathered(of, texels)? {
+            Some(few) => {
+                let rest = match of {
+                    Operation::Mean => Operation::Sum,
+                    _ => of,
+                };
+                let given = self.aggregate(id, rest, (&[(0, few.len())], &few), &[true])?;
+                match of {
+                    Operation::Mean => mean_of(given, |_| texels.len()),
+                    _ => given,
+                }
+            }
+            None => {
+                // How many there are does not hang on what they are.
+                if of != Operation::Count {
+                    texels.bring()?;
+                }
+                self.aggregate(id, of, (&[(0, texels.len())], texels), &[true])?
+            }
+        };
         let given = in_format(given, &[true]);
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)
     }
+}
+
+/// The raster of all lanes, where they have one.
+fn the_same<'r>(of_lanes: &[&'r Raster]) -> Option<&'r Raster> {
+    let (first, others) = of_lanes.split_first()?;
+    let is_it = |of: &&Raster| of.is_one_with(first);
+    others.iter().all(is_it).then_some(first)
 }
 
 /// The vector of these components, or of this one number for all of them, in each lane.

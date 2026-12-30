@@ -2278,6 +2278,15 @@ impl Data {
         Away::bring(&away)
     }
 
+    /// Whether these texels are numbers of which the CPU has none yet.
+    pub(crate) fn is_away(&self) -> bool {
+        match self {
+            Data::Away(of) => of.here.get().is_none(),
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::is_away),
+            _ => false,
+        }
+    }
+
     /// Finds what of these texels lies on a device or came from outside.
     fn find_away<'d>(&'d self, away: &mut Vec<&'d Away>) {
         match self {
@@ -2655,6 +2664,11 @@ impl Raster {
         });
         all.push(Rc::clone(&known));
         known
+    }
+
+    /// Whether both have the same texels, in one place of the memory.
+    pub(crate) fn is_one_with(&self, other: &Raster) -> bool {
+        self.size == other.size && std::ptr::eq(self.texels(), other.texels())
     }
 
     /// What holds its texels. As long as someone has it, they lie where they are.

@@ -407,7 +407,7 @@ fn turn(
     run: u64,
     island: &mut Running,
     (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
-    by: By<'_>,
+    mut by: By<'_>,
     is_dark: bool,
 ) -> Result<Tick, &'static str> {
     let Version {
@@ -430,7 +430,7 @@ fn turn(
         longest: island.longest,
         elements: &checked.elements,
         post,
-        by,
+        by: by.again(),
     };
     island.ticks += 1;
     let cells = &mut island.cells;

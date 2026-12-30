@@ -30,6 +30,7 @@
 //! - [`raster`]: sizes and rasters (`67-rasters`);
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
+//! - [`gathered`]: what of that a device computes, so that not all texels come to the CPU;
 //! - [`readback`]: `readback` (`66-gpu`);
 //! - [`resized`]: the rasters whose size a swap changes (`69-swap`);
 //! - [`draw`]: `draw` and `draw-strokes` (`77-draw`), with [`triangles`], [`strokes`] and their [`target`],
@@ -81,6 +82,7 @@ mod filled;
 mod formula;
 mod fragment;
 mod function;
+mod gathered;
 mod generic;
 mod grain;
 mod habit;
@@ -328,7 +330,7 @@ struct Walk<'t, 'a, 'r> {
     /// How much of all that it may have.
     most: Limits,
     /// How many steps the texels that a device computes make at most.
-    on_the_device: u64,
+    on_the_device: Cell<u64>,
     /// How many the CPU has made to say what the texts cover that a device draws ([`Drawing::sheet`]). They have a limit of
     /// their own, as many as the tick may make: beyond that the CPU draws the texts, and stops where it does without a device.
     for_the_sheets: u64,
@@ -433,8 +435,8 @@ pub(crate) fn tick(
     walk.pools_stay_on_their_side()?;
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
-    if let By::Device(device) = &mut turn.by {
-        device.end_a_tick().map_err(|_| LOST)?;
+    if turn.by.is_a_device() {
+        turn.by.device().end_a_tick().map_err(|_| LOST)?;
     }
     Ok((value, effects, unsent))
 }
@@ -542,7 +544,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             steps: 0,
             elements: 0,
             most: Limits::OF_A_TICK,
-            on_the_device: 0,
+            on_the_device: Cell::new(0),
             for_the_sheets: 0,
             in_its_place: A_SECOND,
             in_blocks: blocks::MOST_STEPS,
