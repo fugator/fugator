@@ -707,9 +707,14 @@ impl Desk {
         }
     }
 
-    /// Whether it waits for someone to turn a control of a MIDI device.
-    pub fn is_learning(&self) -> bool {
+    /// The Control for which it waits that someone turns a control of a MIDI device.
+    pub fn is_learning(&self) -> Option<&str> {
         self.learning.waits()
+    }
+
+    /// Someone has pressed Escape, which only the program hears.
+    pub fn waits_no_more(&mut self) {
+        self.learning.ceases();
     }
 
     /// Writes into the text of the program which control of a MIDI device moves this Control from now on.
@@ -723,7 +728,7 @@ impl Desk {
         match (self.sheet.is_turned_by(&control, number), number) {
             (Ok(()), Some(number)) if !others.is_empty() => {
                 let says = format!("control {number} moved {} before", others.join(", "));
-                self.learning.says(control, says);
+                self.learning.says(control, number, says);
             }
             (Ok(()), _) => {}
             (Err(why), _) => self.refused = Some(format!("not written  {control}: {why}")),
@@ -1032,7 +1037,9 @@ impl Desk {
                                 learned = learning.shows(&fader.control, ui).or(learned.take());
                             }
                         });
-                        learning.explains(&fader.control, ui);
+                        if can_learn {
+                            learning.explains(&fader.control, ui);
+                        }
                         fader.show(stands, ui)
                     });
                     lines.extend(moved.inner);

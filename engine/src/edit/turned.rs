@@ -1,15 +1,16 @@
 //! Lets a control of a MIDI device move a Control (CUE-39), by a line `(Bind (midi-cc n) c)` in a `Bindings` of the program.
 
+use std::cell::OnceCell;
 use std::ops::Range;
 
 use super::draft::words;
 use super::{Change, Refusal, Splice, new_error};
 use crate::block;
-use crate::desk::{Board, Does, Source};
+use crate::desk::{Board, Does, Source, source_of};
 use crate::graph::put::{before, behind, without};
-use crate::links::{Link, links};
+use crate::module::{Declares, of_the_program, without_a_prefix, written_out};
 use crate::read::{self, Tree};
-use crate::{Program, named};
+use crate::{Named, Program, named};
 
 /// What a new `Bindings` is called, unless something has the name.
 const DESK: &str = "desk";
@@ -18,134 +19,171 @@ const DESK: &str = "desk";
 /// only to each other: another line with one of them goes, as two with the same control are an error (CUE-43). It stands in
 /// the text as few signs away from what stood there as it can: the line of this Control gets the number, or that of the
 /// control the name, or else a `Bindings` that sees the Control gets a line, and where there is none, one comes behind the
-/// Controls of its module.
+/// Controls of its module. Only the modules that belong to the program count (MOD-33). Where all of that brings another
+/// error, or a line of a script names what goes, nothing is written.
 pub fn turned_by(text: &str, control: &str, number: Option<u8>) -> Result<Change, Refusal> {
     if !matches!(block::versions(text), Ok(None)) {
         return Err(Refusal::Several);
     }
-    let tree = read::read(text).map_err(|_| Refusal::Unread)?;
-    let links = links(text).ok_or(Refusal::Unread)?;
-    let desk = Desk::of(text, &tree, &links, control)?;
-    let own = |line: &&Line| line.moves.as_ref() == Some(&desk.control);
-    let own: Vec<&Line> = desk.lines.iter().filter(own).collect();
+    let read = read::read(text).map_err(|_| Refusal::Unread)?;
+    // Where a chain cannot be written out, it stays one.
+    let tree = written_out(text, read.clone(), None).unwrap_or_else(|_| read.clone());
+    let desk = Desk::of(text, &read, &tree)?;
+    let module = desk.declares(control)?;
+    let goes = |of: &&Line| of.moves == control || Some(of.number) == number;
+    let goes: Vec<&Line> = desk.lines.iter().filter(goes).collect();
+    let others = |of: &Line| -> Vec<&Line> {
+        let all = goes.iter().copied();
+        all.filter(|line| line.word != of.word).collect()
+    };
     let Some(number) = number else {
-        return Ok(desk.with(&own, None));
+        return desk.right(desk.with(&goes, None), control, None);
     };
-    let has_it = |line: &&Line| line.number == number;
-    let taken: Vec<&Line> = desk.lines.iter().filter(has_it).collect();
-    let others = |of: &Line| {
-        let all = desk.lines.iter();
-        let is_another = |line: &&Line| line.whole != of.whole;
-        let goes = |line: &&Line| own.contains(line) || taken.contains(line);
-        all.filter(is_another).filter(goes).collect::<Vec<_>>()
-    };
+    let has_it = |line: &&&Line| line.number == number;
+    let mut own = goes.iter().filter(|line| line.moves == control);
     // The one that says so already stays, or else the first of the Control.
-    let stays = own.iter().find(|line| taken.contains(line)).or(own.first());
-    if let Some(line) = stays {
-        let is_new = line.number != number;
-        let splice = is_new.then(|| Splice {
+    let own = own.clone().find(has_it).or(own.next()).map(|line| {
+        let splice = Splice {
             range: line.digits.clone(),
             text: number.to_string(),
-        });
-        return Ok(desk.with(&others(line), splice));
-    }
-    if let Some(line) = taken.first() {
-        let splice = Splice {
-            range: line.word.clone(),
-            text: control.to_string(),
         };
-        let change = desk.with(&others(line), Some(splice));
-        if desk.is_right(&change) {
-            return Ok(change);
+        (others(line), (line.number != number).then_some(splice))
+    });
+    let taken = goes.iter().find(has_it).into_iter().flat_map(|line| {
+        let words = desk.words(line.module, control).into_iter();
+        let splice = |text: String| Splice {
+            range: line.word.clone(),
+            text,
+        };
+        words.map(move |word| (others(line), Some(splice(word))))
+    });
+    let new = desk.places(module).into_iter().flat_map(|place| {
+        let words = desk.words(place.module, control).into_iter();
+        let entries = words.map(|word| format!("(Bind (midi-cc {number}) {word})"));
+        let pieces: Vec<Splice> = entries.map(|entry| place.gets(text, &entry)).collect();
+        let goes = &goes;
+        pieces.into_iter().map(|piece| (goes.clone(), Some(piece)))
+    });
+    let mut why = Refusal::Reach(control.to_string());
+    for (goes, piece) in own.into_iter().chain(taken).chain(new) {
+        match desk.right(desk.with(&goes, piece), control, Some(number)) {
+            Ok(change) => return Ok(change),
+            Err(of) => why = of,
         }
     }
-    let entry = format!("(Bind (midi-cc {number}) {control})");
-    let places = desk.places().into_iter();
-    let mut changes = places.map(|place| desk.with(&taken, Some(place.gets(text, &entry))));
-    let change = changes.find(|change| desk.is_right(change));
-    change.ok_or_else(|| Refusal::Reach(control.to_string()))
+    Err(why)
 }
 
-/// What the program says of the controls of MIDI, and the Control that one of them is to move.
+/// What the program says of the controls of MIDI.
 struct Desk<'d, 't> {
     text: &'t str,
+    /// The text as it stands there, and with each chain as the calls that it stands for (DEFOP-31).
+    read: &'d Tree<'t>,
     tree: &'d Tree<'t>,
-    /// Where the Control is declared, and its name there.
-    form: usize,
-    control: Range<usize>,
+    modules: Vec<Declares<'t>>,
     /// Each `Bind` with a control of MIDI.
-    lines: Vec<Line>,
+    lines: Vec<Line<'t>>,
+    /// What the checker finds, once someone asks; none where the engine cannot say it.
+    finds: OnceCell<Option<Named>>,
 }
 
 /// A `(Bind (midi-cc n) c)`, all in bytes of the text.
-#[derive(PartialEq)]
-struct Line {
+struct Line<'t> {
+    /// The number of its module, and the name of the `Bindings`.
+    module: usize,
+    desk: &'t str,
     whole: Range<usize>,
     number: u8,
     /// Where the number stands.
     digits: Range<usize>,
-    /// Where the name stands of what it moves, and where that is declared, if it is.
+    /// Where the name stands of what it moves, and that name without a prefix. No other declaration has the same one (MOD-15).
     word: Range<usize>,
-    moves: Option<Range<usize>>,
+    moves: String,
 }
 
 /// Where a new `Bind` can stand.
-enum Place {
-    /// Behind the last form in a `Bindings`: this, or its name.
-    In(Range<usize>, bool),
-    /// In a `Bindings` of this name, behind this form.
-    New(String, Range<usize>),
+struct Place {
+    module: usize,
+    /// It stands behind this.
+    last: Range<usize>,
+    is: Is,
+}
+
+enum Is {
+    /// The last form in a `Bindings`.
+    Entry,
+    /// The name of a `Bindings` without any.
+    Name,
+    /// The last Control of the module: a `Bindings` of this name comes behind it.
+    Control(String),
 }
 
 impl<'d, 't> Desk<'d, 't> {
-    fn of(
-        text: &'t str,
-        tree: &'d Tree<'t>,
-        links: &[Link],
-        control: &str,
-    ) -> Result<Desk<'d, 't>, Refusal> {
+    fn of(text: &'t str, read: &'d Tree<'t>, tree: &'d Tree<'t>) -> Result<Desk<'d, 't>, Refusal> {
+        let modules = of_the_program(text, tree).ok_or(Refusal::Unread)?;
         let range = |node: usize| tree.nodes()[node].range();
-        let is_it = |&&top: &&usize| {
-            let (children, name) = (tree.children(top), tree.children(top).get(1));
-            let declares = match tree.head(top) {
-                Some("|>") => children.last().and_then(|&last| tree.head(last)),
-                head => head,
-            };
-            declares == Some("Control") && name.and_then(|&name| tree.leaf(name)) == Some(control)
-        };
-        let form = tree.tops().iter().find(is_it);
-        let &form = form.ok_or_else(|| Refusal::Definition(control.to_string()))?;
-        let mut board = Board::default();
-        for &top in tree.tops() {
+        let mut lines = Vec::new();
+        let forms = modules.iter().enumerate();
+        let forms = forms.flat_map(|(module, of)| of.forms.iter().map(move |&form| (module, form)));
+        for (module, form) in forms {
+            let top = tree.tops()[form];
+            let mut board = Board::default();
             if tree.head(top) == Some("Bindings") {
                 board.add(tree, top);
             }
+            lines.extend(board.binds.iter().filter_map(|bind| {
+                let Source::Turns(number) = bind.source else {
+                    return None;
+                };
+                let does = match &bind.does {
+                    Does::Else(does) => *does,
+                    Does::Action(action) => action.node,
+                };
+                let source = tree.children(bind.node)[1];
+                Some(Line {
+                    module,
+                    desk: tree.name(tree.children(top)[1])?,
+                    whole: range(bind.node),
+                    number,
+                    digits: range(tree.children(source)[1]),
+                    word: range(does),
+                    moves: without_a_prefix(tree.leaf(does).unwrap_or_default()).to_string(),
+                })
+            }));
         }
-        let lines = board.binds.iter().filter_map(|bind| {
-            let Source::Turns(number) = bind.source else {
-                return None;
-            };
-            let word = match &bind.does {
-                Does::Else(does) => range(*does),
-                Does::Action(action) => range(action.node),
-            };
-            let source = tree.children(bind.node)[1];
-            let link = links.iter().find(|link| link.word == word);
-            Some(Line {
-                whole: range(bind.node),
-                number,
-                digits: range(tree.children(source)[1]),
-                word,
-                moves: link.map(|link| link.to.clone()),
-            })
-        });
         Ok(Desk {
             text,
+            read,
             tree,
-            form,
-            control: range(tree.children(form)[1]),
-            lines: lines.collect(),
+            modules,
+            lines,
+            finds: OnceCell::new(),
         })
+    }
+
+    /// The number of the module that declares this Control.
+    fn declares(&self, control: &str) -> Result<usize, Refusal> {
+        let is_it = |form: &usize| {
+            let top = self.tree.tops()[*form];
+            let name = self.tree.children(top).get(1);
+            self.is_a_control(*form) && name.and_then(|&of| self.tree.leaf(of)) == Some(control)
+        };
+        let mut modules = self.modules.iter();
+        let module = modules.position(|of| of.forms.iter().any(is_it));
+        module.ok_or_else(|| Refusal::Definition(control.to_string()))
+    }
+
+    fn is_a_control(&self, form: usize) -> bool {
+        self.tree.head(self.tree.tops()[form]) == Some("Control")
+    }
+
+    /// How a module can write the name of a Control: also behind each prefix that it has (MOD-20).
+    fn words(&self, module: usize, control: &str) -> Vec<String> {
+        let prefixes = self.modules[module].prefixes.iter();
+        let prefixed = prefixes.map(|of| format!("{of}/{control}"));
+        std::iter::once(control.to_string())
+            .chain(prefixed)
+            .collect()
     }
 
     /// The text without these lines, and with this piece.
@@ -164,80 +202,109 @@ impl<'d, 't> Desk<'d, 't> {
         Change::replacing(self.text, splices)
     }
 
-    /// Where a new line can stand, the best place first: beside others of the module in which the Control is declared, then
-    /// of another one, and last in a `Bindings` of its own.
-    fn places(&self) -> Vec<Place> {
-        let (tree, tops) = (self.tree, self.tree.tops());
-        let own = self.module(self.form);
-        let desks = tops.iter().copied();
-        let desks = desks.filter(|&top| tree.head(top) == Some("Bindings"));
-        let (here, elsewhere): (Vec<usize>, Vec<usize>) =
-            desks.partition(|&top| self.module(top) == own);
+    /// Where a new line can stand, the best place first: beside others of the module that declares the Control, then of
+    /// another one, and last in a `Bindings` of its own.
+    fn places(&self, own: usize) -> Vec<Place> {
+        let tree = self.tree;
         let range = |node: usize| tree.nodes()[node].range();
-        let places = here.into_iter().chain(elsewhere).filter_map(|top| {
-            let children = tree.children(top);
-            Some(Place::In(range(*children.last()?), children.len() == 2))
-        });
-        let mut places: Vec<Place> = places.collect();
-        let mut controls = tops.iter().copied().filter(|&top| {
-            let is_one = tree.head(top) == Some("Control") || top == self.form;
-            is_one && self.module(top) == own
-        });
-        let last = controls.next_back().unwrap_or(self.form);
+        let mut numbers: Vec<usize> = (0..self.modules.len()).collect();
+        numbers.sort_by_key(|&module| module != own);
+        let mut places = Vec::new();
+        for module in numbers {
+            for &form in &self.modules[module].forms {
+                let top = tree.tops()[form];
+                let children = tree.children(top);
+                if let (Some("Bindings"), Some(&last)) = (tree.head(top), children.last()) {
+                    let is = match children.len() {
+                        2 => Is::Name,
+                        _ => Is::Entry,
+                    };
+                    let last = range(last);
+                    places.push(Place { module, last, is });
+                }
+            }
+        }
+        let mut controls = self.modules[own].forms.iter();
+        let last = controls.rfind(|&&form| self.is_a_control(form));
         let known: Vec<String> = words(tree).collect();
         let names = (2..).map(|k| format!("{DESK}-{k}"));
         let mut names = std::iter::once(DESK.to_string()).chain(names);
         let name = names.find(|name| !known.contains(name));
-        places.extend(name.map(|name| Place::New(name, range(last))));
+        places.extend(last.zip(name).map(|(&form, name)| Place {
+            module: own,
+            last: self.read.nodes()[self.read.tops()[form]].range(),
+            is: Is::Control(name),
+        }));
         places
     }
 
-    /// Which of the forms with the head `module` stands before a form.
-    fn module(&self, top: usize) -> Option<usize> {
-        let tops = self.tree.tops().iter().copied();
-        let before = tops.take_while(|&of| of <= top);
-        before
-            .filter(|&of| self.tree.head(of) == Some("module"))
-            .last()
+    fn finds(&self) -> &Option<Named> {
+        self.finds.get_or_init(|| named(&Program::new(self.text)))
     }
 
-    /// Whether in the text behind this change a control moves the Control, and the checker finds nothing new in it.
-    fn is_right(&self, change: &Change) -> bool {
-        let Some(control) = change.place_of(&self.control) else {
-            return false;
-        };
-        let Ok(tree) = read::read(&change.text) else {
-            return false;
-        };
-        let name = &self.text[self.control.clone()];
-        let links = links(&change.text).unwrap_or_default();
-        let desk = Desk::of(&change.text, &tree, &links, name);
-        let moves = |line: &Line| line.moves.as_ref() == Some(&control);
-        if !desk.is_ok_and(|desk| desk.lines.iter().any(moves)) {
-            return false;
+    /// A change behind which this control moves the Control, or none does, no other line has one of the two, and the checker
+    /// finds nothing new; else why it is none.
+    fn right(&self, change: Change, control: &str, number: Option<u8>) -> Result<Change, Refusal> {
+        let text = change.text.as_str();
+        let parts = |text: &str| block::separators(text).len();
+        if parts(text) != parts(self.text) || !matches!(block::versions(text), Ok(None)) {
+            return Err(Refusal::Divides);
         }
-        let known = |text: &str| named(&Program::new(text));
-        match (known(self.text), known(&change.text)) {
-            (Some(before), Some(after)) => new_error(before.errors(), &after).is_none(),
-            (before, after) => before.is_none() && after.is_none(),
+        let read = read::read(text).map_err(|_| Refusal::Beside)?;
+        let tree = written_out(text, read.clone(), None).unwrap_or_else(|_| read.clone());
+        let desk = Desk::of(text, &read, &tree)?;
+        let is_of_one = |line: &&Line| line.moves == control || Some(line.number) == number;
+        let left = desk.lines.iter().filter(is_of_one);
+        let left: Vec<(&str, u8)> = left.map(|of| (of.moves.as_str(), of.number)).collect();
+        let expected = number.map(|number| (control, number));
+        if left != Vec::from_iter(expected) {
+            return Err(Refusal::Beside);
         }
+        let has = |desk: &Desk, of: (&str, u8)| {
+            let mut lines = desk.lines.iter();
+            lines.any(|line| (line.desk, line.number) == of)
+        };
+        for (_, said) in block::said_in_a_script(self.text) {
+            if let Some((name, number)) = turns(said)
+                && has(self, (&name, number))
+                && !has(&desk, (&name, number))
+            {
+                return Err(Refusal::Read(format!("{name} (midi-cc {number})")));
+            }
+        }
+        match (self.finds(), desk.finds()) {
+            (Some(before), Some(after)) => {
+                if let Some(of) = new_error(before.errors(), after) {
+                    return Err(Refusal::Finds(of.code.to_string()));
+                }
+            }
+            (None, None) => {}
+            _ => return Err(Refusal::Beside),
+        }
+        Ok(change)
+    }
+}
+
+/// Which control of MIDI a line of a script turns, `Desk (midi-cc 7) 0.5`, and in which `Bindings`.
+fn turns(said: &str) -> Option<(String, u8)> {
+    let tree = read::read(said).ok()?;
+    let &[name, source, ..] = tree.tops() else {
+        return None;
+    };
+    match source_of(&tree, source)? {
+        Source::Turns(number) => Some((tree.leaf(name)?.to_string(), number)),
+        Source::Key(_) => None,
     }
 }
 
 impl Place {
     /// The piece of the text with which this entry stands there.
     fn gets(&self, text: &str, entry: &str) -> Splice {
-        match self {
-            Place::In(last, is_the_name) => {
-                let apart = match is_the_name {
-                    true => "\n  ",
-                    false => before(text, last.start),
-                };
-                behind(text, last, apart, entry)
-            }
-            Place::New(name, last) => {
-                behind(text, last, "\n", &format!("(Bindings {name}\n  {entry})"))
-            }
+        let last = &self.last;
+        match &self.is {
+            Is::Entry => behind(text, last, before(text, last.start), entry),
+            Is::Name => behind(text, last, "\n  ", entry),
+            Is::Control(name) => behind(text, last, "\n", &format!("(Bindings {name}\n  {entry})")),
         }
     }
 }

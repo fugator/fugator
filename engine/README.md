@@ -1104,7 +1104,10 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
 - `edit::turned_by` writes which control of MIDI moves a Control (CUE-39), or that none does. The two then belong only to
   each other: another `Bind` with one of them goes. The one that names the Control gets the number, or the one with the
   number the name, or else a new one stands behind the last in a `Bindings`: in one of the module of the Control first,
-  then in one of another module that sees the Control, and where there is none, in a new `Bindings` behind its Controls.
+  then in one of another module that sees the Control, which can be behind a prefix, and where there is none, in a new
+  `Bindings` behind its Controls. Only the modules that belong to the program count (MOD-33). It refuses what a line of a
+  script plays (`;; @`), a comment that would divide the text, and what brings another error. A comment beside a `Bind`
+  that goes stays.
 - `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
   the other, and `src/edit/series.rs` makes one change of them.
 - `edit::Clip` holds what one has copied, several nodes of any modules, also definitions and declarations, and writes it

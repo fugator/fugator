@@ -977,8 +977,8 @@ impl Instruments for Turning {
     }
 }
 
-/// Only where the window wants to know it, it hears which control is turned, also where the program has ended, and is woken
-/// for it.
+/// Only where the window wants to know it for a Control, it hears which control is turned, also where the program has ended,
+/// and is woken for it.
 #[test]
 fn it_says_which_control_is_turned() {
     let parts = Parts {
@@ -988,12 +988,16 @@ fn it_says_which_control_is_turned() {
     let mut performance = Performance::with("learns", PROGRAM, false, parts);
     let is_heard = |news: &[News]| news.iter().any(|of| matches!(of, News::Learns(_)));
     let hears = |performance: &mut Performance| {
-        performance.performer.is_learning(true);
-        let turned = News::Learns(Heard::Turned(21));
-        performance.until(|news, _| news.contains(&turned));
-        let open = News::Learns(Heard::Stands(State::Open("a desk".to_string())));
-        assert!(performance.news.contains(&open));
-        performance.performer.is_learning(false);
+        // For another Control it says again which devices there are.
+        for control in ["speed", "wild"] {
+            performance.performer.is_learning(Some(control));
+            let turned = News::Learns(Heard::Turned(21));
+            performance.until(|news, _| news.contains(&turned));
+            let open = News::Learns(Heard::Stands(State::Open("a desk".to_string())));
+            assert!(performance.news.contains(&open));
+            performance.news.clear();
+        }
+        performance.performer.is_learning(None);
         performance.news.clear();
     };
     performance.until(|_, latest| latest.is_some());
