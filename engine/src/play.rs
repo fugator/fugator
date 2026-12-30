@@ -183,6 +183,23 @@ pub struct Computed {
 pub struct Seen {
     pub states: Vec<Held>,
     pub heads: Vec<Head>,
+    /// How each list of cues stands, in the order of the text.
+    pub cues: Vec<OnCue>,
+}
+
+/// How a list of cues stands (`99-cues`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnCue {
+    /// The name of the list.
+    pub list: String,
+    /// The active cue, as it is called; none before the first `Go` (CUE-14). The program need not have it any more
+    /// (CUE-54).
+    pub cue: Option<String>,
+    /// The one that the next `Go` makes active; none where it does nothing (CUE-15, CUE-17, CUE-55).
+    pub next: Option<String>,
+    /// How many seconds of the time behind `:fade` are over since the last `Go`, and how long that is, until it is over
+    /// (CUE-24) or `Panic` lets everything stand (CUE-46).
+    pub on_its_way: Option<[f32; 2]>,
 }
 
 /// Where a `playhead` stands in one of the contexts in which it runs.
