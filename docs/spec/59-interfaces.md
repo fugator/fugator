@@ -526,9 +526,12 @@ def variable_has(interface):
 def wants_where(interface, whole, node, t):
     """E-TYP-13 at the defop the node stands in, with the suggestion of every interface it lacks there (IFACE-03): one
     finding per line, that of the first defop there, whose text grows with each interface; a :where not written so has
-    its finding already (IFACE-06). An instance has no :where (NR-249)."""
-    if any(lies_in(node.path, form.path) for form in t.facts.notes.get('instance-forms', [])):
-        leave_open(t.facts, 'NR-249', f'{interface} für {whole.name} in Zeile {node.line}')
+    its finding already (IFACE-06). An instance has no :where: there it is at the method (IFACE-43)."""
+    for form in t.facts.notes.get('instance-forms', []):
+        for m in instance_parts(form)[2] if lies_in(node.path, form.path) else ():
+            if lies_in(node.path, m[0].path):
+                t.report('E-TYP-13', m[0].line, f'{m[0].items[0].text} braucht ({interface} {whole.name}) für eine weitere Typvariable; '
+                                                'gib der Stelle im definterface einen festen Typ, oder schreibe einen defop')
     for d, b in t.facts.notes.get('defops', []):
         written = option_value(d, ':where')
         if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
@@ -1058,6 +1061,8 @@ Der Weg führt auch über den bloßen Namen eines Operators im Innern eines ande
 ![[NR-96]]
 
 ![[NR-249]]
+
+![[IFACE-43]]
 
 ![[IFACE-17]]
 
