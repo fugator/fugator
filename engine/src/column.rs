@@ -2585,6 +2585,14 @@ impl Raster {
         Raster::new(Extent::default(), Rc::new(Data::Int(Row::default())))
     }
 
+    /// Its size alone.
+    pub(crate) fn without_texels(&self) -> Raster {
+        Raster {
+            size: self.size,
+            ..Raster::none()
+        }
+    }
+
     /// One that has just been computed.
     pub(crate) fn new(size: Extent, texels: Rc<Data>) -> Raster {
         Raster {

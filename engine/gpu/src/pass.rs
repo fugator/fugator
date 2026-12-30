@@ -401,11 +401,10 @@ impl Card {
         channel: &'r Channel,
         others: impl Iterator<Item = &'r Channel>,
     ) -> Result<OnTheCard, Refusal> {
-        let is_there = |kept: &Rc<Words>| kept.is_on(self) && !kept.are_gone();
         if let Some((picture, number)) = channel.packed() {
             let kept = channel.all_kept();
             let kept = kept.and_then(|kept| kept.downcast::<Words>().ok());
-            let made = match kept.filter(is_there) {
+            let made = match kept.filter(|kept| kept.are_on(self)) {
                 Some(kept) => Ok(kept),
                 None => blocks::unpacked(self, picture),
             };
@@ -419,41 +418,25 @@ impl Card {
                 Err(error) => return Err(refused(error)),
             }
         }
-        let kept = |channel: &Channel| {
-            let kept = channel.kept()?.downcast::<Came>().ok()?;
-            is_there(&kept.words).then_some(kept)
-        };
-        if let Some(came) = kept(channel) {
-            return Ok(self.of_a_channel(Rc::clone(&came.words), came.first, channel.len()));
-        }
         let mut these = vec![channel];
-        for other in others {
-            let is_new = || !these.iter().any(|&one| std::ptr::eq(one, other));
-            if other.is_beside(channel) && kept(other).is_none() && is_new() {
+        for other in others.filter(|other| other.is_beside(channel)) {
+            if !these.iter().any(|&one| std::ptr::eq(one, other)) {
                 these.push(other);
             }
         }
-        let unpacked = |these: &[&Channel]| {
-            let halves = these.iter().map(|of| of.halves()).collect::<Vec<_>>();
-            self.ask(|| came::unpacked(self, &halves))
+        let is_there = |of: &Channel| came::kept(self, of).is_some();
+        let made = match these.iter().all(|of| is_there(of)) {
+            true => Ok(()),
+            false => match came::bring(self, &these) {
+                // Then each comes alone.
+                Err(Error::TooLarge) if is_there(channel) => Ok(()),
+                Err(Error::TooLarge) => came::bring(self, &[channel]),
+                made => made,
+            },
         };
-        let made = match unpacked(&these) {
-            // Then each comes alone.
-            Err(Error::TooLarge) if these.len() > 1 => {
-                these.truncate(1);
-                unpacked(&these)
-            }
-            made => made,
-        };
-        let (words, of_each) = made.map_err(refused)?;
-        let words = Rc::new(words);
-        for (k, channel) in these.iter().enumerate() {
-            channel.keep(Rc::new(Came {
-                words: Rc::clone(&words),
-                first: k * of_each,
-            }));
-        }
-        Ok(self.of_a_channel(words, 0, channel.len()))
+        made.map_err(refused)?;
+        let came = came::kept(self, channel).expect("it is there now");
+        Ok(self.of_a_channel(Rc::clone(&came.words), came.first, channel.len()))
     }
 
     /// The channel that begins with this word and has so many texels.
@@ -466,12 +449,6 @@ impl Card {
             kind: Kind::Float,
         }
     }
-}
-
-/// What a channel of a picture keeps: the words in which it lies, and the first one.
-struct Came {
-    words: Rc<Words>,
-    first: usize,
 }
 
 /// Why a kernel is not computed.

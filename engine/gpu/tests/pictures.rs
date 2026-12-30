@@ -192,10 +192,10 @@ const BODIES: &[(&str, u64)] = &[
            (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
         1,
     ),
-    // It goes up while a kernel waits that reads as many bytes as a channel of it has.
+    // It goes up while a kernel waits whose buffer the card fills with as many bytes as a channel of it has.
     (
-        "(let [a (generate (pixels 200 160) (fn [p] p.uv.x))
-               b (generate (pixels 200 160) (fn [p] (* 2.0 (texel a p.px))))
+        "(let [a (generate (pixels 200 160) (fn [p] p.uv.x)) all [a]
+               b (generate (pixels 200 160) (fn [p] (* 2.0 (texel (or-else (at all p.px.x) a) p.px))))
                d (generate (rel 1.0) (fn [p] (+ (sample b p.uv) (texel c.r p.px))))]
            (generate (rel 1.0) (fn [p] (+ (texel d p.px) (sample b p.uv)))))",
         1,
@@ -280,7 +280,33 @@ fn a_large_picture_goes_up_too() {
         let up = gpu.travelled().up - begun.up;
         let [width, height] = Many.size().map(u64::from);
         assert_eq!(up / (width * height * 2), 4, "{up} bytes go up");
-        assert_eq!(gpu.copied(), 0);
+    }
+}
+
+/// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one that reads all four. The card
+/// copies it to the others, once.
+#[test]
+fn the_channels_of_a_picture_come_together_once() {
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(EVERY));
+    let text = "(Video x :file \"a.mp4\")
+        (let [c (texture x)
+              one (generate (rel 1.0) (fn [p] (texel c.g p.px)))
+              two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max (max q.r q.g) (max (max q.b q.a) (texel one p.px))))))
+              three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max q.b (- q.g)))))
+              four (generate (rel 1.0) (fn [p] (- (texel c.g p.px))))]
+          (+ two three four))";
+    let channel = u64::from(SIZE[0] * SIZE[1] * 2);
+    let without = played(text, film.clone(), None);
+    for mut gpu in gpus() {
+        let begun = gpu.travelled().up;
+        let with = played(text, film.clone(), Some(&mut gpu));
+        assert!(with == without);
+        let pictures = with.len() as u64;
+        let up = gpu.travelled().up - begun;
+        assert_eq!(up / channel, 4 * pictures, "{up} bytes go up");
+        // It has four bytes for a number there.
+        let copied = gpu.copied();
+        assert_eq!(copied / (2 * channel), pictures, "{copied} bytes copied");
     }
 }
 

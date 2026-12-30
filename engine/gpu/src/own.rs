@@ -221,4 +221,28 @@ mod tests {
             assert_eq!(shaders[0], shaders[1]);
         }
     }
+
+    /// Where a kernel reads more rasters than its shader has buffers, the card copies the one that has the fewest numbers.
+    #[test]
+    fn those_with_more_parts_come_first() {
+        for gpu in Gpu::all() {
+            let mut gpu = gpu.unwrap();
+            let all = 1..=gpu.card.most_own();
+            let made: String = all.clone().map(|k| format!(" r{k} (* {k}.0 a)")).collect();
+            let read: String = all.map(|k| format!(" (texel r{k} p.px)")).collect();
+            let text = format!(
+                "(let [h (+ (prev h 0.0) 1.0) a (generate (pixels 32 32) (fn [p] (+ h p.uv.x)))
+                       v (generate (pixels 32 32) (fn [p] (vec3 h p.uv.x p.uv.y))){made}]
+                  (generate (pixels 5 3) (fn [p] (+{read} (let [q (texel v p.px)] (+ q.x q.y q.z))))))"
+            );
+            let program = Program::new(&text);
+            let mut copied = |ticks| {
+                let begun = gpu.copied();
+                let ticks = Recording::ticks(ticks);
+                assert_eq!(run_on(&program, &ticks, &mut gpu), run(&program, &ticks));
+                gpu.copied() - begun
+            };
+            assert_eq!(copied(4) - copied(3), 4 * 32 * 32);
+        }
+    }
 }

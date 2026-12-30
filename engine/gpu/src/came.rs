@@ -1,8 +1,10 @@
 //! A picture that came from a file or a camera on its way to the card: its channels go up as they came, in binary16, and a
 //! shader makes the words of them that a kernel reads.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
+use fugator::kernel::{Channel, There};
 use wgpu::BufferUsages;
 
 use crate::card::{Card, Words};
@@ -40,25 +42,58 @@ fn unpack(@builtin(global_invocation_id) at: vec3u, @builtin(num_workgroups) gro
 }
 ";
 
-/// The words of these channels, all of them as long as the first one, on the card. They lie there one after the other, and
-/// each begins so many words behind the one before.
-pub(crate) fn unpacked(card: &Arc<Card>, channels: &[&[u16]]) -> Result<(Words, usize), Error> {
+/// What a channel keeps: the words in which it lies, and the first one.
+pub(crate) struct Came {
+    pub(crate) words: Rc<Words>,
+    pub(crate) first: usize,
+}
+
+/// Where a channel lies on this card; none where it does not.
+pub(crate) fn kept(card: &Arc<Card>, channel: &Channel) -> Option<Rc<Came>> {
+    let kept = channel.kept()?.downcast::<Came>().ok()?;
+    kept.words.are_on(card).then_some(kept)
+}
+
+/// Brings these channels of one picture to the card, where they lie one after the other then. Those that came before for
+/// another kernel lie elsewhere there, and the card copies them.
+pub(crate) fn bring(card: &Arc<Card>, channels: &[&Channel]) -> Result<(), Error> {
+    let is_new = |of: &&&Channel| kept(card, of).is_none();
+    let (new, known): (Vec<&Channel>, Vec<_>) = channels.iter().partition(is_new);
+    let of_each = new[0].len().next_multiple_of(2);
+    let words = Rc::new(card.ask(|| together(card, &new, &known, of_each))?);
+    for (k, channel) in new.into_iter().chain(known).enumerate() {
+        channel.keep(Rc::new(Came {
+            words: Rc::clone(&words),
+            first: k * of_each,
+        }));
+    }
+    Ok(())
+}
+
+/// The words of these channels, each of which begins so many words behind the one before.
+fn together(
+    card: &Arc<Card>,
+    new: &[&Channel],
+    known: &[&Channel],
+    of_each: usize,
+) -> Result<Words, Error> {
     let device = &card.device;
-    // They come two by two.
-    let of_each = channels[0].len().div_ceil(2);
-    let pairs = channels.len() * of_each;
-    let bytes = 8 * pairs as u64;
-    if card.is_too_large(bytes) {
+    let bytes = |channels: usize| 4 * (channels * of_each) as u64;
+    if card.is_too_large(bytes(new.len() + known.len())) {
         return Err(Error::TooLarge);
     }
-    let (across, down) = groups(device, pairs.div_ceil(WORKGROUP)).ok_or(Error::TooLarge)?;
-    let halves = card.lend_to_fill(BufferUsages::STORAGE | BufferUsages::COPY_DST, bytes / 2)?;
-    for (k, numbers) in channels.iter().enumerate() {
-        card.write_halves(&halves, k * of_each, numbers);
+    // They come two by two.
+    let lanes = new.len() * of_each / 2;
+    let (across, down) = groups(device, lanes.div_ceil(WORKGROUP)).ok_or(Error::TooLarge)?;
+    let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
+    let halves = card.lend_to_fill(usage, bytes(new.len()) / 2)?;
+    for (k, channel) in new.iter().enumerate() {
+        card.write_halves(&halves, k * of_each / 2, channel.halves());
     }
-    let words = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
+    let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+    let words = card.lend(usage, bytes(new.len() + known.len()))?;
     let pipeline = card.unpacks(compiled);
-    let entries = [(&halves, bytes / 2), (&words, bytes)];
+    let entries = [(&halves, bytes(new.len()) / 2), (&words, bytes(new.len()))];
     let entries = [0, 1].map(|k| wgpu::BindGroupEntry {
         binding: k as u32,
         resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
@@ -72,14 +107,20 @@ pub(crate) fn unpacked(card: &Arc<Card>, channels: &[&[u16]]) -> Result<(Words, 
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
     });
+    let known: Vec<_> = known.iter().filter_map(|of| kept(card, of)).collect();
     let said = card.add_a_pass(0, |work, _| {
+        for (k, of) in (new.len()..).zip(&known) {
+            let from = 4 * of.first as u64;
+            work.copy_buffer_to_buffer(&of.words.there, from, &words, bytes(k), bytes(1));
+        }
         let mut pass = work.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(across, down, 1);
     })?;
+    card.has_copied(bytes(known.len()));
     card.is_filled(halves.size())?;
-    Ok((Words { there: words, said }, 2 * of_each))
+    Ok(Words { there: words, said })
 }
 
 fn compiled(device: &wgpu::Device) -> wgpu::ComputePipeline {

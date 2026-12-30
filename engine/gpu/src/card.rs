@@ -852,8 +852,9 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
-        self.there.is_on(card)
+    /// Whether they lie on this device and are not gone.
+    pub(crate) fn are_on(&self, card: &Arc<Card>) -> bool {
+        self.there.is_on(card) && !self.are_gone()
     }
 
     /// Whether they went with the device, or never came as it found no memory.

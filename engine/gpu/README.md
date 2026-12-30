@@ -94,15 +94,15 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 ## What goes up and what comes back
 
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`, in the
-buffer in which the pass before has left it. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very many corners, twice at
-most as long as it stands, the probes that a text covers, and a raster that the CPU has computed, which
-only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the
-noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come
-the few words that the shader says for all lanes together, what it gives for a
-pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
-passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back
-while each raster came to the CPU. `Gpu::travelled` counts them.
+buffer in which the pass before has left it. Up go only the numbers from outside, a `sum` among them, the lists, the
+elements of a pool with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very
+many corners, twice at most as long as it stands, the probes that a text covers, and a raster that the CPU has
+computed, which only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are,
+and the places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
+pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a pool, and
+a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
+moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back while each raster came to the
+CPU. `Gpu::travelled` counts them.
 
 All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
 work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: the
@@ -131,13 +131,16 @@ CPU made `Float` of it first and 33 MB went up for every pass that read it. Wher
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
 28 now; no card was measured.
 
-So nothing is copied for a chain of effects, a feedback, or a drawing onto a picture. A shader has a buffer of its own for each
-raster that its kernel reads, with all numbers of its texels in it, such as the four of a colour, and which raster it finds
-where stands in its text. So the same kernel keeps its shader, whoever has made the rasters in this tick (`src/own.rs`). It has
-up to 16 of them, or as many as the card allows. What goes on lying behind the numbers from outside in one buffer for all of
-them is copied there by the card: what is more than that, the rasters between which each texel chooses, and one whose numbers
-do not lie side by side, as no single pass has given them all. With a driver in software, at 1920 x 1080: @@TIMES@@ No card was
-measured.
+So nothing is copied for a chain of effects, a feedback, or a drawing onto a picture. A shader has a buffer of its own for
+each raster that its kernel reads, with all numbers of its texels in it, such as the four of a colour, and which raster it
+finds where stands in its text. So the same kernel keeps its shader, whoever has made the rasters in this tick (`src/own.rs`).
+It has up to 16 of them, or as many as the card allows; a card that allows fewer than two beside the three that every shader
+has is not used. What a body reads by its name, such as `a.x` and `a.y`, counts as a raster each time. The card still copies
+what has to lie behind the numbers from outside, in one buffer for all of them: what is more than that, with the fewest
+numbers first, the rasters between which each texel chooses, and one whose numbers do not lie side by side, as no single pass
+has given them all. What the CPU sends goes there, too. Of a picture of a file or a camera only the channels go up that a
+kernel reads; where a later one reads more of them, the card copies the first ones to these, and every kernel after it finds
+all in one place. With a driver in software, at 1920 x 1080: @@TIMES@@ No card was measured.
 
 What stands of these, such as all pictures of a folder from which each texel chooses one, need not be copied in each tick. Where a
 pass reads 1 MiB or more of what lies on the card, and at least half of it was what a pass before it read at the same places,

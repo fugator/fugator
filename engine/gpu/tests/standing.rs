@@ -101,11 +101,6 @@ fn what_stands_is_copied_once() {
 /// GPU-09: a raster of which one pass has given all is read where it lies, in every tick, whoever moves and whatever stands.
 #[test]
 fn what_one_pass_has_given_is_not_copied() {
-    let many: String = (1..=18)
-        .map(|k| format!(" r{k} (* {k}.0 m)"))
-        .chain(["] (generate (pixels 16 8) (fn [p] (+".to_string()])
-        .chain((1..=18).map(|k| format!(" (texel r{k} (* {k} p.px))")))
-        .collect();
     // How many rasters of a number each of the last ticks copies.
     let bodies = [
         ("(+ (* 0.5 m) (* n a))", 0),
@@ -116,6 +111,10 @@ fn what_one_pass_has_given_is_not_copied() {
         // One of its numbers, and another one in each tick.
         (
             "(generate (pixels 16 8) (fn [p] (let [q (texel v (* 9 p.px))] (+ q.y (texel w p.px)))))",
+            0,
+        ),
+        (
+            "(generate (pixels 16 8) (fn [p] (let [q (sample v p.uv)] q.y)))",
             0,
         ),
         // A feedback, and one through a cell that looks at each number.
@@ -142,8 +141,6 @@ fn what_one_pass_has_given_is_not_copied() {
                 (+ (texel m p.px) (texel (or-else (at all (mod p.px.x 2)) a) p.px)))))",
             1,
         ),
-        // So many buffers a shader has not.
-        (&format!("(let [{many}))))"), 2),
     ];
     for mut gpu in gpus() {
         for (body, moves) in &bodies {
