@@ -327,6 +327,13 @@ the way, such as the vertices of all instances and the points of all strokes, as
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
 drawing. There is no pen yet.
 
+A drawing stands like any other expression while nothing changes that it reads (INCR-06). Strokes with a function that
+reads the time, such as a `:grow`, are asked in each tick, cut up and placed; where all that their picture hangs on comes
+out as in the last tick, bit for bit, they give that picture again, and no texel is drawn (`src/compute/again.rs`). One
+stroke that still moves lets all of its drawing be drawn. A drawing that changes again and again is looked at only now and
+then. Nothing is kept of strokes with a `:fragment`, of those that are drawn into some fields of a target that has more,
+of what the CPU draws while the device is not ready yet, and beyond 64 million numbers in `main` or in an island.
+
 Where a device computes the rasters, in the window and in `fugator-gpu`, it also draws triangles, strokes and
 texts (ADR-0184). The CPU still computes where they are, with all slots but `:fragment`, and cuts curves into pieces; then
 it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,

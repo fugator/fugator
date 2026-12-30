@@ -192,6 +192,46 @@ fn it_stops_where_it_would_have_stopped() {
     }
 }
 
+/// INCR-06: strokes that come out as in the last tick have its picture, be it that a function of them reads the time, and
+/// others have their own.
+#[test]
+fn strokes_that_come_out_as_before() {
+    let defined = "(defrecord S (id Int) (curve (Curve Vec2)) (width Float) (color Color))
+        (defop line [(k Int) (y Float)] -> S
+          (S :id k :curve (curve [(vec2 -1.5 y) (vec2 0.1 (- y)) (vec2 1.5 (* 0.5 y))]) :width 0.6
+             :color (rgba 0.9 (/ 1.0 (float k)) 0.2 0.5)))";
+    let names = "n (+ (prev n 0) 1) t (float n) odd (= (mod n 2) 1) late (if (< n 5) 0.3 0.6)
+        two [(line 1 0.4) (line 2 -0.7)] ground (fill (rel 1.0) (rgb 0.1 0.2 0.3))";
+    for body in [
+        "(draw-strokes two :grow (fn [s] (min (* t 0.25) 1.0)))",
+        "(draw-strokes two :grow (fn [s] (if (= n 9) 0.5 1.0)))",
+        "(draw-strokes two :width (fn [s] (+ late (* 0.0 t))) :into ground)",
+        "(draw-strokes two :color (fn [s] (if odd s.color (rgb 0.1 (* 0.0 t) 1.0))))",
+        "(draw-strokes two :order (fn [s] (if (< n 6) s.id (- 0 s.id))) :blend :over)",
+        "(draw-strokes two :depth true :width (fn [s] (min late t)))",
+        "(draw-strokes [(line 1 late) (line 2 0.2)] :id (fn [s] (+ s.id (int (* 0.0 t)))) :into ground :blend :max)",
+        // Onto a picture that changes, and onto one that is itself the last one.
+        "(draw-strokes two :grow (fn [s] (min t 1.0)) :into (fill (rel 1.0) (rgb 0.0 late 0.0)))",
+        "(draw-strokes two :grow (fn [s] (min t 1.0))
+            :into (draw-strokes [(line 3 late)] :grow (fn [s] (min t 1.0)) :into ground))",
+        "(let [trace (draw-strokes two :grow (fn [s] (min t 1.0)) :into (* (prev trace ground) 0.5))] trace)",
+        // The elements change their places, come and go, and compute in turns.
+        "(for-each [k (if odd [1 2 3] [3 1]) :key k]
+            (draw-strokes [(line k (/ late (float k)))] :grow (fn [s] (min t 1.0))))",
+        "(for-each [k (if odd [1 2 3] [3 1])] (draw-strokes [(line k 0.5)] :grow (fn [s] (min t 1.0))))",
+        "(for-each [k [0 1]] (if (= (mod n 2) k) ground (draw-strokes two :grow (fn [s] (min t 1.0)))))",
+        "(if (= (mod n 4) 0) ground (draw-strokes two :grow (fn [s] (min t 1.0))))",
+        "(reset-when (= n 5) (draw-strokes two :grow (fn [s] (min t 1.0))))",
+    ] {
+        let text = format!("{defined}\n(let [{names}] {body})");
+        let outcome = both_ways(&text);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+    }
+}
+
 /// DRAW-50: a drawing that some elements of a loop read before others do is drawn for each of them.
 #[test]
 fn a_drawing_that_others_need_later() {
