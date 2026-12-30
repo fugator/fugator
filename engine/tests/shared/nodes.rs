@@ -33,13 +33,26 @@ fn text(show: &Path) -> String {
     project.map(|of: Project| of.text().to_string()).unwrap()
 }
 
+/// What the names of the files with simulations begin with. They are made for a graphics card, and the CPU needs seconds for
+/// a few of their ticks.
+pub const SIMULATION: &str = "sim-";
+
 /// Every show as it is, and with each of its Controls at both ends of its range from the first tick on, the others as they
-/// are: the name of the show, what is moved, and the text.
+/// are, but those of a simulation all at once: the name of the show, what is moved, and the text.
 pub fn shows() -> Vec<(String, String)> {
     let mut found = Vec::new();
     for file in files("beispiele-nodes") {
         let text = text(&file);
         found.push((stem(&file), text.clone()));
+        if stem(&file).starts_with(SIMULATION) {
+            for (end, called) in ["below", "above"].into_iter().enumerate() {
+                let moved = controls(&text).into_iter();
+                let lines = moved.map(|(name, ends)| format!(";; @ 0 {name} {}\n", ends[end]));
+                let lines: String = lines.collect();
+                found.push((format!("{} all {called}", stem(&file)), lines + &text));
+            }
+            continue;
+        }
         for (name, ends) in controls(&text) {
             for end in ends {
                 let line = format!(";; @ 0 {name} {end}\n");
