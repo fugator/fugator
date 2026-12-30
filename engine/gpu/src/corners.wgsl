@@ -305,15 +305,15 @@ fn spread(entry: u32) {
   let last = min(first + vec2u(TILE), vec2u(given[2], given[3])) - vec2u(1u);
   let begins = vec2f(place_in(first.x, 0u), place_in(given[2] + first.y, 0u));
   let ends = vec2f(place_in(last.x, 3u), place_in(given[2] + last.y, 3u));
-  var is_whole = true;
-  var is_out = false;
+  // How far it lies at least and at most on the inner side of that edge for which this is the least. Two numbers go through the
+  // edges and not two Bools: with one that begins as true the compiler of Direct3D took every tile for one that lies wholly inside.
+  var sides = vec2f(1.0);
   let part = OF_A_PART * low;
   for (var n = 0u; n < result[part + 1u]; n++) {
-    let edge = part + 28u + 9u * n;
-    let sides = beside(edge, begins, ends);
-    is_out |= sides.y < 0.0;
-    is_whole &= sides.x > 0.0;
+    sides = min(sides, beside(part + 28u + 9u * n, begins, ends));
   }
+  let is_whole = sides.x > 0.0;
+  let is_out = sides.y < 0.0;
   result[of_all(KEYS) + entry] = select(tile, of_all(TILES), is_out);
   result[of_all(VALUES) + entry] = (of_all(MADE) + part) | BEGINS | select(0u, WHOLE, is_whole);
 }
