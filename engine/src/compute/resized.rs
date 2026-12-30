@@ -625,10 +625,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let raster = self.walk.in_its_new_size(waiting, held, anew)?;
                 let data = self.walk.anew(Data::Raster(vec![raster]));
                 let waits = self.waits((instance, name), &data)?;
-                // It is there for every round that reads it later.
-                let round = std::mem::take(&mut self.round);
                 let held = self.held_outside(&data, 0, of)?;
-                self.round = round;
                 self.anew.push((at, anew, held.clone(), waits));
                 (held, waits)
             }

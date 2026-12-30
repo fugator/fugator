@@ -352,9 +352,11 @@ fn the_start_value_that_is_chosen_says_the_size() {
         )
     };
     // Before the swap the text shows how large the start value is.
-    let [before, after] = [
+    let [before, after, one] = [
         ["(pixels 3 2)", "(pixels 3 2)"],
         ["(pixels 5 4)", "(pixels 2 6)"],
+        // Only the first one gets another size.
+        ["(pixels 5 4)", "(pixels 3 2)"],
     ];
     let starts = [
         // The same one for all texels, in the tick of the swap the first or the second.
@@ -363,7 +365,10 @@ fn the_start_value_that_is_chosen_says_the_size() {
         ("(if (< t 5) s r)", ":resize (if (< t 5) :nearest :reset)"),
         ("(if (< t 5) s r)", ":resize (if (> t 4) :nearest :reset)"),
     ];
-    for (start, resize) in starts {
+    for (after, (start, resize)) in [after, one]
+        .into_iter()
+        .flat_map(|after| starts.map(|of| (after, of)))
+    {
         let prev = format!("(prev w {start} {resize})");
         let inside = version(after, ["", &format!("(texel {prev} p.px)")]);
         let outside = version(after, [&format!("v {prev}"), "(texel v p.px)"]);
