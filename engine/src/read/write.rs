@@ -73,7 +73,7 @@ impl<'a> Tree<'a> {
             out.nodes[new].is_a_later_case = is_a_later_case;
             if is_old {
                 let new = &mut out.nodes[new];
-                (new.written, new.unseen) = (of.written, of.unseen);
+                (new.written, new.marks) = (of.written, of.marks);
                 new.is_a_later_case = of.is_a_later_case;
             }
             if is_a_bracket {

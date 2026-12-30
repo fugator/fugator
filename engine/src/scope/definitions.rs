@@ -93,10 +93,14 @@ pub(super) struct Definitions<'a> {
     pub(super) hides_derive: bool,
     /// Every form that defines a name, in the order of the text.
     all: Vec<Definition>,
-    /// The patterns that are written like a definition. The checker does not look at one as such.
+    /// The patterns that are written like an instance. The checker does not look at one as such.
     pub(super) in_patterns: HashSet<usize>,
     /// The brackets that are no call, whatever their first word is.
     no_calls: HashSet<usize>,
+    /// The names of the native operators below the top level.
+    nested_natives: Vec<&'a str>,
+    /// Those that define nothing.
+    pub(super) no_definitions: HashSet<usize>,
     /// Each `defop` that is an own sign, which is no name (SIGN-02); none for one that is not written as its
     /// chapter says.
     pub(super) signs: HashMap<usize, Option<Sign>>,
@@ -108,6 +112,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let tree = self.tree;
         let tops = tree.tops();
         self.definitions.no_calls = module::no_calls_in(tree, 0..tree.size());
+        self.definitions.no_definitions = module::no_definitions_in(tree, 0..tree.size());
         let named = (0..tree.size()).filter_map(|node| {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
@@ -123,9 +128,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             ))
         });
         let named: Vec<_> = named.collect();
-        let types = named
-            .iter()
-            .filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
+        let none = &self.definitions.no_definitions;
+        let types = named.iter().filter(|(node, sort, ..)| {
+            matches!(sort, Sort::Record | Sort::Enum) && !none.contains(node)
+        });
         let types: HashSet<&str> = types.map(|of| of.3).collect();
         // Whether a `defop` with a type that is a path or has a prefix that no module has is an own sign, and for which
         // types, shows only the repair (FIND-12).
@@ -145,10 +151,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.definitions.signs.insert(node, written);
                 continue;
             }
+            if self.definitions.no_definitions.contains(&node) {
+                continue;
+            }
             let after = tops.partition_point(|&top| top <= node);
             let Some(top) = after.checked_sub(1) else {
                 continue;
             };
+            // It defines something on the top level alone (NATIVE-23). Elsewhere what the name means is like a hole (FIND-12).
+            if tops[top] != node && tree.was_a_native(node) {
+                self.definitions.nested_natives.extend(tree.name(name));
+                continue;
+            }
             self.definitions.all.push(Definition {
                 node,
                 name,
@@ -219,6 +233,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         holes.extend(second.difference(&first));
+        let natives = self.definitions.nested_natives.iter().copied();
+        holes.extend(natives.filter(|name| places.contains_key(name)));
         let unseen = self.tree.nodes().iter().enumerate();
         let unseen = unseen.filter(|(_, of)| of.unseen().is_some_and(|unseen| unseen.prefixed));
         let words = unseen.filter_map(|(node, _)| self.leaf(node));
@@ -373,6 +389,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.definitions.holes = holes;
     }
 
+    /// Whether a form that defines a record, or would, has this name.
+    pub(super) fn names_a_record(&self, name: &str) -> bool {
+        self.names_one(Sort::Record, name)
+    }
+
+    /// The same for an operator.
+    pub(super) fn names_an_operator(&self, name: &str) -> bool {
+        self.names_one(Sort::Operator, name)
+    }
+
+    fn names_one(&self, sort: Sort, name: &str) -> bool {
+        let mut all = self.definitions.all.iter();
+        all.any(|of| of.sort == sort && self.leaf(of.name) == Some(name))
+    }
+
     /// Each form that defines an operator, or would.
     pub(super) fn operators(&self) -> impl Iterator<Item = usize> + '_ {
         let all = self.definitions.all.iter();
@@ -447,20 +478,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut types = Vec::new();
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
-        let mut in_no_definition = false;
         let mut is_unseen = false;
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
-                // The model finds the prefix there too, though nothing is checked in such a form (FIND-10, MOD-24).
-                let around = self.tree.head(of.top);
-                let is_broken = matches!(around, Some("use" | "module"));
-                // Nor does a pattern define anything, whatever its first word is (MATCH-01).
-                let is_a_pattern = self.definitions.in_patterns.contains(&of.node);
-                in_no_definition |= module::is_prefixed(text) && (is_broken || is_a_pattern)
-                    || CORE_FORMS.contains(&text) && is_a_pattern;
-                // There its name is taken all the same (FIND-11).
-                if !is_a_pattern && self.stands_for_no_expression(of) {
+                // The name is taken all the same (FIND-11).
+                if self.stands_for_no_expression(of) {
                     bound.push((text, self.line(of.name)));
                 }
                 continue;
@@ -473,12 +496,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 line,
             };
             let is_read = matches!(self.out.roles[of.node], Role::Definition);
-            // The model looks for the prefix only where a value or a function has the name (MOD-24). One that begins with no
+            // The model looks for the prefix only where a value or a function has the name (MOD-24, #1097). One that begins with no
             // capital has a finding all the same (REC-13), and in an interface that is written wrong nothing is checked
             // (FIND-10).
             let begins_well = module::is_prefixed(text) && leaf::begins_with_a_capital(text);
             let children = self.tree.children(of.node);
             match of.sort {
+                // Below the top level a `defnative` declares no name (NATIVE-01).
+                Sort::Operator if of.node != of.top && self.tree.was_a_native(of.node) => {}
                 Sort::Operator => {
                     functions.push((of.node, false, text, line));
                     bound.push((text, self.line(of.name)));
@@ -521,7 +546,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        if in_no_definition || is_unseen {
+        if is_unseen {
             self.unstated(part::FAULT);
         }
         types.sort_by_key(|of| of.node);
@@ -573,9 +598,16 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn names_of_types(&mut self, types: &[TypeName<'a>]) {
         // For each name whether a type had it before, and the enums with a case that had it.
         let mut before: HashMap<&str, (bool, HashSet<&str>)> = HashMap::new();
+        let mut small: HashMap<&str, &str> = HashMap::new();
         for of in types {
             if !leaf::begins_with_a_capital(of.text) {
                 self.found("E-NAME-04", of.line);
+                // To the model such a case belongs to no module, and so those of two modules are one (#1097).
+                let is_one = of.case_of.is_some();
+                let other = is_one.then(|| small.insert(module::written(of.text), of.text));
+                if other.flatten().is_some_and(|other| other != of.text) {
+                    self.unstated_at(of.node, part::FAULT);
+                }
             }
             let (has_type, cases) = before.entry(of.text).or_default();
             let (of_one_sort, of_another) = match of.case_of {

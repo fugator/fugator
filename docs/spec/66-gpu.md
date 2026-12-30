@@ -453,6 +453,26 @@ def left_open(use, facts):
     return any(ANY in parts_of(typ) for typ, calls in types_at_use(use, facts))
 
 
+def not_known(path, facts):
+    """May this form call what it gets, or leave it be (FIND-17): not_chosen, and a call of a method whose instance a hole leaves open?"""
+    methods = [i.path for i in facts.notes.get('interfaces', [])]
+    return not_chosen(path, facts) or any(u.binding is not None and u.binding.place in methods and left_open(u, facts)
+                                          for use in facts.uses if use.path == path + (0,) for u in uses_behind(use, facts))
+
+
+def left_parameters(path, facts):
+    """The parameters that get what stands at this place, of each method its call may run where a hole leaves open which one."""
+    return [b for call, head in facts.notes.get('calls', []) for k, e in enumerate(call.items[1:]) if e.path == path and not_known(call.path, facts)
+            for method in led_to(uses_behind(head, facts)[-1], facts) for b in facts.bindings if b.place == method.path and b.index == k]
+
+
+def may_put_there(path, facts):
+    """May the call that gets what stands at this place compute it in a GPU body (FIND-17): one that is not chosen yet, or one
+    that a hole may make a call of a method which does, or which gives it on?"""
+    return not_chosen(path[:-1], facts) or any(
+        u.path[-1] != 0 or any(lies_in(u.path, body) for body in bodies_written(facts)) for u in uses_of(left_parameters(path, facts), facts))
+
+
 def all_ways(use, facts):
     """The same, and each way there may be where no type says one, as in a generic defop that nothing calls."""
     return ways_of(use, facts) or [[form] for form in led_to(use, facts) if not left_open(use, facts)] + [[]] * (use.binding is None)
@@ -461,6 +481,15 @@ def all_ways(use, facts):
 def leads(use, facts):
     """The defops and the methods the name at this use may lead to, on any of these ways."""
     return [form for way in all_ways(use, facts) for form in way]
+
+
+def alternatives(use, facts):
+    """The defops and the methods the name at this use may lead to, in groups of which one runs in any case: alone where the
+    types say which, together where a hole leaves it open, and then with None where the library may mix without them (FIND-17)."""
+    forms, types = led_to(use, facts), choosing(use, types_fixed(use, facts), facts).values()
+    if use.binding is not None and len(forms) < 2 or not any(ANY in parts_of(typ) for typ in types):
+        return [[form] for form in forms]
+    return [forms + [None] * (use.binding is None)]
 
 
 def sure(use, facts):
@@ -562,10 +591,11 @@ def ways_led(use, worth, facts, texels=None):
     return [form for way in ways_of(use, facts, texels, worth) for form in way] if sure(use, facts) else []
 
 
-def bodies_of(function, facts, call=None, worth=None):
+def bodies_of(function, facts, call=None, worth=None, called=True):
     """What such a function computes when this call calls it, where the names are worth that, or, without a call, the library:
     the places of its body, that of its value first, with what the names are worth there, and each default that the call leaves in place.
-    worth: None where the functions that the call gives count already where they stand."""
+    worth: None where the functions that the call gives count already where they stand. called: False where only a hole may
+    call it, and what stands there for its named parameters nobody knows (FIND-17)."""
     place, there, line = function
     form = node_at(facts, place)
     params, given, defaults, begins = [b for b in facts.bindings if b.place == place], {}, {}, 2
@@ -573,7 +603,7 @@ def bodies_of(function, facts, call=None, worth=None):
         begins = 5
         positional, named = param_parts(defop_parts(form)[1]) or ((), ())
         given = dict(passed(call, form)) if call is not None and (positional or named) else {}
-        defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given}
+        defaults = {p.items[0].text: p.items[3] for word, p in named if called and len(p.items) == 4 and p.items[0].text not in given}
     elif call is not None:
         given = {b.name: e for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
     come = {b: functions_from(defaults[b.name].path, types_in(there), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
@@ -609,12 +639,13 @@ def bodies_reached(found, facts):
 
 def bodies_computed(facts):
     """What the program computes, once for each way it may be called: the forms at the top, and each body with what its
-    parameters and its type variables are worth there; of a defop that nothing calls, with its defaults."""
+    parameters and its type variables are worth there; of a defop that nothing calls, with its defaults, but where a hole
+    may call it."""
     if 'computed' not in facts.notes:
         found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
         for defop, own in facts.notes.get('defops', []):
             if all(place != defop.items[-1].path for place, worth, line in found):
-                found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts)]
+                found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts, called=not called_by_holes(defop, facts))]
                 bodies_reached(found, facts)
     return [(place, worth) for place, worth, line in facts.notes['computed']]
 
@@ -627,12 +658,13 @@ def bodies_lifted(facts):
 def computed_per_element(nodes, facts, also=()):
     """The bodies that compute per element, and those they reach, each as (its place, what the names are worth there, the line
     of the call or of the name that leads there, None for what stands there itself): of the function that comes to each of
-    these nodes, whoever gives it, or the node itself where it is a body; and these also."""
-    found = list(also)
+    these nodes, whoever gives it, or the node itself where it is a body; and these also. What an operator that is not
+    chosen yet gets there, it may leave be, and what gives on a hole may give a fn (FIND-17)."""
+    found, bodies = list(also), [body.path for body in pool_bodies(facts)]
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
-        found += begun or [(node.path, worth, None) for worth in there]
+        found += begun or [(node.path, worth, None) for worth in there if node.path in bodies or not only_holes(node, facts)]
     return bodies_reached(list(dict.fromkeys(found)), facts)
 
 
@@ -702,6 +734,30 @@ def asked_there(holds, facts):
             yield interface, node_at(facts, place), {line} if holds(dict(worth).get(var, ANY)) else set()
 
 
+def gives_one_of(node, facts):
+    """The expressions of which this form gives on one: its branches, or what stands last in it."""
+    head = built_in(node, facts)
+    return [branch.items[-1] for branch in node.items[2:]] if head == 'match' else node.items[{'if': 2, 'let': -1, 'do': -1}[head]:] if head in ('if', 'let', 'do') else []
+
+
+def only_holes(node, facts, seen=()):
+    """Does no more than a hole say what this gives: a hole, a name for one, a call of an operator that is not chosen yet, or
+    a form or a function that gives on nothing but such?"""
+    node = behind_names(node, facts)
+    parts = [] if node.path in seen else gives_one_of(node, facts) or [form.items[-1] for form in forms_run(node, facts)]
+    return not_known(node.path, facts) or bool(parts) and all(only_holes(e, facts, (*seen, node.path)) for e in parts)
+
+
+def typed_from_beside(node, facts, there):
+    """Is only another expression at fault for the type of this hole, such as another branch or another function in its place?
+    There it stands, too, and if a hole stood there, this one could be something else (FIND-17). there: function(node, facts)
+    -> the lines at which a GPU body has that type at this node."""
+    if not only_holes(node, facts) or not there(node, facts):
+        return False
+    beside = [path for path in typing(facts).types if not lies_in(node.path, path) and there(node_at(facts, path), facts)]
+    return not there(node, typed_again(typing(facts), {'apart': facts.notes.get('apart', {}) | dict.fromkeys(beside, ())}).facts)
+
+
 def met_on_the_gpu(wanted, facts):
     """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or inside what it
     compares, orders or hashes, which reads every field (IFACE-07; an instance of Lerp says itself what it reads). That
@@ -711,9 +767,9 @@ def met_on_the_gpu(wanted, facts):
     def wants(typ):
         return resolved(typ) == wanted
 
-    def standing(node):
-        return lines_where(wants, final_type(node, t), node, facts)
-    found = [standing(node_at(facts, path)) for path in t.types]
+    def standing(node, facts=facts):
+        return lines_where(wants, final_type(node, typing(facts)), node, facts)
+    found = [standing(node) for path in t.types for node in [node_at(facts, path)] if not typed_from_beside(node, facts, standing)]
     found += [lines for interface, node, lines in asked_there(lambda typ: carries(typ, wanted, t), facts) if interface != 'Lerp']
     found += [lines for interface, node, lines in asked_there(wants, facts) if interface != 'Lerp' and not any(standing(a) for a in getattr(node, 'items', ()))]
     return sorted(set().union(*found))
@@ -760,7 +816,7 @@ def runs_from(function, facts):
     values += [(fn, ()) for fn, owner in facts.notes.get('fns', []) if fn is function]
     for value, calls in values:
         found, elsewhere = goes_to(value, facts)
-        places += [(p, value.path, calls) for p in [call for call, args in found] + [e for e in elsewhere if not not_chosen(e[:-1], facts)]]
+        places += [(p, value.path, calls) for p in [call for call, args in found] + [e for e in elsewhere if not may_put_there(e, facts)]]
     return places
 
 
@@ -776,7 +832,7 @@ def pool_bodies(facts):
 
 GPU_BODIES.append(pool_bodies)
 IN_GPU_BODY.append(lambda node, facts: any(lies_in(node.path, body) for body in bodies_written(facts)))
-IN_GPU_BODY.append(lambda node, facts: any(form.items[0].text == 'fn' and not_chosen(form.path[:-1], facts) for form in functions_around(node.path, facts)))      # a hole may make one of it (FIND-17)
+IN_GPU_BODY.append(lambda node, facts: any(form.items[0].text == 'fn' and may_put_there(form.path, facts) for form in functions_around(node.path, facts)))      # a hole may make one of it (FIND-17)
 ```
 
 ![[GPU-06]]

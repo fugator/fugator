@@ -12,11 +12,6 @@ use crate::identity::{Hash, Id, Made, Maker};
 use crate::kernel::{Scalar, Step};
 use crate::library::Vector;
 use crate::part::FAULT;
-use crate::scope::Role;
-
-/// The box of the model where an operator is called as the value of a name, or in a method: the way
-/// to its calls has a call that is no call site (RAND-02).
-const CALL_SITES: &str = "call-sites";
 
 impl Walk<'_, '_, '_> {
     /// The call site of a call (RAND-02): the text of its own place, behind those of the calls of
@@ -28,32 +23,30 @@ impl Walk<'_, '_, '_> {
 
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
-        let site = self.scoped.sites.get(&id).ok_or(CALL_SITES)?;
+        let site = self.scoped.sites.get(&id).ok_or(FAULT)?;
         Ok(site)
     }
 
     /// The call site whose last parts are these, from the inside out, behind those of the calls that
-    /// lead to this instance. In a recursion the model takes the way to the outermost call for that to each (#794).
+    /// lead to this instance.
     fn site_behind<'s>(
         &'s self,
         mut instance: usize,
         mut parts: Vec<&'s str>,
     ) -> Result<String, &'static str> {
-        let mut recursive = Vec::new();
         loop {
             let frame = &self.frames[&instance];
             instance = match (frame.call(), frame.around()) {
                 (Some((caller, call)), _) => {
-                    if self.is_recursive(frame.base()) {
-                        if recursive.contains(&frame.base()) {
-                            return Err(FAULT);
-                        }
-                        recursive.push(frame.base());
-                    }
                     parts.push(self.site(call)?);
                     caller
                 }
-                (None, Some(&(around, _))) => around,
+                (None, Some(&(around, _))) => {
+                    if let Some(name) = frame.name() {
+                        parts.push(self.site(name)?);
+                    }
+                    around
+                }
                 (None, None) => break,
             };
         }
@@ -96,16 +89,8 @@ impl Walk<'_, '_, '_> {
 
     /// What `random` at this call site has mixed before its salts (RAND-04).
     fn before_the_salts(&self, site: &str) -> Hash {
-        let mut text = Hash::default();
-        text.text(site);
         // The number of the tick since the start of the island in this run (RAND-03).
-        let tick = self.turn.since;
-        let mut hash = Hash::default();
-        // The seed of every island is 0 (RAND-03).
-        for word in [0, text.bits(), tick as u32, (tick >> 32) as u32] {
-            hash.word(word);
-        }
-        hash
+        before_the_salts(bits_of(site), self.turn.since)
     }
 
     /// What is mixed before the arguments of this call; nothing for a `hash`.
@@ -216,10 +201,6 @@ impl Builder<'_, '_, '_, '_> {
                     parts.push(self.walk.site(call)?);
                     break instance;
                 }
-                // The delegate, or the function of an operation: its call is no call site.
-                _ if matches!(self.walk.scoped.roles[of.code.start], Role::Defop(_)) => {
-                    return Err(CALL_SITES);
-                }
                 (None, Around::Body(around)) => body = around,
                 (None, Around::Outside(instance, _)) => break instance,
             }
@@ -236,6 +217,12 @@ impl Builder<'_, '_, '_, '_> {
         args: &[Held],
     ) -> Result<Held, &'static str> {
         let before = match maker {
+            Maker::Random | Maker::RandomVector(_) if self.fed.is_some() => {
+                let site = bits_of(&self.call_site(at)?);
+                let before = self.walk.before_the_salts(&self.call_site(at)?);
+                let hash = self.salts_of_a_sample(site, before.int())?;
+                return self.mixed_after(hash, maker, args);
+            }
             Maker::Random | Maker::RandomVector(_) => {
                 Some(self.walk.before_the_salts(&self.call_site(at)?))
             }
@@ -254,13 +241,23 @@ impl Builder<'_, '_, '_, '_> {
         if let Maker::NewId | Maker::IdOf | Maker::EventId = maker {
             return Err(NO_KERNEL);
         }
-        let mut hash = match before {
+        let hash = match before {
             Some(before) => {
                 let before = self.outside(Scalar::Int(before.int()))?;
                 self.number(&before)?
             }
             None => self.push(Step::Literal(Scalar::Int(0)))?,
         };
+        self.mixed_after(hash, maker, args)
+    }
+
+    /// The same behind what this step gives.
+    fn mixed_after(
+        &mut self,
+        mut hash: usize,
+        maker: Maker,
+        args: &[Held],
+    ) -> Result<Held, &'static str> {
         for arg in args {
             hash = self.mixed(hash, arg)?;
         }
@@ -280,6 +277,23 @@ impl Builder<'_, '_, '_, '_> {
         };
         self.with(given, args.iter().filter_map(|arg| arg.step))
     }
+}
+
+/// What stands in a hash for the text of a call site.
+fn bits_of(site: &str) -> u32 {
+    let mut text = Hash::default();
+    text.text(site);
+    text.bits()
+}
+
+/// What is mixed before the salts of a call at the site with these bits, in the tick of this number.
+pub(super) fn before_the_salts(site: u32, tick: u64) -> Hash {
+    let mut hash = Hash::default();
+    // The seed of every island is 0 (RAND-03).
+    for word in [0, site, tick as u32, (tick >> 32) as u32] {
+        hash.word(word);
+    }
+    hash
 }
 
 /// One value for each lane; a lane that does not compute has that of one that does.

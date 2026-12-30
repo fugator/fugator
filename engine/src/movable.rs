@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::desk::Source;
+use crate::device::Shows;
 use crate::module::as_written;
 use crate::port::Post;
 use crate::read::apart;
@@ -24,6 +25,8 @@ pub struct Movable {
     /// The keys that do something, by the name that `KeyboardEvent.key` has for each, in lower case and `space` for the
     /// space bar, each with the line that says it was pressed, such as `Desk (key :t)` (CUE-41, CUE-42).
     pub keys: BTreeMap<String, String>,
+    /// The names of its outputs for a picture: those of its `Venue`, or `main` (DEVICE-72, DEVICE-73).
+    pub outputs: Vec<String>,
 }
 
 /// A Control of a program.
@@ -142,11 +145,14 @@ impl Movable {
             let name = key.strip_prefix(':')?;
             keys.insert(name.to_string(), format!("{desk} (key {key})"));
         }
+        let sinks = scoped.outside.sinks.iter();
+        let pictures = sinks.filter(|of| of.shows == Shows::Picture);
         Some(Movable {
             controls,
             triggers: triggers.collect(),
             lists: board.lists.iter().map(|of| of.name.clone()).collect(),
             keys,
+            outputs: pictures.map(|of| of.name.clone()).collect(),
         })
     }
 }

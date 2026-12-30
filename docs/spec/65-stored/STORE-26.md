@@ -5,7 +5,7 @@ title: "tick-dt nach einer Wiederaufnahme"
 status: decided
 decisions:
   - "[[ADR-0074]]"
-implementation: "kein eigener Code: `begin` ([[65-stored]]) rechnet die Ticks einer Island nach dem Neustart in ihrem Takt weiter, und `tick_dt_of` ([[61-ports]]) gibt jedem Tick einen Schritt des Takts"
+implementation: "kein eigener Code: `begin` ([[65-stored]]) rechnet die Ticks einer Island nach dem Neustart in ihrem Takt weiter, und `lapse_of` ([[ISLAND-28]]) gibt jedem Tick einen Schritt des Takts"
 ---
 # STORE-26 tick-dt nach einer Wiederaufnahme
 

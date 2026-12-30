@@ -22,16 +22,6 @@ pub(super) struct Codes {
     brackets: HashMap<(Bracket, Vec<u32>), u32>,
 }
 
-/// How a hole counts, and a number beside one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum View {
-    /// It is no literal, and a number whose type it leaves open is an `Int`, as the program computes with one (TYPE-39).
-    Rules,
-    /// To the model it looks like the gap of a literal, so that it takes the next literal for the one that stands in its
-    /// place, and the type that it leaves open is another one than `Int`.
-    Model,
-}
-
 /// A code that outlasts the swap in whose numbers it is written: what it is made of, each part behind its own parts.
 #[derive(Clone, Debug)]
 pub(in crate::compute) struct Lasting(Rc<[Part]>);
@@ -52,6 +42,8 @@ pub(super) struct Code {
     pub(super) between: Vec<u32>,
     /// For each call of an own sign the word that tells it from others.
     signs: HashMap<usize, u32>,
+    /// For each word behind a prefix the name without it.
+    names: HashMap<usize, u32>,
 }
 
 impl Codes {
@@ -137,8 +129,15 @@ impl Codes {
             Some((id, self.word(&sign)))
         });
         let signs = signs.collect();
+        let mut names = HashMap::new();
         let words = nodes.map(|(id, node)| match &node.item {
-            Item::Leaf(text) => self.word(&told(id, text)),
+            Item::Leaf(text) => {
+                let word = told(id, text);
+                if let Some(name) = Tree::name_in_code(&word) {
+                    names.insert(id, self.word(name));
+                }
+                self.word(&word)
+            }
             Item::Seq { .. } => 0,
         });
         let words: Vec<u32> = words.collect();
@@ -166,6 +165,7 @@ impl Codes {
             masked,
             between,
             signs,
+            names,
         }
     }
 
@@ -225,15 +225,14 @@ impl Codes {
     }
 
     /// The code of the expression of a cell, with a gap for each literal and one word for each of its `own` uses, whatever
-    /// field path stands behind it (SWAP-60, SWAP-61), and with the names that are told. As the rules see it and as the
-    /// model does, to which a hole looks like the gap of a literal.
+    /// field path stands behind it (SWAP-60, SWAP-61), and with the names that are told.
     pub(super) fn of_content(
         &mut self,
         side: Side<'_>,
         code: &Code,
         node: usize,
         (own, told): (&HashSet<usize>, &HashMap<usize, String>),
-    ) -> [u32; 2] {
+    ) -> u32 {
         let nodes = node..side.scoped.ends[node];
         // No text of a program has a space before it.
         let mut words: HashMap<usize, u32> = HashMap::new();
@@ -244,16 +243,14 @@ impl Codes {
             let word = format!(" own.{}", side.tree.fields(used));
             words.insert(used, self.word(&word));
         }
-        let gaps = [self.word(" _"), self.word("_")];
-        gaps.map(|gap| {
-            let leaf = |id: usize| {
-                let is_a_gap = side.is_a_literal(id);
-                let word = words.get(&id).copied().or(is_a_gap.then_some(gap));
-                word.unwrap_or(code.masked[id])
-            };
-            let of = self.within(side, &code.signs, nodes.clone(), leaf, |_| None);
-            self.of_a_form(side, node, |id| of[id - nodes.start])
-        })
+        let gap = self.word(" _");
+        let leaf = |id: usize| {
+            let is_a_gap = side.is_a_literal(id);
+            let word = words.get(&id).copied().or(is_a_gap.then_some(gap));
+            word.unwrap_or(code.masked[id])
+        };
+        let of = self.within(side, &code.signs, nodes.clone(), leaf, |_| None);
+        self.of_a_form(side, node, |id| of[id - nodes.start])
     }
 
     /// The codes of these forms, in their order, with this for each literal in them; what stands in `steps` counts as
@@ -292,10 +289,12 @@ impl Codes {
 }
 
 impl Code {
-    /// The word at the head of a call, or a bare name.
+    /// The name at the head of a call, or a bare one. Which operator is called does not hang on whether its module has a
+    /// prefix there (SWAP-04).
     pub(super) fn head(&self, tree: &Tree<'_>, node: usize) -> u32 {
         let word = tree.children(node).first().map_or(node, |&head| head);
-        self.signs.get(&node).copied().unwrap_or(self.whole[word])
+        let name = self.signs.get(&node).or(self.names.get(&word));
+        name.copied().unwrap_or(self.whole[word])
     }
 }
 
@@ -310,11 +309,9 @@ impl<'v> Side<'v> {
         matches!(self.scoped.roles[node], Role::Pulse { .. }) && self.tree.leaf(node).is_some()
     }
 
-    /// The type of the literal at this node.
-    pub(super) fn type_of_a_literal(&self, node: usize, view: View) -> &'static str {
-        if view == View::Model && self.checked.open_numbers.contains(&node) {
-            return " ?";
-        }
+    /// The type of the literal at this node; a number whose type a hole leaves open has the one that the program computes
+    /// with (TYPE-39).
+    pub(super) fn type_of_a_literal(&self, node: usize) -> &'static str {
         let text = self.tree.leaf(node).expect("a literal");
         // No text of a program has a space before it.
         match leaf::kind(text) {

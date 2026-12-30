@@ -40,6 +40,32 @@ Es zählt die Fassung, die läuft, nicht die, die zuletzt dastand. Hier war der 
   (+ takt u))
 ```
 
+Das gilt auch, wo `main` davor stand und weniger Ticks gerechnet hat, als die Trennzeile zählt ([[LAG-27]]). Hier fällt Tick 1 aus, und der Zuordnungshinweis wirkt beim zweiten Swap:
+
+```fuga clean value=1,2,30,400
+(let [a (+ (prev a 0) 1)] a)
+;; @ 1 :stands 0.034
+;; === swap 3
+(let [a (+ (prev a 0) 1)] (* 10 a))
+;; === swap 4
+(Moved [main a] [main b])
+(let [b (+ (prev b 0) 1)] (* 100 b))
+```
+
+Und wenn eine Fassung, die noch in denselben Stillstand fällt, nicht einmal zu lesen ist, steht der Befund davor trotzdem da ([[SWAP-52]]):
+
+```fuga finding=W-SWAP-01@6,E-READ-01@9
+(let [a (+ (prev a 0) 1)] a)
+;; @ 1 :stands 0.1
+;; === swap 2
+(let [a (+ (prev a 0) 1)] (* 10 a))
+;; === swap 3
+(Moved [main aa] [main a])
+(let [a (+ (prev a 0) 1)] (* 10 a))
+;; === swap 4
+(let [a (+ 1
+```
+
 In der ersten Fassung eines Programms meldet ihn niemand; der Prüfer sieht einer einzelnen Fassung nicht an, ob sie auf eine andere folgt ([[SWAP-35]]).
 
 Hat eine spätere Fassung einen Fehler, sagt `check` trotzdem, was davor keine Wirkung hatte ([[SWAP-52]]):
@@ -74,7 +100,7 @@ def hints_of_block(text, size=None):
     try:
         for i, v in enumerate(vs[1:], 1):
             if written_hints(read(v.text)) and all(runs(read(u.text), size) for u in vs[:i + 1]):
-                out += hints_between(read(vs[0].text) if i == 1 else session_after(text, v.after, size)[1].islands.trees, read(v.text))
+                out += hints_between(read(vs[0].text) if i == 1 else session_before(i, text, size).islands.trees, read(v.text))
     except (ReadError, Unspecified):
         pass
     return list(dict.fromkeys(out))
