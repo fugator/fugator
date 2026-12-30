@@ -2,6 +2,7 @@
 //! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
 
 mod chosen;
+mod looks;
 mod nodes;
 mod score;
 mod typed;
