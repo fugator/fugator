@@ -2,14 +2,17 @@
 //! surfaces. One drags their corners, in the picture around the part that a surface takes, on the wall to where it goes.
 //! That is kept beside the program and changes nothing in it.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{
-    Align, Color32, CursorIcon, DragValue, EventFilter, Frame, Id, Key, Layout, Modifiers, Pos2,
-    Rect, Response, RichText, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
+    Align, Color32, CursorIcon, DragValue, EventFilter, Frame, Id, Key, Layout, Modifiers,
+    PopupCloseBehavior, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, TextEdit, Ui, Vec2,
 };
-use fugator::mapping::{CELLS, Mapping, Point, Side, Surface};
+use fugator::mapping::{Beam, CELLS, CURVES, Mapping, Point, Side, Surface};
 
 use crate::paint::PICTURE;
 use crate::thrown::{Thrown, colour, on};
@@ -24,6 +27,9 @@ pub const MIRRORS: &str = "mirror";
 pub const FLAT: &str = "flat";
 pub const GRID: &str = "test grid on the wall";
 pub const REPLACES: &str = "replace it";
+pub const SOFT: &str = "soft edge";
+pub const BESIDE: &str = "side by side";
+pub const SOFTENS: &str = "soft where they overlap";
 
 /// What stands above its two sides.
 const PROGRAM: &str = "the picture";
@@ -40,6 +46,8 @@ const MEETS: f32 = 7.0;
 const POINT: f32 = 4.5;
 /// What one sees around the picture on each side, as a part of it.
 const AROUND: f64 = 0.08;
+/// By how much two projectors overlap at first, in hundredths.
+const OVERLAP: f64 = 15.0;
 /// How often one can go back.
 const BEFORE: usize = 200;
 /// After how many seconds it is tried again to write the file: another program may have it open.
@@ -63,6 +71,23 @@ struct Drags {
     seen: Rect,
 }
 
+/// The projectors that there are beside what one sees.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wall {
+    /// What can be thrown: every output, and those that several projectors throw once for each. One chooses among them.
+    pub beams: Vec<Beam>,
+    /// Those that projectors throw of the same output, in their order, each with the size of its screen.
+    pub shared: Vec<(Beam, [u32; 2])>,
+}
+
+/// Whose surfaces changed at once, and what they were before.
+type Step = Vec<(String, Vec<Surface>)>;
+
+/// Whether something of this output changed in it.
+fn changes(step: &Step, output: Option<&String>) -> bool {
+    step.iter().any(|(of, _)| Some(of) == output)
+}
+
 /// The mapping of the program that performs, and what one does to it.
 #[derive(Default)]
 pub struct Mapper {
@@ -77,10 +102,10 @@ pub struct Mapper {
     replaces: bool,
     /// Why it was not written, and when that is tried again.
     refused: Option<(String, f64)>,
-    /// The output whose picture one sees; none before the program gave one.
+    /// The output whose picture one sees, by the name of its [`Beam`]; none before the program gave one.
     output: Option<String>,
-    /// What one can go back to: the surfaces of an output, by its name.
-    before: Vec<(String, Vec<Surface>)>,
+    /// What one can go back to, step by step.
+    before: Vec<Step>,
     chosen: Option<Chosen>,
     drags: Option<Drags>,
     /// What the arrows moved last, so that one goes back over all their steps at once.
@@ -88,12 +113,18 @@ pub struct Mapper {
     /// The surface as it was before one began to change the numbers of its grid. What lies between its first grid and its
     /// last one takes nothing of how it is bent.
     divides: Option<(usize, Surface)>,
+    /// The surface whose soft sides one changes. All that one does with a number until one lets go of it is one step.
+    softens: Option<usize>,
+    /// By how much projectors side by side are to overlap, in hundredths, where one has said that.
+    overlap: Option<f64>,
     /// Whether one has pressed a button and goes on with the keys.
     is_pressed: bool,
     /// Whether the window has shown the area since it was last asked to keep it.
     is_seen: bool,
     has_a_grid: bool,
     thrown: Thrown,
+    /// What was thrown last by the others, by the names of their beams, and of which surfaces.
+    others: RefCell<BTreeMap<String, (Vec<Surface>, Thrown)>>,
 }
 
 impl Mapper {
@@ -123,6 +154,7 @@ impl Mapper {
             unread,
             output: self.output.take(),
             has_a_grid: self.has_a_grid,
+            overlap: self.overlap,
             ..Mapper::default()
         };
         self.is_changed();
@@ -135,12 +167,9 @@ impl Mapper {
             self.lets_go();
             self.output = output;
             (self.chosen, self.nudged, self.divides) = (None, None, None);
+            self.softens = None;
             self.is_changed();
         }
-    }
-
-    pub fn knows_its_output(&self) -> bool {
-        self.output.is_some()
     }
 
     /// Why what one has done is not in the file.
@@ -148,9 +177,28 @@ impl Mapper {
         self.refused.as_ref().map(|(problem, _)| problem.as_str())
     }
 
-    /// What the projector throws.
+    /// What a projector throws of what one sees.
     pub fn thrown(&self) -> &Thrown {
         &self.thrown
+    }
+
+    /// What this one throws.
+    pub fn throws(&self, beam: &Beam) -> Thrown {
+        let name = beam.to_string();
+        if self.output.as_ref() == Some(&name) {
+            return self.thrown.clone();
+        }
+        let surfaces = self.mapping.surfaces(&name);
+        let mut others = self.others.borrow_mut();
+        if let Some((before, thrown)) = others.get(&name)
+            && before == surfaces
+            && thrown.has_a_grid() == self.has_a_grid
+        {
+            return thrown.clone();
+        }
+        let thrown = Thrown::of(&name, surfaces, self.has_a_grid, None);
+        others.insert(name, (surfaces.to_vec(), thrown.clone()));
+        thrown
     }
 
     /// The mapping as it is now.
@@ -170,12 +218,13 @@ impl Mapper {
             (Side::Wall, k) => surface.points(Side::Wall).get(k).copied(),
             (Side::Picture, _) => None,
         });
-        self.thrown = Thrown::of(self.surfaces(), self.has_a_grid, held);
+        let name = self.output.as_deref().unwrap_or_default();
+        self.thrown = Thrown::of(name, self.surfaces(), self.has_a_grid, held);
     }
 
     fn chooses(&mut self, chosen: Option<Chosen>) {
         if self.chosen != chosen {
-            (self.chosen, self.nudged) = (chosen, None);
+            (self.chosen, self.nudged, self.softens) = (chosen, None, None);
             self.is_changed();
         }
     }
@@ -197,27 +246,54 @@ impl Mapper {
     }
 
     fn can_go_back_to(&mut self, before: Vec<Surface>) {
-        if let Some(output) = &self.output
-            && before != self.surfaces()
-        {
-            let output = output.clone();
-            if self.before.len() == BEFORE {
-                self.before.remove(0);
-            }
-            self.before.push((output, before));
+        if let Some(output) = self.output.clone() {
+            self.remembers(vec![(output, before)]);
         }
     }
 
-    /// The last step of the output that one sees.
-    fn step(&self) -> Option<usize> {
-        let is_seen = |(output, _): &(String, _)| Some(output) == self.output.as_ref();
-        self.before.iter().rposition(is_seen)
+    fn remembers(&mut self, mut step: Step) {
+        step.retain(|(output, before)| before != self.mapping.surfaces(output));
+        if !step.is_empty() {
+            if self.before.len() == BEFORE {
+                self.before.remove(0);
+            }
+            self.before.push(step);
+        }
     }
 
+    /// Changes the surfaces of several projectors as one step.
+    fn steps_all(&mut self, beams: &[String], change: impl FnOnce(&mut Mapping)) {
+        let surfaces = |of: &String| (of.clone(), self.mapping.surfaces(of).to_vec());
+        let before = beams.iter().map(surfaces).collect();
+        change(&mut self.mapping);
+        self.remembers(before);
+        (self.nudged, self.divides, self.softens) = (None, None, None);
+        let count = self.surfaces().len();
+        self.chosen = self.chosen.filter(|of| of.surface < count);
+        self.is_changed();
+    }
+
+    /// The last step in which something of the output that one sees has changed.
+    fn step(&self) -> Option<usize> {
+        self.before
+            .iter()
+            .rposition(|of| changes(of, self.output.as_ref()))
+    }
+
+    /// Goes back over that step. What has changed in it for another projector goes back, too, unless one has gone on there
+    /// since: it then stays, and one can go back over it once one sees that projector.
     fn goes_back(&mut self) {
         if let Some(step) = self.step() {
-            let (_, before) = self.before.remove(step);
-            self.change(|of| *of = before);
+            let later = self.before.split_off(step + 1);
+            let step = self.before.pop().unwrap_or_default();
+            let goes_on =
+                |(output, _): &(String, _)| later.iter().any(|of| changes(of, Some(output)));
+            let (stays, back): (Step, Step) = step.into_iter().partition(goes_on);
+            for (output, before) in back {
+                self.mapping.change(&output, |of| *of = before);
+            }
+            self.before.extend((!stays.is_empty()).then_some(stays));
+            self.before.extend(later);
             self.nudged = None;
             let is_there = |of: &Chosen| {
                 let surface = self.surfaces().get(of.surface);
@@ -288,13 +364,40 @@ impl Mapper {
         Ok(())
     }
 
-    /// Shows both sides of a picture of this size, and takes what one does there.
-    pub fn show(&mut self, picture: Option<[u32; 2]>, ui: &mut Ui) {
+    /// Shows both sides of a picture of this size, and takes what one does there. Gives the beam that one chooses to see
+    /// in its place.
+    pub fn show(&mut self, picture: Option<[u32; 2]>, wall: &Wall, ui: &mut Ui) -> Option<Beam> {
         self.is_seen = true;
+        let mut chosen = None;
         let frame = Frame::central_panel(ui.style());
-        frame.show(ui, |ui| match picture.filter(|_| self.output.is_some()) {
+        frame.show(ui, |ui| {
+            if wall.beams.len() > 1 {
+                chosen = self.chooses_among(&wall.beams, ui);
+            }
+            self.shows_both(picture, wall, ui);
+        });
+        chosen
+    }
+
+    /// What can be thrown, and which of that one sees.
+    fn chooses_among(&self, beams: &[Beam], ui: &mut Ui) -> Option<Beam> {
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            for beam in beams {
+                let name = beam.to_string();
+                let is_seen = self.output.as_ref() == Some(&name);
+                if ui.selectable_label(is_seen, name).clicked() && !is_seen {
+                    chosen = Some(beam.clone());
+                }
+            }
+        });
+        chosen
+    }
+
+    fn shows_both(&mut self, picture: Option<[u32; 2]>, wall: &Wall, ui: &mut Ui) {
+        match picture.filter(|_| self.output.is_some()) {
             Some(picture) => {
-                self.says(ui);
+                self.says(picture, wall, ui);
                 if are_beside(picture, ui.available_size()) {
                     ui.columns_const(|[left, right]| {
                         self.shows(Side::Picture, picture, left);
@@ -311,11 +414,11 @@ impl Mapper {
             None => {
                 ui.weak("The program shows no picture that one could lay on a wall.");
             }
-        });
+        }
     }
 
     /// The buttons above both sides.
-    fn says(&mut self, ui: &mut Ui) {
+    fn says(&mut self, picture: [u32; 2], wall: &Wall, ui: &mut Ui) {
         let yellow = ui.visuals().warn_fg_color;
         if let Some(problem) = &self.unread {
             let mut is_replaced = false;
@@ -334,10 +437,14 @@ impl Mapper {
                     let name = (1..).map(|k: usize| k.to_string()).find(free);
                     let name = name.unwrap_or_default();
                     // The first one leaves the wall as it was.
-                    of.push(match of.is_empty() {
+                    let mut surface = match of.is_empty() {
                         true => Surface::whole(name),
                         false => Surface::middle(name),
-                    });
+                    };
+                    if let Some(first) = of.first() {
+                        surface.is_curved(first.curve());
+                    }
+                    of.push(surface);
                     of.len() - 1
                 });
                 let chosen = added.map(|surface| Chosen {
@@ -355,6 +462,9 @@ impl Mapper {
             }
             if ui.checkbox(&mut self.has_a_grid, GRID).changed() {
                 self.is_changed();
+            }
+            if wall.shared.len() > 1 {
+                self.shares(picture, &wall.shared, ui);
             }
             for k in 0..self.surfaces().len() {
                 let is_chosen = self.chosen.is_some_and(|of| of.surface == k);
@@ -374,6 +484,93 @@ impl Mapper {
             ui.set_min_height(button.max(ui.spacing().interact_size.y));
             self.says_of_the_chosen(ui);
         });
+    }
+
+    /// The buttons for a picture that several projectors throw.
+    fn shares(&mut self, picture: [u32; 2], shared: &[(Beam, [u32; 2])], ui: &mut Ui) {
+        let beams: Vec<String> = shared.iter().map(|(of, _)| of.to_string()).collect();
+        let lies = ui.button(BESIDE).on_hover_text(
+            "Shares the picture out: each projector throws a part of it, the first one the left end. What lies on them until now goes.",
+        );
+        let mut overlap = self.overlap.unwrap_or(OVERLAP);
+        let number = DragValue::new(&mut overlap).range(0.0..=50.0).speed(0.2);
+        let number = ui.add(number.suffix(" %"));
+        if number
+            .on_hover_text("By how much of itself each one overlaps the next")
+            .changed()
+        {
+            self.overlap = Some(overlap);
+        }
+        if lies.clicked() {
+            let screens: Vec<[u32; 2]> = shared.iter().map(|(_, size)| *size).collect();
+            let parts = Surface::side_by_side(picture, &screens, overlap / 100.0);
+            self.steps_all(&beams, |mapping| {
+                for (beam, mut part) in beams.iter().zip(parts) {
+                    mapping.change(beam, |of| {
+                        if let Some(first) = of.first() {
+                            part.is_curved(first.curve());
+                        }
+                        *of = vec![part];
+                    });
+                }
+            });
+            self.is_pressed = true;
+        }
+        let softens = ui.button(SOFTENS).on_hover_text(
+            "Makes the edges of the surfaces soft where two projectors throw the same part of the picture, and all others hard.",
+        );
+        if softens.clicked() {
+            self.steps_all(&beams, |mapping| mapping.softens(&beams));
+            self.is_pressed = true;
+        }
+    }
+
+    /// How soft each side of a surface is, and the curve of the projector.
+    fn softness(&mut self, k: usize, surface: &Surface, ui: &mut Ui) {
+        let mut soft = surface.soft();
+        let mut curve = surface.curve();
+        let mut is_changed = false;
+        let mut softens = self.softens.filter(|of| *of == k);
+        // As one sees them: around the surface from above.
+        for (side, name) in ["above", "right", "below", "left"].into_iter().enumerate() {
+            ui.horizontal(|ui| {
+                let mut wide = 100.0 * soft[side];
+                let number = DragValue::new(&mut wide).range(0.0..=100.0).speed(0.2);
+                let number = ui.add(number.max_decimals(1).suffix(" %"));
+                ui.label(name);
+                if number.drag_started() || number.gained_focus() {
+                    softens = None;
+                }
+                if number.changed() {
+                    (soft[side], is_changed) = (wide / 100.0, true);
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            let number = DragValue::new(&mut curve).range(CURVES[0]..=CURVES[1]);
+            let number = ui.add(number.speed(0.01).max_decimals(2));
+            ui.label("curve of the projector").on_hover_text(
+                "Where the overlap is brighter than what lies beside it, a larger number makes it darker, and the other way round. It is that of all surfaces of this projector.",
+            );
+            if number.drag_started() || number.gained_focus() {
+                softens = None;
+            }
+            is_changed |= number.changed();
+        });
+        if is_changed {
+            let change = |of: &mut Vec<Surface>| {
+                of[k].is_soft(soft);
+                for of in of {
+                    of.is_curved(curve);
+                }
+            };
+            match softens {
+                Some(_) => self.change(change),
+                None => self.steps(change),
+            };
+            softens = Some(k);
+        }
+        self.softens = softens;
     }
 
     /// The buttons for the surface that one has chosen.
@@ -430,6 +627,10 @@ impl Mapper {
             }
             self.divides = Some((k, before));
         }
+        let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        MenuButton::new(SOFT)
+            .config(stays)
+            .ui(ui, |ui| self.softness(k, &surface, ui));
         if surface.is_bent() && self.presses(FLAT, ui) {
             self.steps(|of| of[k].is_flat_again());
         }

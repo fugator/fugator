@@ -7,11 +7,16 @@
 //! on it whose points one moves by themselves. They are moved within the surface, before that lies in its corners, so
 //! that a corner takes along what one has bent before.
 //!
+//! Where several projectors throw one picture, each has surfaces of its own, by the name of a [`Beam`]. Where two overlap,
+//! their surfaces have soft edges: at each side a stretch in which the light goes from nothing to all of it, so that both
+//! together are as bright as one (ADR-0197).
+//!
 //! All places are counted from 0 to 1 across and down, on the wall as the picture would lie there by itself. So a surface
 //! that takes all of the picture and was not moved changes nothing. What lies beyond 0 and 1 on the wall is still to be
 //! seen, where the projector reaches farther than the picture.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -40,6 +45,49 @@ const PER_CELL: usize = 8;
 /// How near a place of a surface comes at least to the one who looks, as a part of how near its corners come.
 const NEAREST: f64 = 0.05;
 
+/// The most pieces of a surface that lie across a soft edge, as many as nobody sees that each one is straight.
+const SOFT: usize = 24;
+/// What a projector makes of a signal, as a power: twice the signal is this power of two times the light.
+pub const CURVE: f64 = 2.2;
+/// From where to where that goes.
+pub const CURVES: [f64; 2] = [1.0, 4.0];
+
+/// What one projector throws: the picture of an output, and of those that throw that one the how manieth it is, from 1 on.
+/// Each has a mapping of its own under the name that this is written as: `wand`, `wand 2`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Beam {
+    pub output: String,
+    pub number: usize,
+}
+
+impl Beam {
+    pub fn of(output: &str) -> Beam {
+        Beam {
+            output: output.to_string(),
+            number: 1,
+        }
+    }
+
+    /// The one that is written so. No name of an output holds a space.
+    pub fn read(name: &str) -> Beam {
+        let numbered = name.rsplit_once(' ').and_then(|(output, number)| {
+            let number = number.parse().ok().filter(|of| *of > 1)?;
+            let output = output.to_string();
+            Some(Beam { output, number })
+        });
+        numbered.unwrap_or_else(|| Beam::of(name))
+    }
+}
+
+impl fmt::Display for Beam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.number {
+            1 => f.write_str(&self.output),
+            number => write!(f, "{} {number}", self.output),
+        }
+    }
+}
+
 /// The two sides of a mapping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -61,9 +109,13 @@ pub struct Surface {
     cells: [usize; 2],
     /// How far each point of the grid is moved, row by row, where the surface goes from 0 to 1. Its corners never are.
     bends: Vec<Point>,
+    /// How wide each side is soft, as a part of the surface: the upper one, and on with the clock.
+    soft: [f64; 4],
+    /// The curve of the projector ([`CURVE`]), by which the light in a soft side goes.
+    curve: f64,
 }
 
-/// The surfaces of each output for a picture, by its name. Those behind lie over those before.
+/// The surfaces of each [`Beam`], by its name. Those behind lie over those before.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mapping {
     outputs: BTreeMap<String, Vec<Surface>>,
@@ -75,6 +127,8 @@ pub struct Tiles {
     /// How many pieces lie between the points, across and down.
     pub pieces: [usize; 2],
     pub points: Vec<[Point; 2]>,
+    /// How much of the picture's signal is thrown at each of them, from 0 to 1.
+    pub signals: Vec<f32>,
 }
 
 /// Where the mapping of a program is kept: in a file beside it.
@@ -149,9 +203,13 @@ fn plus(a: Point, b: Point) -> Point {
     [a[0] + b[0], a[1] + b[1]]
 }
 
-fn finely(at: Point) -> Point {
+fn finer(of: f64) -> f64 {
     // Nothing is to be written as `-0`.
-    at.map(|of| (of * FINE).round() / FINE + 0.0)
+    (of * FINE).round() / FINE + 0.0
+}
+
+fn finely(at: Point) -> Point {
+    at.map(finer)
 }
 
 fn within(at: Point, least: f64, most: f64) -> Point {
@@ -187,7 +245,105 @@ impl Surface {
             to: corners,
             cells: [1, 1],
             bends: vec![[0.0; 2]; 4],
+            soft: [0.0; 4],
+            curve: CURVE,
         }
+    }
+
+    /// How wide each side is soft, as a part of the surface: the upper one, and on with the clock.
+    pub fn soft(&self) -> [f64; 4] {
+        self.soft
+    }
+
+    pub fn is_soft(&mut self, soft: [f64; 4]) {
+        self.soft = soft.map(|of| finer(of.clamp(0.0, 1.0)));
+    }
+
+    /// The curve of the projector.
+    pub fn curve(&self) -> f64 {
+        self.curve
+    }
+
+    pub fn is_curved(&mut self, curve: f64) {
+        self.curve = finer(curve.clamp(CURVES[0], CURVES[1]));
+    }
+
+    /// How much light it has at a place within it, from 0 to 1. The light of two whose soft sides lie over each other from
+    /// end to end is 1 together.
+    pub fn light(&self, [x, y]: Point) -> f64 {
+        let [above, right, below, left] = self.soft;
+        let sides = [(y, above), (1.0 - x, right), (1.0 - y, below), (x, left)];
+        let light = |(far, wide): (f64, f64)| match wide > 0.0 {
+            true => {
+                let t = (far / wide).clamp(0.0, 1.0);
+                // Without a kink at either end, as the eye finds one also where the light hardly changes.
+                t * t * (3.0 - 2.0 * t)
+            }
+            false => 1.0,
+        };
+        sides.into_iter().map(light).product()
+    }
+
+    /// Lays all of these surfaces side by side over the picture of this size, each on the whole of its projector, whose
+    /// screen has that size, as far as the picture reaches there. Each overlaps the next by this part of itself, and is soft
+    /// there.
+    pub fn side_by_side(picture: [u32; 2], screens: &[[u32; 2]], overlap: f64) -> Vec<Surface> {
+        let overlap = overlap.clamp(0.0, 0.5);
+        let count = screens.len() as f64;
+        // How wide the picture is, counted in parts.
+        let all = count - (count - 1.0) * overlap;
+        let slim = |[width, height]: [u32; 2]| f64::from(width.max(1)) / f64::from(height.max(1));
+        let picture = slim(picture);
+        let parts = screens.iter().enumerate().map(|(k, screen)| {
+            let first = k as f64 * (1.0 - overlap) / all;
+            let part = picture / all / slim(*screen);
+            let whole = picture / slim(*screen);
+            // As much of the screen as something takes that is by so much wider than it, and as the picture does by itself.
+            let fits = |of: f64| [of.min(1.0), of.recip().min(1.0)];
+            let ([w, h], [by_itself, high]) = (fits(part), fits(whole));
+            let half = [w / by_itself / 2.0, h / high / 2.0];
+            let mut surface = Surface::whole((k + 1).to_string());
+            let from = SQUARE.map(|[x, y]| finely([first + x / all, y]));
+            let to = SQUARE.map(|at| {
+                let at = [0, 1].map(|k| 0.5 + (2.0 * at[k] - 1.0) * half[k]);
+                within_side(Side::Wall, at)
+            });
+            surface.lies_in(Side::Picture, from);
+            surface.lies_in(Side::Wall, to);
+            let side = |is_there: bool| if is_there { overlap } else { 0.0 };
+            surface.is_soft([0.0, side(k + 1 < screens.len()), 0.0, side(k > 0)]);
+            surface
+        });
+        parts.collect()
+    }
+
+    /// How wide each of its sides has to be soft, so that it goes over into that surface of another projector, whose part of
+    /// the picture lies partly over its own. None of its sides is where that one lies elsewhere or ends within it.
+    fn overlaps(&self, other: &Surface) -> [f64; 4] {
+        let reach = |of: &Surface, k: usize| {
+            let at = of.from.map(|at| at[k]);
+            let first = at.into_iter().fold(f64::MAX, f64::min);
+            [first, at.into_iter().fold(f64::MIN, f64::max)]
+        };
+        [0, 1, 2, 3].map(|side| {
+            let (a, b) = (self.from[side], self.from[(side + 1) % 4]);
+            // The side runs along this axis of the picture, and lies across the other one.
+            let across = usize::from((a[0] - b[0]).abs() > (a[1] - b[1]).abs());
+            let [own, there] = [self, other].map(|of| reach(of, across));
+            let [beside, along] = [self, other].map(|of| reach(of, 1 - across));
+            let shared = beside[1].min(along[1]) - beside[0].max(along[0]);
+            if shared <= 0.0 {
+                return 0.0;
+            }
+            let at = (a[across] + b[across]) / 2.0;
+            let is_first = at - own[0] < own[1] - at;
+            let wide = match is_first {
+                true if there[0] < own[0] && there[1] < own[1] => there[1] - own[0],
+                false if there[1] > own[1] && there[0] > own[0] => own[1] - there[0],
+                _ => 0.0,
+            };
+            wide.max(0.0) / (own[1] - own[0])
+        })
     }
 
     pub fn cells(&self) -> [usize; 2] {
@@ -304,15 +460,17 @@ impl Surface {
         places.all(|at| plane.depth(plus(at, self.bend(at))) >= least)
     }
 
-    /// Turns what is seen on it by a quarter, with the clock.
+    /// Turns what is seen on it by a quarter, with the clock. An edge stays as soft as it is, wherever it comes to lie.
     pub fn turns(&mut self) {
         self.from.rotate_right(1);
+        self.soft.rotate_right(1);
     }
 
     /// Shows its picture as a mirror does, left as right.
     pub fn mirrors(&mut self) {
         self.from.swap(0, 1);
         self.from.swap(2, 3);
+        self.soft.swap(1, 3);
     }
 
     /// Gives it a grid with so many cells across and down. It stays bent as it was, as far as that many points can say it;
@@ -402,23 +560,41 @@ impl Surface {
             true => cells * least.div_ceil(cells).max(PER_CELL),
             false => least,
         });
-        let points = evenly(pieces).map(|at| [to.at(plus(at, self.bend(at))), from.at(at)]);
+        let [above, right, below, left] = self.soft;
+        let across = with_soft_sides(pieces[0], left, right);
+        let down = with_soft_sides(pieces[1], above, below);
+        let places = down.iter().flat_map(|y| across.iter().map(|x| [*x, *y]));
+        let places: Vec<Point> = places.collect();
+        let signal = |at: &Point| self.light(*at).powf(self.curve.recip()) as f32;
+        let points = places
+            .iter()
+            .map(|&at| [to.at(plus(at, self.bend(at))), from.at(at)]);
         Tiles {
-            pieces,
+            pieces: [across.len() - 1, down.len() - 1],
             points: points.collect(),
+            signals: places.iter().map(signal).collect(),
         }
     }
 
     fn json(&self) -> Json {
         let points =
             |of: &[Point]| Json::list(of, |at| Json::list(at, |of| Json::Number(of.to_string())));
-        Json::object([
+        let number = |of: f64| Json::Number(of.to_string());
+        let mut all = vec![
             ("name", Json::from(self.name.as_str())),
             ("from", points(&self.from)),
             ("to", points(&self.to)),
             ("cells", Json::list(self.cells, |of| Json::Int(of as i64))),
             ("bends", points(&self.bends)),
-        ])
+        ];
+        // A file without them says what it has always said.
+        if self.soft != [0.0; 4] {
+            all.push(("soft", Json::list(self.soft, number)));
+        }
+        if self.curve != CURVE {
+            all.push(("curve", number(self.curve)));
+        }
+        Json::object(all)
     }
 
     fn read(of: &Json) -> Option<Surface> {
@@ -445,12 +621,25 @@ impl Surface {
                 .ok()
                 .filter(|of| (1..=CELLS).contains(of))
         };
+        let soft = match of.get("soft") {
+            Some(soft) => {
+                let soft: Option<Vec<f64>> = soft.items()?.iter().map(number).collect();
+                let soft: [f64; 4] = soft?.try_into().ok()?;
+                let is_part = soft.iter().all(|of| (0.0..=1.0).contains(of));
+                is_part.then_some(soft.map(finer))?
+            }
+            None => [0.0; 4],
+        };
+        let curve = of.get("curve").map_or(Some(CURVE), number)?;
+        let curve = Some(curve).filter(|of| (CURVES[0]..=CURVES[1]).contains(of))?;
         let surface = Surface {
             name: of.get("name")?.text()?.to_string(),
             from: corners("from", reach(Side::Picture))?,
             to: corners("to", reach(Side::Wall))?,
             cells: [cells(across)?, cells(down)?],
             bends: points("bends", -BENT, BENT)?,
+            soft,
+            curve: finer(curve),
         };
         let points = (surface.cells[0] + 1) * (surface.cells[1] + 1);
         let is_one = surface.bends.len() == points
@@ -464,6 +653,25 @@ fn evenly([across, down]: [usize; 2]) -> impl Iterator<Item = Point> {
     (0..=down).flat_map(move |row| {
         (0..=across).map(move |column| [column as f64 / across as f64, row as f64 / down as f64])
     })
+}
+
+/// The places from 0 to 1 at the ends of so many pieces, and as many more as the soft sides need, which are so wide.
+fn with_soft_sides(pieces: usize, first: f64, last: f64) -> Vec<f64> {
+    let part = |k: usize, of: usize| k as f64 / of as f64;
+    let mut at: Vec<f64> = (0..=pieces).map(|k| part(k, pieces)).collect();
+    for (wide, is_last) in [(first, false), (last, true)] {
+        if wide > 0.0 {
+            let soft = (1..=SOFT).map(|k| wide * part(k, SOFT));
+            at.extend(soft.map(|of| if is_last { 1.0 - of } else { of }));
+        }
+    }
+    at.sort_by(f64::total_cmp);
+    at.dedup_by(|b, a| *b - *a < 1.0 / FINE);
+    // What is as near to the end as that is the end.
+    if let Some(last) = at.last_mut() {
+        *last = 1.0;
+    }
+    at
 }
 
 /// From where to where a corner can lie on this side.
@@ -571,6 +779,26 @@ impl Mapping {
             self.outputs.insert(output.to_string(), surfaces);
         }
         given
+    }
+
+    /// Makes the sides of the surfaces soft at which two of these beams overlap in the picture, by as much as they do, and no
+    /// other side.
+    pub fn softens(&mut self, beams: &[String]) {
+        let all: Vec<Vec<Surface>> = beams.iter().map(|of| self.surfaces(of).to_vec()).collect();
+        for (k, beam) in beams.iter().enumerate() {
+            let others = all.iter().enumerate().filter(|(j, _)| *j != k);
+            let others: Vec<&Surface> = others.flat_map(|(_, of)| of).collect();
+            self.change(beam, |of| {
+                for surface in of {
+                    let mut soft = [0.0f64; 4];
+                    for other in &others {
+                        let wide = surface.overlaps(other);
+                        soft = [0, 1, 2, 3].map(|side| soft[side].max(wide[side]));
+                    }
+                    surface.is_soft(soft);
+                }
+            });
+        }
     }
 
     /// Takes each output from `there` whose surfaces are still those of `kept` here: someone else has changed them.
