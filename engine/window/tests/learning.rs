@@ -30,6 +30,7 @@ struct Table {
     desk: Desk,
     areas: Areas,
     texts: Vec<(String, Rect)>,
+    size: Vec2,
 }
 
 impl Drop for Table {
@@ -52,6 +53,7 @@ impl Table {
             desk: Desk::new("a.fuga".to_string(), Size::Unknown),
             areas: Areas::default(),
             texts: Vec::new(),
+            size: Vec2::new(1280.0, 720.0),
         };
         table.desk.hears(News::Begins(table.project()));
         table.settles();
@@ -82,7 +84,7 @@ impl Table {
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Asked> {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..RawInput::default()
         };
@@ -314,6 +316,18 @@ fn it_waits_only_where_one_sees_it() {
     follows.desk.follows();
     follows.settles();
     assert!(!follows.shows(NOTHING));
+}
+
+/// Also in a narrow window what it says while it waits lies beside the name and not over it.
+#[test]
+fn it_covers_no_name() {
+    let mut table = Table::new("narrow");
+    table.size.x = 400.0;
+    table.settles();
+    table.clicks_beside("speed", NOTHING);
+    assert_eq!(table.desk.is_learning(), Some("speed"));
+    let place = |of: &str| table.texts.iter().find(|(text, _)| text == of).unwrap().1;
+    assert!(place(WAITS).min.x > place("speed").max.x);
 }
 
 /// It is written also where nobody sees the graph; and where the file has another text by now, one sees why it is not.

@@ -246,7 +246,8 @@ impl<'d, 't> Desk<'d, 't> {
     /// finds nothing new; else why it is none.
     fn right(&self, change: Change, control: &str, number: Option<u8>) -> Result<Change, Refusal> {
         let text = change.text.as_str();
-        let parts = |text: &str| block::separators(text).len();
+        // Nor may one of a comment come to be a line of a script.
+        let parts = |text: &str| (block::separators(text).len(), block::script(text).count());
         if parts(text) != parts(self.text) || !matches!(block::versions(text), Ok(None)) {
             return Err(Refusal::Divides);
         }

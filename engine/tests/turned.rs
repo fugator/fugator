@@ -130,6 +130,12 @@ fn the_line_stands_where_the_name_is_seen() {
     let after = learns(&modules(uses, "", taken));
     assert!(after.contains(&format!("{W}\n{own}")), "{after}");
     assert!(after.ends_with("(Bindings nebenan)"), "{after}");
+    // That of the Control comes first, also where another one stands before it.
+    let both = |line: &str| {
+        let used = format!("(module regler)\n{W}\n(Bindings q{line})");
+        format!("(module haupt)\n(use regler)\n(Bindings p)\n(control w)\n;; ---\n{used}")
+    };
+    assert_eq!(learns(&both("")), both(entry));
     // It sees it now.
     let sees = |other: &str| modules(uses, "", &format!("(use regler)\n{other}"));
     let after = "(Bindings nebenan (Bind (midi-cc 7) w))";
@@ -246,7 +252,8 @@ fn what_a_script_plays_stays() {
     );
 }
 
-/// A comment behind a line that goes stays where it is, unless it would divide the text into two modules there.
+/// A comment behind a line that goes stays where it is, unless it would divide the text into two modules there or be a line
+/// of a script.
 #[test]
 fn a_comment_divides_nothing() {
     let program = |comment: &str| {
@@ -258,7 +265,7 @@ fn a_comment_divides_nothing() {
         after.contains("; oben links\n  (Bind (midi-cc 7) w))"),
         "{after}"
     );
-    for comment in [";; ---", ";; ==="] {
+    for comment in [";; ---", ";; ===", ";; @ 1 w 0.5"] {
         let program = program(comment).replace("pult", "pult ; Pult");
         assert_eq!(turned_by(&program, "h", None), Err(Refusal::Divides));
         // Where the other line goes, it stays behind one.
