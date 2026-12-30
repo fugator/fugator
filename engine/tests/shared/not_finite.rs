@@ -9,6 +9,7 @@ const NOT_FINITE: [&str; 3] = ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"];
 
 const DEFINED: &str = "(defrecord P (a Float) (v Vec2) (n Int))
 (defenum Light (Lamp Float) (Pair Float Vec2) (Dark))
+(defop trails [(x Float)] -> Float (+ x (prev x 0.5)))
 ";
 
 /// Numbers that are not finite now and then, or in the first ticks.
@@ -35,7 +36,7 @@ const STARTS: [&str; 9] = [
 ];
 
 /// What reads such a raster, and `s`, its start value.
-const READ: [&str; 9] = [
+const READ: [&str; 10] = [
     "(+ r (prev r s))",
     "(generate (rel 1.0) (fn [p] (+ (texel r p.px) (* 0.5 (texel (prev r s) p.px)))))",
     "(sample (prev r s) (vec2 0.3 0.6))",
@@ -45,6 +46,8 @@ const READ: [&str; 9] = [
     "(readback (mean r :else 0.0) (float t) :delay 2)",
     // The name of a name, at which a `prev` looks back.
     "(let [a (mean r :else 0.0) x a] (+ x (prev x a)))",
+    // A parameter, which has a cell of its own.
+    "(trails (mean r :else 0.0))",
     "(+ r (delay r 0.02))",
 ];
 
