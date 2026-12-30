@@ -15,6 +15,7 @@ use super::collections::Loop;
 use super::each::keys_of;
 use super::taken::{as_the_first, is_finite, lies_never, settled, taken_beside};
 use crate::column::{Column, Data, Lists, Names, Of, Piece};
+use crate::island::Lapse;
 use crate::time;
 
 impl Walk<'_, '_, '_> {
@@ -61,7 +62,7 @@ impl Walk<'_, '_, '_> {
         };
         let time = time.clone();
         let (instance, id) = at;
-        let length = self.length(instance, id);
+        let lapses = self.lapse(instance, id);
         let before = self.cells.retained.remove(&at);
         let held = |lane: usize| match &before {
             Some(of) if of.values.active[lane] => {
@@ -95,8 +96,7 @@ impl Walk<'_, '_, '_> {
                 None => vec![None; own.len()],
             });
             if let Some(((values, begin, _), held)) = held {
-                let step = time::in_seconds(length[lane]) / time[lane];
-                let mut missing = missing(held, &own, (length[lane], step), time[lane]);
+                let mut missing = missing(held, &own, lapses[lane], time[lane]);
                 // Those of one tick stay in their order.
                 missing.sort_by_key(|(_, entry)| Reverse(entry.missing));
                 for (k, entry) in missing {
@@ -187,14 +187,10 @@ pub(super) fn held_ones(own: &[Entry], held: &[Entry], first: usize) -> Vec<Opti
 }
 
 /// The held elements that are not there and stay all the same, each with its number: their time is
-/// longer by this tick and still shorter than this one, which alone says that they stay (FADE-43, FADE-50).
-/// Their weight is less by this step, and never below 0 (FADE-44, FADE-51).
-fn missing(
-    held: &[Entry],
-    there: &[Entry],
-    (length, step): (i128, f32),
-    time: f32,
-) -> Vec<(usize, Entry)> {
+/// longer by this tick and still shorter than this one, which alone says that they stay (FADE-43, FADE-50); one that is
+/// missing only now was there in the gap before it (LAG-15). Their weight is less by its share, and never below 0 (FADE-44,
+/// FADE-51).
+fn missing(held: &[Entry], there: &[Entry], lapse: Lapse, time: f32) -> Vec<(usize, Entry)> {
     let there: HashSet<(&ElementKey, usize)> =
         there.iter().map(|entry| (&entry.key, entry.rank)).collect();
     let mut stay = Vec::new();
@@ -202,13 +198,17 @@ fn missing(
         if there.contains(&(&entry.key, entry.rank)) {
             continue;
         }
-        let missing = entry.missing + length;
+        let more = match entry.missing {
+            0 => lapse.beat,
+            _ => lapse.whole,
+        };
+        let missing = entry.missing + more;
         if !time::is_shorter(missing, time) {
             continue;
         }
         let entry = Entry {
             missing,
-            weight: (entry.weight - step).max(0.0),
+            weight: (entry.weight - time::in_seconds(more) / time).max(0.0),
             ..entry.clone()
         };
         stay.push((k, entry));

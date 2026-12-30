@@ -30,8 +30,8 @@ pub(super) const WORDS: [(&str, Option<&str>); 15] = [
     (":replicate", None),
     (":resume", None),
     (":max-dt", None),
-    (":on-overrun", Some("overrun")),
-    (":max-catchup", Some("overrun")),
+    (":on-overrun", None),
+    (":max-catchup", None),
     (":nan-guard", None),
     (":phase", Some("phase")),
     (":size", Some(ISLAND_RASTERS)),
@@ -64,9 +64,10 @@ impl Walk<'_, '_> {
         let of = |word: &str| pairs.iter().find(|p| p.0 == word).map(|p| p.1);
         let tick = of(":tick")?;
         let rate = self.positive(tick);
+        let display = text(tick) == Some(":display");
         let mut clock = match rate {
             Some(rate) => Clock::raster(rate),
-            None if text(tick) == Some(":display") => Clock::DISPLAY,
+            None if display => Clock::DISPLAY,
             None => self.block_clock(tick)?,
         };
         if let Some(block) = of(":block") {
@@ -90,7 +91,7 @@ impl Walk<'_, '_> {
                 boxes.push(CLUSTER);
             }
         }
-        if exact && text(tick) == Some(":display") {
+        if exact && display {
             boxes.push(OFFLINE);
         }
         let entries = |side: &str, words: &[&str]| match of(side) {
@@ -101,13 +102,16 @@ impl Walk<'_, '_> {
             node,
             name: name.to_string(),
             clock,
+            display,
             samples: of(":block").is_some(),
-            blocks: rate.is_none() && text(tick) != Some(":display"),
+            blocks: rate.is_none() && !display,
             exact,
             longest,
             boxes,
             resume: of(":resume"),
             guard: of(":nan-guard"),
+            catchup: of(":max-catchup"),
+            overrun: of(":on-overrun"),
             size: of(":size"),
             inputs: entries(":in", &[":from", ":init", ":read", ":offset", ":on"])?,
             outputs: entries(":out", &[":init", ":to"])?,
@@ -199,8 +203,8 @@ impl Walk<'_, '_> {
             }
         }
         // ISLAND-31.
-        let too_long = |longest| SECOND * island.clock.step > longest * island.clock.rate;
-        if island.longest().is_some_and(too_long) {
+        let too_long = SECOND * island.clock.step > island.longest * island.clock.rate;
+        if !island.exact && too_long {
             self.found("W-HINWEIS-09", self.line(node));
         }
         self.output_entries(index);
@@ -239,24 +243,20 @@ impl Walk<'_, '_> {
 
 impl Scoped {
     /// For each node whether islands compute it, but only such with `:nan-guard false` (ISLAND-43); none where the program
-    /// has no such island. Only `those` islands count.
+    /// has no such island.
     pub(crate) fn without_a_guard(
         &self,
         tree: &Tree<'_>,
-        those: impl Fn(usize) -> bool,
     ) -> Result<Option<Vec<bool>>, &'static str> {
-        let islands = self.outside.islands.iter().enumerate();
-        let islands: Vec<_> = islands.filter(|&(k, _)| those(k)).collect();
-        if !islands
-            .iter()
-            .any(|(_, island)| island.takes_everything(tree))
-        {
+        let islands = &self.outside.islands;
+        if !islands.iter().any(|island| island.takes_everything(tree)) {
             return Ok(None);
         }
         let mut paths = Paths::new(self);
         let [mut without, guarded] = [true, false].map(|is_without| {
-            let islands = islands.iter().map(|&(_, island)| island);
-            let islands = islands.filter(|island| island.takes_everything(tree) == is_without);
+            let islands = islands
+                .iter()
+                .filter(|island| island.takes_everything(tree) == is_without);
             let mut places: Vec<usize> = islands.flat_map(|island| &island.body).copied().collect();
             if !is_without {
                 places.extend(self.main(tree));

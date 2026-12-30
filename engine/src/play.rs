@@ -16,8 +16,7 @@
 //! each that came later, is the rehearsal of the same run; [`swap_line`] writes that line.
 //!
 //! No tick is left out, however late it is: what a program gives never depends on how long the engine
-//! takes. What `:on-overrun` and `:max-catchup` do instead no rule says yet (box `overrun` of
-//! `60-islands`).
+//! takes. What `:on-overrun` and `:max-catchup` do instead (`68-lag`), this does not do yet (#1094).
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
@@ -39,7 +38,7 @@ use crate::media::{Played, Samples, Stretch};
 use crate::medium::{Medium, Placed};
 use crate::message::Heard;
 use crate::mode::Mode;
-use crate::module::Called;
+use crate::module::{Called, Readers};
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
@@ -529,8 +528,8 @@ pub fn play(
             module: block::last_module(version.text),
         };
         let line = Recording { inputs: vec![line] };
-        let script =
-            Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
+        let script = Script::of((&version.tree, version.modules), &version.scoped, &line)
+            .map_err(|halt| halt.reason)?;
         let happens = script.happens(version, show.clock(), |value, clock| {
             crate::value_beside(version, size, value, None, clock)
         });
@@ -646,7 +645,12 @@ impl Source<'_> {
         let value = value_of(self.version, self.size, (&path, &of.declared), clock, bytes);
         Some(value.is_ok_and(|value| {
             let can_come = Load::can_come(carried::load(&value), source::BESIDE_CONTENT);
-            let line = message::written_as(&value, &of.declared, self.version, Some(&UTC));
+            let line = message::written_as(
+                &value,
+                (device.node, &of.declared),
+                self.version,
+                Some(&UTC),
+            );
             can_come && line.is_ok()
         }))
     }
@@ -719,7 +723,7 @@ fn value_of(
         let value = Written {
             // Its module reads the names once more.
             text: tree.nodes()[node].written(),
-            module: version.modules.in_the_block(tree, node),
+            by: Readers::alone(version.modules.in_the_block(tree, node)),
         };
         match crate::value_beside(version, size, &value, Some(of), clock) {
             Ok(value) if !finite::is_finite(&value) => Err(NO_ELSE),
@@ -754,7 +758,9 @@ fn stands(
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
-                Some(value) => message::written_as(value, &of.declared, version, zone)?,
+                Some(value) => {
+                    message::written_as(value, (device.node, &of.declared), version, zone)?
+                }
                 None => ":unreadable".to_string(),
             };
             Ok((says, value))

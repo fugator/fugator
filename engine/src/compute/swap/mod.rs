@@ -65,6 +65,7 @@ use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::Column;
+use crate::island::Lapse;
 use crate::module::{self, Modules};
 use crate::part::{FAULT, HINTS};
 use crate::read::{Tree, is_of_a_hold};
@@ -330,12 +331,12 @@ fn reaching(scoped: &Scoped, wanted: impl Fn(&Role) -> bool) -> Vec<bool> {
     out
 }
 
-/// Whether it has a cell, or reads the context of its call; a `prev` over a hole has none (HOLE-04).
+/// Whether it has a cell, or reads the context of its call; a `prev` over a hole has none (HOLE-04), nor does a `readback`:
+/// what the latter holds, its start value, goes only to one at its place.
 fn has_a_cell(role: &Role) -> bool {
     match role {
         Role::Prev {
             target: Target::Unsaid(_),
-            delay: None,
             ..
         } => false,
         Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => true,
@@ -1113,7 +1114,7 @@ impl<'v, 'c> Swap<'v, 'c> {
 
     /// Each `every-when` of this instance of the old version whose condition or body has lacked a value ever since: it knows
     /// how long that has been so (EVERY-07).
-    fn waiting(&self, instance: usize) -> Vec<(Key, &'c [Option<i128>])> {
+    fn waiting(&self, instance: usize) -> Vec<(Key, &'c [Option<Lapse>])> {
         let cells = self.from;
         let sums = cells.sums.range(range_of(instance)).filter(|(every, of)| {
             let value = cells.values.get(every);
@@ -1798,7 +1799,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let (mut steps, mut ended) = (Vec::new(), Vec::new());
                 for &(step, of) in &held {
                     match of[lane] {
-                        Standing::Since(_) | Standing::Lasting | Standing::Before => {
+                        Standing::Since { .. } | Standing::Lasting | Standing::Before => {
                             steps.push((step, of[lane]));
                         }
                         Standing::Over(_) => ended.push((step, of[lane])),

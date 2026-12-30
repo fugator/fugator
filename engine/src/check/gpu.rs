@@ -59,7 +59,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         for binding in &scoped.bindings {
             inside[binding.name] = false;
         }
-        let typed = (0..inside.len()).filter(|&id| inside[id] && self.of[id].is_some());
+        // A parameter with the name `_` binds nothing.
+        let is_none =
+            |id: usize| self.tree.is_blank(id) && !scoped.is_a_written_hole(self.tree, id);
+        let typed =
+            (0..inside.len()).filter(|&id| inside[id] && self.of[id].is_some() && !is_none(id));
         let typed: Vec<usize> = typed.collect();
         self.fields_there(&typed);
         self.geometry_there(&typed);
@@ -326,16 +330,19 @@ impl<'t, 'a> Checker<'t, 'a> {
             };
             let wrong: Vec<usize> = values.iter().filter(is_wrong).copied().collect();
             let values = if wrong.is_empty() { values } else { wrong };
-            let mut codes = values.iter();
-            let first = codes.find_map(|&value| match self.has_a_code(value, gives, following) {
-                Some(true) => None,
-                other => Some(other),
-            });
-            match first {
-                None if !values.is_empty() => {}
+            let codes = values.iter();
+            let codes = codes.map(|&value| self.has_a_code(value, gives, following));
+            let Some(codes) = codes.collect::<Option<Vec<bool>>>() else {
                 // Only this `generate` is left open; the next one is looked at.
-                Some(None) => self.leave_open_at(id, FLOW),
-                _ => self.report(MISFIT, self.line(id)),
+                self.leave_open_at(id, FLOW);
+                continue;
+            };
+            let rest = values.iter().zip(&codes).filter(|&(_, has_one)| !has_one);
+            let rest: Vec<usize> = rest.map(|(&value, _)| value).collect();
+            // Beside one that has a finding, what stands in a hole may have one, too (FIND-17).
+            let is_told = rest.len() < values.len();
+            if !is_told || !rest.into_iter().all(|value| self.is_only_a_hole(value)) {
+                self.report(MISFIT, self.line(id));
             }
         }
     }
@@ -577,11 +584,15 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let own = self.places.bodies.iter().filter(|of| of.line.is_none());
                 let around: Vec<_> = own.map(|of| of.node..self.scoped.ends[of.node]).collect();
                 let around: Vec<_> = around.into_iter().filter(|of| of.contains(&id)).collect();
-                // What stands in the GPU body calls no function that has one.
+                // What stands in the GPU body does not call the function around it.
                 let is_outside = |hole: usize| !around.iter().any(|of| of.contains(&hole));
                 let may_be_called = |from: usize| {
                     let mut functions = self.scoped.functions_around(self.tree, from);
-                    functions.any(|of| self.scoped.naming_holes(of).any(is_outside))
+                    functions.any(|of| {
+                        let holes = self.meant.naming_holes(self.scoped, of);
+                        let mut holes = holes.into_iter();
+                        holes.any(|hole| is_outside(hole) || !self.is_in(hole, of))
+                    })
                 };
                 let is_there = |k: usize| self.places.is_there(k);
                 let (lines, is_open) = following?.unbounded(id, is_there, &may_be_called)?;
@@ -679,9 +690,13 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn maps_there(&mut self, typed: &[usize]) -> BTreeSet<u32> {
         let is_a_map = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::Map);
         let mut lines = BTreeSet::new();
+        let is_one = |types: &Types, of: Type| types.name(of) == Some(Name::Map);
         for &id in typed {
             let here = self.lines_where(self.typ(id), id, &is_a_map);
-            if !here.is_empty() && !self.is_out_of_a_field(id) {
+            if !here.is_empty()
+                && !self.is_out_of_a_field(id)
+                && !self.is_typed_from_beside(id, &is_one)
+            {
                 lines.extend(here);
             }
         }
@@ -705,7 +720,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         };
         let mut lines = others;
         for &id in typed {
-            lines.extend(self.lines_where(self.typ(id), id, &is_wanted));
+            let here = self.lines_where(self.typ(id), id, &is_wanted);
+            if !here.is_empty()
+                && !self.is_typed_from_beside(id, &|types, of| types.now(of) == wanted)
+            {
+                lines.extend(here);
+            }
         }
         for (_, there) in self.asked_there(None, &holds_one) {
             lines.extend(there);
@@ -787,9 +807,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             // A hole may make a GPU body of a function that it gets (FIND-17).
             let mut functions = scoped.functions_around(tree, id);
             let may_be_there = functions.any(|of| {
-                let up = tree.parent(of);
-                matches!(scoped.roles[of], Role::Fn { .. })
-                    && up.is_some_and(|up| self.meant.is_not_chosen(up))
+                matches!(scoped.roles[of], Role::Fn { .. }) && self.places.may_compute_there(of)
             });
             if (may_be_there || self.places.is_there(id)) && !self.places.is_on_top(id) {
                 continue;

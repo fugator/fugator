@@ -254,7 +254,7 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
     ) -> Result<Vec<Option<i128>>, &'static str> {
         if let Some(events) = reads.on {
-            let lengths = self.length(instance, id);
+            let lengths = self.whole_time(instance, id);
             let Data::Events(events) = &self.computed((instance, events)).data else {
                 unreachable!("the checker saw events behind `:on`")
             };

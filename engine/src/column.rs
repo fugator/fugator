@@ -175,6 +175,15 @@ impl Names {
         })
     }
 
+    /// What a `playhead` holds, and what a snapshot of it says.
+    pub(crate) fn of_a_head() -> Arc<Names> {
+        Arc::new(Names {
+            name: String::from("Head"),
+            parts: ["at", "leaves", "runs", "leave"].map(String::from).to_vec(),
+            of: Of::Named,
+        })
+    }
+
     pub(crate) fn of_a_pair() -> Arc<Names> {
         Arc::new(Names {
             name: String::from("Pair"),

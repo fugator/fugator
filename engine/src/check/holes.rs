@@ -152,21 +152,25 @@ impl Checker<'_, '_> {
         })
     }
 
-    /// For each call that waited for a type, the types of its arguments and its own, as far as they are open.
-    fn open_in_calls(&mut self) -> Vec<Vec<Type>> {
+    /// For each call that waited for a type, those types of which one may fix others, and the others, as far as they are
+    /// open: its arguments with its own; but where all follows from the first argument, no other fixes anything (TYPE-35).
+    fn open_in_calls(&mut self) -> Vec<[Vec<Type>; 2]> {
         let computed = self.computed.iter().map(|(call, out, _)| {
             let args = call.args.iter().map(|&(of, _)| of);
-            args.chain([*out]).collect::<Vec<Type>>()
+            let types: Vec<Type> = args.chain([*out]).collect();
+            [types.clone(), types]
         });
-        let mut calls: Vec<Vec<Type>> = computed.chain(self.followers.iter().cloned()).collect();
-        for call in &mut calls {
-            call.retain(|&of| self.types.has_open(of));
+        let followers = self.followers.iter();
+        let followers = followers.map(|(first, others)| [vec![*first], others.clone()]);
+        let mut calls: Vec<[Vec<Type>; 2]> = computed.chain(followers).collect();
+        for of in calls.iter_mut().flatten() {
+            of.retain(|&of| self.types.has_open(of));
         }
-        calls.retain(|call| !call.is_empty());
+        calls.retain(|call| !call.iter().any(Vec::is_empty));
         calls
     }
 
-    /// These types, and with them those of each call that still waits for one of them: what fixes the one may fix the
+    /// These types, and with them what follows from one of them in a call that still waits: what fixes the one may fix the
     /// others. And those of the fields of one of them, but a field does not say what it is a field of; and that of a cell
     /// which begins with one of them (PREV-07).
     pub(super) fn beside(&mut self, types: Vec<Type>) -> Vec<Type> {
@@ -175,18 +179,15 @@ impl Checker<'_, '_> {
             return types;
         }
         let mut found = types;
-        let calls = self.open_in_calls();
-        let calls: Vec<Vec<(Type, Vec<u32>)>> = calls
-            .into_iter()
-            .map(|call| (call.into_iter().map(|of| (of, self.types.open(of)))).collect())
-            .collect();
+        let mut calls: Vec<Vec<(Type, Vec<u32>)>> = Vec::new();
         let mut by: HashMap<u32, Vec<usize>> = HashMap::new();
-        for (k, call) in calls.iter().enumerate() {
-            for &v in call.iter().flat_map(|(_, open)| open) {
-                by.entry(v).or_default().push(k);
+        for [first, others] in self.open_in_calls() {
+            for v in self.open_in(&first) {
+                by.entry(v).or_default().push(calls.len());
             }
+            let others = others.into_iter().map(|of| (of, self.types.open(of)));
+            calls.push(others.collect());
         }
-        let mut calls = calls;
         for FieldRead { of, out, .. } in self.fields.clone() {
             let open = self.types.open(out);
             if !open.is_empty() {
@@ -225,6 +226,13 @@ impl Checker<'_, '_> {
         found
     }
 
+    /// Whether what stands in a hole may still fix this type (TYPE-35).
+    pub(super) fn hangs_on_a_hole(&mut self, of: Type) -> bool {
+        let there = self.beside(self.holes.clone());
+        let there = self.open_in(&there);
+        self.types.open(of).iter().any(|v| there.contains(v))
+    }
+
     /// What is open in these types.
     pub(super) fn open_in(&mut self, types: &[Type]) -> HashSet<u32> {
         types.iter().flat_map(|&of| self.types.open(of)).collect()
@@ -261,9 +269,9 @@ impl Checker<'_, '_> {
     /// then what else is open in a call that waits for one of those.
     pub(super) fn give_up_with_calls(&mut self, types: Vec<Type>) {
         let mut calls = self.open_in_calls();
-        for call in &mut calls {
-            let open = self.open_in(call);
-            *call = open.into_iter().map(Type::Var).collect();
+        for of in calls.iter_mut().flatten() {
+            let open = self.open_in(of);
+            *of = open.into_iter().map(Type::Var).collect();
         }
         let mut types = types;
         while !types.is_empty() && !self.types.is_large() {
@@ -271,9 +279,9 @@ impl Checker<'_, '_> {
             self.run_waiting();
             self.types.visited += calls.len();
             let (found, others): (Vec<_>, Vec<_>) =
-                (calls.into_iter()).partition(|call| call.iter().any(|&of| self.types.is_any(of)));
+                (calls.into_iter()).partition(|[by, _]| by.iter().any(|&of| self.types.is_any(of)));
             calls = others;
-            types = found.into_iter().flatten().collect();
+            types = found.into_iter().flat_map(|[_, others]| others).collect();
         }
     }
 
@@ -434,7 +442,11 @@ impl Checker<'_, '_> {
         }
         if !self.own_of_fields.is_empty() {
             let given_up = self.open_in(given_up);
-            for OwnField { own, node, .. } in self.own_of_fields.clone() {
+            // What the fields of a parameter are no call says of a `fn` that nobody uses, with a hole or without one (FN-08).
+            let is_alone = self.only_unused();
+            let mut fields = self.own_of_fields.clone();
+            fields.retain(|of| !is_alone[of.binding]);
+            for OwnField { own, node, .. } in fields {
                 let of = self.types.open(own);
                 if of.iter().any(|v| given_up.contains(v)) {
                     open.extend(of.into_iter().map(|v| (v, node)));

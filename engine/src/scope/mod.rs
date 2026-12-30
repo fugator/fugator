@@ -103,6 +103,7 @@ use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
 use crate::effect::Goal;
+use crate::healed::Named;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
 use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
@@ -127,7 +128,7 @@ use record::Builder;
 pub(crate) use collections::{Kinds, kinds, sides_besides, sides_of_pools};
 pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop};
-pub(crate) use device::{SOUND_TYPES, Status};
+pub(crate) use device::{SOUND_TYPES, Status, is_an_output};
 pub(crate) use draw::{Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use effect::top_of;
 pub(crate) use events::{Elsewhere, Shown};
@@ -822,6 +823,8 @@ pub(crate) struct Scoped {
     pub(crate) uses: Vec<Use>,
     /// The patterns whose head is no case (MATCH-12).
     pub(crate) no_cases: HashSet<usize>,
+    /// Those whose head is one of two cases of one name, or one of an enum that shares its name (TYPE-33).
+    pub(crate) doubled_cases: HashSet<usize>,
     /// The forms whose type nobody knows, unlike that of a hole: beside one nothing is wrong.
     pub(crate) of_any_type: HashSet<usize>,
     /// For each binding, whether it lies on a circle.
@@ -831,12 +834,18 @@ pub(crate) struct Scoped {
     /// The forms that take a size of reference where nobody says one, and whether an output of `main` would.
     pub(crate) unmeasured: Vec<usize>,
     pub(crate) lacks_an_output: bool,
-    /// The holes that may become an effect (FIND-17).
-    pub(crate) may_act: Vec<usize>,
+    /// The holes with which an output may come, and the calls that lack their operator (FIND-17).
+    pub(crate) may_show: Vec<usize>,
+    /// The same with each form that is not written as it must be, or that uses the name of a definition that is not: there it
+    /// is not settled either what the program computes (FIND-12).
+    pub(crate) unsettled: Vec<usize>,
     /// Whether the model reads an interface in another way than the rules say, so that it knows less of the types.
     pub(crate) misreads_an_interface: bool,
     /// The lines of the instances and of the `derive`s after which another module gives the same (MOD-50).
     pub(crate) given_in_two_modules: Vec<u32>,
+    /// The names that are like a hole wherever they stand (FIND-12, TYPE-33), and whether an expression can mean one: it
+    /// means no enum and no interface.
+    pub(crate) like_holes: HashMap<String, bool>,
     /// The findings that come from the types that the definitions name, each with its line.
     pub(crate) of_types: Vec<(&'static str, u32)>,
     /// For the expression of a binding, whether it is computed with its `let` although no one may
@@ -870,8 +879,10 @@ pub(crate) struct Scoped {
     /// The nodes where a definition that is like a hole is meant, and the calls of one, each with whether another
     /// definition has the name too (TYPE-33).
     of_holes: HashMap<usize, bool>,
-    /// For such a node the operators or methods to which the model follows it, where there is one.
-    followed: HashMap<usize, Vec<usize>>,
+    /// Where the definitions give the names that two of them have, for each such name.
+    pub(crate) doubled: Vec<Vec<Named>>,
+    /// For each name that is like a hole the first operator with it in the text.
+    first_operators: HashMap<String, usize>,
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
@@ -903,6 +914,8 @@ pub(crate) struct Scoped {
     pub(crate) state_of_elements: Vec<bool>,
     /// For each node, whether state arises in it: a cell, or the bit of a context that something in it reads.
     pub(crate) state_inside: Vec<bool>,
+    /// Each `readback` over a hole, in reading order: it makes no cell (HOLE-04), but holds its start value (GPU-59).
+    pub(crate) starts_over_holes: Vec<usize>,
     /// The `defop` on the top level and the methods of interfaces and instances, in reading order.
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
@@ -997,22 +1010,6 @@ impl Scoped {
         tree.nodes()[form.unwrap_or(node)].line
     }
 
-    /// The holes whose content may name this function (FIND-17): a `defop` or a method from anywhere, a `fn` by the name
-    /// that a `let` binds to it, in that `let`.
-    pub(crate) fn naming_holes(&self, function: usize) -> impl Iterator<Item = usize> {
-        let scope = match self.roles[function] {
-            Role::Fn { .. } => {
-                let mut bindings = self.bindings.iter();
-                let bound =
-                    bindings.find(|of| of.expression == function && self.roles[of.form].is_let());
-                bound.map(|of| of.form..self.ends[of.form])
-            }
-            _ => Some(0..self.roles.len()),
-        };
-        let holes = scope.map(|scope| self.blanks.range(scope).copied());
-        holes.into_iter().flatten()
-    }
-
     /// The `fn`s and the `defop`s around a node.
     pub(crate) fn functions_around(
         &self,
@@ -1066,9 +1063,9 @@ impl Scoped {
         self.places.push((reason, node));
     }
 
-    /// The nodes that are why the engine stops.
-    pub(crate) fn stops(&self) -> impl Iterator<Item = usize> {
-        self.places.iter().map(|of| of.1)
+    /// Why the engine stops: each reason and its node.
+    pub(crate) fn stops(&self) -> impl Iterator<Item = (&'static str, usize)> {
+        self.places.iter().copied()
     }
 
     /// The first node that is why the engine stops for a reason, where one is.
@@ -1175,15 +1172,28 @@ impl Scoped {
         self.of_holes.get(&node) == Some(&true)
     }
 
-    /// The operators or methods, by their number, to which the model follows the name of a definition that is like a hole
-    /// here; none where it follows it to none. No rule says that it leads there (TYPE-33, FIND-12).
-    pub(crate) fn followed_by_the_model(&self, node: usize) -> &[usize] {
-        self.followed.get(&node).map_or(&[], Vec::as_slice)
+    /// The nodes where a definition that is like a hole is meant or called, each with the operator that is the first in the
+    /// text with this name, if that is read. Where two definitions have the name, what comes of it is told only as every
+    /// repair shows it ([`crate::healed`]).
+    pub(crate) fn first_operators(&self, tree: &Tree<'_>) -> HashMap<usize, usize> {
+        let nodes = self.of_holes.keys().filter_map(|&node| {
+            let name = tree.leaf(node).or_else(|| tree.head(node))?;
+            match self.roles[*self.first_operators.get(name)?] {
+                Role::Defop(defop) => Some((node, defop)),
+                _ => None,
+            }
+        });
+        nodes.collect()
     }
 
-    /// Whether the model follows such a name anywhere.
-    pub(crate) fn is_one_followed_by_the_model(&self) -> bool {
-        !self.followed.is_empty()
+    /// The names of the definitions that are meant or called somewhere and are like a hole there.
+    pub(crate) fn definitions_used_like_holes<'a>(
+        &'a self,
+        tree: &'a Tree<'_>,
+    ) -> impl Iterator<Item = String> + 'a {
+        let nodes = self.of_holes.keys();
+        let names = nodes.filter_map(|&node| tree.leaf(node).or_else(|| tree.head(node)));
+        names.map(|name| module::without_fields(name).to_string())
     }
 
     /// Whether a `_` stands here that is a hole, or a call with one at its head (HOLE-01, HOLE-03).
@@ -1191,6 +1201,17 @@ impl Scoped {
         let text = tree.leaf(node).or_else(|| tree.head(node));
         matches!(self.roles[node], Role::Hole { .. })
             && text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
+    }
+
+    /// Whether any expression may come into a hole of the program: not at the head of a call, where it becomes an operator
+    /// (HOLE-03), nor where a call wants something written in the text (HOLE-05).
+    pub(crate) fn takes_any_expression(&self, tree: &Tree<'_>) -> bool {
+        let is_a_head = |hole: usize| {
+            let call = tree.parent(hole).filter(|&call| tree.head(call).is_some());
+            call.is_some_and(|call| tree.children(call)[0] == hole)
+        };
+        let mut holes = self.blanks.iter();
+        holes.any(|&hole| !is_a_head(hole) && !crate::meant::is_written(tree, hole))
     }
 
     /// Whether a hole stands here, or a form that is not written as it must be, which is like one (FIND-12, PREV-16).
@@ -1488,7 +1509,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             let Role::Defop(defop) = self.out.roles[top] else {
                 unreachable!("only a sign that is read has calls")
             };
-            return self.call(node, defop, children, context);
+            // Like a hole is also a sign that two are for the same types (TYPE-33).
+            let meaning = match self.definitions.signs_of_two.contains(&top) {
+                true => Meaning::Hole,
+                false => Meaning::Operator(defop),
+            };
+            return self.meant(node, meaning, children, context);
         }
         let Some(head) = children.first().and_then(|&k| self.leaf(k)) else {
             return self.nobody_knows(node, part::HEADLESS);
@@ -1503,6 +1529,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let args = children[1..].iter().copied();
                 let args: Vec<usize> = args.filter(|&k| !self.is_a_bare_builder(k)).collect();
                 self.out.blanks.insert(children[0]);
+                let place = self.place(node);
+                self.out.effects.headless.push(place);
                 self.under_a_hole(node);
                 self.children(node, &args, context);
                 self.out.roles[node] = Role::Hole {
@@ -1792,11 +1820,27 @@ pub(crate) fn resolve_with(
     size: Size,
     zone_reads: &ZoneReads,
 ) -> Scoped {
+    resolve_beside(tree, modules, size, zone_reads, &HashMap::new())
+}
+
+/// The same where these names are like holes, which a definition has that is not here (FIND-12).
+pub(crate) fn resolve_beside(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    size: Size,
+    zone_reads: &ZoneReads,
+    holes: &HashMap<String, bool>,
+) -> Scoped {
     let ends = ends(tree);
+    let words = (0..tree.size()).filter_map(|node| tree.leaf(node));
+    let words = words.map(module::without_fields);
+    let missing = words.filter_map(|word| Some((word, *holes.get(word)?)));
+    let missing: HashMap<&str, bool> = missing.collect();
     // What the first word of a pattern would define, nothing defines.
     let new = |patterns: HashSet<usize>| {
         let mut walk = Walk::new(tree, modules, size, &ends);
         walk.out.zone_reads.clone_from(zone_reads);
+        walk.definitions.missing.clone_from(&missing);
         walk.definitions.in_patterns = patterns;
         walk
     };
@@ -1840,9 +1884,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 findings: Vec::new(),
                 unmeasured: Vec::new(),
                 lacks_an_output: false,
-                may_act: Vec::new(),
+                may_show: Vec::new(),
+                unsettled: Vec::new(),
                 misreads_an_interface: false,
                 given_in_two_modules: Vec::new(),
+                like_holes: HashMap::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
                 vertices: Vec::new(),
@@ -1859,10 +1905,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 functions_of_nobody: Vec::new(),
                 defined: Vec::new(),
                 no_cases: HashSet::new(),
+                doubled_cases: HashSet::new(),
                 of_any_type: HashSet::new(),
                 holes: HashSet::new(),
                 of_holes: HashMap::new(),
-                followed: HashMap::new(),
+                doubled: Vec::new(),
+                first_operators: HashMap::new(),
                 rewrites: HashSet::new(),
                 bare: Vec::new(),
                 misread: None,
@@ -1875,6 +1923,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 cell_names: vec![None; count],
                 timed: HashSet::new(),
                 state_of_elements: Vec::new(),
+                starts_over_holes: Vec::new(),
                 state_inside: Vec::new(),
                 defops: Vec::new(),
                 variables: Vec::new(),
@@ -1956,7 +2005,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
-        self.what_the_model_follows();
         self.types_of_texels();
         self.circles();
         self.purity();
@@ -1980,6 +2028,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.values_of_keys();
         self.of_modules();
         self.effects();
+        let holes = self.definitions.holes.keys();
+        let holes = holes.map(|&name| (name.to_string(), !self.names_only_a_type(name)));
+        self.out.like_holes = holes.collect();
         let mut out = self.out;
         time::add(tree, &mut out);
         identity::add(tree, modules, &mut out);

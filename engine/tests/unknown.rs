@@ -470,6 +470,19 @@ fn what_a_hole_may_heal_is_no_error() {
         ("(let [f (fn [x] (? x))] (+ 1 (f 2)))", "-"),
         ("(let [a (? 1.5)] (+ a 1))", "int"),
         (
+            "(Control c) (+ (control c :init ?) (control c :init 2))",
+            "2",
+        ),
+        (
+            "(let [n (+ (prev n -1) 1)] (sequence (repeat (if (< n 2) (wait 0.02) ?))))",
+            "(wait 0.05)",
+        ),
+        (
+            "(let [n (+ (prev n -1) 1)] (sequence (repeat (when ? (nothing)) (wait 0.02))))",
+            "(< n 2)",
+        ),
+        ("(sequence (repeat (let [x ?] (nothing))))", "(wait 0.05)"),
+        (
             "(for-each [x [1 2] :key ?] (let [n (+ (prev n 0) x)] n))",
             "x",
         ),
@@ -513,5 +526,30 @@ fn an_unknown_name_is_told_beside_a_function_that_nobody_uses() {
         let outcome = outcome(&text);
         let is_told = matches!(&outcome, Outcome::Stop { reason, .. } if *reason == "unknown name");
         assert!(is_told, "{text}: {outcome:?}");
+    }
+}
+
+/// FAIL-37, IFACE-09: what goes to a parameter of a method goes there also where another one is not written as one, and where
+/// a hole leaves open which instance the call takes.
+#[test]
+fn an_argument_goes_to_its_own_parameter() {
+    let of = |first: &str, value: &str| {
+        let text = format!(
+            "(definterface Mal [t]\n  (mal [(x t) (r (Texture Float))] -> (Texture Float)))\n\
+             (instance Mal Int (mal [{first} r] r))\n\
+             (let [r (fill (pixels 2 1) 1.0) s (fill (pixels 3 1) 1.0)\n      \
+             z (+ (prev z r) (mal {value} s))]\n  z)"
+        );
+        let found = match outcome(&text) {
+            Outcome::Error { findings } | Outcome::Values { findings, .. } => findings,
+            stop => panic!("{text}: {stop:?}"),
+        };
+        let found = found.into_iter();
+        found.filter(|of| of.line == 5).collect::<Vec<_>>()
+    };
+    let known = of("a", "1");
+    assert_eq!(known.len(), 1, "{known:?}");
+    for [first, value] in [["a", "_"], ["\"a\"", "1"], ["\"a\"", "_"]] {
+        assert_eq!(of(first, value), known, "{first} {value}");
     }
 }

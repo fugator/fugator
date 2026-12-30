@@ -54,10 +54,19 @@ struct Run {
 enum Given {
     /// This `audio` of the program (FILE-96).
     By(Vec<Step>),
-    /// Another version of it, before a swap: whichever `audio` gives the same source there next (MEDIA-01).
-    Before,
+    /// Another version of it, before a swap, in elements with these keys, from outside: whichever `audio` gives the same
+    /// source there next, first in elements with the same keys (MEDIA-01).
+    Before(Vec<Value>),
     /// Another version, which had another file under this name: it ends.
     Elsewhere,
+}
+
+/// The keys of the elements in which an `audio` with this way lies, from outside.
+fn keys(way: &[Step]) -> impl Iterator<Item = &Value> {
+    way.iter().filter_map(|step| match step {
+        Step::Element(key, _) => Some(key),
+        Step::At(_) | Step::Clip(_) => None,
+    })
 }
 
 /// How much a sound holds: each voice counts, and each `pan` around it.
@@ -184,16 +193,35 @@ impl Sounds {
     }
 
     /// The voices of an output in the next tick. The n-th that the same `audio` gives goes on with the n-th that it gave
-    /// before (FILE-96), and behind a swap the n-th of a source with the n-th of it (MEDIA-01).
+    /// before (FILE-96), and behind a swap the n-th of a source with the n-th of it: first of those in elements with the
+    /// same keys, then of all that are left (MEDIA-01).
     fn go_on(&mut self, before: Vec<Run>, at: i128, voices: &[Voice]) -> Vec<Run> {
         let mut before: Vec<Option<Run>> = before.into_iter().map(Some).collect();
+        let all = before.iter().flatten();
+        let comes_from_another = all.clone().any(|run| matches!(run.given, Given::Before(_)));
+        let by_its_keys = |voice: &Voice| {
+            let is_it = |run: &Option<Run>| {
+                run.as_ref().is_some_and(|run| match &run.given {
+                    Given::Before(of) if !of.is_empty() && run.name == voice.name => {
+                        of.iter().eq(keys(&voice.call))
+                    }
+                    _ => false,
+                })
+            };
+            before.iter().position(is_it).and_then(|k| before[k].take())
+        };
+        let found = voices.iter().map(by_its_keys);
+        let found: Vec<Option<Run>> = match comes_from_another {
+            true => found.collect(),
+            false => vec![None; voices.len()],
+        };
         // Mostly they come in the same order again.
         let mut next = 0;
         let mut goes_on = |voice: &Voice| {
             let is_it = |run: &Option<Run>| {
                 run.as_ref().is_some_and(|run| match &run.given {
                     Given::By(call) => *call == voice.call,
-                    Given::Before => run.name == voice.name,
+                    Given::Before(_) => run.name == voice.name,
                     Given::Elsewhere => false,
                 })
             };
@@ -209,9 +237,9 @@ impl Sounds {
         // silent as they do at any other factor, so they fade out and in again (DEVICE-98).
         let are_heard = voices.iter().all(|voice| voice.factor.is_finite());
         let mut runs = Vec::with_capacity(voices.len());
-        for voice in voices {
+        for (voice, found) in voices.iter().zip(found) {
             let factor = if are_heard { voice.factor } else { 0.0 };
-            runs.push(match goes_on(voice) {
+            runs.push(match found.or_else(|| goes_on(voice)) {
                 Some(run) => run.goes_on(at, voice, factor),
                 None => {
                     self.voices += 1;
@@ -226,9 +254,11 @@ impl Sounds {
     pub(crate) fn of_another_version(&self, stay: &[&str]) -> Sounds {
         let mut sounds = self.clone();
         for run in sounds.outputs.values_mut().flatten() {
-            run.given = match stay.contains(&run.name.as_str()) && run.given != Given::Elsewhere {
-                true => Given::Before,
-                false => Given::Elsewhere,
+            let stays = stay.contains(&run.name.as_str());
+            run.given = match std::mem::replace(&mut run.given, Given::Elsewhere) {
+                Given::By(call) if stays => Given::Before(keys(&call).cloned().collect()),
+                Given::Before(keys) if stays => Given::Before(keys),
+                _ => Given::Elsewhere,
             };
         }
         sounds

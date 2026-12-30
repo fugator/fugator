@@ -3,6 +3,7 @@
 //! held against a rehearsal of the recording (ZS-10), or against one in which a line of a script says what stands in the
 //! file. A picture here is the grey that such a line stands for.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -843,6 +844,43 @@ fn a_voice_ends_with_its_file() {
         panic!("{voices:?}");
     };
     assert!(first == second && second != third, "{voices:?}");
+}
+
+/// MEDIA-01: over a swap a voice goes on in the element with the same key, also where a function gives it there, and one
+/// whose key is new goes on with the one that is left.
+#[test]
+fn a_voice_finds_its_element_in_another_version() {
+    let folder = Folder::new("elements");
+    folder.write("a.wav", "Sound 30.0");
+    let sound = "(* (* 0.125 (float e)) (audio x))";
+    let versions = [("[1 2 3]", sound), ("[3 4 2]", sound), ("[2 5 3]", "(f e)")].map(|(keys, of)| {
+        format!(
+            "(Sound x :file \"a.wav\")\n(AudioOut boxen :channels 1)\n\
+             (let [f (fn [e] {sound})]\n  (output boxen (fold (silence) (for-each [e {keys} :key e] {of}) \
+             (fn [a b] (+ a b)))))"
+        )
+    });
+    performed_over(&folder, &versions);
+    let played = folder.media.played.lock().unwrap();
+    let voices = played.iter().map(|tick| {
+        let voices = tick
+            .voices
+            .iter()
+            .map(|of| ((8.0 * of.factor[1]) as u8, of.voice));
+        voices.collect::<BTreeMap<u8, u64>>()
+    });
+    let mut voices: Vec<_> = voices.collect();
+    voices.dedup();
+    let [first, second, third] = &voices[..] else {
+        panic!("{voices:?}");
+    };
+    assert_eq!(first.len(), 3);
+    for (before, after, [gone, new]) in [(first, second, [1, 4]), (second, third, [4, 5])] {
+        for key in [2, 3] {
+            assert_eq!(before[&key], after[&key], "{voices:?}");
+        }
+        assert_eq!(before[&gone], after[&new], "{voices:?}");
+    }
 }
 
 /// MEDIA-05, ZS-10: a picture that is not there in time is held by a line of the recording, and with it the rehearsal

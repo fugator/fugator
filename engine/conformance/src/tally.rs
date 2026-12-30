@@ -191,9 +191,10 @@ fn found(outcome: &Outcome) -> &Vec<Finding> {
     }
 }
 
-/// Whether a source holds broken programs, at which the model may fail with a crash of its list.
+/// Whether a source holds broken programs, at which the model may fail with a crash of its list; `unfinished` asks of those
+/// of the others.
 fn broken(source: &str) -> bool {
-    matches!(source, "damaged" | "kept")
+    matches!(source, "damaged" | "kept" | "unfinished")
 }
 
 #[cfg(test)]

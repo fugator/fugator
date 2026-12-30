@@ -10,6 +10,7 @@ use crate::module::{self, Modules};
 use crate::osc::{Argument, Message};
 use crate::play::Holds;
 use crate::port::Entry;
+use crate::read::Tree;
 use crate::scope::{Declared, Defined, Parts, Scoped};
 use crate::session::Version;
 use crate::shown::shown_value;
@@ -31,11 +32,12 @@ pub(crate) const WORDS: [&str; 9] = [
 ];
 /// Why there is no line where the program calls something of its own by such a name.
 const HIDDEN: &str = "the program defines a name of the library that the value is written with";
-/// Why there is no line for a value with a record or a case that the last module of the text does not see: in its
-/// text the line stands (MOD-01). What performs has one that sees all that a module does not keep to itself, if it has a
-/// name ([`crate::project::Project::performing`]).
-const UNSEEN: &str =
-    "no line can name a type of the value, as its module keeps it :private or has no name";
+/// Why there is no line for a value with a record or a case that neither the last module of the text sees, in whose text the
+/// line stands, nor the one where the device stands (ADR-0186), or that the first one means something else by. What
+/// performs has a last one that sees all that a module does not keep to itself, if it has a name
+/// ([`crate::project::Project::performing`]).
+const UNSEEN: &str = "no line can name a type of the value, as a third module keeps it :private or the last one means something \
+                      else by its name";
 /// Why the engine does nothing with a message for an entry whose type it does not know.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
@@ -129,7 +131,7 @@ fn told(
     if entry.declared == Declared::Unit {
         return Ok(line);
     }
-    let value = written_as(value, &entry.declared, version, zone)?;
+    let value = written_as(value, (device.node, &entry.declared), version, zone)?;
     Ok(format!("{line} {value}"))
 }
 
@@ -237,11 +239,11 @@ fn number_in(word: &str) -> Option<Argument> {
     })
 }
 
-/// A value of this type as a program writes it, or why the program cannot. The computer is in this time zone, as far as
-/// that is known.
+/// A value of this type as a line writes it that names what is declared at this node, or why none can. The computer is in
+/// this time zone, as far as that is known.
 pub(crate) fn written_as(
     value: &Value,
-    of: &Declared,
+    (node, of): (usize, &Declared),
     version: &Version<'_>,
     zone: Option<&Zone>,
 ) -> Result<String, &'static str> {
@@ -250,6 +252,7 @@ pub(crate) fn written_as(
         scoped: &version.scoped,
         zone,
         modules: version.modules,
+        of: (&version.tree, node),
         out: &mut line,
         records: 0,
         is_open: false,
@@ -437,6 +440,8 @@ struct Text<'t> {
     zone: Option<&'t Zone>,
     /// They say what a name means where the line is read.
     modules: &'t Modules,
+    /// What the line names, by the node where it is declared.
+    of: (&'t Tree<'t>, usize),
     out: &'t mut String,
     /// In how many records and cases of the program it writes: they fix the types of what is in them.
     records: usize,
@@ -583,8 +588,8 @@ impl Text<'_> {
             self.of_the_library(name)?;
             return Ok(name);
         }
-        let word = self.modules.types.get(name).map(String::as_str);
-        word.ok_or(UNSEEN)
+        let (tree, node) = self.of;
+        self.modules.word_for(tree, node, name).ok_or(UNSEEN)
     }
 
     /// The name of a type that a message can have.

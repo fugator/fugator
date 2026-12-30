@@ -52,24 +52,22 @@ pub struct Choice {
 }
 
 impl Choice {
-    /// Those of a Control with this `:default`, as [`Control::choices`] has them.
-    fn all(version: &Version<'_>, default: &Value) -> Vec<Choice> {
+    /// Those of the Control at this node with this `:default`, as [`Control::choices`] has them.
+    fn all(version: &Version<'_>, node: usize, default: &Value) -> Vec<Choice> {
         let Value::Case { name, .. } = default else {
             return Vec::new();
         };
         let types = version.scoped.types.iter();
         let mut of_the_type = types.filter_map(|of| match &of.parts {
             Parts::Enum(payloads) => {
-                let cases = of.names.parts.iter().zip(payloads).enumerate();
-                let own = cases.filter(|(case, _)| !of.meant_elsewhere.contains(case));
-                let own: Vec<(&String, &Vec<_>)> = own.map(|(_, of)| of).collect();
+                let own: Vec<(&String, &Vec<_>)> = of.names.parts.iter().zip(payloads).collect();
                 own.iter().any(|&(case, _)| case == name).then_some(own)
             }
             Parts::Record(_) => None,
         });
         let choices = of_the_type.next().and_then(|cases| {
             let choices = cases.into_iter().map(|(case, holds)| {
-                let word = version.modules.types.get(case)?;
+                let word = version.modules.word_for(&version.tree, node, case)?;
                 let mut value = Value::Case {
                     name: case.clone(),
                     payload: Vec::new(),
@@ -120,7 +118,9 @@ impl Movable {
                 Some(default) => computed(default)?.ok(),
                 None => None,
             };
-            let choices = default.as_ref().map(|of| Choice::all(&version, of));
+            let choices = default
+                .as_ref()
+                .map(|of| Choice::all(&version, control.node, of));
             default.iter_mut().for_each(as_written);
             Some(Control {
                 name: control.name.clone(),

@@ -50,6 +50,7 @@ mod arriving;
 mod civil;
 mod collections;
 mod desk;
+mod display;
 mod draw;
 mod each;
 mod elements;
@@ -89,6 +90,7 @@ mod text;
 mod time;
 mod timeline;
 mod types;
+mod unchosen;
 mod unfinished;
 mod waiting;
 mod ways;
@@ -178,13 +180,15 @@ pub(crate) struct Checked {
 pub(crate) struct Unknown {
     /// The expressions of which nobody knows the type.
     pub(crate) untyped: HashSet<usize>,
+    /// The calls of a sign that nobody reads (FIND-12).
+    pub(crate) of_unread_signs: HashSet<usize>,
     /// The forms `fn` that nobody uses (FN-08): nothing computes in them.
     pub(crate) of_nobody: Vec<usize>,
     /// For each expression that asks a type for an interface (IFACE-03) that and the type, where one is known, in the
     /// order of the text; but for those in a `fn` that nobody uses.
     pub(crate) asked: Vec<(usize, usize, Told)>,
-    /// The nodes at which the model is not determined, and the first reason that no one node gives.
-    pub(crate) stops: HashSet<usize>,
+    /// The nodes at which the model is not determined, each with the reason, and the first reason that no one node gives.
+    pub(crate) stops: HashSet<(&'static str, usize)>,
     pub(crate) placeless: Option<&'static str>,
 }
 
@@ -514,9 +518,11 @@ struct Checker<'t, 'a> {
     on_a_hole: HashMap<usize, u32>,
     /// For an expression in which a hole stands for a word the only types that it may get (TYPE-35).
     choices: HashMap<usize, Vec<Type>>,
-    /// For each `or-else` the types of its arguments and its own: which signature it has shows the first one, so what a
-    /// hole leaves open there is open in all of them.
-    followers: Vec<Vec<Type>>,
+    /// For each call of which all follows from its first argument, such as an `or-else`, a `count` or a `size-of`, the type of
+    /// that and the others: what a hole leaves open there is open in all of them (TYPE-35).
+    followers: Vec<(Type, Vec<Type>)>,
+    /// The first argument of each `or-else` and `and-then`: an `Option` or a `Result`.
+    taken_apart: Vec<Type>,
     /// Where a field of a value is read, in the order of the walk.
     fields: Vec<FieldRead<'a>>,
     /// For each field of a value that nothing says the type of its own at all uses.
@@ -525,12 +531,16 @@ struct Checker<'t, 'a> {
     of_any_type: Vec<Type>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
+    /// Whether any expression may still come into a hole of the program, also one that reads such an output (FIND-17).
+    may_be_read: bool,
     /// For each output of `main` to which nothing was sent yet, the types that the inputs name which read it, each
     /// with its entry (PORT-42).
     named_of_main: HashMap<usize, Vec<(Type, usize)>>,
     /// The outputs of `main` that somebody reads and of which each reader has the type (PORT-34): none before the sends
     /// have left one of them open.
     open_outputs: Option<Rc<HashSet<usize>>>,
+    /// The expressions that this look takes for a hole each ([`unchosen`]).
+    emptied: Rc<HashSet<usize>>,
     /// Their readers so far, which are typed as names are.
     like_names: Vec<usize>,
     /// The type of each Control, once it is known (SRC-25).
@@ -610,8 +620,8 @@ struct Checker<'t, 'a> {
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
-    /// Every node that is why the engine stops, and the first reason that no one node gives.
-    stops: Vec<usize>,
+    /// Every node that is why the engine stops, with the reason, and the first reason that no one node gives.
+    stops: Vec<(&'static str, usize)>,
     placeless: Option<&'static str>,
 }
 
@@ -688,12 +698,15 @@ impl<'t, 'a> Checker<'t, 'a> {
             on_a_hole: HashMap::new(),
             choices: HashMap::new(),
             followers: Vec::new(),
+            taken_apart: Vec::new(),
             fields: Vec::new(),
             own_of_fields: Vec::new(),
             of_any_type: Vec::new(),
             sent: HashMap::new(),
+            may_be_read: scoped.takes_any_expression(tree),
             named_of_main: HashMap::new(),
             open_outputs: None,
+            emptied: Rc::default(),
             like_names: Vec::new(),
             controls: Vec::new(),
             tracks: Vec::new(),
@@ -784,6 +797,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             loops_there: self.loops_there,
             alone: self.alone,
             open_outputs: open.or(self.open_outputs),
+            emptied: self.emptied,
             listed: self.listed.map(listed::Listed::anew),
             leaves_an_int: self.leaves_an_int,
             ..Checker::new(self.tree, self.scoped, self.known, types, starts)
@@ -808,6 +822,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.find_meant();
         self.find_places();
         self.seconds_of_the_show();
+        self.rates_of_the_display();
+        self.fades_with_each_picture();
         self.find_what_is_unfinished();
         self.two_types();
         self.of_sequences();
@@ -925,6 +941,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             self.here = self.place_of(&step);
             match step {
+                Step::Enter(id) | Step::Named(id, _) if self.emptied.contains(&id) => {
+                    let of = self.hole(id);
+                    self.of[id] = Some(of);
+                    self.seen.push(id);
+                }
                 Step::Enter(id) => self.enter(id),
                 Step::Leave(id) => {
                     let of = self.leave(id);
@@ -1487,7 +1508,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The same, because of this node.
     fn leave_open_at(&mut self, node: usize, reason: &'static str) {
         self.place.get_or_insert((reason, node));
-        self.stops.push(node);
+        self.stops.push((reason, node));
         self.open.get_or_insert(reason);
     }
 

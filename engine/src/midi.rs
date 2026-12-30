@@ -3,7 +3,8 @@
 //! DEVICE-93, DEVICE-99, MIDI-01). A note that began there ends at the latest when an island that sends to it has not
 //! computed for a second or has lacked a value for it so long (FALLBACK-13), and when the device closes.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -44,8 +45,17 @@ pub(crate) struct Played {
     on: Box<dyn Instruments>,
     /// The only channel that counts, if the program names one.
     channel: Option<u8>,
-    /// The notes that are held: each on which instrument, on which channel, and its number.
-    held: BTreeSet<(u32, u8, u8)>,
+    /// The notes that began and have not ended as often: each on which instrument, on which channel, and its number.
+    held: BTreeMap<(u32, u8, u8), Began>,
+}
+
+/// A note that began, of which an end is to come.
+#[derive(Clone, Copy, Default)]
+struct Began {
+    /// How often it began and did not end (PLUG-20).
+    times: u32,
+    /// Whether nothing ended it since it began last: only then the instrument lets go of it (DEVICE-42).
+    is_down: bool,
 }
 
 impl Beside for Played {
@@ -62,7 +72,7 @@ impl Beside for Played {
         Ok(Played {
             on: media.is_played_on(named(of)?.as_ref())?,
             channel: channel(of),
-            held: BTreeSet::new(),
+            held: BTreeMap::new(),
         })
     }
 
@@ -100,10 +110,11 @@ impl Played {
         says
     }
 
-    /// Ends the notes that are held on these instruments.
+    /// Ends the notes that are held on these instruments, each once however often it began.
     fn lets_go(&mut self, of: impl Fn(u32) -> bool) -> Vec<String> {
-        let held = self.held.extract_if(.., |held| of(held.0));
-        held.map(|(.., note)| delivered(note, None)).collect()
+        let held = self.held.extract_if(.., |held, _| of(held.0));
+        let held = held.filter(|(_, began)| began.is_down);
+        held.map(|((.., note), _)| delivered(note, None)).collect()
     }
 
     /// What the device delivers of a message; nothing of one that is neither a note nor a control, and of one on another
@@ -117,11 +128,22 @@ impl Played {
         match kind {
             // A note of strength 0 is one that ends (DEVICE-24).
             NOTE_ON if value > 0 => {
-                self.held.insert((from, on, number));
+                let began = self.held.entry((from, on, number)).or_default();
+                began.times += 1;
+                began.is_down = true;
                 Some(delivered(number, Some(value)))
             }
+            // One that is not held there does not end (PLUG-20).
             NOTE_ON | NOTE_OFF => {
-                self.held.remove(&(from, on, number));
+                let Entry::Occupied(mut held) = self.held.entry((from, on, number)) else {
+                    return None;
+                };
+                let began = held.get_mut();
+                began.times -= 1;
+                began.is_down = false;
+                if began.times == 0 {
+                    held.remove();
+                }
                 Some(delivered(number, None))
             }
             CONTROL => Some(format!(

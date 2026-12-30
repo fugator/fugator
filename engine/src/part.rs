@@ -44,6 +44,10 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
+/// The reason to stop at a `repeat` that can go round without a waiting step on its way, which only the model takes for one
+/// that waits: once the sequence goes there, its tick has no end (STEP-25).
+pub(crate) const NEVER_WAITS: &str = "a repeat that never waits";
+
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
@@ -71,3 +75,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         _ => UNKNOWN,
     }
 }
+
+/// Too much has a name that two definitions have to look at each repair (TYPE-36).
+pub(crate) const LARGE_REPAIRS: &str = "names with two definitions in a large program";

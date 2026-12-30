@@ -311,7 +311,7 @@ impl<'t> Walk<'t, '_, '_> {
                 };
                 let waits = (0..lanes.len()).map(|lane| lanes[lane] && !has_begun(lane));
                 let waits: Vec<bool> = waits.collect();
-                let around = self.length(instance, node);
+                let around = self.lapse(instance, node);
                 self.add_up(at, &around, &waits, &vec![false; waits.len()]);
             }
             _ => {}

@@ -137,16 +137,92 @@ fn each_island_has_its_own_time() {
     }
 }
 
+/// LAG-14: what the language counts itself counts the whole time of a tick, however short the longest `tick-dt` is.
+#[test]
+fn a_short_tick_dt_shortens_no_waiting() {
+    let counts = [
+        "(count (filter [(time-true true) (time-true (< 2 c))] (fn [t] (< (seconds 0.05) t))))",
+        "(sequence (stay 0 :for 0.05) (stay 1 :for 0.04) (stay 2))",
+        "(match (states (A) ((A) (to (B) :after 0.05)) ((B) (to (A) :after 0.02))) ((A) 1) ((B) 2))",
+        "(debounce (if (< c 2) 1 2) 0.04)",
+        "(if (pulse-rate 30.0) 1 0)",
+        "(delay c 0.05)",
+        "(count (retain (if (< c 2) [1 2] [2 3]) :key (fn [k] k) :for 0.05))",
+        "(round-int (* 100.0 (seconds (playhead m))))",
+        "(round-int (* 100.0 (seconds (time-scaled 2.0))))",
+        "(round-int (* 100.0 (xfade (if (< c 2) (A) (B)) :time 0.1 ((A) 1.0) ((B) 0.0))))",
+    ];
+    for count in counts {
+        let island = |head: &str| {
+            ticks(&format!(
+                "(defenum Z (A) (B)) (Timeline m (Loop 0:00.02 0:00.1)) \
+                 (defisland a :tick 60 {head} :out [(n Int :init 0)] \
+                   (let [c (+ (prev c -1) 1)] (send {count} -> n))) (port a n)"
+            ))
+        };
+        assert_eq!(island(":max-dt 0.001"), island(""), "{count}");
+    }
+}
+
+/// LAG-13 to LAG-18: at a swap from a slow clock to a quick one some time lies between the last tick on the one and the first
+/// on the other. What the language counts itself counts it, and stands from then on where it stood on the quick one alone.
+#[test]
+fn a_swap_to_another_rate_takes_no_time_away() {
+    const COUNTS: [&str; 7] = [
+        "(round-int (* 100.0 (seconds (time-true true))))",
+        "(round-int (* 100.0 (seconds (since-enter))))",
+        "(sequence (stay 0 :for 0.05) (stay 1 :for 0.04) (stay 2))",
+        "(match (states (A) ((A) (to (B) :after 0.04)) ((B) (to (A) :after 0.03))) ((A) 1) ((B) 2))",
+        "(round-int (* 100.0 (seconds (playhead m))))",
+        "(round-int (* 100.0 (seconds (time-scaled 2.0))))",
+        "(round-int (* 100.0 (seconds (state-time z))))",
+    ];
+    let island = |count: &str, tick: &str| {
+        format!(
+            "(defenum Z (A) (B)) (Timeline m (Loop 0:00.02 0:00.1)) \
+             (defisland a :tick {tick} :out [(n Int :init 0)] \
+               (let [z (states (A) ((A) (to (B) :after 0.03)) ((B) (to (A) :after 0.04)))] \
+                 (send {count} -> n))) (port a n)"
+        )
+    };
+    let given = |text: &str| match run(&Program::new(text), &Recording::of_block(text, 14)) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{text}: {other:?}"),
+    };
+    for count in COUNTS {
+        let quick = given(&island(count, "60"));
+        for slow in ["5", "20", "30", "50"] {
+            for at in 1..5 {
+                let versions = [slow, "60"].map(|tick| island(count, tick));
+                let ticks = given(&versions.join(&format!("\n;; === swap {at}\n")));
+                // `main` reads one tick later, and a state goes only one step in a tick, however long it was over (LAG-16).
+                let later = at + 2;
+                assert_eq!(
+                    ticks[later..],
+                    quick[later..],
+                    "{count} from {slow} at {at}"
+                );
+            }
+        }
+    }
+}
+
+/// The lines with this finding, whether the program computes or not.
+fn found(code: &str, text: &str) -> Vec<u32> {
+    let findings = match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Values { findings, .. } | Outcome::Error { findings } => findings,
+        _ => panic!("{text}"),
+    };
+    let lines = findings.iter().filter(|of| of.code == code);
+    lines.map(|of| of.line).collect()
+}
+
 /// The lines with this hint, with an operator `half` and what else the program needs in one line in front.
 fn hinted(code: &str, body: &str) -> Vec<u32> {
     let text = format!(
         "(Control tempo :default 1.0 :range [0 4]) (defop half [(x Float)] -> Float (/ x 2.0))\n{body}"
     );
-    let Outcome::Values { findings, .. } = run(&Program::new(&text), &Recording::ticks(1)) else {
-        panic!("{text}");
-    };
-    let lines = findings.iter().filter(|of| of.code == code);
-    lines.map(|of| of.line).collect()
+    found(code, &text)
 }
 
 /// STATE-52, STATE-53: each wave over the seconds of the show has its hint, on whatever way they come to it, and over a time
@@ -202,5 +278,105 @@ fn a_tempo_that_is_multiplied_has_a_hint() {
         "(seconds (time-scaled (control tempo)))",
     ] {
         assert_eq!(of(way), [], "{way}");
+    }
+}
+
+/// STATE-55, STATE-57: what a `prev` gives and a number of the text makes smaller fades with each picture, and has its hint
+/// at the `*` on whatever way it comes back.
+#[test]
+fn what_fades_with_each_picture_has_a_hint() {
+    let of = |body: &str| hinted("W-HINWEIS-39", body);
+    let straight = of("(let [x (max 0.1\n (* 0.9 (prev x 1.0)))] x)");
+    assert_eq!(straight.len(), 1);
+    for way in [
+        "(let [x (max 0.1\n (* (prev x 1.0) 0.9))] x)",
+        "(let [x (max 0.1\n (* 2.0 (prev x 1.0) 0.9))] x)",
+        "(let [x (+ 0.1\n (* 0.9 (clamp (- (prev x 1.0) 0.1) 0.0 1.0)))] x)",
+        "(let [x (let [y (max 0.1\n (* 0.9 (prev x 1.0)))] (/ y 1.5))] x)",
+        "(let [x (if (entered?) 1.0\n (* 0.9 (prev x 1.0)))] x)",
+        "(let [f (fn [v] (max 0.1\n (* 0.9 v))) x (f (prev x 1.0))] x)",
+        // The number comes with a call, and the hint stands there.
+        "(let [f (fn [v k] (* k v)) x (max 0.1\n (f (prev x 1.0) 0.9))] x)",
+        "(defisland a :tick :display (let [x (max 0.1\n (* 0.9 (prev x 1.0)))] x))",
+    ] {
+        assert_eq!(of(way), straight, "{way}");
+    }
+    for other in [
+        "(let [x (max 0.1 (* 1.0 (prev x 1.0)))] x)",
+        "(let [x (max 0.1 (* -0.5 (prev x 1.0)))] x)",
+        "(let [k 0.9 x (- 1.0 (* 0.9 (prev x 1.0)))] x)",
+        "(let [x (if (> (* 0.9 (prev x 1.0)) 0.5) 1.0 0.0)] x)",
+        // It goes into another binding than the one that the `prev` reads.
+        "(let [y 1.0 x (* 0.9 (prev y 1.0))] x)",
+        "(defisland a :tick 60 (let [x (max 0.1 (* 0.9 (prev x 1.0)))] x))",
+    ] {
+        assert_eq!(of(other), [], "{other}");
+    }
+}
+
+/// STATE-56, STATE-58, LAG-22: no hint in the body of an `every-when`, where something computes with the time that a tick
+/// takes, and where the text says how many pictures come in a second at the first output that `main` writes to.
+#[test]
+fn what_fades_with_the_time_has_no_hint() {
+    let of = |body: &str| hinted("W-HINWEIS-39", body);
+    for body in [
+        "(every-when (pulse-rate 30) (let [x (max 0.1 (* 0.9 (prev x 1.0)))] x))",
+        "(let [x (max 0.1 (* 0.9 (seconds tick-dt) (prev x 1.0)))] x)",
+        "(let [x (max 0.1 (/ (* 0.9 (prev x 1.0)) tick-rate))] x)",
+        "(let [dt (half (seconds tick-dt)) x (+ 0.1 (* dt (* 0.9 (prev x 1.0))))] x)",
+        "(let [x (max 0.1 (* 0.9 _ (prev x 1.0)))] x)",
+    ] {
+        assert_eq!(of(body), [], "{body}");
+    }
+    let shown = |first: &str, second: &str| {
+        let text = format!(
+            "(Venue V (Output wand :display 1{first}) (Output tor :display 2{second}))\n\
+             (output wand (generate (pixels 2 1) (fn [p] (rgb 0.1 0.2 0.3))))\n\
+             (output tor (generate (pixels 2 1) (fn [p] (rgb 0.1 0.2 0.3))))\n\
+             (let [x (max 0.1 (* 0.9 (prev x 1.0)))] x)"
+        );
+        (found("W-HINWEIS-39", &text), found("E-GERAET-02", &text))
+    };
+    let (straight, none) = shown("", "");
+    assert_eq!((straight.len(), none.len()), (1, 0));
+    assert_eq!(shown(" :rate 60", ""), (vec![], vec![]));
+    // Only the first one says how many pictures there are.
+    let (hints, wrong) = shown("", " :rate 60");
+    assert_eq!((hints, wrong.len()), (straight, 1));
+}
+
+/// LAG-04, LAG-21: what stands behind the two words at the head of an island, and that an island on the clock of the
+/// display has neither. While no line says that the computer stands still, they change nothing.
+#[test]
+fn an_island_says_how_it_catches_up() {
+    let island = |head: &str| {
+        format!(
+            "(defisland a {head} :out [(n Int :init 0)] (let [c (+ (prev c -1) 1)] (send c -> n)))\n(port a n)"
+        )
+    };
+    let plain = ticks(&island(":tick 60"));
+    for words in [
+        ":on-overrun :catch-up",
+        ":on-overrun :skip",
+        ":max-catchup 0",
+        ":max-catchup 0.5",
+        ":on-overrun :catch-up :max-catchup 2.0",
+    ] {
+        assert_eq!(
+            ticks(&island(&format!(":tick 60 {words}"))),
+            plain,
+            "{words}"
+        );
+        let shown = island(&format!(":tick :display {words}"));
+        assert_eq!(found("E-FORM-03", &shown), [1], "{words}");
+    }
+    for words in [
+        ":on-overrun :wait",
+        ":max-catchup -1.0",
+        ":max-catchup (+ 0.5 0.5)",
+        ":on-overrun :skip :max-catchup 1.0",
+    ] {
+        let text = island(&format!(":tick 60 {words}"));
+        assert_eq!(found("E-FORM-03", &text), [1], "{words}");
     }
 }
