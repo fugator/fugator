@@ -372,6 +372,29 @@ fn each_one_chooses_its_picture_of_a_folder() {
     }
 }
 
+/// GPU-09: of a list in which a picture is twice, and from which each texel chooses, the card copies it once.
+#[test]
+fn a_list_may_hold_a_picture_twice() {
+    let names = ["a.png", "b.png"].map(String::from);
+    let folder = Medium::images(&names, &[], SIZE, Arc::new(EVERY));
+    for mut gpu in gpus() {
+        let copied = ["[a b]", "[a b a b a]"].map(|list| {
+            let text = format!(
+                "(Images x :folder \"x/\" :size :original)
+                 (let [a (texture x 0) b (texture x 1) all {list}]
+                   (generate (rel 1.0) (fn [p] (let [c (texel (or-else (at all (mod p.px.x (count all))) a) p.px)] c.g))))"
+            );
+            let without = played(&text, Some(folder.clone()), None);
+            let begun = gpu.copied();
+            let with = played(&text, Some(folder.clone()), Some(&mut gpu));
+            assert!(with == without, "{text}");
+            gpu.copied() - begun
+        });
+        assert!(copied[0] > 0);
+        assert_eq!(copied[0], copied[1]);
+    }
+}
+
 /// LINE-19, LINE-34: a fade of a `Timeline` the CPU computes, also out of a picture that is there for a GPU, and what
 /// reads the track gets the same.
 #[test]
