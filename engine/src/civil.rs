@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::bytes::{In, InBytes, Out, Puts};
 use crate::island::SECOND;
 use crate::leaf::{self, Kind};
 use crate::scope::Declared;
@@ -160,6 +161,22 @@ pub(crate) struct Setting {
     pub(crate) from: i128,
     pub(crate) micros: i64,
     pub(crate) zone: Arc<Zone>,
+}
+
+impl InBytes for Setting {
+    fn puts(&self, out: &mut Out) -> Puts {
+        self.from.puts(out)?;
+        self.micros.puts(out)?;
+        self.zone.as_ref().puts(out)
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Setting> {
+        Some(Setting {
+            from: InBytes::takes(from)?,
+            micros: InBytes::takes(from)?,
+            zone: Arc::new(InBytes::takes(from)?),
+        })
+    }
 }
 
 impl Setting {

@@ -96,6 +96,16 @@ Sieht der Prüfer dem Typ die Events nicht an, wie in einem Operator über jedem
 (match (halt (port pult op)) ((None) 0) ((Some es) (count es)))
 ```
 
+Hat noch ein anderes Enum einen Fall `Voll`, sagt `(Leer)`, welcher Typ es ist:
+
+```fuga finding=E-NAME-02@3,E-ZUSTAND-01@5
+(defenum T (Go))
+(defenum Q (Voll))
+(defenum Z (Leer) (Voll (Events T)))
+(defisland pult :tick 60 :out [(op (Events T))] (send (Go) -> op))
+(states (Leer) ((Leer) (to (Voll (port pult op)) :after 0.05)))
+```
+
 ## Modell
 
 ```python

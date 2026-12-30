@@ -317,6 +317,71 @@ fn a_wrong_number_is_as_wrong_out_of_a_definition() {
     }
 }
 
+/// SRC-12, SRC-13, FALLBACK-15, FIND-02: whether a number of a Control or of a lamp is wrong hangs on what computes it alone:
+/// an error in another definition, also in an instance for another type, changes nothing.
+#[test]
+fn what_a_number_does_not_compute_hides_no_finding() {
+    let codes = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => findings.into_iter().map(|of| of.code).collect::<Vec<_>>(),
+        other => panic!("{text}: {other:?}"),
+    };
+    let before = "(definterface Mass [t] (mass [(x t)] -> Float)) (instance Mass Float (mass [x] (* x 9.0))) \
+                  (defop same [(x Float)] -> Float x) ";
+    for number in [
+        "(Control c :default (mass 1.0) :range [0.0 (same 1.0)])",
+        "(Control c :default 0.5 :range [(mass 1.0) (same 1.0)])",
+        "(DmxOut o :universe 1 :in [(n Float :at 1 :fallback [:hold (value (/ (mass 1.0) (same 0.0)))])])",
+    ] {
+        let alone = codes(&format!("{before}{number}"));
+        assert!(!alone.is_empty(), "{number}");
+        for beside in [
+            "(instance Mass Bool (mass [x] true))",
+            "(defop other [(x Float)] -> Float (+ x true))",
+            "(defop other [(x Float)] -> Float (same true))",
+            "(Control d :default (same true))",
+            "(+ 1 true)",
+        ] {
+            let own = codes(&format!("{before}{beside}"));
+            let both = codes(&format!("{before}{number} {beside}"));
+            for code in &alone {
+                let count = |of: &[String]| of.iter().filter(|of| *of == code).count();
+                assert_eq!(
+                    count(&both),
+                    count(&alone) + count(&own),
+                    "{number} {beside}"
+                );
+            }
+        }
+    }
+}
+
+/// FIND-12, FIND-15: a number that takes something with an error in it is not found to be wrong itself, whichever way it
+/// takes it: from an operator, from what this one calls, from an instance or from a default.
+#[test]
+fn a_number_out_of_something_wrong_has_no_finding() {
+    let codes = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => findings.into_iter().map(|of| of.code).collect::<Vec<_>>(),
+        Outcome::Values { .. } => Vec::new(),
+        other => panic!("{text}: {other:?}"),
+    };
+    let control = " (Control c :default (f 7.0) :range [0.0 1.0])";
+    for program in [
+        "(defop f [(x Float)] -> Float (let [y WRONG] x))",
+        "(defop f [(x Float)] -> Float (g x)) (defop g [(x Float)] -> Float (let [y WRONG] x))",
+        "(defop f [(x Float) :k (k Int :default WRONG)] -> Float x)",
+        "(definterface F [t] (f [(x t)] -> Float)) (instance F Float (f [x] (let [y WRONG] x)))",
+        "(defop f [(x Float)] -> Float (m x)) (definterface M [t] (m [(x t)] -> Float)) \
+         (instance M Float (m [x] (let [y WRONG] x)))",
+    ] {
+        let adds_one = |inside: &str| {
+            let without = program.replace("WRONG", inside);
+            codes(&format!("{without}{control}")) != codes(&without)
+        };
+        assert!(adds_one("1"), "{program}");
+        assert!(!adds_one("(+ 1 true)"), "{program}");
+    }
+}
+
 /// SRC-08: an input without `:from` reads what the script sends to it, as a Control reads its fader.
 #[test]
 fn an_open_input_reads_what_is_sent_to_it() {

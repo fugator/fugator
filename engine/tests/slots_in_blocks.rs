@@ -19,6 +19,8 @@ const WAYS: [Blocks; 3] = [
         for_a_part: 0,
         rounds: 0,
         stands: false,
+        samples: false,
+        ahead: false,
     },
     Blocks {
         from: 1,
@@ -26,6 +28,8 @@ const WAYS: [Blocks; 3] = [
         for_a_part: 0,
         rounds: 0,
         stands: true,
+        samples: true,
+        ahead: true,
     },
     Blocks {
         from: 256,
@@ -33,6 +37,8 @@ const WAYS: [Blocks; 3] = [
         for_a_part: 1,
         rounds: 16,
         stands: true,
+        samples: true,
+        ahead: true,
     },
 ];
 

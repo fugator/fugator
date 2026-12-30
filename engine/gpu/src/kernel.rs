@@ -157,6 +157,8 @@ impl Kernel {
                 kernel::Step::With(value, _) => {
                     of.push(What::Computed(wgsl::name(*value)), of.steps[*value].1);
                 }
+                // Only the kernel of a sample of sound has one, and no device computes that.
+                kernel::Step::Words(..) => unreachable!("only a sample has a time in words"),
                 kernel::Step::Loop(first) => {
                     of.push(What::Loop(first.clone()), Kind::Bool);
                 }

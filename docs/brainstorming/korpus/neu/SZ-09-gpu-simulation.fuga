@@ -1,7 +1,7 @@
 (module szenario.reaktion)   ; Szenario SZ-09: das Programm der Seite product/SZ-09.md
 (use core input stage)
 
-(Venue Foyer (Output wand :display 1))                   ; LED-Wand, 2048 x 2048
+(Venue Foyer (Output wand :display 1 :rate 60))          ; LED-Wand, 2048 x 2048; 60 Bilder je Sekunde, denn schritte zählt je Bild
 (Tracker leute :api :azure-kinect)                       ; (List Body), jeder mit .id und Punkten im Raum
 (DmxOut licht :universe 1 :in [(saal Float :at 1)])
 

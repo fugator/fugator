@@ -10,7 +10,7 @@
 //! The findings of such a program hold: an error in it is still an error.
 
 use super::device::is_an_output;
-use super::{Context, Given, Role, Step, Walk, declared_name, unknown};
+use super::{Context, Given, Role, Step, Walk};
 use crate::collection::Operation;
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
 use crate::part::FAULT;
@@ -263,19 +263,11 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Whether the declaration of this name is a Control, a Trigger or a `Stored`, which take no message (PORT-33),
-    /// whatever stands in it. Of two of one name (MOD-15) the first counts.
+    /// Whether a declaration of a kind that the language has is all that this name means, and that takes no message, such as
+    /// a Control (PORT-33). Of two of one name (MOD-15) the first counts.
     fn takes_no_message(&self, name: &str) -> bool {
-        let mut tops = self.tree.tops().iter().copied();
-        let first = tops.find(|&top| {
-            let of = declared_name(self.tree, top).map(|(_, of)| of);
-            of == Some(name) && unknown::declares(self.tree, top)
-        });
-        first.is_some_and(|top| {
-            let behind = self.tree.children(top).get(2..);
-            matches!(self.tree.head(top), Some("Control" | "Trigger" | "Stored"))
-                && behind.is_some_and(|behind| self.tree.pairs(behind).is_some())
-        })
+        let outside = &self.out.outside;
+        outside.declared.get(name) == Some(&true) && outside.sink(name).is_none()
     }
 
     /// What only the whole program shows: an effect or a `when` where no effect may stand (EFFECT-21),

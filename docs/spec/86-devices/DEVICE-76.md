@@ -86,6 +86,24 @@ Was ein Loch gibt, weiß noch niemand; an einem Ausgang für Ton ist es kein Feh
 (output boxen _)
 ```
 
+Es zählt die Island, die ausgibt, auch wenn eine zweite im Sample-Takt denselben Namen hat ([[ISLAND-16]]):
+
+```fuga finding=E-NAME-02@4,E-TYP-09@5
+(AudioOut boxen)
+(defisland a :tick 48000 :block 256
+  (output boxen 0.5))
+(defisland a :tick 60
+  (output boxen 0.5))
+```
+
+```fuga finding=E-NAME-02@4,E-TYP-09@4
+(AudioOut boxen)
+(defisland a :tick 48000 :block 256 :out [(ton Float :to boxen)]
+  (send 0.5 -> ton))
+(defisland a :tick 60 :out [(ton Float :to boxen)]
+  (send 0.5 -> ton))
+```
+
 ## Modell
 
 ```python
@@ -104,19 +122,17 @@ TAKEN['sound'] = for_the_boxes
 
 
 def sound_given(facts):
-    """(island, form, target) for each output to an AudioOut that a tick of the island reaches, also through :to."""
+    """(the head of the island, form, target) for each output to an AudioOut that a tick of the island reaches, also through :to."""
     sinks = {target for target, sink in heads_in(facts).sinks.items() if sink.what == 'sound'}
-    for name, places_ in islands_reaching(facts):
+    for head, places_ in islands_reaching(facts):
         for node, target, how in named_targets(facts):
-            here = node.path[:1] == next((n.path for n in facts.notes.get('islands', []) if n.items[1].text == name), None) if how == ':to' else any(
-                lies_in(node.path, p) for p in places_)
-            if target in sinks and how != 'send' and here:
-                yield name, node, target
+            if target in sinks and how != 'send' and gives_there(head, places_, node, how):
+                yield head, node, target
 
 
 def sound_stops(facts):
-    for name, node, target in sound_given(facts):
-        if sample_clocked(name, facts) == 'block':
+    for head, node, target in sound_given(facts):
+        if sample_clocked(head) == 'block':
             leave_open(facts, 'sound-types', f'{target} in Zeile {node.line}')
 
 
@@ -125,8 +141,8 @@ AFTER.append(sound_stops)
 
 @rule('DEVICE-76')
 def sound_from_elsewhere(facts):                         # what is given, the typer has noted (for_the_boxes)
-    wrong = {(node.line, target) for name, node, target in sound_given(facts)
-             for p, audio in facts.notes.get('sound-given', []) if lies_in(p, node.path) and audio != (sample_clocked(name, facts) is None)}
+    wrong = {(node.line, target) for head, node, target in sound_given(facts)
+             for p, audio in facts.notes.get('sound-given', []) if lies_in(p, node.path) and audio != (sample_clocked(head) is None)}
     for line, target in sorted(wrong):
         yield Finding('E-TYP-09', line, f'an {target} gibt eine Island im Sample- oder Block-Takt Samples aus und jede andere Audio')
 ```

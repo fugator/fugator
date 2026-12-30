@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
+use super::unrolled::MOST_ITEMS;
 use super::{Walk, loops};
 use crate::check::FromOutside;
 use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
@@ -167,6 +168,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(match data {
             Data::Function(functions) => What::Function(self.walk.outside(functions[lane])?).into(),
             Data::Raster(rasters) => What::Raster(self.image(rasters[lane].clone())?).into(),
+            Data::List(lists) if self.fed.is_some() => {
+                let (begin, length) = lists.spans[lane];
+                let elements = (begin..begin + length.min(MOST_ITEMS + 1))
+                    .map(|k| self.held_outside(&lists.of, k, of.of_the_elements()));
+                let elements = elements.collect::<Result<_, _>>()?;
+                self.items(elements)?
+            }
             Data::List(lists) => self.list_outside(lists, None, lane, of)?,
             // What stands in its places (COLL-17).
             Data::Pool(pools) => {

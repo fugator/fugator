@@ -65,5 +65,5 @@ Auch im Swap, der es einführt, liest `:was`, was unter dem früheren Namen ist,
 def sources(trees, name):
     """The names under which a Stored finds what is there: its own, then those of its :was in their order."""
     was = option(read_parts(declarations(trees)[name], 1)[1], ':was')
-    return [name] + ([w.text for w in was.items] if was is not None else [])
+    return [name] + [w.text for w in getattr(was, 'items', ())]
 ```

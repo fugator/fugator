@@ -19,7 +19,7 @@ use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
 use super::outside::Shape;
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
-use crate::kernel::{Field, Kind, Scalar, Step};
+use crate::kernel::{Field, Kind, Scalar, Step, Words};
 use crate::library::Head;
 use crate::op::Op;
 use crate::reading::Edge;
@@ -54,6 +54,12 @@ pub(super) struct List {
     pub(super) has_gaps: bool,
     /// Whether it is a pool on the GPU, so that an aggregate over it gives a value there (GPU-61).
     is_on_the_gpu: bool,
+}
+
+impl List {
+    pub(super) fn lengths(&self) -> &[usize] {
+        &self.lengths
+    }
 }
 
 #[derive(Clone)]
@@ -1260,6 +1266,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::Side(..) | Step::Place(Field::Uv, _) => float,
             Step::HashFloat(_) | Step::Noise(..) | Step::Half(_) => float,
             Step::Place(..) | Step::Hash(..) => int,
+            Step::Words(of, _) => match of {
+                Words::Carry | Words::Borrow | Words::Sign | Words::OfSeconds(_) => int,
+                Words::Below => bool,
+                Words::Seconds | Words::Cycle | Words::Sound(..) => float,
+            },
             Step::Same(..) => bool,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {
@@ -1429,7 +1440,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.close(&making)?;
             return self.after(&making, state).map(Held::of_step);
         }
-        // The first of those that are equal.
+        // The first of those that are equal, and not NaN beside a number (COLL-77).
         let zero = match float {
             true => Scalar::Float(0.0),
             false => Scalar::Int(0),
@@ -1442,7 +1453,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => vec![so_far, x],
         };
         let less = self.push(Step::Call(Op::Less, less))?;
-        let better = self.push(Step::If(less, x, so_far))?;
+        let takes = match float {
+            true => {
+                let is_one = self.push(Step::Call(Op::Equal, vec![so_far, so_far]))?;
+                let is_none = self.push(Step::Call(Op::Not, vec![is_one]))?;
+                self.push(Step::Call(Op::Library(Head::Or), vec![less, is_none]))?
+            }
+            false => less,
+        };
+        let better = self.push(Step::If(takes, x, so_far))?;
         let next = self.push(Step::If(any, better, x))?;
         self.set(&mut making, state, next, is_there)?;
         let holds = self.push(Step::Literal(Scalar::Bool(true)))?;

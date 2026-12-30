@@ -7,13 +7,15 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::composed::Steps;
+use super::in_words::{are_of_a_time, of_parts};
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
 use super::picked::images_of;
 use super::taken::{as_a_start, is_finite, raster_in_place};
+use super::unrolled::Items;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
-use crate::column::{Data, Names, Of, Raster};
+use crate::column::{Counts, Data, Names, Of, Raster};
 use crate::kernel::{Field, Scalar, Step};
 use crate::library::Vector;
 use crate::op::Op;
@@ -59,6 +61,8 @@ pub(super) enum What {
     Function(Callee),
     /// A list, or a `Seq`: how each of its elements is computed.
     List(Rc<List>),
+    /// A list in the kernel of a sample: each of its elements.
+    Items(Rc<Items>),
     /// What no kernel computes with and all texels have alike, such as a time or a size: a column of
     /// one lane. The CPU computes what comes of it.
     Same(Rc<Data>),
@@ -225,6 +229,7 @@ impl Held {
                 What::Value | What::Keyword | What::Same(_) => {}
                 What::Record(of) => todo.extend(&of.fields),
                 What::Case(of) => todo.extend(of.payloads.iter().flat_map(|(_, payload)| payload)),
+                What::Items(of) => todo.extend(&of.elements),
                 _ => return false,
             }
         }
@@ -348,6 +353,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         parts.extend(payload.iter().map(|part| (part, here)));
                     }
                     todo.extend(parts.into_iter().rev());
+                }
+                What::Items(of) => {
+                    let elements = of.elements.iter().rev();
+                    todo.extend(elements.map(|element| (element, condition)));
                 }
                 What::OneOf(number, of, _) if of.len() > 1 => {
                     leaves.push(self.only_where(condition, *number, Scalar::Int(0))?);
@@ -836,6 +845,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         b: &Held,
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
+        if let Some([x, y]) = self.both_in_words(a, b)? {
+            return self.either(condition, &x, &y);
+        }
         let what = match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => What::Unknown,
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -861,6 +873,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 What::Either(condition, Rc::new([a.clone(), b.clone()]))
             }
             (What::List(x), What::List(y)) => self.either_list(condition, x, y)?,
+            (What::Items(x), What::Items(y)) if x.elements.len() != y.elements.len() => {
+                return self.the_one_taken(condition, a, b);
+            }
+            (What::Items(x), What::Items(y)) => {
+                let elements = x.elements.iter().zip(&y.elements);
+                let elements = elements.map(|(x, y)| self.either(condition, x, y));
+                let elements = elements.collect::<Result<_, _>>()?;
+                What::Items(Rc::new(Items { elements }))
+            }
             // Whether they are equal in this tick is no question here: the kernel would hang on it.
             (What::Same(x), What::Same(y)) if Rc::ptr_eq(x, y) => a.what.clone(),
             _ if a.is_the_same() && b.is_the_same() => {
@@ -922,6 +943,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether the two agree in this way.
     pub(super) fn agree(&mut self, a: &Held, b: &Held, how: Agree) -> Result<usize, &'static str> {
         self.more_parts(1)?;
+        if let Some([a, b]) = self.both_in_words(a, b)? {
+            return self.agree(&a, &b, how);
+        }
         match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => Ok(0),
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -937,13 +961,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Ok(Data::Bool(match how {
                         Agree::Equal => of[0].equal(of[1], 1),
                         Agree::Bits => of[0]
-                            .same(of[1], &[[0, 0]], true, &mut { usize::MAX })
+                            .same(of[1], &[[0, 0]], Counts::Bits, &mut { usize::MAX })
                             .into(),
                     }))
                 })?;
                 self.number(&agree)
             }
             (What::Record(a), What::Record(b)) => self.all_agree(&a.fields, &b.fields, how),
+            (What::Items(a), What::Items(b)) => match a.elements.len() == b.elements.len() {
+                true => self.all_agree(&a.elements, &b.elements, how),
+                false => self.push(Step::Literal(Scalar::Bool(false))),
+            },
             (What::Case(a), What::Case(b)) => {
                 // Only where both have one case is there anything in both payloads.
                 let mut all = vec![self.push(Step::Call(Op::Equal, vec![a.case, b.case]))?];
@@ -1017,6 +1045,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
                 of.with(payloads)
             }
+            What::Items(of) => What::Items(Rc::new(Items {
+                elements: all(self, &of.elements)?,
+            })),
             What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
             What::Same(of) if is_finite(of, &[true]) => return Ok(start.clone()),
             _ if !self.for_a_device => return Err(NO_KERNEL),
@@ -1153,7 +1184,10 @@ impl Walk<'_, '_, '_> {
             What::Record(of) => {
                 let fields = of.fields.iter();
                 let fields = fields.map(|field| self.data_of(field, texels, lanes));
-                Data::record(&of.names, fields.collect(), lanes)
+                match are_of_a_time(&of.names) {
+                    true => of_parts(&of.names, fields.collect(), 1),
+                    false => Data::record(&of.names, fields.collect(), lanes),
+                }
             }
             What::Case(of) => {
                 let cases = texels.next().expect("the kernel gives it");

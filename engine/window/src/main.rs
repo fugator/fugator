@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use fugator::Size;
+use fugator::lighting::sends_the_last_light;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator_media::Files;
@@ -35,6 +36,9 @@ usage: fugator-window [PROGRAM [FILE | FOLDER]...] [--size WxH] [--record FILE] 
 const SIZE: Size = Size::Of(1280, 720);
 
 fn main() -> ExitCode {
+    if sends_the_last_light() {
+        return ExitCode::SUCCESS;
+    }
     report::keep_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let shown = called(&args).and_then(|wish| {

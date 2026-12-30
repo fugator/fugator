@@ -111,6 +111,8 @@ pub enum Step {
     /// The `Float` of the step rounded to binary16, as a raster holds a channel of a colour (RASTER-50); no
     /// finite number where it is beyond that.
     Half(usize),
+    /// What this gives of numbers that are words of times.
+    Words(Words, Vec<usize>),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
@@ -138,6 +140,29 @@ pub enum Step {
     /// together it says of each of these marks whether one of them needs it. It is the last step, and
     /// gives no value itself.
     Give(Vec<usize>, Vec<Note>, Vec<usize>),
+}
+
+/// What a step computes with times, each in words of 32 bits, the lowest first: a `ShowTime` has four of them and a
+/// `Duration` two (TIME-02). Only the kernel of a sample of sound has such steps, and that the CPU computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Words {
+    /// 1 where the sum of two words and of a third one, which is 0 or 1, is more than a word holds, else 0.
+    Carry,
+    /// 1 where the first word is less than the second one and a third one, which is 0 or 1, else 0.
+    Borrow,
+    /// The same of the highest words of two times, as a `Bool`: these can be below zero.
+    Below,
+    /// What stands above the highest word of a time: -1 where that is below zero, else 0.
+    Sign,
+    /// Of so many seconds, an `Int` or a `Float`, the word of this number (TIME-09).
+    OfSeconds(usize),
+    /// The seconds of a time in four words (TIME-10).
+    Seconds,
+    /// The share of a period, in two words, that a time in four words has reached (TIME-12).
+    Cycle,
+    /// What the source of this number has at the time in four words, on the left side or, with a 1, on the right one
+    /// (FILE-07).
+    Sound(usize, usize),
 }
 
 /// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
@@ -186,7 +211,11 @@ impl Step {
                 let all = at.chain(read.chosen.map(|of| of.place));
                 all.map(|of| (of, None)).collect()
             }
-            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
+            Step::Call(_, of)
+            | Step::Words(_, of)
+            | Step::Loop(of)
+            | Step::Next(_, of)
+            | Step::Give(of, ..) => all(of),
             Step::Hash(a, b) | Step::Same(a, b) => all(&[*a, *b]),
             Step::Noise(at, seed) => all(&[&at[..], &[*seed]].concat()),
             Step::HashFloat(of) | Step::Half(of) | Step::While(_, of) => all(&[*of]),
@@ -223,7 +252,9 @@ impl Step {
                     .iter_mut()
                     .for_each(|chosen| of(&mut chosen.place));
             }
-            Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
+            Step::Call(_, steps) | Step::Words(_, steps) | Step::Loop(steps) => {
+                steps.iter_mut().for_each(of);
+            }
             Step::Give(steps, notes, asked) => {
                 steps.iter_mut().for_each(of);
                 asked.iter_mut().for_each(of);
@@ -769,6 +800,11 @@ pub struct Blocks {
     /// Whether an expression that is not small stands as long as nothing changes that it reads, in place of being
     /// computed in every tick (INCR-06). On a device it always does.
     pub stands: bool,
+    /// Whether the ticks of an island in the clock of samples are computed as a kernel, many one after the other.
+    pub samples: bool,
+    /// Whether a tick of `main` and of any other island computes the numbers in it ahead, all of them as one list of steps.
+    /// Beside a device it always does.
+    pub ahead: bool,
 }
 
 impl Blocks {
@@ -779,6 +815,8 @@ impl Blocks {
         for_a_part: 0,
         rounds: usize::MAX,
         stands: false,
+        samples: false,
+        ahead: false,
     };
 }
 
@@ -793,6 +831,8 @@ impl Default for Blocks {
             for_a_part: 1,
             rounds: 16,
             stands: true,
+            samples: true,
+            ahead: true,
         }
     }
 }

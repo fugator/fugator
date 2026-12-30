@@ -12,9 +12,11 @@ pub(crate) mod follows;
 mod registry;
 mod rule;
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::civil::{self, DAY, MICROS, Told};
+use crate::bytes::in_bytes;
+use crate::civil::{self, DAY, MICROS, Told, WallClock};
 use crate::read::is_space;
 
 /// The clocks of this zone show the same at all times.
@@ -28,6 +30,7 @@ pub(crate) struct Zone {
     /// The changes: from which point on they are ahead by how much, in the order of time.
     changes: Vec<(i64, i64)>,
 }
+in_bytes!(Zone { first, changes });
 
 impl Zone {
     /// A zone whose clocks never change, so many seconds ahead of UTC.
@@ -147,6 +150,26 @@ impl Zone {
     }
 }
 
+/// The clocks of the computer, for whoever says when something happened. No program reads them here.
+#[derive(Clone, Debug)]
+pub struct Clocks {
+    zone: Arc<Zone>,
+}
+
+impl Clocks {
+    /// Those of the computer that the engine runs on. On Windows it takes a moment to find out its time zone.
+    pub fn of_the_computer() -> Clocks {
+        Clocks {
+            zone: Arc::new(Zone::of_the_computer()),
+        }
+    }
+
+    /// What they show at this moment, as in `2026-12-22 18:00:03`.
+    pub fn show(&self, moment: SystemTime) -> String {
+        WallClock::at(moment, &self.zone).text()
+    }
+}
+
 /// The point of the wall clock that this moment is.
 pub(crate) fn point_of(moment: SystemTime) -> i64 {
     match moment.duration_since(UNIX_EPOCH) {
@@ -161,10 +184,7 @@ fn micros_of(of: Duration) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
-    use crate::civil::WallClock;
 
     /// Zones as different as the engine meets them: without a change, with summer time in the north and in the south,
     /// with one of half an hour, with a clock that is behind in winter, and west of Greenwich.
