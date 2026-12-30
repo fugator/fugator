@@ -11,7 +11,9 @@
 //! A line `;; === restart k` or `;; === swap k` of a block takes effect before the next tick of `main`
 //! begins; what other islands begin before that belongs to the run before it.
 
+mod again;
 mod beside;
+mod leaves;
 mod left;
 mod live;
 mod swap;
@@ -418,6 +420,7 @@ fn turn(
     } = version;
     let k = island.begun;
     island.begun += 1;
+    post.book.begins(island.owner);
     let mut turn = Turn {
         owner: island.owner,
         name: &island.name,

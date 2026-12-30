@@ -28,6 +28,7 @@ use crate::effect::Goal;
 use crate::finite::is_finite;
 use crate::heard::Heard;
 use crate::island::{Clock, Island};
+use crate::journal::{Answer, Asked, Book, Known, Told};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
 use crate::medium::{Medium, Pictures};
@@ -573,7 +574,7 @@ struct Opened {
 }
 
 /// When a message was sent, and which one of its tick it is.
-type Sent = (i128, u64);
+pub(crate) type Sent = (i128, u64);
 
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
@@ -611,6 +612,8 @@ pub(crate) struct Post {
     gone: HashMap<(String, String), Gone>,
     /// The sources that were asked for something while nothing stood in them: these of the devices of the program.
     pub(crate) asked: RefCell<HashSet<usize>>,
+    /// What the ticks of the islands read that go on over a restart.
+    pub(crate) book: Book,
     /// The latest `:offset` of the program.
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
@@ -650,6 +653,7 @@ impl Post {
             went: HashMap::new(),
             gone: HashMap::new(),
             asked: RefCell::default(),
+            book: Book::default(),
             latest,
             behind: None,
             held: Load::default(),
@@ -781,6 +785,16 @@ impl Post {
                 written: self.full.written.min(SPARE.written + 1),
             };
         }
+    }
+
+    /// No tick reads what was sent, or what was saved: only what went out last at each output is left.
+    pub(crate) fn keeps_the_last(&mut self) {
+        for letters in &mut self.letters {
+            letters.drain(..letters.len().saturating_sub(1));
+        }
+        let letters = self.letters.iter().flatten();
+        self.held = Load::of(letters.map(|letter| letter.size));
+        self.store = Store::default();
     }
 
     /// How much may come from outside before the next tick: what is held of that never takes more than its share,
@@ -1282,6 +1296,24 @@ pub(crate) struct Turn<'r> {
     pub(crate) by: By<'r>,
 }
 
+/// What a reader finds.
+enum Found<'f> {
+    Nothing,
+    /// What a microphone hears.
+    Sample(Value),
+    /// What this message says, and the picture that it brings, if it is one.
+    Message(&'f Letter, Option<Raster>),
+    /// What stands there before a message has come.
+    Lasting(&'f Value),
+    Events(Events),
+}
+
+/// These events in all these lanes.
+fn as_events(events: Events, active: &[bool]) -> Column {
+    let events = Data::Events(vec![events; active.len()]);
+    Column::new(events, active.to_vec())
+}
+
 impl<'r> Turn<'r> {
     /// A tick of `show` that computes an expression of a declaration or a script: it reads nothing.
     pub(crate) fn of_show(post: &'r mut Post) -> Self {
@@ -1413,10 +1445,56 @@ impl Turn<'_> {
         read: &Read,
         active: &[bool],
     ) -> Result<Option<Column>, &'static str> {
+        let asked = Asked::Port(read.node);
+        if let Some(told) = self.post.book.told(self.owner, asked) {
+            return Ok(match &*told? {
+                Told::Nothing => None,
+                Told::Value(value) => Some(Column::of(value, active, &scoped.types)),
+                Told::Events(events) => Some(as_events(events.clone(), active)),
+            });
+        }
+        let found = self.finds(tree, scoped, read)?;
+        let answer = match &found {
+            Found::Nothing => Answer::Nothing,
+            Found::Sample(value) => Answer::Value(value),
+            Found::Lasting(value) => Answer::Value(value),
+            Found::Message(letter, None) => Answer::Value(&letter.value),
+            Found::Message(_, Some(_)) => Answer::Picture,
+            Found::Events(events) => Answer::Events(events),
+        };
+        let known = || match &found {
+            Found::Nothing => Known::Nothing,
+            Found::Sample(value) => Known::Small(value.clone()),
+            Found::Lasting(_) => Known::Lasting,
+            Found::Message(letter, _) => Known::Message((letter.sent, letter.number)),
+            Found::Events(events) if events.values.is_empty() => Known::Nothing,
+            Found::Events(_) => Known::New,
+        };
+        self.post.book.notes(self.owner, asked, known, answer);
+        Ok(match found {
+            Found::Nothing => None,
+            Found::Sample(sample) => Some(Column::of(&sample, active, &[])),
+            Found::Message(_, Some(raster)) => {
+                let rasters = Data::Raster(vec![raster; active.len()]);
+                Some(Column::new(rasters, active.to_vec()))
+            }
+            Found::Message(Letter { value, .. }, None) | Found::Lasting(value) => {
+                Some(Column::of(value, active, &scoped.types))
+            }
+            Found::Events(events) => Some(as_events(events, active)),
+        })
+    }
+
+    fn finds<'f>(
+        &'f self,
+        tree: &Tree<'_>,
+        scoped: &'f Scoped,
+        read: &Read,
+    ) -> Result<Found<'f>, &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
         if let Some(sample) = self.hears_now(scoped, read, output) {
-            return Ok(Some(Column::of(&sample, active, &[])));
+            return Ok(Found::Sample(sample));
         }
         let letters = &self.post.letters[output];
         let mail = Mail {
@@ -1441,12 +1519,12 @@ impl Turn<'_> {
                 (None, Owner::Device(device)) if of.name == CONTENT => {
                     match &self.post.opened[device].loaded {
                         Some(content) => content,
-                        None => return Ok(None),
+                        None => return Ok(Found::Nothing),
                     }
                 }
                 (None, _) => match &of.before {
                     Some(device::Before::Value(before)) if read.init.is_none() => before,
-                    _ => return Ok(None),
+                    _ => return Ok(Found::Nothing),
                 },
             };
             let is_seen = match &self.elements[output] {
@@ -1461,15 +1539,14 @@ impl Turn<'_> {
                 return Err(TYPE_AT_A_PORT);
             }
             let as_they_came = self.by.takes_channels();
-            let picture =
-                last.and_then(|last| self.post.picture_of(output, &letters[last], as_they_came));
-            return Ok(Some(match picture {
-                Some(raster) => {
-                    let rasters = Data::Raster(vec![raster; active.len()]);
-                    Column::new(rasters, active.to_vec())
+            return Ok(match last {
+                Some(last) => {
+                    let letter = &letters[last];
+                    let picture = self.post.picture_of(output, letter, as_they_came);
+                    Found::Message(letter, picture)
                 }
-                None => Column::of(value, active, &scoped.types),
-            }));
+                None => Found::Lasting(value),
+            });
         }
         let here = come.filter(|&(tick, _)| tick == self.k.into());
         let here: Vec<usize> = here.map_or(Vec::new(), |(_, all)| all);
@@ -1485,17 +1562,36 @@ impl Turn<'_> {
             sent: letter.sent,
             number: letter.number,
         };
-        let here = Events {
+        Ok(Found::Events(Events {
             values: here.clone().map(|letter| letter.value.clone()).collect(),
             at: here.map(position).collect(),
-        };
-        let events = Data::Events(vec![here; active.len()]);
-        Ok(Some(Column::new(events, active.to_vec())))
+        }))
     }
 
     /// The weights of its cases that this tick reads beside the value of a Control with an enum, each a pair of a value
     /// and its weight (CUE-29); none where no cue has moved it so far.
-    pub(crate) fn weights(&self, scoped: &Scoped, read: &Read) -> Option<&[Value]> {
+    pub(crate) fn weights(&self, scoped: &Scoped, read: &Read) -> Option<Vec<Value>> {
+        let asked = Asked::Weights(read.node);
+        if let Some(told) = self.post.book.told(self.owner, asked) {
+            return match &*told.ok()? {
+                Told::Value(Value::List(weights)) => Some(weights.clone()),
+                _ => None,
+            };
+        }
+        let found = self.weighed(scoped, read);
+        let answer = found.map_or(Answer::Nothing, |letter| Answer::Value(&letter.value));
+        let known = || match found {
+            Some(letter) => Known::Message((letter.sent, letter.number)),
+            None => Known::Nothing,
+        };
+        self.post.book.notes(self.owner, asked, known, answer);
+        match &found?.value {
+            Value::List(weights) => Some(weights.clone()),
+            _ => None,
+        }
+    }
+
+    fn weighed(&self, scoped: &Scoped, read: &Read) -> Option<&Letter> {
         let output = read.output?;
         if read.is_input || scoped.outside.outputs[output].owner != Owner::Show {
             return None;
@@ -1503,10 +1599,7 @@ impl Turn<'_> {
         let letters = self.post.weights.get(&output)?;
         let arrives = |letter: &Letter| self.clock.arrival(letter.sent, letter.leaves, 0);
         let last = letters.partition_point(|letter| arrives(letter) <= self.k);
-        match &letters[last.checked_sub(1)?].value {
-            Value::List(weights) => Some(weights),
-            _ => None,
-        }
+        letters.get(last.checked_sub(1)?)
     }
 
     /// A start value is computed at every read (PORT-40) and has the type of its port (PORT-17). An output of
@@ -1596,6 +1689,13 @@ impl Turn<'_> {
         device: usize,
         status: Status,
     ) -> Result<Value, &'static str> {
+        let asked = Asked::Status(device, status);
+        if let Some(told) = self.post.book.told(self.owner, asked) {
+            return match &*told? {
+                Told::Value(value) => Ok(value.clone()),
+                _ => Err(FAULT),
+            };
+        }
         let of = &scoped.outside.sources.devices[device];
         let Opened {
             since, ref loaded, ..
@@ -1607,7 +1707,7 @@ impl Turn<'_> {
         let heard = self.arrived(of.heard, is_event);
         let heard = heard.map(|letter| now - letter.sent);
         let heard = heard.or(loaded.as_ref().map(|_| now - since));
-        Ok(match status {
+        let value = match status {
             Status::Ok => {
                 let is_there = self.is_there(scoped, device);
                 let is_late = |t: i64| heard.is_none_or(|heard| heard > i128::from(t));
@@ -1616,7 +1716,50 @@ impl Turn<'_> {
             Status::Ready => Value::Bool(heard.is_some()),
             // TIME-49.
             Status::Age => Value::Duration(time::bounded(heard.unwrap_or(now - since))),
-        })
+        };
+        let known = || Known::Small(value.clone());
+        self.post
+            .book
+            .notes(self.owner, asked, known, Answer::Value(&value));
+        Ok(value)
+    }
+
+    /// What lies in this `Stored` for the tick (STORE-03, STORE-04).
+    pub(crate) fn stored(
+        &self,
+        scoped: &Scoped,
+        of: usize,
+    ) -> Result<Option<Arc<Value>>, &'static str> {
+        let asked = Asked::Stored(of);
+        if let Some(told) = self.post.book.told(self.owner, asked) {
+            return Ok(match &*told? {
+                Told::Value(value) => Some(Arc::new(value.clone())),
+                _ => None,
+            });
+        }
+        let found = self
+            .post
+            .store
+            .content(self, &scoped.outside.stored.all[of])?;
+        let answer = found.map_or(Answer::Nothing, |value| Answer::Value(value));
+        let known = || found.map_or(Known::Nothing, |value| Known::Saved(Arc::clone(value)));
+        self.post.book.notes(self.owner, asked, known, answer);
+        Ok(found.map(Arc::clone))
+    }
+
+    /// The same as [`Turn::content`], for a tick that computes with it.
+    pub(crate) fn reads_content(&self, scoped: &Scoped, device: usize) -> Option<Arc<Medium>> {
+        let asked = Asked::Content(device);
+        // What stands in a file goes into no journal.
+        if self.post.book.told(self.owner, asked).is_some() {
+            return None;
+        }
+        let content = self.content(scoped, device);
+        let medium = content.clone().map(Value::Medium);
+        let answer = medium.as_ref().map_or(Answer::Nothing, Answer::Value);
+        let known = || medium.as_ref().map_or(Known::Nothing, |_| Known::New);
+        self.post.book.notes(self.owner, asked, known, answer);
+        content
     }
 
     /// What stands in the picture, the film, the sound or the folder of this source, as the tick sees it; none where it
@@ -1667,6 +1810,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         gone: HashMap::new(),
         went: HashMap::new(),
         asked: RefCell::default(),
+        book: Book::default(),
         latest: 0,
         behind: None,
         clock: None,
