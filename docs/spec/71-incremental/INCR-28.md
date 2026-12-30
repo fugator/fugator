@@ -79,6 +79,44 @@ Die Rate geht durch einen Operator hindurch. Der Aufruf mit `now` ist nicht klei
    (summe (round-int (seconds now))))
 ```
 
+Ein Schlüsselwort nennt den Parameter, zu dem sein Argument gehört ([[DEFOP-25]]). Hier hat `by` die Rate und `n` nicht; der `fold` und `(range n)` laufen nicht in jedem Tick, nur der Aufruf:
+
+```fuga finding=W-KOSTEN-02@4 value=0.0,0.06666667014360428
+(defop total [(n Int) :by (by Float :default 1.0)] -> Float
+  (let [s (fold 0.0 (range n) (fn [a i] (+ a 1.0)))]
+    (* by s)))
+(total 4 :by (seconds now))
+```
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2,W-KOSTEN-02@4 value=0.0
+(defop total [(n Int) :by (by Float :default 1.0)] -> Float
+  (let [s (fold 0.0 (range n) (fn [a i] (+ a 1.0)))]
+    (* by s)))
+(total (round-int (seconds now)) :by 2.0)
+```
+
+In welcher Reihenfolge die Schlüsselwörter stehen, ändert daran nichts; ein Parameter ohne Argument hat die Rate seines Vorgabewerts, und der liest nichts ([[DEFOP-38]]):
+
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@3,W-KOSTEN-02@4
+(defop f [(x Int) :a (a Int :default 1) :b (b Int :default 1)] -> Int (+
+  (count [x a])
+  (count [b])))
+(f 4 :b (round-int (seconds now)) :a 2)
+```
+
+```fuga finding=W-KOSTEN-02@2 value=1
+(defop f [(y Float) (x Int) :k (k Int :default 1)] -> Int (count [(+ x k)]))
+(f (seconds now) 1)
+```
+
+Einem `fn` gibt der Aufruf seine Argumente nach dem Platz; `b` hat hier die Rate, `a` nicht:
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2 value=2
+(let [f (fn [a b] (+ (count [a])
+  (count [b])))]
+  (f 2 (round-int (seconds now))))
+```
+
 Wie jeden Befund gibt `check` den Hinweis auch dort, wo nichts den Operator aufruft ([[ADR-0019]]); sein Körper zählt dann, wie er dasteht:
 
 ```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1 value=1
@@ -147,6 +185,37 @@ Liegt `now` in der Sammlung, haben beide die Rate. Liest die Funktion selbst `no
 (fold 0.0 [1.0] (fn [a x] (+ (seconds now) (+
   (sum [x])
   (sum [a])))))
+```
+
+`iterate`, `iterate-all` und `iterate-until` rufen ihre Funktion mit dem Wert bis dahin und der Nummer des Schritts auf. Der Wert kommt aus dem Startwert und aus dem, was die Funktion vorher gerechnet hat, die Nummer aus nichts mit einer Rate. Hier haben `x` und mit ihm `[x]` und `(sum [x])` die Rate, `i` nicht:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@2
+(iterate (seconds now) 3 (fn [x i] (+
+  (sum [x])
+  (float (count [i])))))
+```
+
+Ebenso, wenn die Funktion selbst `now` liest, und bei allen drei Formen; bei `iterate-until` auch in der Funktion, die sagt, wann Schluss ist. Eine 1 ist die Form selbst, eine 2 `(sum [x])` oder `[x]`, eine 3 wäre `[i]`:
+
+```pycon
+>>> def lines(text):
+...     return [f.line for f in every_tick(gather(read(text)))]
+>>> for start, own in ('(seconds now)', '1.0'), ('1.0', '(seconds now)'):
+...     step = f'(fn [x i] (+ {own} (+\n (sum [x])\n (float (count [i])))))'
+...     print(lines(f'(iterate {start} 3 {step})'), lines(f'(iterate-all {start} 3 {step})'),
+...           lines(f'(iterate-until {start} (fn [x i] (+ x {own})) (fn [x] (< 9.0\n (sum [x]))) :max 3)'))
+[1, 2, 2] [1, 2, 2] [1, 2, 2]
+[1, 2, 2] [1, 2, 2] [1, 2, 2]
+```
+
+Wie viele Schritte es sind, sagt nur, wie oft die Funktion läuft, und das gibt keine Rate, so wenig wie die Bedingung eines `if` seinen Zweigen:
+
+```fuga finding=W-KOSTEN-02@1
+(iterate 1.0 (round-int (seconds now)) (fn [x i] (+ (sum [x]) (float (count [i])))) :max 9)
+```
+
+```fuga clean
+(if (< (seconds now) 1.0) (count [1]) 0)
 ```
 
 In der Funktion von `filter`, `find`, `find-last`, `remove-where` und `update-where` hat das Element die Rate der Sammlung. Liest die Sammlung `now`, stehen Hinweise in Zeile 1 an der Form und an der Liste, in Zeile 2 an `(sum [x])` und `[x]`; liest es nur die Funktion, steht einer an der Form:
@@ -302,7 +371,7 @@ Was sonst dort steht, hat seine:
 RATED = ('random', 'random2', 'random3', 'new-id')      # forms whose value changes in every tick (INCR-13, RAND-07)
 TICKING = ('now',) + RATED                               # the rate "in jedem Tick" (INCR-13)
 HANDED = {'fold': ((0, 1, 2), (1,)), 'filter': ((0,),), 'find': ((0,),), 'find-last': ((0,),), 'remove-where': ((0,),),
-          'update-where': ((0,),)}      # for each parameter of the delegate, the arguments of the call it gets its value from
+          'update-where': ((0,),), 'iterate': ((0, 2), ()), 'iterate-all': ((0, 2), ()), 'iterate-until': ((0, 1), ())}      # for each parameter of the delegate, the arguments of the call it gets its value from
 
 
 @rule('INCR-28')
@@ -548,9 +617,9 @@ def calling(place, facts):
 
 
 def arguments_at(place, function, index, facts):
-    """What the call that runs the function named at this place gives its parameter with this number: the argument
-    at its place; where a form over a collection calls it, what HANDED names; where neither says it, or the call or the
-    parameters have a keyword, all arguments and defaults, more than it must."""
+    """What the call that runs the function named at this place gives its parameter with this number: its argument or
+    its default; where a form over a collection calls it, what HANDED names, and where that does not say it, all
+    arguments, more than it must."""
     holder = calling(place, facts)
     if holder is None:
         return ['instance'], None
@@ -558,10 +627,11 @@ def arguments_at(place, function, index, facts):
     given = HANDED.get(built_in(holder, facts), ())
     if index < len(given):
         return [arguments[i] for i in given[index] if i < len(arguments)], None
-    params = defop_parts(function)[1] if function.items[0].text == 'defop' else ()     # a fn has no keywords
-    if place[-1] != 0 or any(is_keyword(a) for a in (*arguments, *params)):
-        return arguments + list(params), 'over'
-    return arguments[index:index + 1], None
+    if place[-1] != 0:
+        return arguments, 'over'
+    if function.items[0].text == 'fn':
+        return arguments[index:index + 1], None
+    return [e for b, e in params_given(holder, function, facts) if b.index == index], None
 
 
 def runs_where(path, facts):
