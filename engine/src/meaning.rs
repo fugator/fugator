@@ -115,6 +115,31 @@ pub(crate) struct Meanings<'t, 'a> {
     given: HashSet<&'a str>,
 }
 
+/// The form that reads whether its context begins (ENTER-01).
+pub(crate) const ENTERED: &str = "entered?";
+
+/// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
+/// PURE-03, PURE-13, LINE-21, LINE-26, NATIVE-15, STATES-05, STEP-04, FADE-43).
+pub(crate) const KEEPERS: [&str; 12] = [
+    "readback",
+    "every-when",
+    "every",
+    "pulse-every",
+    "hold-when",
+    "retain",
+    "sequence",
+    "smooth",
+    "delay",
+    "states",
+    "playhead",
+    "passed?",
+];
+
+/// Whether what a form of this name gives hangs on when its context begins, or on what was there before.
+pub(crate) fn keeps_or_begins(name: &str) -> bool {
+    KEEPERS.contains(&name) || matches!(name, ENTERED | "prev" | "reset-when")
+}
+
 /// Whether a form with this head defines an operator.
 pub(crate) fn defines_an_operator(head: &str) -> bool {
     matches!(head, "defop" | "defnative")
@@ -443,7 +468,18 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 let arrow = children.iter().position(|&k| tree.leaf(k) == Some("->"));
                 self.words(&children[arrow.unwrap_or(children.len())..], usize::MAX);
             }
+            // STEP-06, STEP-37: what an action needs is computed once, when a `sequence` arrives at it, and in a context of
+            // its own.
+            "sequence" | "repeat" | "together" => {
+                for (k, &child) in children.iter().enumerate().skip(1) {
+                    if matches!(self.form(child), Some("send" | "emit" | "output" | "Save")) {
+                        self.slots[child] = Slot::Body { first: k, last: k };
+                    }
+                }
+            }
+            // STEP-11, STEP-12: what a step waits for is computed in each tick.
             "wait" | "wait-for" | "stay" => {
+                self.branches(children, 1);
                 // STEP-33: `:step name`.
                 let step = children
                     .iter()
