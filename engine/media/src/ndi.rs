@@ -271,7 +271,7 @@ impl medium::Picture for Straight<'_> {
     /// NDI-07, NDI-20: a `Color` holds its light multiplied with its opacity.
     fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
         let bytes = &self.bytes[y as usize * self.row..];
-        for (texel, bytes) in texels.iter_mut().zip(bytes.chunks_exact(4)) {
+        for (texel, bytes) in texels.iter_mut().zip(bytes.as_chunks::<4>().0) {
             let opacity = match self.has_opacity {
                 true => f32::from(bytes[3]) / 255.0,
                 false => 1.0,
