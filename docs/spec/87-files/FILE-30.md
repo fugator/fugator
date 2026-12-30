@@ -57,10 +57,20 @@ Aus einem Modul, das nicht benutzt wird, kommt auch ein Ordner nicht ([[MOD-23]]
 TYPERS['count'] = typed_read(lambda node, t: INT, TYPERS['count'])
 
 
+def pictures_counted(trees):
+    """For the run: (PICTURES, its place) for each count of a source."""
+    return {(PICTURES, node.path): True for node in facts_of(trees).notes.get('file-reads', []) if node.items[0].text == 'count'}
+
+
+PICTURES = 'pictures'
+TYPED.append(pictures_counted)
+text_place = written      # the place as it is written (20-expressions); FILE-88 gives the word another meaning
+
+
 def eval_count_of(before):
     """count: the pictures of a folder where its name stands there, else what it counted before (COLL-18)."""
     def evaluate_count(node, env, run):
-        if not is_name(node.items[1]) or isinstance(node.items[1], Prefixed) or node.items[1].text in env.values:
+        if (PICTURES, text_place(node.path)) not in run.types:
             return before(node, env, run)
         content = content_of(run.island, node.items[1].text)
         return 0 if content is None else len(pictures_in(content))

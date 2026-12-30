@@ -1465,8 +1465,8 @@ class Following:
                 continue
             f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else here
             places, defaults = parameter_places(f)
-            taken = {**{i: self.follow(e, {}, way) for i, e in defaults.items()}, **{places[k]: s for k, s in given.items() if k in places}}
-            if written and (len(taken) < len(places) or any(k not in places for k in given)):
+            taken = {places[k]: s for k, s in given.items() if k in places}
+            if written and (len({*taken, *defaults}) < len(places) or any(k not in places for k in given)):
                 self.unfit.add(path)
                 continue
             if not lies_in(node.path, path):             # else it calls itself
@@ -1482,6 +1482,7 @@ class Following:
                 results.append(LOST)
             else:
                 self.open.append((key, here))
+                names.update({(path, i): handed(self.follow(e, {}, way), None, here) for i, e in defaults.items() if i not in taken})     # DEFOP-33
                 body = fn_parts(f)[1] if f.items[0].text == 'fn' else split_options(defop_parts(f)[3])[1]
                 self.gives[key, here] = one_of([self.gives.get((key, here), UNSEEN), self.each(body, names, inner)[-1]])
                 self.open.pop()
@@ -1583,6 +1584,32 @@ Was ein Operator gibt, hängt auch davon ab, was er sich selbst gibt. Hier gibt 
   (if (= n 0) [[1]]
               (for-each [i (fold [1] (f 0) (fn [a x] x))] (range i))))
 (append (f 1) [[2]])
+```
+
+Die Vorgabe eines Parameters rechnet nur ein Aufruf, der ihn nicht nennt ([[DEFOP-33]]), und nur dort folgt er ihr. Hier ruft die Vorgabe von `k` denselben Operator auf und nennt `k`; der Weg endet dort, und der Fehler dahinter steht für sich:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k Float :default (g 0.0 :k 1.0))] -> Float x)
+(+ (g 1.0) (sum (append (bounded [1.0] 3) [2.0])))
+```
+
+Ruft sie ihn ohne `k` auf, liefe sie ohne Ende. Auch damit kommt der Prüfer zu Ende:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k Float :default (g 0.0))] -> Float x)
+(+ (g 1.0 :k 1.0) (sum (append (bounded [1.0] 3) [2.0])))
+```
+
+Was die Vorgabe gibt, kommt im Körper nur an, wo sie gilt. In Zeile 2 gilt sie für den ersten Aufruf, und die Folge aus `bounded` steht vorn in einem `append` ([[COLL-69]]); ein Aufruf mit `:k` allein ist richtig:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k (List Float) :default (bounded [1.0] 2))] -> Float (sum (append k [x])))
+(+ (g 1.0) (g 1.0 :k [2.0]))
+```
+
+```fuga clean value=3.0
+(defop g [(x Float) :k (k (List Float) :default (bounded [1.0] 2))] -> Float (sum (append k [x])))
+(g 1.0 :k [2.0])
 ```
 
 Passen die Argumente eines Aufrufs nicht zu den Parametern, folgt er ihm nicht: Es bleibt bei dem einen Fehler ([[FIND-16]]), und was an den Parametern ankäme, meldet er nicht:
