@@ -1325,6 +1325,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     false => here(&lists),
                 }
             }
+            // It has no value where a name from outside has none that it reads anywhere (FAIL-02), also where no call comes
+            // there. What a GPU body asks for it says before.
+            Role::Fn { .. } if self.fed.is_some() => {
+                let captured = self.walk.scoped.captures(node);
+                let there = captured.filter_map(|k| match self.owner(body, k) {
+                    Around::Body(owner) => Some((owner, k)),
+                    Around::Outside(..) => None,
+                });
+                there.collect()
+            }
             Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
