@@ -45,6 +45,8 @@ pub struct Joint {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Motion {
     pub name: String,
+    /// How many there are (MODEL-22), also in a figure without a joint.
+    pub postures: usize,
     /// The postures one after the other, each with a lie for every joint (MODEL-24).
     pub poses: Vec<Lie>,
 }
@@ -104,49 +106,43 @@ impl Figure {
     /// What a line of a script says of it, so that a rehearsal computes the same: all but the triangles, with which a program
     /// can only draw, and of a picture its size, as of every other.
     pub(crate) fn line(&self) -> String {
-        let number = |of: f32| written(&Value::Float(of));
-        let numbers = |of: &[f32]| {
-            of.iter()
-                .map(|&of| number(of))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let text = |of: &str| written(&Value::String(of.to_string()));
-        let pose = |of: &Lie| match *of == Lie::NONE {
-            true => NO_POSE.to_string(),
-            false => {
-                let [w, x, y, z] = of.rot.map(number);
-                let (pos, scale) = (numbers(&of.pos), number(of.scale));
-                format!(
-                    "(pose :pos (vec3 {pos}) :rot (Quat :w {w} :x {x} :y {y} :z {z}) :scale {scale})"
-                )
-            }
-        };
-        let poses = |of: &[Lie]| listed("Pose", of.iter().map(pose));
-        let joints = self.joints.iter().map(|joint| {
-            let (name, parent) = (text(&joint.name), joint.parent);
-            format!(
-                "(Joint :name {name} :parent {parent} :rest {})",
-                pose(&joint.rest)
-            )
+        // All goes into one text: a long motion has millions of numbers.
+        let mut out = "(Model :joints ".to_string();
+        listed(&mut out, "Joint", &self.joints, |out, joint| {
+            *out += "(Joint :name ";
+            *out += &written(&Value::String(joint.name.clone()));
+            *out += &format!(" :parent {} :rest ", joint.parent);
+            pose(out, &joint.rest);
+            *out += ")";
         });
-        let motions = self.motions.iter().map(|motion| {
-            let postures = motion.poses.chunks(self.joints.len().max(1)).map(poses);
-            let (name, postures) = (text(&motion.name), listed("(List Pose)", postures));
-            format!("(Motion :name {name} :step {STEP} :poses {postures})")
+        out += " :motions ";
+        listed(&mut out, "Motion", &self.motions, |out, motion| {
+            *out += "(Motion :name ";
+            *out += &written(&Value::String(motion.name.clone()));
+            *out += &format!(" :step {STEP} :poses ");
+            let many = self.joints.len();
+            let postures = (0..motion.postures).map(|n| &motion.poses[n * many..(n + 1) * many]);
+            listed(out, "(List Pose)", postures, |out, posture| {
+                listed(out, "Pose", posture, pose);
+            });
+            *out += ")";
         });
-        let parts = self.parts.iter().map(|part| {
-            let (bind, image) = (poses(&part.bind), part.image);
-            let color = numbers(&part.color);
-            format!("(Part :mesh {NO_TRIANGLES} :bind {bind} :color (rgba {color}) :image {image})")
+        out += " :parts ";
+        listed(&mut out, "Part", &self.parts, |out, part| {
+            *out += &format!("(Part :mesh {NO_TRIANGLES} :bind ");
+            listed(out, "Pose", &part.bind, pose);
+            *out += " :color (rgba";
+            numbers(out, &part.color);
+            *out += &format!(") :image {})", part.image);
         });
-        let images = self.images.iter().map(|image| {
+        out += " :images [";
+        for (k, image) in self.images.iter().enumerate() {
             let [width, height] = image.size();
-            format!("(Image :size {width} {height})")
-        });
-        let (joints, motions) = (listed("Joint", joints), listed("Motion", motions));
-        let (parts, images) = (listed("Part", parts), images.collect::<Vec<_>>().join(" "));
-        format!("(Model :joints {joints} :motions {motions} :parts {parts} :images [{images}])")
+            let between = if k == 0 { "" } else { " " };
+            out += &format!("{between}(Image :size {width} {height})");
+        }
+        out += "])";
+        out
     }
 
     /// Whether every number is finite; else no one can read the file (MODEL-06).
@@ -194,6 +190,7 @@ pub(crate) fn read_again(tree: &Tree<'_>, node: usize) -> Option<Figure> {
         (is_the_step && is_of_the_joints).then_some(())?;
         Some(Motion {
             name: line.text(name)?,
+            postures: postures.len(),
             poses: postures.concat(),
         })
     };
@@ -350,13 +347,50 @@ pub(crate) fn written_out(tree: &Tree<'_>, node: usize) -> Option<String> {
 /// 1/60 s (MODEL-21). The `Float` next to it is 221 units longer, and no number behind `seconds` is nearer.
 const STEP: &str = "(- (seconds 0.016666668) (seconds 0.00000000087))";
 
-/// A list of these as a program writes it; an empty one names the type of what it holds.
-fn listed(of: &str, each: impl Iterator<Item = String>) -> String {
-    let each: Vec<String> = each.collect();
-    match each.is_empty() {
-        true => format!("(list {of})"),
-        false => format!("[{}]", each.join(" ")),
+/// Adds a list of these as a program writes it; an empty one names the type of what it holds.
+fn listed<T>(
+    out: &mut String,
+    of: &str,
+    each: impl IntoIterator<Item = T>,
+    adds: impl Fn(&mut String, T),
+) {
+    let mut each = each.into_iter().peekable();
+    if each.peek().is_none() {
+        *out += &format!("(list {of})");
+        return;
     }
+    let mut before = '[';
+    for one in each {
+        out.push(before);
+        adds(out, one);
+        before = ' ';
+    }
+    out.push(']');
+}
+
+/// Adds these, each behind a space.
+fn numbers(out: &mut String, of: &[f32]) {
+    for &number in of {
+        out.push(' ');
+        *out += &written(&Value::Float(number));
+    }
+}
+
+fn pose(out: &mut String, of: &Lie) {
+    if *of == Lie::NONE {
+        *out += NO_POSE;
+        return;
+    }
+    *out += "(pose :pos (vec3";
+    numbers(out, &of.pos);
+    *out += ") :rot (Quat";
+    for (name, number) in ["w", "x", "y", "z"].iter().zip(of.rot) {
+        *out += &format!(" :{name}");
+        numbers(out, &[number]);
+    }
+    *out += ") :scale";
+    numbers(out, &[of.scale]);
+    out.push(')');
 }
 
 /// The pictures of a model that a script writes.

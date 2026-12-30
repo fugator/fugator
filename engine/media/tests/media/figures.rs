@@ -551,3 +551,234 @@ fn an_fbx_stands_upright_and_faces_the_front_in_every_space() {
         }
     }
 }
+
+#[test]
+fn a_file_that_names_more_than_there_is_ends_nothing() {
+    // MODEL-04 needs an answer, and what ends the program gives none.
+    let folder = Folder::new();
+    let mut of = Numbers::default();
+    let corners = of.floats("VEC3", 3, &TRIANGLE);
+    let nodes = |many: usize| {
+        let all: Vec<String> = (0..many).map(|k| k.to_string()).collect();
+        let mesh = vec![r#"{"mesh":0}"#; many].join(",");
+        format!(
+            r#""scenes":[{{"nodes":[{}]}}],"nodes":[{mesh}]"#,
+            all.join(",")
+        )
+    };
+    let meshes = |more: &str| {
+        format!(r#""meshes":[{{"primitives":[{{"attributes":{{"POSITION":{corners}}}{more}}}]}}]"#)
+    };
+    let path = of.written(&folder, &format!("{},{}", nodes(1), meshes("")));
+    assert!(read(&path).is_ok());
+    let text = fs::read_to_string(&path).unwrap();
+    for (was, is) in [
+        (r#""count":3"#, r#""count":1000000000000"#),
+        (r#""count":3"#, r#""count":600000000000000"#),
+        (r#""byteLength":36}"#, r#""byteLength":36,"byteStride":0}"#),
+        (r#""count":3"#, r#""count":300000000"#),
+    ] {
+        assert!(text.contains(was));
+        fs::write(&path, text.replace(was, is)).unwrap();
+        assert!(read(&path).is_err(), "{is}");
+    }
+    // Many nodes, each with a part and with a lie of every joint for it; and one mesh at many of them.
+    let path = of.written(&folder, &format!("{},{}", nodes(3000), meshes("")));
+    assert!(read(&path).is_err_and(|reason| reason.contains("parts")));
+    let places = of.column("SCALAR", 1, 5121, [0, 1, 2].repeat(2000));
+    let more = format!(r#","indices":{places}"#);
+    let path = of.written(&folder, &format!("{},{}", nodes(2000), meshes(&more)));
+    assert!(read(&path).is_err_and(|reason| reason.contains("triangles")));
+}
+
+#[test]
+fn a_motion_whose_keys_change_no_size_leaves_it_in_the_corners() {
+    // MODEL-18.
+    let folder = Folder::new();
+    let mut of = Numbers::default();
+    let corners = of.floats("VEC3", 3, &TRIANGLE);
+    let times = of.floats("SCALAR", 1, &[0.0, 0.1]);
+    for (last, scale, right) in [(2.0, 1.0, 2.0), (4.0, 2.0f32.cbrt(), 1.0)] {
+        let sizes = of.floats("VEC3", 3, &[2.0, 1.0, 1.0, last, 1.0, 1.0]);
+        let path = of.written(
+            &folder,
+            &format!(
+                r#""scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"scale":[2,1,1]}}],
+                "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{corners}}}}}]}}],
+                "animations":[{{"samplers":[{{"input":{times},"output":{sizes}}}],
+                  "channels":[{{"sampler":0,"target":{{"node":0,"path":"scale"}}}}]}}]"#
+            ),
+        );
+        let (figure, _) = read(&path).unwrap();
+        is_near(&[figure.joints[0].rest.scale], &[scale]);
+        is_near(&[figure.motions[0].poses[0].scale], &[scale]);
+        is_near(&figure.parts[0].corners[1].pos, &[right, 0.0, 0.0]);
+    }
+}
+
+#[test]
+fn a_motion_of_no_joint_has_its_postures() {
+    // MODEL-13, MODEL-22.
+    let folder = Folder::new();
+    let mut of = Numbers::default();
+    let times = of.floats("SCALAR", 1, &[0.0, 1.0]);
+    let places = of.floats("VEC3", 3, &[0.0; 6]);
+    let path = of.written(
+        &folder,
+        &format!(
+            r#""nodes":[{{}}],"animations":[{{"samplers":[{{"input":{times},"output":{places}}}],
+              "channels":[{{"sampler":0,"target":{{"node":0,"path":"translation"}}}}]}}]"#
+        ),
+    );
+    let (figure, _) = read(&path).unwrap();
+    assert_eq!(figure.joints, []);
+    assert_eq!(figure.motions[0].postures, 61);
+}
+
+#[test]
+fn a_normal_survives_a_mirror_and_a_flat_size() {
+    // MODEL-38, MODEL-42, MODEL-45.
+    let folder = Folder::new();
+    let mut of = Numbers::default();
+    let corners = of.floats("VEC3", 3, &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let none = of.floats("VEC3", 3, &[0.0; 9]);
+    let right = of.floats("VEC3", 3, &[1.0, 0.0, 0.0].repeat(3));
+    for (normals, scale, expected) in [
+        (none, "1,1,-1", [0.0, 0.0, 1.0]),
+        (right, "0,1,1", [1.0, 0.0, 0.0]),
+        (right, "1,1,-1", [1.0, 0.0, 0.0]),
+        (right, "-1,1,1", [-1.0, 0.0, 0.0]),
+    ] {
+        let path = of.written(
+            &folder,
+            &format!(
+                r#""scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"scale":[{scale}]}}],
+                "meshes":[{{"primitives":[{{"attributes":{{"POSITION":{corners},"NORMAL":{normals}}}}}]}}]"#
+            ),
+        );
+        let (figure, _) = read(&path).unwrap();
+        for corner in &figure.parts[0].corners {
+            is_near(&corner.normal, &expected);
+        }
+    }
+}
+
+/// The FBX of [`fbx`] with something in it changed.
+fn changed(folder: &Folder, changes: &[(&str, &str)]) -> Read {
+    let mut text = fbx([(0, 1), (1, 1), (2, 1)], 100.0);
+    for (was, is) in changes {
+        assert!(text.contains(was), "{was}");
+        text = text.replacen(was, is, 1);
+    }
+    let path = folder.0.join("a.fbx");
+    fs::write(&path, text).unwrap();
+    read(&path).unwrap()
+}
+
+#[test]
+fn an_fbx_moves_only_by_its_keys() {
+    // MODEL-23: a curve that goes on behind its last key, and a value without a key.
+    let folder = Folder::new();
+    let (figure, _) = changed(
+        &folder,
+        &[
+            // Another curve goes on for a second.
+            (
+                "KeyAttrRefCount: *1 { a: 2 }\n",
+                "KeyAttrRefCount: *1 { a: 2 }\n Post-Extrapolation: {\n  Type: R\n  Repetition: -1\n }\n",
+            ),
+            (
+                "Connections: {\n",
+                "Connections: {\n C: \"OO\",24,21\n C: \"OP\",24,2, \"Lcl Translation\"\n C: \"OP\",25,24, \"d|X\"\n C: \"OO\",26,21\n C: \"OP\",26,1, \"Lcl Rotation\"\n",
+            ),
+            (
+                "AnimationCurve: 23,",
+                "AnimationCurveNode: 24, \"AnimCurveNode::T\", \"\" { }\nAnimationCurveNode: 26, \"AnimCurveNode::R\", \"\" { Properties70: {\n P: \"d|X\", \"Number\", \"\", \"A\",0\n P: \"d|Y\", \"Number\", \"\", \"A\",0\n P: \"d|Z\", \"Number\", \"\", \"A\",0\n }\n }\nAnimationCurve: 25, \"AnimCurve::\", \"\" { KeyVer: 4008\n KeyTime: *2 { a: 0,46186158000 }\n KeyValueFloat: *2 { a: 0,1 }\n KeyAttrFlags: *1 { a: 4 }\n KeyAttrDataFloat: *4 { a: 0,0,0,0 }\n KeyAttrRefCount: *1 { a: 2 }\n }\nAnimationCurve: 23,",
+            ),
+            (
+                "\"A\",0,100,0\n",
+                "\"A\",0,100,0\n P: \"Lcl Rotation\", \"Lcl Rotation\", \"\", \"A\",0,0,90\n",
+            ),
+        ],
+    );
+    let postures: Vec<&[Lie]> = figure.motions[0].poses.chunks(3).collect();
+    assert_eq!(postures.len(), 61);
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    for (n, posture) in postures.iter().enumerate() {
+        let x = 20.0 * (n as f32 / 30.0).min(1.0);
+        assert!(
+            (posture[0].pos[0] - x).abs() < 1e-3,
+            "{n}: {:?}",
+            posture[0]
+        );
+        is_near(&posture[0].rot, &[half, 0.0, 0.0, half]);
+    }
+}
+
+#[test]
+fn an_fbx_shows_its_colour_where_its_picture_is_missing() {
+    // MODEL-29, MODEL-30.
+    let folder = Folder::new();
+    image::RgbImage::from_pixel(2, 2, image::Rgb([255, 0, 0]))
+        .save(folder.0.join("there.png"))
+        .unwrap();
+    for (name, image, color, many) in [
+        ("missing.png", -1, [0.8, 0.2, 0.1, 1.0], 1),
+        ("there.png", 0, [1.0; 4], 0),
+        ("", -1, [0.8, 0.2, 0.1, 1.0], 0),
+    ] {
+        let texture = format!(
+            "Texture: 6, \"Texture::t\", \"\" {{ Type: \"TextureVideoClip\"\n Version: 202\n FileName: \"{name}\"\n RelativeFilename: \"{name}\"\n }}\nDeformer: 10,"
+        );
+        let (figure, missed) = changed(
+            &folder,
+            &[
+                ("Deformer: 10,", &texture),
+                (
+                    "Connections: {\n",
+                    "Connections: {\n C: \"OP\",6,5, \"DiffuseColor\"\n",
+                ),
+            ],
+        );
+        let part = &figure.parts[0];
+        assert_eq!((part.image, missed.len()), (image, many), "{name}");
+        is_near(&part.color, &color);
+    }
+}
+
+#[test]
+fn an_fbx_that_is_stretched_stays_so_where_its_keys_say_the_same() {
+    // MODEL-18, and MODEL-45 in a mirror image.
+    let folder = Folder::new();
+    let skin = "\"Model::skin\", \"Mesh\" { Version: 232\n Properties70: {\n";
+    let curves = |last: f64| {
+        format!(
+            "AnimationCurveNode: 24, \"AnimCurveNode::S\", \"\" {{ Properties70: {{\n P: \"d|X\", \"Number\", \"\", \"A\",-2\n P: \"d|Y\", \"Number\", \"\", \"A\",1\n P: \"d|Z\", \"Number\", \"\", \"A\",1\n }}\n }}\nAnimationCurve: 25, \"AnimCurve::\", \"\" {{ KeyVer: 4008\n KeyTime: *2 {{ a: 0,4618615800 }}\n KeyValueFloat: *2 {{ a: -2,{last} }}\n KeyAttrFlags: *1 {{ a: 4 }}\n KeyAttrDataFloat: *4 {{ a: 0,0,0,0 }}\n KeyAttrRefCount: *1 {{ a: 2 }}\n }}\nAnimationCurve: 23,"
+        )
+    };
+    for (last, scale, right) in [(-2.0, 1.0, -20.0), (-4.0, 2.0f32.cbrt(), 10.0)] {
+        let (figure, _) = changed(
+            &folder,
+            &[
+                (
+                    skin,
+                    &format!("{skin} P: \"Lcl Scaling\", \"Lcl Scaling\", \"\", \"A\",-2,1,1\n"),
+                ),
+                ("AnimationCurve: 23,", &curves(last)),
+                // Without the skin the part hangs at its node.
+                (" C: \"OO\",10,4\n", ""),
+                (
+                    "Connections: {\n",
+                    "Connections: {\n C: \"OO\",24,21\n C: \"OP\",24,3, \"Lcl Scaling\"\n C: \"OP\",25,24, \"d|X\"\n",
+                ),
+            ],
+        );
+        is_near(&[figure.joints[2].rest.scale], &[scale]);
+        let corners = &figure.parts[0].corners;
+        let place = corners.iter().position(|of| of.pos[0].abs() > 1.0);
+        let place = place.unwrap();
+        is_near(&corners[place].pos, &[right, 0.0, 0.0]);
+        // The second of the file; in a mirror image the corners run the other way.
+        assert_eq!(place, if last == -2.0 { 2 } else { 1 });
+    }
+}

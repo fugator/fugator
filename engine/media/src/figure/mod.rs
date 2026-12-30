@@ -23,9 +23,12 @@ use solid::{Matrix, Point, Stands};
 const RATE: f64 = 60.0;
 /// The most bytes that are read of a file.
 const LARGEST: u64 = 1 << 31;
-/// How many corners a figure has at most, and how many lies its motions together: half a gigabyte of each.
+/// How many corners a figure has at most: half a gigabyte.
 const MOST: usize = 1 << 23;
-const MOST_LIES: usize = 1 << 24;
+/// How many lies its motions have together at most, and how many `bind` of all its parts, each of which has one for every
+/// joint.
+const MOST_LIES: usize = 1 << 22;
+const MOST_BINDS: usize = 1 << 23;
 
 /// What stands in a file, whatever its format.
 #[derive(Default)]
@@ -45,8 +48,8 @@ struct Knot {
     name: String,
     parent: Option<usize>,
     rest: Stands,
-    /// Whether a motion changes how large it is.
-    grows: bool,
+    /// Whether a motion has keys for how large it is.
+    has_keys: bool,
 }
 
 /// A motion as curves.
@@ -74,6 +77,8 @@ struct Net {
 #[derive(Clone, Copy)]
 struct Material {
     color: [f32; 4],
+    /// With which colour its picture is multiplied, where that is there.
+    beneath: [f32; 4],
     /// The place of its picture among those of the file.
     picture: Option<usize>,
 }
@@ -133,7 +138,8 @@ fn built(scene: Scene<'_>) -> Built {
         pictures,
         mut missed,
     } = scene;
-    let baked = baked(&knots, &mut missed);
+    let grows = grows(&knots, &motions)?;
+    let baked = baked(&knots, &grows, &mut missed);
     let rests: Vec<Lie> = knots
         .iter()
         .zip(&baked)
@@ -152,9 +158,10 @@ fn built(scene: Scene<'_>) -> Built {
     if count > MOST / 3 {
         return Err(format!("{count} triangles are more than the engine reads"));
     }
+    let mut left = MOST_BINDS;
     let mut parts = Vec::new();
     for net in in_the_order_of_their_knots(nets) {
-        parts_of(net, &knots, &baked, (&materials, &places), &mut parts);
+        parts_of(net, &baked, (&materials, &places), &mut left, &mut parts)?;
     }
     let figure = Figure {
         joints,
@@ -170,22 +177,20 @@ fn built(scene: Scene<'_>) -> Built {
 
 /// For each node the scales that stand in the corners of its parts without a skin, and in what binds a skin to it, if they do
 /// (MODEL-18).
-fn baked(knots: &[Knot], missed: &mut Vec<(String, String)>) -> Vec<Option<Point>> {
+fn baked(knots: &[Knot], grows: &[bool], missed: &mut Vec<(String, String)>) -> Vec<Option<Point>> {
     let mut has_below = vec![false; knots.len()];
     for knot in knots {
         if let Some(parent) = knot.parent {
             has_below[parent] = true;
         }
     }
-    let baked = knots.iter().zip(has_below).map(|(knot, has_below)| {
+    let of_each = knots.iter().zip(has_below).zip(grows);
+    let baked = of_each.map(|((knot, has_below), grows)| {
         let [x, y, z] = knot.rest.scales;
-        // What a file has computed is seldom the same to the last digit.
-        let (largest, least) = (x.max(y).max(z), x.min(y).min(z));
-        let is_even = largest - least <= largest / 100_000.0;
-        if is_even {
+        if is_even(knot.rest.scales) {
             return None;
         }
-        if !has_below && !knot.grows {
+        if !has_below && !grows {
             return Some([x, y, z]);
         }
         missed.push((
@@ -195,6 +200,50 @@ fn baked(knots: &[Knot], missed: &mut Vec<(String, String)>) -> Vec<Option<Point
         None
     });
     baked.collect()
+}
+
+/// Whether a size is the same along each axis and not below 0. What a file has computed is seldom the same to the last digit.
+fn is_even([x, y, z]: Point) -> bool {
+    let (largest, least) = (x.max(y).max(z), x.min(y).min(z));
+    largest - least <= largest / 100_000.0
+}
+
+/// How many postures a motion has (MODEL-22).
+fn postures(motion: &Moves<'_>) -> Result<usize, String> {
+    let (begin, end) = motion.span;
+    let steps = ((end - begin) * RATE + 0.5).floor();
+    match steps >= 0.0 && steps < MOST_LIES as f64 {
+        true => Ok(steps as usize + 1),
+        false => Err(is_too_long(motion)),
+    }
+}
+
+fn is_too_long(motion: &Moves<'_>) -> String {
+    format!(
+        "with the motion {:?} its motions are longer than the engine reads",
+        motion.name
+    )
+}
+
+/// Whether a motion changes how large each node is, as far as that matters for its rest (MODEL-18). Many programs write keys
+/// that all say the same.
+fn grows(knots: &[Knot], motions: &[Moves<'_>]) -> Result<Vec<bool>, String> {
+    let mut grows = vec![false; knots.len()];
+    for motion in motions {
+        let count = postures(motion)?;
+        for (knot, stands) in &motion.moved {
+            let of = &knots[*knot];
+            if !of.has_keys || grows[*knot] || is_even(of.rest.scales) {
+                continue;
+            }
+            grows[*knot] = (0..count).any(|n| {
+                let there = stands(motion.span.0 + n as f64 / RATE).scales;
+                let is_same = |(a, b): (f64, &f64)| (a - b).abs() <= b.abs() / 100_000.0;
+                !there.into_iter().zip(&of.rest.scales).all(is_same)
+            });
+        }
+    }
+    Ok(grows)
 }
 
 fn lies(stands: &Stands, baked: &Option<Point>) -> Lie {
@@ -231,20 +280,12 @@ fn sampled(
     let mut left = MOST_LIES;
     let mut sampled = Vec::new();
     for motion in motions {
-        let (begin, end) = motion.span;
-        let steps = ((end - begin) * RATE + 0.5).floor();
-        let is_too_long = || {
-            format!(
-                "the motion {:?} is longer than the engine reads",
-                motion.name
-            )
-        };
-        if !(steps >= 0.0 && steps < MOST_LIES as f64) {
-            return Err(is_too_long());
-        }
-        let count = steps as usize + 1;
-        let needs = count * rests.len();
-        left = left.checked_sub(needs).ok_or_else(is_too_long)?;
+        let begin = motion.span.0;
+        let count = postures(&motion)?;
+        let needs = count.saturating_mul(rests.len());
+        left = left
+            .checked_sub(needs)
+            .ok_or_else(|| is_too_long(&motion))?;
         let mut poses: Vec<Lie> = Vec::with_capacity(needs);
         for _ in 0..count {
             poses.extend(rests);
@@ -260,6 +301,7 @@ fn sampled(
         }
         sampled.push(Motion {
             name: motion.name,
+            postures: count,
             poses,
         });
     }
@@ -316,12 +358,12 @@ fn in_the_order_of_their_knots(mut nets: Vec<Net>) -> Vec<Net> {
 /// Adds the parts of this mesh, one for each of its materials (MODEL-27).
 fn parts_of(
     net: Net,
-    knots: &[Knot],
     baked: &[Option<Point>],
     (materials, places): (&[Material], &[i32]),
+    left: &mut usize,
     parts: &mut Vec<Part>,
-) {
-    let mut bind = vec![Lie::NONE; knots.len()];
+) -> Result<(), String> {
+    let mut bind = vec![Lie::NONE; baked.len()];
     for (joint, matrix) in net.skin.iter().flatten() {
         // The scales of a joint that stand in the corners of its parts are missing there.
         let matrix = baked[*joint].map_or(*matrix, |scales| solid::after(&stretch(scales), matrix));
@@ -333,18 +375,34 @@ fn parts_of(
         if let Some(stretch) = &stretch {
             stretched(&mut corners, stretch);
         }
-        let place = *found.entry(material).or_insert_with(|| {
-            let of = material.map(|material| materials[material]);
-            parts.push(Part {
-                corners: Vec::new(),
-                bind: bind.clone(),
-                color: of.map_or([1.0; 4], |of| of.color),
-                image: of.and_then(|of| of.picture).map_or(-1, |of| places[of]),
-            });
-            parts.len() - 1
-        });
+        for corner in &mut corners {
+            if corner.normal == NOWHERE {
+                corner.normal = FORWARD;
+            }
+        }
+        let place = match found.get(&material) {
+            Some(&place) => place,
+            None => {
+                *left = left.checked_sub(bind.len()).ok_or_else(|| {
+                    let (parts, joints) = (parts.len() + 1, bind.len());
+                    format!("{parts} parts, each with a lie for all of {joints} joints, are more than the engine reads")
+                })?;
+                let of = material.map(|material| materials[material]);
+                let image = of.and_then(|of| of.picture).map_or(-1, |of| places[of]);
+                let color = of.map_or([1.0; 4], |of| if image < 0 { of.color } else { of.beneath });
+                parts.push(Part {
+                    corners: Vec::new(),
+                    bind: bind.clone(),
+                    color,
+                    image,
+                });
+                found.insert(material, parts.len() - 1);
+                parts.len() - 1
+            }
+        };
         parts[place].corners.extend(corners);
     }
+    Ok(())
 }
 
 fn stretch(scales: Point) -> Matrix {
@@ -354,20 +412,24 @@ fn stretch(scales: Point) -> Matrix {
 
 /// The corners of a triangle where the matrix brings them. In a mirror image they run the other way (MODEL-45).
 fn stretched(corners: &mut [Corner; 3], matrix: &Matrix) {
-    let back = solid::undone(matrix);
     for corner in corners.iter_mut() {
         corner.pos = solid::placed(matrix, corner.pos.map(f64::from)).map(|k| k as f32);
-        let normal =
-            back.and_then(|back| solid::unit(solid::turned(&back, corner.normal.map(f64::from))));
-        corner.normal = normal.unwrap_or(FORWARD).map(|k| k as f32);
+        corner.normal = normal_of(solid::turned(matrix, corner.normal.map(f64::from)));
     }
     if solid::volume(matrix) < 0.0 {
         corners.swap(1, 2);
     }
 }
 
-/// The normal of what has no area.
-const FORWARD: Point = [0.0, 0.0, 1.0];
+/// The normal of what has none (MODEL-42).
+const FORWARD: [f32; 3] = [0.0, 0.0, 1.0];
+/// What stands there until every corner is where it belongs.
+const NOWHERE: [f32; 3] = [0.0; 3];
+
+/// This normal with the length 1 (MODEL-38); [`NOWHERE`] where it has no length.
+fn normal_of(of: Point) -> [f32; 3] {
+    solid::unit(of).map_or(NOWHERE, |of| of.map(|k| k as f32))
+}
 
 /// The joints that pull most at a corner, and how much (MODEL-31); without any it hangs at its own node (MODEL-32).
 fn pulled(pulls: impl IntoIterator<Item = (usize, f64)>, own: usize) -> ([i32; 4], [f32; 4]) {
@@ -397,7 +459,7 @@ fn pulled(pulls: impl IntoIterator<Item = (usize, f64)>, own: usize) -> ([i32; 4
 /// Gives the corners of a triangle the normal of the triangle (MODEL-38).
 fn faceted(corners: &mut [Corner; 3]) {
     let normal = solid::normal(corners.map(|corner| corner.pos.map(f64::from)));
-    let normal = normal.unwrap_or(FORWARD).map(|k| k as f32);
+    let normal = normal.map_or(NOWHERE, |of| of.map(|k| k as f32));
     for corner in corners {
         corner.normal = normal;
     }

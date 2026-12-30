@@ -108,9 +108,16 @@ pub(super) fn placed(of: &Matrix, p: Point) -> Point {
     of.map(|[x, y, z, w]| x * p[0] + y * p[1] + z * p[2] + w)
 }
 
-/// The normal of what this matrix moves, by what undoes it; also at one that is stretched.
-pub(super) fn turned(undone: &Matrix, normal: Point) -> Point {
-    [0, 1, 2].map(|k| (0..3).map(|n| undone[n][k] * normal[n]).sum())
+/// Where the normal of what this matrix moves points, of any length: also of one that is stretched, or pressed flat.
+pub(super) fn turned(of: &Matrix, normal: Point) -> Point {
+    let rows = of.map(|[x, y, z, _]| [x, y, z]);
+    let way = if volume(of) < 0.0 { -1.0 } else { 1.0 };
+    let across = [
+        cross(rows[1], rows[2]),
+        cross(rows[2], rows[0]),
+        cross(rows[0], rows[1]),
+    ];
+    across.map(|row| way * dot(row, normal))
 }
 
 /// How large the space becomes; below 0 for a mirror image.
@@ -258,7 +265,7 @@ mod tests {
             let there = matrix(&of);
             let moved = triangle.map(|p| placed(&there, p));
             let own = normal(moved).unwrap();
-            let with = unit(turned(&undone(&there).unwrap(), normal(triangle).unwrap())).unwrap();
+            let with = unit(turned(&there, normal(triangle).unwrap())).unwrap();
             // In a mirror image the corners run the other way.
             let way = if volume(&there) < 0.0 { -1.0 } else { 1.0 };
             assert!((dot(own, with) - way).abs() < 1e-9, "{of:?}");

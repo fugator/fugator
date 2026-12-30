@@ -118,8 +118,11 @@ the one of the file stands still.
 - glTF is read here, in Rust alone. FBX is read by ufbx, which is written in C, so the building needs a compiler for C.
 - A picture that an FBX names lies where the file says, or beside it. One in another folder of the computer on which it was
   made is looked for by its name beside the model.
-- A figure has at most 2.8 million triangles, and its motions together 16.8 million postures of a joint, such as 100 joints
-  for 46 minutes. A file has at most 2 GB.
+- A figure has at most 2.8 million triangles, and its motions together 4.2 million postures of a joint, such as 100 joints
+  for 11 minutes. Parts times joints are at most 8.4 million, as each part has a `bind` for every joint. A file has at most
+  2 GB. What has more is no figure (MODEL-04), and `play` says what there is too much of.
+- Textures of an FBX that name the same file have one picture. Where an FBX itself holds different pictures under one such
+  name, all of them show the first, as ufbx joins them.
 - A recording holds the joints, motions, colours, `bind` and the sizes of the pictures of a figure, and not its triangles, as
   a program can do nothing with these but draw them. So `run` computes the same with it and shows no figure. The line of a long
   motion is long: one of 18 seconds with 69 joints takes some 10 MB.

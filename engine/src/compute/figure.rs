@@ -55,12 +55,7 @@ fn of_a_figure(figure: &Figure) -> Data {
         Data::Int(row(joints, |joint| joint.parent)),
         poses(&rests),
     ];
-    // An empty motion has no posture, and without joints every posture is empty.
-    let postures = motions.iter().map(|motion| match joints.len() {
-        0 => motion.poses.len(),
-        many => motion.poses.len() / many,
-    });
-    let postures: Vec<usize> = postures.collect();
+    let postures: Vec<usize> = motions.iter().map(|motion| motion.postures).collect();
     let all: Vec<Lie> = motions
         .iter()
         .flat_map(|motion| motion.poses.iter().copied())

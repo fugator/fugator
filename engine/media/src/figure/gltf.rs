@@ -1,6 +1,8 @@
 //! glTF 2.0, as one file (`.glb`) or as JSON with files beside it (`.gltf`): one is a metre there, y points up and z
 //! forward, so nothing has to be turned (MODEL-33 to MODEL-35).
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use fugator::figure::Corner;
@@ -10,7 +12,8 @@ use fugator::media::Lies;
 use super::json::{count, items, number, numbers};
 use super::solid::{self, Matrix, Stands};
 use super::{
-    FORWARD, Knot, MOST, Material, Moves, Named, Net, Path, Scene, beside, faceted, pulled,
+    Knot, LARGEST, MOST, Material, Moves, NOWHERE, Named, Net, Path, Scene, beside, faceted,
+    normal_of, pulled,
 };
 
 /// What a file may need so that it is read. What it only uses may be left out by whoever does not know it.
@@ -30,6 +33,8 @@ const SHORT: usize = 5122;
 const UNSIGNED_SHORT: usize = 5123;
 const UNSIGNED_INT: usize = 5125;
 const FLOAT: usize = 5126;
+/// How many numbers are read out of a file at most: as many as the largest figure needs, a gigabyte.
+const MOST_NUMBERS: usize = 1 << 27;
 const TRIANGLES: usize = 4;
 const STRIP: usize = 5;
 const FAN: usize = 6;
@@ -41,6 +46,9 @@ struct Whole<'l> {
     behind: Option<Vec<u8>>,
     buffers: Vec<Vec<u8>>,
     lies: &'l dyn Lies,
+    /// What was read of its lists of numbers, by their places, as many parts share them, and how many numbers are left.
+    columns: RefCell<HashMap<usize, Rc<Column>>>,
+    left: Cell<usize>,
 }
 
 pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Result<Scene<'static>, String> {
@@ -67,6 +75,8 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Result<Scene<'static>, Stri
         behind: behind.map(<[u8]>::to_vec),
         buffers: Vec::new(),
         lies,
+        columns: RefCell::default(),
+        left: Cell::new(MOST_NUMBERS),
     };
     whole.buffers = whole.buffers()?;
     whole.scene()
@@ -152,9 +162,9 @@ const BROKEN: &str = "a list of numbers in it does not lie where the file says";
 
 /// The curve of one of the three things that a node does.
 struct Curve {
-    keys: Vec<f64>,
+    keys: Rc<Column>,
     /// What stands at each key; with tangents, what comes in before it and what goes out behind it.
-    values: Column,
+    values: Rc<Column>,
     goes: Goes,
 }
 
@@ -172,16 +182,17 @@ impl Curve {
             Goes::Smoothly => of(3 * k + 1),
             _ => of(k),
         };
-        let next = self.keys.partition_point(|&key| key <= time);
+        let keys = &self.keys.numbers;
+        let next = keys.partition_point(|&key| key <= time);
         if next == 0 {
             return value(0);
         }
         let last = next - 1;
-        if next == self.keys.len() || self.goes == Goes::InSteps {
+        if next == keys.len() || self.goes == Goes::InSteps {
             return value(last);
         }
-        let long = self.keys[next] - self.keys[last];
-        let t = (time - self.keys[last]) / long;
+        let long = keys[next] - keys[last];
+        let t = (time - keys[last]) / long;
         let (a, b) = (value(last), value(next));
         if self.goes == Goes::Straight {
             return match N {
@@ -236,11 +247,17 @@ impl Whole<'_> {
     }
 
     fn buffers(&self) -> Result<Vec<Vec<u8>>, String> {
+        let mut long = 0;
         let buffers = self.of("buffers").iter().enumerate().map(|(k, buffer)| {
-            match buffer.get("uri").and_then(Json::text) {
-                Some(uri) => self.behind_a_uri(uri),
-                None if k == 0 => Ok(self.behind.clone().unwrap_or_default()),
-                None => Ok(Vec::new()),
+            let bytes = match buffer.get("uri").and_then(Json::text) {
+                Some(uri) => self.behind_a_uri(uri)?,
+                None if k == 0 => self.behind.clone().unwrap_or_default(),
+                None => Vec::new(),
+            };
+            long += bytes.len() as u64;
+            match long > LARGEST {
+                true => Err("what it names is larger than two gigabytes".to_string()),
+                false => Ok(bytes),
             }
         });
         buffers.collect()
@@ -285,6 +302,15 @@ impl Whole<'_> {
         };
         let long = wide * each;
         let stride = stride.unwrap_or(long);
+        // Before there is room for them: a broken file may name any number.
+        let last = many.saturating_sub(1).checked_mul(stride)?;
+        let end = begin.checked_add(last)?.checked_add(long)?;
+        if many == 0 {
+            return Some(Vec::new());
+        }
+        if stride < long || end > bytes.len() {
+            return None;
+        }
         let is_shared = of.get("normalized") == Some(&Json::Bool(true));
         let mut numbers = Vec::with_capacity(many * each);
         for k in 0..many {
@@ -315,12 +341,21 @@ impl Whole<'_> {
         Some(numbers)
     }
 
-    fn column(&self, number: &Json) -> Result<Column, String> {
-        self.found(number).ok_or(BROKEN.to_string())
+    fn column(&self, number: &Json) -> Result<Rc<Column>, String> {
+        let place = count(number).ok_or(BROKEN)?;
+        if let Some(column) = self.columns.borrow().get(&place) {
+            return Ok(Rc::clone(column));
+        }
+        let accessor = self.of("accessors").get(place).ok_or(BROKEN)?;
+        let column = Rc::new(self.found(accessor).ok_or(BROKEN)?);
+        let left = self.left.get().checked_sub(column.numbers.len());
+        self.left
+            .set(left.ok_or("it has more numbers than the engine reads")?);
+        self.columns.borrow_mut().insert(place, Rc::clone(&column));
+        Ok(column)
     }
 
-    fn found(&self, number: &Json) -> Option<Column> {
-        let accessor = self.of("accessors").get(count(number)?)?;
+    fn found(&self, accessor: &Json) -> Option<Column> {
         let many = count(accessor.get("count")?)?;
         let kind = count(accessor.get("componentType")?)?;
         let each = match accessor.get("type")?.text()? {
@@ -391,19 +426,16 @@ impl Whole<'_> {
                 name: name.to_string(),
                 parent,
                 rest: rest(&nodes[node])?,
-                grows: grows[node],
+                has_keys: grows[node],
             })
         });
         let knots: Option<Vec<Knot>> = knots.collect();
         let mut nets = Vec::new();
+        let mut left = MOST / 3;
         for (knot, &(node, _)) in order.iter().enumerate() {
             if let Some(mesh) = nodes[node].get("mesh") {
-                nets.push(self.net(&nodes[node], mesh, knot, &places)?);
+                nets.push(self.net(&nodes[node], mesh, knot, &places, &mut left)?);
             }
-        }
-        let count: usize = nets.iter().map(|net| net.triangles.len()).sum();
-        if count > MOST / 3 {
-            return Err(format!("{count} triangles are more than the engine reads"));
         }
         Ok(Scene {
             knots: knots.ok_or("a node in it stands nowhere")?,
@@ -419,7 +451,7 @@ impl Whole<'_> {
         })
     }
 
-    /// The motions, and for each node whether one of them changes how large it is.
+    /// The motions, and for each node whether one of them has keys for how large it is.
     fn motions(
         &self,
         places: &[Option<usize>],
@@ -434,8 +466,8 @@ impl Whole<'_> {
             for channel in items(animation, "channels") {
                 let sampler = channel.get("sampler").and_then(count);
                 let sampler = sampler.and_then(|of| samplers.get(of)).ok_or(BROKEN)?;
-                let keys = self.column(sampler.get("input").ok_or(BROKEN)?)?.numbers;
-                if let (Some(&first), Some(&last)) = (keys.first(), keys.last()) {
+                let keys = self.column(sampler.get("input").ok_or(BROKEN)?)?;
+                if let (Some(&first), Some(&last)) = (keys.numbers.first(), keys.numbers.last()) {
                     span = (span.0.min(first), span.1.max(last));
                 }
                 let target = channel.get("target").ok_or(BROKEN)?;
@@ -458,11 +490,12 @@ impl Whole<'_> {
                 };
                 let values = self.column(sampler.get("output").ok_or(BROKEN)?)?;
                 let each = if goes == Goes::Smoothly { 3 } else { 1 };
-                let is_whole = values.each == [3, 4, 3][what] && values.len() == keys.len() * each;
-                if !is_whole || !keys.is_sorted() {
+                let is_whole =
+                    values.each == [3, 4, 3][what] && values.len() == keys.numbers.len() * each;
+                if !is_whole || !keys.numbers.is_sorted() {
                     return Err(BROKEN.to_string());
                 }
-                if keys.is_empty() {
+                if keys.numbers.is_empty() {
                     continue;
                 }
                 grows[node] |= what == 2;
@@ -520,6 +553,7 @@ impl Whole<'_> {
         mesh: &Json,
         knot: usize,
         places: &[Option<usize>],
+        left: &mut usize,
     ) -> Result<Net, String> {
         let mesh = count(mesh).and_then(|mesh| self.of("meshes").get(mesh));
         let mesh = mesh.ok_or("a mesh that it names is missing")?;
@@ -529,7 +563,7 @@ impl Whole<'_> {
             .transpose()?;
         let mut triangles = Vec::new();
         for primitive in items(mesh, "primitives") {
-            self.adds(primitive, skin.as_deref(), knot, &mut triangles)?;
+            self.adds(primitive, skin.as_deref(), knot, left, &mut triangles)?;
         }
         Ok(Net {
             knot,
@@ -564,6 +598,7 @@ impl Whole<'_> {
         primitive: &Json,
         skin: Option<&[(usize, Matrix)]>,
         knot: usize,
+        left: &mut usize,
         triangles: &mut Vec<([Corner; 3], Option<usize>)>,
     ) -> Result<(), String> {
         let mode = primitive.get("mode").map_or(Some(TRIANGLES), count);
@@ -603,14 +638,13 @@ impl Whole<'_> {
                 }
             }
             let (joints, weights) = pulled(pulling, knot);
-            let normal = normals.as_ref().map(|normals| normals.at::<3>(k));
-            let normal = match normal {
-                Some(normal) => solid::unit(normal?).unwrap_or(FORWARD),
-                None => FORWARD,
+            let normal = match &normals {
+                Some(normals) => normal_of(normals.at::<3>(k)?),
+                None => NOWHERE,
             };
             Some(Corner {
                 pos: positions.at::<3>(k)?.map(|of| of as f32),
-                normal: normal.map(|of| of as f32),
+                normal,
                 uv: match &uvs {
                     Some(uvs) => shows.uv(uvs.at(k)?),
                     None => [0.0; 2],
@@ -619,21 +653,18 @@ impl Whole<'_> {
                 weights,
             })
         };
-        let places: Vec<usize> = match primitive.get("indices") {
-            Some(indices) => self
-                .column(indices)?
-                .numbers
-                .iter()
-                .map(|&k| k as usize)
-                .collect(),
-            None => (0..positions.len()).collect(),
-        };
-        let corners: Option<Vec<Corner>> = (0..positions.len()).map(corner).collect();
-        let corners = corners.ok_or(BROKEN)?;
+        let indices = primitive.get("indices").map(|of| self.column(of));
+        let indices = indices.transpose()?;
+        let many = indices
+            .as_ref()
+            .map_or(positions.len(), |of| of.numbers.len());
         let of_three = match mode {
-            TRIANGLES => places.len() / 3,
-            _ => places.len().saturating_sub(2),
+            TRIANGLES => many / 3,
+            _ => many.saturating_sub(2),
         };
+        *left = left
+            .checked_sub(of_three)
+            .ok_or("it has more triangles than the engine reads")?;
         for k in 0..of_three {
             let three = match mode {
                 TRIANGLES => [3 * k, 3 * k + 1, 3 * k + 2],
@@ -642,11 +673,13 @@ impl Whole<'_> {
                 STRIP => [k, k + 1, k + 2],
                 _ => [k + 1, k + 2, 0],
             };
-            let mut three = three.map(|k| corners.get(places[k]).copied());
-            let [Some(a), Some(b), Some(c)] = &mut three else {
+            let [Some(a), Some(b), Some(c)] = three.map(|k| {
+                let place = indices.as_ref().map_or(k, |of| of.numbers[k] as usize);
+                corner(place)
+            }) else {
                 return Err(BROKEN.to_string());
             };
-            let mut three = [*a, *b, *c];
+            let mut three = [a, b, c];
             if normals.is_none() {
                 faceted(&mut three);
             }
@@ -690,8 +723,10 @@ impl Whole<'_> {
                 .and_then(|of| of.get(WEBP)?.get("source"));
             count(as_webp.or(of.get("source"))?)
         });
+        let color = [r * a, g * a, b * a, a].map(|of| of as f32);
         Material {
-            color: [r * a, g * a, b * a, a].map(|of| of as f32),
+            color,
+            beneath: color,
             picture: picture.filter(|&of| of < self.of("images").len()),
         }
     }

@@ -2,25 +2,40 @@
 //! and measures them anew (MODEL-33 to MODEL-35).
 
 use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
 
 use fugator::figure::Corner;
 use fugator::media::Lies;
 use ufbx::{
-    AnimStack, CoordinateAxes, FileFormat, InheritModeHandling, LoadOpts, Matrix as Rows, Mesh,
-    Node, SpaceConversion, Transform, Vec2, Vec3,
+    AllocatorOpts, AnimOpts, AnimRoot, AnimStack, CoordinateAxes, FileFormat, InheritModeHandling,
+    ListOpt, LoadOpts, Matrix as Rows, Mesh, Node, PropOverrideDesc, SpaceConversion, StringOpt,
+    Transform, Vec2, Vec3, Vec4,
 };
 
 use super::solid::{self, Matrix, Point, Stands};
 use super::{
-    Built, FORWARD, Knot, MOST, Material, Moves, Named, Net, Path, Scene, beside, built, faceted,
-    pulled,
+    Built, Knot, MOST, Material, Moves, NOWHERE, Named, Net, Path, Scene, beside, built, faceted,
+    normal_of, pulled,
 };
 
-/// Only what the keys say, whatever a curve is to do beside them (MODEL-23).
-const BETWEEN_THE_KEYS: u32 = 1;
+/// Only what the keys say, whatever a curve is to do beside them (MODEL-23): `TransformFlags::NO_EXTRAPOLATION`, as a number,
+/// for the crate takes one and does not give the one of its own.
+const BETWEEN_THE_KEYS: u32 = 0x80;
+/// What moves a node.
+const PLACE: &str = "Lcl Translation";
+const TURN: &str = "Lcl Rotation";
+const SIZE: &str = "Lcl Scaling";
+/// How much memory ufbx takes at most for a file, and beside it while it reads.
+const MOST_BYTES: usize = 1 << 32;
 
 pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Built {
+    let limited = || AllocatorOpts {
+        memory_limit: MOST_BYTES,
+        ..Default::default()
+    };
     let opts = LoadOpts {
+        temp_allocator: limited(),
+        result_allocator: limited(),
         file_format: FileFormat::Fbx,
         target_axes: CoordinateAxes::right_handed_y_up(),
         target_unit_meters: 1.0,
@@ -53,10 +68,10 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Built {
         );
     }
     let mut grows = BTreeSet::new();
-    let motions = scene.anim_stacks.iter();
-    let motions = motions
-        .filter_map(|stack| moves(stack, &order, &places, &mut grows))
-        .collect();
+    let mut motions = Vec::new();
+    for stack in &scene.anim_stacks {
+        motions.extend(moves(&scene, stack, &order, &places, &mut grows)?);
+    }
     let knots = order
         .iter()
         .enumerate()
@@ -64,7 +79,7 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Built {
             name: node.element.name.to_string(),
             parent: *parent,
             rest: stands(&node.local_transform),
-            grows: grows.contains(&place),
+            has_keys: grows.contains(&place),
         });
     let knots = knots.collect();
     let count: usize = order
@@ -84,16 +99,9 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Built {
         let (map, factor) = (&material.pbr.base_color, &material.pbr.base_factor);
         let picture = map.texture.as_ref().filter(|_| map.texture_enabled);
         let picture = picture.and_then(|texture| shown(texture));
-        let Vec3 { x, y, z } = Vec3 {
-            x: map.value_vec4.x,
-            y: map.value_vec4.y,
-            z: map.value_vec4.z,
-        };
-        // A picture takes the place of the colour.
-        let [r, g, b] = if picture.is_some() || !map.has_value {
-            [1.0; 3]
-        } else {
-            [x, y, z]
+        let [r, g, b] = match map.has_value {
+            true => [map.value_vec4.x, map.value_vec4.y, map.value_vec4.z],
+            false => [1.0; 3],
         };
         let factor = if factor.has_value {
             factor.value_vec4.x
@@ -102,6 +110,8 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Built {
         };
         Material {
             color: [r * factor, g * factor, b * factor, 1.0].map(|of| of as f32),
+            // A picture takes the place of the colour.
+            beneath: [factor, factor, factor, 1.0].map(|of| of as f32),
             picture: picture.map(|texture| texture.file_index as usize),
         }
     });
@@ -129,27 +139,29 @@ pub(super) fn read(bytes: &[u8], lies: &dyn Lies) -> Built {
     })
 }
 
-/// The picture that a texture shows, itself or as the first of those that it lays over one another.
+/// The picture that a texture shows, itself or as the first of those that it lays over one another; none where it names no
+/// file.
 fn shown(texture: &ufbx::Texture) -> Option<&ufbx::Texture> {
-    match texture.has_file {
-        true => Some(texture),
-        false => texture.file_textures.iter().next().map(|of| &**of),
-    }
+    let laid = texture.file_textures.iter().map(|of| &**of);
+    std::iter::once(texture).chain(laid).find(|of| of.has_file)
 }
 
 /// A motion with its curves; none where it has no key.
 fn moves<'s>(
+    scene: &ufbx::Scene,
     stack: &'s AnimStack,
     order: &[(&'s Node, Option<usize>)],
     places: &HashMap<u32, usize>,
     grows: &mut BTreeSet<usize>,
-) -> Option<Moves<'s>> {
+) -> Result<Option<Moves<'s>>, String> {
     let by_element: HashMap<u32, usize> = order
         .iter()
         .map(|(node, _)| (node.element.element_id, places[&node.element.typed_id]))
         .collect();
     let mut span = (f64::INFINITY, f64::NEG_INFINITY);
     let mut moved = BTreeSet::new();
+    let mut without_keys = BTreeSet::new();
+    let mut with_keys = BTreeSet::new();
     for prop in stack
         .layers
         .iter()
@@ -161,19 +173,61 @@ fn moves<'s>(
             span = (span.0.min(curve.min_time), span.1.max(curve.max_time));
             has_keys = true;
         }
-        let place = by_element.get(&prop.element.element_id);
-        if let Some(&place) = place.filter(|_| has_keys) {
+        let Some(&place) = by_element.get(&prop.element.element_id) else {
+            continue;
+        };
+        let what = [PLACE, TURN, SIZE]
+            .into_iter()
+            .find(|&what| what == &*prop.prop_name);
+        if has_keys {
             moved.insert(place);
-            if &*prop.prop_name == "Lcl Scaling" {
+            with_keys.extend(what.map(|what| (place, what)));
+            if what == Some(SIZE) {
                 grows.insert(place);
             }
+        } else {
+            without_keys.extend(what.map(|what| (place, what)));
         }
     }
+    // What has no key stays as in the rest, also where the motion names a value for it without one.
+    let stays = without_keys.difference(&with_keys).map(|&(place, what)| {
+        let element = &order[place].0.element;
+        let still = if what == SIZE { 1.0 } else { 0.0 };
+        let [x, y, z] = element.props.find_prop(what).map_or([still; 3], |of| {
+            [of.value_vec4.x, of.value_vec4.y, of.value_vec4.z]
+        });
+        PropOverrideDesc {
+            element_id: element.element_id,
+            prop_name: StringOpt::Ref(what),
+            value: Vec4 { x, y, z, w: 0.0 },
+            ..Default::default()
+        }
+    });
+    let stays: Vec<_> = stays.collect();
+    let anim: Option<Rc<AnimRoot>> = if stays.is_empty() {
+        None
+    } else {
+        let layers: Vec<u32> = stack
+            .layers
+            .iter()
+            .map(|layer| layer.element.typed_id)
+            .collect();
+        let opts = AnimOpts {
+            layer_ids: ListOpt::Ref(&layers),
+            prop_overrides: ListOpt::Ref(&stays),
+            ..Default::default()
+        };
+        let anim = ufbx::create_anim(scene, opts);
+        Some(Rc::new(
+            anim.map_err(|error| error.description.to_string())?,
+        ))
+    };
     let moved = moved.into_iter().map(|place| {
         let node = order[place].0;
+        let anim = anim.clone();
         let at = move |time| {
             stands(&ufbx::evaluate_transform_flags(
-                &stack.anim,
+                anim.as_deref().map_or(&stack.anim, |of| of),
                 node,
                 time,
                 BETWEEN_THE_KEYS,
@@ -181,11 +235,11 @@ fn moves<'s>(
         };
         (place, Box::new(at) as Path<'s>)
     });
-    (span.0 <= span.1).then(|| Moves {
+    Ok((span.0 <= span.1).then(|| Moves {
         name: stack.element.name.to_string(),
         span,
         moved: moved.collect(),
-    })
+    }))
 }
 
 /// The mesh of a node.
@@ -251,12 +305,12 @@ fn net(node: &Node, knot: usize, places: &HashMap<u32, usize>) -> Option<Net> {
                     .vertex_normal
                     .exists
                     .then(|| point(mesh.vertex_normal[place]));
-                let normal = normal.and_then(|of| solid::unit(solid::turned(&out_of_it?, of)));
                 let (joints, weights) = pulled(pulls(mesh.vertex_indices[place] as usize), knot);
                 Corner {
                     pos: solid::placed(&into_the_node, point(mesh.vertex_position[place]))
                         .map(|of| of as f32),
-                    normal: normal.unwrap_or(FORWARD).map(|of| of as f32),
+                    normal: normal
+                        .map_or(NOWHERE, |of| normal_of(solid::turned(&into_the_node, of))),
                     uv: shows.uv(place),
                     joints,
                     weights,

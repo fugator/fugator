@@ -155,6 +155,7 @@ fn figure(joints: usize) -> Figure {
         joints: chain.collect(),
         motions: vec![Motion {
             name: "goes".to_string(),
+            postures: joints,
             poses: (0..joints * joints).map(lie).collect(),
         }],
         parts: vec![Part {
