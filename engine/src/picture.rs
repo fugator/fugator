@@ -325,7 +325,7 @@ fn stored(data: &[u8]) -> Vec<u8> {
 /// opacity of each texel, as they stand there. None where another program has written it, or it is not whole.
 pub(crate) fn read(file: &[u8]) -> Option<([u32; 2], Vec<u8>)> {
     let mut rest = file.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
-    let (mut head, mut data) = (None, None);
+    let (mut head, mut data, mut has_ended) = (None, None, false);
     while let Some((length, behind)) = rest.split_first_chunk() {
         let length = usize::try_from(u32::from_be_bytes(*length)).ok()?;
         let (named, behind) = behind.split_at_checked(length.checked_add(4)?)?;
@@ -338,9 +338,13 @@ pub(crate) fn read(file: &[u8]) -> Option<([u32; 2], Vec<u8>)> {
             // Whoever writes more than one of them has not been this engine.
             (b"IDAT", of) if data.is_none() => data = Some(of),
             (b"IDAT", _) => return None,
+            (b"IEND", _) => has_ended = true,
             _ => {}
         }
         rest = behind;
+    }
+    if !has_ended || !rest.is_empty() {
+        return None;
     }
     let (width, head) = head?.split_first_chunk()?;
     let (height, kind) = head.split_first_chunk()?;
@@ -525,14 +529,14 @@ mod tests {
     #[test]
     fn a_file_is_read_back() {
         for size in [[1, 1], [3, 2], [190, 100]] {
-            let count = size.iter().product::<usize>();
+            let count = size.iter().product::<u32>() as usize;
             let light = |of: usize| (0..count).map(|k| ((k * of) % 97) as f32 / 96.0).collect();
             let grey = Texels::Float(light(1));
             let colour = [light(1), light(2), light(3), vec![1.0; count]].map(Texels::Float);
             for texels in [grey, Texels::Vector(colour.to_vec())] {
                 let picture = Picture::of(&raster(&size, texels)).unwrap();
                 let file = picture.png();
-                let read_back = (size.map(|side| side as u32), picture.rgba());
+                let read_back = (size, picture.rgba());
                 assert_eq!(read(&file), Some(read_back));
                 for at in 0..file.len().min(300) {
                     assert_eq!(read(&file[..at]), None, "{at}");
