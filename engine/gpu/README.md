@@ -131,15 +131,16 @@ CPU made `Float` of it first and 33 MB went up for every pass that read it. Wher
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
 28 now; no card was measured.
 
-What stands, such as all pictures of a folder from which each texel chooses one, need not be copied in each tick. Where a pass
-reads 1 MiB or more of what lies on the card, and at least half of it was what a pass before it read at the same places, its
-buffer stays from then on, and the card copies only the rasters that are other ones than before (`src/standing.rs`). So a
-picture that stands is copied in two ticks and not in the third. Such buffers have up to 1 GiB together, and what 256
-such passes have read is known. Where there is no room for all, those stay that are there, and the others are copied in each tick as
-before. One that no pass has read for 60 ticks goes. Where the card has no memory left, all of them go at once, and from then on
-half as much stays at most. `Gpu::copied` counts what is copied. With a driver in software on those four cores, a tick at 1280 x
-720 of a wall of 8 pictures of that size took 52 ms before and takes 30 now, and one of 12 pictures of 640 x 360 took 37 and
-takes 28; no card was measured.
+What stands, such as all pictures of a folder from which each texel chooses one, need not be copied in each tick. Where a
+pass reads 1 MiB or more of what lies on the card, and at least half of it was what a pass before it read at the same places,
+its buffer stays from then on, and the card copies only the rasters that are other ones than before (`src/standing.rs`). So a
+picture that stands is copied in two ticks and not in the third. Such buffers have up to 1 GiB together, and what 256 such
+passes have read is known. Where there is no room for all, those stay that are there, and the others are copied in each tick
+as before. One that no pass has read for 60 ticks goes. Where the card has less than 128 MiB left beside them, all of them go
+at once, and for the next 3600 ticks half as much stays at most: wgpu needs memory of its own for what the CPU sends, and
+gives the card up where it finds none. `Gpu::copied` counts what is copied. With a driver in software on those four cores, a
+tick at 1280 x 720 of a wall of 8 pictures of that size took 52 ms before and takes 30 now, and one of 12 pictures of 640 x
+360 took 37 and takes 28; no card was measured.
 
 A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
 once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the

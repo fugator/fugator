@@ -9,7 +9,7 @@ use wgpu::BufferUsages;
 
 use crate::blocks;
 use crate::came;
-use crate::card::{Card, Lent, OnTheCard, Words, lanes_of, texels_of};
+use crate::card::{Card, Lent, OnTheCard, ROOM, Words, lanes_of, texels_of};
 use crate::gpu::{Error, slice};
 use crate::lanes::{Kind, Lanes};
 use crate::standing::{Filling, Lies};
@@ -167,8 +167,15 @@ impl Card {
             });
         }
         // The buffer is kept only from the second time on, as in many programs nothing stands.
-        let known = self.standing().take(bytes, &lies);
-        let stays = known.is_some();
+        let mut stays = false;
+        let known = {
+            let mut standing = self.standing();
+            let known = standing.take(bytes, &lies);
+            if let Some(known) = &known {
+                stays = known.there.is_some() || standing.has_room(bytes);
+            }
+            known
+        };
         // The queue fills it before the work that waits begins. That may read one that stays.
         let is_sent = !stays && !sent.is_empty();
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
@@ -183,6 +190,9 @@ impl Card {
                     true => self.lend_to_fill(usage, bytes)?,
                     false => self.lend(usage, bytes)?,
                 };
+                if stays {
+                    self.leave_room(ROOM / 2)?;
+                }
                 (Arc::new(there), Vec::new())
             }
         };
@@ -197,11 +207,11 @@ impl Card {
         }
         let head = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
         let head = self.lend_to_fill(head, 4 * words as u64)?;
-        self.write_words(&head, given)?;
+        self.write_words(&head, given);
         for (k, &(of, first)) in sent.iter().enumerate() {
             match own.get(1 + k) {
-                Some(&[from, ..]) => self.write(&head, from, of)?,
-                None => self.write(&there, first, of)?,
+                Some(&[from, ..]) => self.write(&head, from, of),
+                None => self.write(&there, first, of),
             }
         }
         let is_there = |k: usize, of: &Lies| before.get(k).is_some_and(|before| before.is(of));
@@ -286,7 +296,7 @@ impl Card {
         let places: Vec<_> = places.collect();
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         let own = self.lend_to_fill(usage, 4 * alone.len() as u64)?;
-        self.write_words(&own, &alone)?;
+        self.write_words(&own, &alone);
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipelines = stages.iter().map(|stage| self.pipeline(&stage.shader));
         let pipelines: Vec<_> = pipelines.collect();

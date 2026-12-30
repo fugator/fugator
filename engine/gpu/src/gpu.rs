@@ -538,8 +538,7 @@ impl Device for Gpu {
     }
 
     fn end_a_tick(&mut self) -> Result<(), String> {
-        self.card.end_a_tick();
-        self.card.catch_up()
+        self.card.end_a_tick()
     }
 }
 

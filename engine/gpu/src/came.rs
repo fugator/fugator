@@ -48,7 +48,7 @@ pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Words, Error
     let bytes = 8 * pairs as u64;
     let (across, down) = groups(device, pairs.div_ceil(WORKGROUP)).ok_or(Error::TooLarge)?;
     let halves = card.lend_to_fill(BufferUsages::STORAGE | BufferUsages::COPY_DST, bytes / 2)?;
-    card.write_halves(&halves, numbers)?;
+    card.write_halves(&halves, numbers);
     let words = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
     let pipeline = card.unpacks(compiled);
     let entries = [(&halves, bytes / 2), (&words, bytes)];
