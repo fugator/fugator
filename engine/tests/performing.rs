@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{Performance, Told, Watches, in_short, perform_and_look};
+use fugator::mcp::Server;
 use fugator::media::{
     Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Show, Sight, Speaker,
     Synth,
@@ -236,4 +237,25 @@ fn the_show_begins_with_its_first_tick() {
         last = time;
     }
     assert!(last <= begun.elapsed());
+}
+
+/// A client of MCP gets a program computed with the pictures and films that the server was given a reader for.
+#[test]
+fn a_server_reads_with_what_it_was_given() {
+    let name = format!("fugator-{}-performing-server", std::process::id());
+    let folder = std::env::temp_dir().join(name);
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("a.film"), "").unwrap();
+    let text = r#"(Video k :file \"a.film\") (size-of (texture k))"#;
+    let request = format!(
+        r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {{"name": "run", "arguments": {{"program": "{text}"}}}}}}"#
+    );
+    let films = Arc::new(Films::default());
+    for media in [None, Some(Arc::clone(&films) as Arc<dyn Media>)] {
+        let is_there = media.is_some();
+        let server = Server::default().within(&folder).unwrap();
+        let answer = server.reading(media).answer(&request).expect("an answer");
+        assert_eq!(!films.0.lock().unwrap().is_empty(), is_there, "{answer}");
+    }
+    fs::remove_dir_all(folder).unwrap();
 }

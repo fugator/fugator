@@ -1275,4 +1275,31 @@ mod tests {
             assert_eq!(Fit::of(word), None, "{word}");
         }
     }
+
+    /// FILE-06: which picture stands says whoever has read the file; in a rehearsal without the files, each stands where it
+    /// is asked for.
+    #[test]
+    fn who_has_read_the_file_says_what_stands() {
+        /// It is always so many pictures behind.
+        #[derive(Debug)]
+        struct Behind(usize);
+
+        impl Inside for Behind {
+            fn stands(&self, number: usize, _: Onto, _: u64) -> Option<usize> {
+                number.checked_sub(self.0)
+            }
+        }
+
+        let onto = Onto {
+            size: [2, 2],
+            fit: Fit::Contain,
+        };
+        let film = Medium::film([2, 2], [25, 1], 100, Arc::new(Behind(3))).expect("a film");
+        let rehearsed = Medium::new("Video");
+        for number in 0..9_usize {
+            let behind = number.checked_sub(3);
+            assert_eq!(film.stands(number, onto, 1), behind);
+            assert_eq!(rehearsed.stands(number, onto, 1), Some(number));
+        }
+    }
 }

@@ -260,3 +260,18 @@ fn operators_in_a_ring_keep_their_hints_beside_a_hole() {
     let in_the_ring: Vec<_> = alone.into_iter().filter(|&line| line <= last).collect();
     assert_eq!(hints(&format!("{beside}1")), in_the_ring);
 }
+
+/// INCR-17, INCR-28, TIME-39, TIME-42: what reads a time from a text is not small, as nothing is that goes over a text. What
+/// computes with the times it has read is small.
+#[test]
+fn a_time_read_from_a_text_is_not_small() {
+    let text = "(format \"2026-12-{}\" (floor (* 60.0 (seconds now))))";
+    let read = |then: &str| {
+        let read = format!("(parse-date {text})");
+        hints(&program(&format!(
+            "(match {read} ((Some d) {then}) ((None) 0))"
+        )))
+    };
+    assert_eq!(read("0").len(), hints(&program(text)).len() + 1);
+    assert_eq!(read("(days-between d d)"), read("0"));
+}

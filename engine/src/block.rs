@@ -233,3 +233,24 @@ pub(crate) fn versions(text: &str) -> Result<Option<Versions>, (u32, &'static st
     }
     Ok(Some(Versions { texts, stages }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A comment that would divide a block comes back as it was, whatever sign the other comments of the text have there.
+    #[test]
+    fn a_comment_that_would_divide_comes_back() {
+        let signs = ['~', ':', '.', '-', '+', '*', '#', '%', '\0', 'x', 'y'];
+        for known in 0..signs.len() {
+            // One of the eight signs that the tool takes is always free.
+            let own = signs.iter().enumerate().filter(|&(k, _)| k != known.min(7));
+            let own: String = own.map(|(_, sign)| format!("1 ;{sign} ---\n")).collect();
+            let text = format!("{own}2 ;; ---\n;; ---\n3");
+            assert!(text.split('\n').any(divides));
+            let without = undivided(&text);
+            assert!(!without.split('\n').any(divides), "{without}");
+            assert_eq!(divided(&without, &text), text);
+        }
+    }
+}

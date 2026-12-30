@@ -511,3 +511,84 @@ fn a_value_finds_its_element_in_another_loop() {
         }
     }
 }
+
+/// SWAP-02, SWAP-60: what else has state in the loop that such a value comes to goes on beside it, each element for
+/// itself: what a branch does the first time, how often a `pulse-every` has run, the time since the last run of an
+/// `every-when`, and how far an `xfade`, a `retain`, a `readback` and a sequence have come.
+#[test]
+fn what_stands_in_a_loop_goes_on_where_another_value_comes_to_it() {
+    let program = |one: &str, other: &str, form: &str| {
+        format!(
+            "(defenum Look (Hell) (Dunkel))
+(let [t (+ (prev t 0.0) 1.0) n (+ (prev n 0) 1)
+      a (for-each [x [3 1 2] :key x] {one})
+      b (for-each [x [1 2 3] :key x] (let [factor {form}] (* factor {other})))]
+  [a b])"
+        )
+    };
+    let fed_back = |name: &str, by: &str| {
+        format!("(let [{name} (+ (prev {name} (fill (vox 2 1 1) 0.0)) {by})] {name})")
+    };
+    let (one, moved) = (fed_back("one", "(float x)"), fed_back("moved", "(float x)"));
+    let other = fed_back("other", "(* t (float x))");
+    for form in [
+        "(let [c (+ (prev c 0.0) (if (< (mod (+ n x) 5) 3) (if (entered?) t 1.0) 0.5))] c)",
+        "(every-when (= 0 (mod (+ n x) 2)) (if (pulse-every 2) t 0.5))",
+        "(every-when (= 1 (mod n (+ x 1))) (* (float x) (seconds tick-dt)))",
+        "(xfade (if (< (mod (+ n x) 5) 3) (Hell) (Dunkel)) :time 0.1 ((Hell) (float x)) ((Dunkel) 7.0))",
+        "(float (count (retain (range (mod (+ n x) 4)) :key (fn [k] k) :for 0.05)))",
+        "(readback (sum (generate (vox 2 1 1) (fn [p] (+ t (float x))))) 0.0 :delay 2)",
+        "(sequence (repeat (let [c (+ (prev c 0.0) (float x))] (stay c :for (* 0.02 (float x)))) (stay t :for 0.03)))",
+    ] {
+        let before = program(&one, &other, form);
+        let after = program(
+            "(fill (vox 2 1 1) (float x))",
+            &format!("(- {other} (* 2.0 {moved}))"),
+            form,
+        );
+        let (unswapped, always) = (values(&before), values(&after));
+        for at in [3, 4] {
+            let swapped = values(&format!("{before}\n;; === swap {at}\n{after}"));
+            for k in 0..TICKS {
+                let expected = if k < at { &unswapped } else { &always };
+                let (is, expected) = (shown(&swapped[k]), shown(&expected[k]));
+                assert_eq!(is, expected, "swap {at}, tick {k}, {form}");
+            }
+        }
+    }
+}
+
+/// GPU-53, GPU-59, STEP-18: beside other elements a `readback` gives what it gives in one that stands alone: its start
+/// value from the tick in which its element comes, and again each time a sequence comes to its step anew.
+#[test]
+fn a_readback_in_an_element_has_a_start_of_its_own() {
+    let loops = |from: &str, body: &str| {
+        let text = format!(
+            "(let [t (+ (prev t 0) 1)] (for-each [x (filter {from} (fn [x] (or (< x 3) (> t 2)))) :key x] {body}))"
+        );
+        let ticks = answer_after(&text, 12);
+        let Outcome::Values { ticks, .. } = ticks else {
+            panic!("{text}: {ticks:?}");
+        };
+        let values = ticks.into_iter().map(|tick| tick.value);
+        let elements = values.map(|value| parts(&value.expect("a value")));
+        elements.collect::<Vec<_>>()
+    };
+    let read = |start: &str| {
+        format!("(readback (sum (generate (vox 2 1 1) (fn [p] (float t)))) {start} :delay 2)")
+    };
+    for body in [
+        read("(float (+ t (* 100 x)))"),
+        format!(
+            "(sequence (repeat (stay t :until (> {} (float (* x 7)))) (stay 0 :for 0.02)))",
+            read("0.0")
+        ),
+    ] {
+        let together = loops("[4 1 3 2]", &body);
+        let alone = ["[4]", "[1]", "[3]", "[2]"].map(|one| loops(one, &body));
+        for (tick, together) in together.iter().enumerate() {
+            let alone: Vec<Value> = alone.iter().flat_map(|of| of[tick].clone()).collect();
+            assert_eq!(together, &alone, "tick {tick}, {body}");
+        }
+    }
+}

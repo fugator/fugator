@@ -363,3 +363,32 @@ fn each_depth_of_a_recursion_takes_its_method() {
         assert_eq!(there, of(direct), "{deep}");
     }
 }
+
+/// IFACE-09: an instance that defines a method its interface does not have is wrong in the same way whatever the method is
+/// called, also as a form of definition is.
+#[test]
+fn a_method_that_its_interface_does_not_have_is_wrong_under_each_name() {
+    let of = |name: &str| {
+        answer(&format!(
+            "(definterface I [t] (hell [(x t)] -> Int))
+(instance I Int ({name} [x] x) (hell [x] x))
+(hell 1)"
+        ))
+    };
+    let Outcome::Error { findings } = of("dunkel") else {
+        panic!("{:?}", of("dunkel"));
+    };
+    for name in ["defrecord", "defenum", "defop", "instance", "derive"] {
+        match of(name) {
+            Outcome::Error { findings: these } => assert_eq!(these, findings, "{name}"),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+    // The model has a fault where the interface has a method of such a name, so the engine finds nothing wrong there.
+    for name in ["defrecord", "defenum"] {
+        let one = answer(&format!(
+            "(definterface I [t] ({name} [(x t)] -> Int))\n(instance I Int ({name} [x] x))\n1"
+        ));
+        assert!(!matches!(one, Outcome::Error { .. }), "{name}: {one:?}");
+    }
+}
