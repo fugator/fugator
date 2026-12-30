@@ -2,11 +2,15 @@
 //! line of words (DEVICE-06, DEVICE-07): the value that an entry gets, and the line of a script that says the same. The
 //! run goes on with the value, and the recording holds the line, so that a rehearsal of it gives the same (ZS-10).
 
+use std::borrow::Cow;
+
 use crate::Value;
 use crate::civil::{self, Civil, Told};
 use crate::device::{Declaration, PICTURE, Ports};
+use crate::kept::fitted;
 use crate::leaf::string_of;
-use crate::module::{self, Modules};
+use crate::library::Vector;
+use crate::module::{self, Modules, Readers};
 use crate::osc::{Argument, Message};
 use crate::play::Holds;
 use crate::port::Entry;
@@ -14,6 +18,9 @@ use crate::read::Tree;
 use crate::scope::{Declared, Defined, Parts, Scoped};
 use crate::session::Version;
 use crate::shown::shown_value;
+use crate::source::Written;
+use crate::stored::Stored;
+use crate::time;
 use crate::touch;
 use crate::unicode::normal;
 use crate::zone::{self, Zone};
@@ -47,6 +54,8 @@ pub(crate) const NO_ZONE: &str =
     "no line has set the clock, and with it the time zone of the computer";
 /// Why there is no line for a point of the wall clock beyond the years that a leaf can write (TIME-28).
 const FAR_AWAY: &str = "a point of the wall clock on a day that no program can write";
+/// Why there is no line for a value whose type has no word that an expression gives.
+const NO_WORD: &str = "a value that no expression gives";
 
 /// How deep a value may lie in others, so that nothing that reads the line is deep.
 const DEEPEST: usize = 64;
@@ -243,9 +252,33 @@ fn number_in(word: &str) -> Option<Argument> {
 /// this time zone, as far as that is known.
 pub(crate) fn written_as(
     value: &Value,
+    declared: (usize, &Declared),
+    version: &Version<'_>,
+    zone: Option<&Zone>,
+) -> Result<String, &'static str> {
+    written_where(value, declared, version, zone, false)
+}
+
+/// What this `Stored` of a version holds, as a line writes it that stands in the text of the module of that; none where the
+/// line would say something else.
+pub(crate) fn stored(value: &Value, of: &Stored, version: &Version<'_>) -> Option<String> {
+    let text = written_where(value, (of.node, &of.of), version, None, true).ok()?;
+    let by = Readers::alone(version.modules.in_the_block(&version.tree, of.node));
+    let read = Written {
+        text: Cow::Borrowed(&text),
+        by,
+    };
+    let read = crate::value_beside(version, version.size, &read, None, None).ok()?;
+    let read = fitted(&read, &of.of, &version.scoped)?;
+    (!text.contains('\n') && written(&read) == written(value)).then_some(text)
+}
+
+fn written_where(
+    value: &Value,
     (node, of): (usize, &Declared),
     version: &Version<'_>,
     zone: Option<&Zone>,
+    is_within: bool,
 ) -> Result<String, &'static str> {
     let mut line = String::new();
     let mut text = Text {
@@ -253,6 +286,7 @@ pub(crate) fn written_as(
         zone,
         modules: version.modules,
         of: (&version.tree, node),
+        is_within,
         out: &mut line,
         records: 0,
         is_open: false,
@@ -442,6 +476,8 @@ struct Text<'t> {
     modules: &'t Modules,
     /// What the line names, by the node where it is declared.
     of: (&'t Tree<'t>, usize),
+    /// Whether the line stands in the text of the same module.
+    is_within: bool,
     out: &'t mut String,
     /// In how many records and cases of the program it writes: they fix the types of what is in them.
     records: usize,
@@ -523,19 +559,64 @@ impl Text<'_> {
                 self.out.push('}');
                 Ok(())
             }
-            (Value::List(values), Declared::List(of)) if values.is_empty() => {
-                self.of_the_library("list")?;
-                *self.out += &format!("(list {})", self.name(of)?);
+            (Value::List(values), Declared::List(of)) => self.list(values, of),
+            (Value::Pair(parts), Declared::Pair(of)) => {
+                self.of_the_library("pair")?;
+                self.out.push_str("(pair");
+                for (part, of) in parts.iter().zip(&of[..]) {
+                    self.out.push(' ');
+                    self.write(part, of)?;
+                }
+                self.out.push(')');
                 Ok(())
             }
-            (Value::List(values), Declared::List(of)) => {
-                let mut between = '[';
-                for value in values {
-                    self.out.push(between);
-                    self.write(value, of)?;
-                    between = ' ';
+            (
+                Value::Curve(values) | Value::Mesh(values) | Value::Anim(values),
+                Declared::Geometry(kind, of),
+            ) => {
+                let name = kind.name().to_lowercase();
+                self.of_the_library(&name)?;
+                *self.out += &format!("({name} ");
+                self.list(values, of)?;
+                self.out.push(')');
+                Ok(())
+            }
+            (Value::Record { fields, .. }, Declared::Camera) => {
+                self.of_the_library("camera")?;
+                self.out.push_str("(camera");
+                for (field, value) in fields {
+                    *self.out += &format!(" :{field} ");
+                    match value {
+                        Value::Vector(_) => self.write(value, &Declared::Vector(Vector::VEC3))?,
+                        _ => self.out.push_str(&written(value)),
+                    }
                 }
-                self.out.push(']');
+                self.out.push(')');
+                Ok(())
+            }
+            (Value::Stereo(both), _) => {
+                self.of_the_library("stereo")?;
+                let both: Vec<String> = both.iter().map(written).collect();
+                *self.out += &format!("(stereo {})", both.join(" "));
+                Ok(())
+            }
+            (Value::OscMessage { address, arguments }, _) => {
+                self.of_the_library("osc")?;
+                let address = Value::String(address.clone());
+                let all = [&address].into_iter().chain(arguments);
+                let all: Vec<String> = all.map(written).collect();
+                *self.out += &format!("(osc {})", all.join(" "));
+                Ok(())
+            }
+            (Value::ToWrite { name, content }, _) if matches!(**content, Value::String(_)) => {
+                self.of_the_library("WriteText")?;
+                let name = written(&Value::String(name.clone()));
+                *self.out += &format!("(WriteText {name} {})", written(content));
+                Ok(())
+            }
+            (&Value::Duration(units), _) => {
+                self.of_the_library("seconds")?;
+                *self.out += &time::written(units);
                 Ok(())
             }
             (&Value::Civil(Civil::WallTime, micros), _) => {
@@ -553,6 +634,22 @@ impl Text<'_> {
                 Ok(())
             }
         }
+    }
+
+    fn list(&mut self, values: &[Value], of: &Declared) -> Result<(), &'static str> {
+        if values.is_empty() {
+            self.of_the_library("list")?;
+            *self.out += &format!("(list {})", self.name(of)?);
+            return Ok(());
+        }
+        let mut between = '[';
+        for value in values {
+            self.out.push(between);
+            self.write(value, of)?;
+            between = ' ';
+        }
+        self.out.push(']');
+        Ok(())
     }
 
     /// A colour holds its channels multiplied with its opacity (RASTER-53), and `rgba` multiplies what it gets.
@@ -576,7 +673,7 @@ impl Text<'_> {
 
     /// Whether this name still means what the library calls by it.
     fn of_the_library(&self, name: &str) -> Result<(), &'static str> {
-        match self.modules.hides.contains(name) {
+        match !self.is_within && self.modules.hides.contains(name) {
             true => Err(HIDDEN),
             false => Ok(()),
         }
@@ -589,7 +686,11 @@ impl Text<'_> {
             return Ok(name);
         }
         let (tree, node) = self.of;
-        self.modules.word_for(tree, node, name).ok_or(UNSEEN)
+        let word = match self.is_within {
+            true => self.modules.word_within(tree, node, name),
+            false => self.modules.word_for(tree, node, name),
+        };
+        word.ok_or(UNSEEN)
     }
 
     /// The name of a type that a message can have.
@@ -617,7 +718,20 @@ impl Text<'_> {
                 format!("(Result {} {})", self.name(&of[0])?, self.name(&of[1])?)
             }
             Declared::Map(of) => format!("(Map {} {})", self.name(&of[0])?, self.name(&of[1])?),
-            _ => unreachable!("no other type stands in a file or at an entry (FILE-48, DEVICE-08)"),
+            Declared::Pair(of) => format!("(Pair {} {})", self.name(&of[0])?, self.name(&of[1])?),
+            Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.name(of)?),
+            Declared::Keyword => "Keyword".to_string(),
+            Declared::Id => "Id".to_string(),
+            Declared::Duration => {
+                self.of_the_library("Duration")?;
+                "Duration".to_string()
+            }
+            Declared::OscMessage => {
+                self.of_the_library("OscMessage")?;
+                "OscMessage".to_string()
+            }
+            // None stands in a file or at an entry (FILE-48, DEVICE-08).
+            _ => return Err(NO_WORD),
         })
     }
 }

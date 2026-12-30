@@ -2,6 +2,7 @@
 //! at it. None of them is lost in whose expression it stands. And the inputs of a call that only one of the two places of
 //! a hint leads through: they are one cell with the name that is handed to them (SWAP-56).
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use super::body::{Body, Part, Spot};
@@ -15,7 +16,7 @@ use crate::column::{Column, Counts, Data};
 use crate::compute::cells::Cells as State;
 use crate::compute::instances::TOP;
 use crate::part::{FAULT, HINT_OUT, HINTS};
-use crate::scope::{Role, Target};
+use crate::scope::{Binding, Role, Target};
 
 /// A cell that holds the value of an expression.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -88,8 +89,21 @@ pub(super) struct Cells {
     /// The cells of the old version that are not lost, since an input takes their value, each with whether that is so in
     /// all lanes.
     handed: HashMap<Key, bool>,
-    /// Where something was brought to, each with whether a cell is there that is just this one.
-    brought: HashMap<Key, bool>,
+    /// Where something was brought to, and from which cell in each lane.
+    brought: HashMap<Key, Vec<Option<Brought>>>,
+}
+
+/// What says which of the cells counts that a swap brings to one: the greater one, first the one that was computed last
+/// (SWAP-67), and of those of one tick the one for which a hint names just this place, then the one whose expression stands
+/// last in the old version (SWAP-72).
+type Rank = (u64, bool, usize);
+
+/// A cell of the old version that was brought to one of the new version.
+#[derive(Clone, Copy, Debug)]
+struct Brought {
+    cell: At,
+    /// Whether it goes there before it goes to any other one.
+    is_first: bool,
 }
 
 /// Up to so many steps the values are compared that two cells bring to one, and up to so many for each texel where they are
@@ -582,6 +596,7 @@ impl<'v> Swap<'v, '_> {
                 held.push((visit, cell));
             }
         }
+        let mut first = Vec::new();
         for &(visit, cell) in &held {
             let key = (visit.lying.instance, cell.node(side));
             let at = (visit.lying.calls, cell);
@@ -616,10 +631,9 @@ impl<'v> Swap<'v, '_> {
                     Where::Part(_) => self.own_place(at)?,
                 };
                 match (own, led) {
-                    // It finds that as any other does.
                     (Some(own), Where::Part(_)) => {
-                        self.guides.cells.first.insert(key);
                         self.guides.cells.taken.insert(own);
+                        first.push((visit.lying, cell, own));
                         continue;
                     }
                     (Some(own), _) => to = vec![own],
@@ -637,6 +651,27 @@ impl<'v> Swap<'v, '_> {
                 is_hinted,
                 to,
             });
+        }
+        let cells = &mut self.guides.cells;
+        let mut brought: HashMap<At, usize> = HashMap::new();
+        let all = cells.led.iter().flat_map(|of| &of.to);
+        for &there in all.chain(first.iter().map(|(_, _, own)| own)) {
+            *brought.entry(there).or_default() += 1;
+        }
+        for (lying, cell, own) in first {
+            let key = (lying.instance, cell.node(side));
+            // It finds that as any other does, but where others are brought there, too, only one of them counts.
+            if brought[&own] > 1 {
+                cells.done.insert(key);
+                cells.led.push(Led {
+                    lying,
+                    cell,
+                    is_hinted: true,
+                    to: vec![own],
+                });
+            } else {
+                cells.first.insert(key);
+            }
         }
         let held: Vec<(Lying, Kept)> = held
             .into_iter()
@@ -1077,12 +1112,13 @@ impl<'v> Swap<'v, '_> {
         Ok(())
     }
 
-    /// Brings what this cell of the old version holds to that one of the new version; `is_it` where that is just this one.
+    /// Brings what this cell of the old version holds to that one of the new version; `is_first` where that is the one that it
+    /// is, and no other one that holds the same value (SWAP-51).
     fn brings(
         &mut self,
         (lying, cell): (Lying, Kept),
         to: At,
-        is_it: bool,
+        is_first: bool,
     ) -> Result<bool, &'static str> {
         let loops = self.loops_from_outside(lying.instance);
         let input = Input {
@@ -1092,12 +1128,38 @@ impl<'v> Swap<'v, '_> {
             loops,
             lanes: None,
         };
-        self.brings_to(&input, is_it)
+        self.brings_to(&input, is_first)
     }
 
-    /// Brings what a cell holds to another one, but for the lanes in which one is there that is just that. Of several others
-    /// that one stays that was computed last (SWAP-67).
-    fn brings_to(&mut self, input: &Input, is_it: bool) -> Result<bool, &'static str> {
+    /// The expression whose value this cell of the old version holds, or where it lies if it holds that of none.
+    fn stands_at(&self, cell: Kept) -> usize {
+        let side = self.versions[OLD].side;
+        match cell {
+            Kept::Name(k) => {
+                let of = &side.scoped.bindings[k];
+                let is_the_same = |other: &&Binding| {
+                    other.form() == of.form()
+                        && side.tree.name(other.name) == side.tree.name(of.name)
+                };
+                let same = side.scoped.bindings.iter().filter(is_the_same);
+                let last = same.map(|of| of.expression).max();
+                last.unwrap_or(of.expression)
+            }
+            Kept::Prev(node) => side.tree.children(node)[1],
+        }
+    }
+
+    /// How much this cell counts among those that go to that one, computed in this tick.
+    fn rank(&mut self, of: Brought, tick: Option<u64>, to: At) -> Result<Rank, &'static str> {
+        let stands_at = self.stands_at(of.cell.1);
+        let is_its_own = self.own_place(of.cell)? == Some(to);
+        // A value is there, so there is a tick that has computed it.
+        Ok((tick.ok_or(FAULT)?, is_its_own, stands_at))
+    }
+
+    /// Brings what a cell holds to another one. Of several that go to one, only the one with the greatest [`Rank`] stays in
+    /// each lane.
+    fn brings_to(&mut self, input: &Input, is_first: bool) -> Result<bool, &'static str> {
         let &Input {
             lying,
             cell,
@@ -1128,6 +1190,10 @@ impl<'v> Swap<'v, '_> {
         pair.varied = self.are_varied(calls);
         let from = (lying.instance, cell.node(sides[OLD]));
         let to = (instance, there.node(sides[NEW]));
+        let mine = Brought {
+            cell: (lying.calls, cell),
+            is_first,
+        };
         let mut before = self.to.only_at(to);
         let mut held = match lanes {
             Some(_) if lying.there || is_in_a_loop => return Err(HINTS),
@@ -1135,33 +1201,40 @@ impl<'v> Swap<'v, '_> {
             None => self.from.only_at(from),
         };
         let mut taken = before.lanes_at(to);
-        if self
-            .guides
-            .cells
-            .brought
-            .get(&to)
-            .is_some_and(|&is_one| is_it || !is_one)
-        {
-            let mut later = vec![false; taken.len()];
-            for lane in active(&held.values[&from]) {
-                if taken.get(lane) != Some(&true)
-                    || are_same([&held.values[&from], &before.values[&to]], [lane; 2])?
-                {
-                    continue;
-                }
-                let tick = |of: &State, at: Key| of.computed.get(&at)?.of(lane);
-                match [tick(&held, from), tick(&before, to)] {
-                    [Some(mine), Some(theirs)] if !is_it && mine != theirs => {
-                        later[lane] = mine > theirs;
-                    }
-                    _ => return Err(HINTS),
-                }
+        let mut brought = self.guides.cells.brought.remove(&to).unwrap_or_default();
+        let mut counts = vec![false; taken.len()];
+        for lane in active(&held.values[&from]) {
+            let theirs = brought.get(lane).copied().flatten();
+            let Some(theirs) = theirs.filter(|_| taken.get(lane) == Some(&true)) else {
+                continue;
+            };
+            let tick = |of: &State, at: Key| of.computed.get(&at)?.of(lane);
+            let ticks = [tick(&held, from), tick(&before, to)];
+            if are_same([&held.values[&from], &before.values[&to]], [lane; 2])? {
+                // Which one it is shows only where another swap asks for the tick.
+                counts[lane] = ticks[0] > ticks[1];
+                continue;
             }
-            before.leave_at(to, &later);
-            taken = before.lanes_at(to);
+            let ranks = [
+                self.rank(mine, ticks[0], input.to)?,
+                self.rank(theirs, ticks[1], input.to)?,
+            ];
+            counts[lane] = match ranks[0].cmp(&ranks[1]) {
+                // Of two of one expression no sentence says which one it is.
+                Ordering::Equal => return Err(HINTS),
+                // The model goes by that first.
+                order if is_first != theirs.is_first && order.is_gt() != is_first => {
+                    return Err(FAULT);
+                }
+                order => order.is_gt(),
+            };
         }
+        before.leave_at(to, &counts);
+        taken = before.lanes_at(to);
         held.leave_at(from, &taken);
-        if !held.lanes_at(from).contains(&true) {
+        let comes = held.lanes_at(from);
+        if !comes.contains(&true) {
+            self.guides.cells.brought.insert(to, brought);
             return Ok(true);
         }
         let went = self.went.get(&from).cloned();
@@ -1179,8 +1252,13 @@ impl<'v> Swap<'v, '_> {
                 None => _ = self.to.computed.remove(&to),
             }
             self.to.join_at(to, &before);
-            *self.guides.cells.brought.entry(to).or_default() |= is_it;
+            brought.resize(brought.len().max(comes.len()), None);
+            let lanes = brought.iter_mut().zip(&comes);
+            lanes
+                .filter(|(_, comes)| **comes)
+                .for_each(|(of, _)| *of = Some(mine));
         }
+        self.guides.cells.brought.insert(to, brought);
         Ok(goes_on)
     }
 

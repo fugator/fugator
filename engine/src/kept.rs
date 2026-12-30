@@ -257,6 +257,13 @@ impl Kept {
         Some(own.unwrap_or(last))
     }
 
+    /// In which file it lies what this `Stored` finds under this name, or is to lie from now on.
+    pub(crate) fn file_of(&self, name: &str, of: &Stored) -> String {
+        let own = of.path();
+        self.last(name, &own)
+            .map_or(own.clone(), |last| last.0.to_string())
+    }
+
     /// The number of the run that begins now: no `Id` that lies here was made in it (ID-03).
     pub(crate) fn run(&self) -> u64 {
         match self.number {
@@ -1064,7 +1071,7 @@ impl Begun<'_> {
 
 /// The value as one of this type, whose records and cases have the names that the program knows them by; none where it
 /// is not of the type. The walk is as deep as the value.
-fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
+pub(crate) fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
     let types = &scoped.types;
     let fit = |values: &[Value], of: &Declared| -> Option<Vec<Value>> {
         let values = values.iter().map(|value| fitted(value, of, scoped));

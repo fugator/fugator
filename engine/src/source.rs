@@ -21,6 +21,7 @@ use crate::effect::SIGNATURES;
 use crate::figure;
 use crate::finite;
 use crate::island::{CATCHUP, Clock, Moment, Pulse};
+use crate::kept::fitted;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
@@ -33,6 +34,7 @@ use crate::read::{self, Tree, is_space};
 use crate::reading::mixed;
 use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
+use crate::stored::{Declarations, Held, SHAPES, Store, Stored};
 use crate::time::LONG;
 use crate::zone::follows;
 use crate::{Input, Lack, Place, Recording, Value, compute};
@@ -40,8 +42,8 @@ use crate::{Input, Lack, Place, Recording, Value, compute};
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
 
-/// The reason to stop at a line that says what a `Stored` held before the run (STORE-34).
-const WHAT_WAS_STORED: &str = "a line of a script on what was stored";
+/// The word of a line that says what lay under a name when the run began (STORE-34).
+pub(crate) const LAY: &str = ":stored";
 
 /// The reason to refuse a script in which a value is not finite (SRC-33).
 const ENDLESS: &str = "a number in a script that is not finite";
@@ -149,6 +151,8 @@ enum Moves {
     /// The control of the desk of this one goes to this value between 0 and 1.
     Turn(usize, f32),
     Panic,
+    /// When the run began the value lay under this name, which this one of [`Declarations::all`] looks for (STORE-34).
+    Lies(usize, String),
 }
 
 /// What a line says of a device.
@@ -195,6 +199,20 @@ pub(crate) struct Written<'r> {
     pub(crate) by: Readers,
 }
 
+impl Written<'_> {
+    /// The same, read by the modules up to this one: a block can have more, in versions to come.
+    pub(crate) fn up_to(&self, last: usize) -> Self {
+        let Readers { line, named } = self.by;
+        Written {
+            by: Readers {
+                line: line.min(last),
+                named: named.min(last),
+            },
+            text: self.text.clone(),
+        }
+    }
+}
+
 impl<'r> Script<'r> {
     /// The script in a recording, as ADR-0091 says it is written; or the first line that is none.
     pub(crate) fn of(
@@ -217,9 +235,6 @@ impl<'r> Script<'r> {
                 return Err(halt(NO_LINE));
             }
             last = k;
-            if let Some(reason) = lacks(line) {
-                return Err(halt(reason));
-            }
             if let Some(host) = Host::written(rest, Clock::SHOW.time(k), &scoped.outside) {
                 script.computer.push(host.map_err(halt)?);
                 continue;
@@ -254,10 +269,16 @@ impl<'r> Script<'r> {
             let value = match of.medium.as_ref().filter(|_| !is_read_otherwise) {
                 Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
                 None => of.value.as_ref().map_or(Ok(Value::Unit), |written| {
-                    let number = match of.moves {
-                        Moves::Fader(control) => float_at(version, control, &written.text),
-                        _ => None,
+                    let outside = &version.scoped.outside;
+                    let float = match &of.moves {
+                        Moves::Fader(control) => {
+                            let output = outside.sources.controls[*control].output;
+                            version.checked.elements[output] == Some(Declared::Float)
+                        }
+                        Moves::Lies(stored, _) => outside.stored.all[*stored].of == Declared::Float,
+                        _ => false,
                     };
+                    let number = float.then(|| as_a_float(&written.text)).flatten();
                     let value = number.map_or_else(|| value(written, clock), Ok)?;
                     // SRC-33.
                     match finite::is_finite(&value) {
@@ -356,6 +377,22 @@ fn line_of<'r>(
 ) -> Option<Line<'r>> {
     let (word, rest) = rest.split_once(' ').unwrap_or((rest, ""));
     let rest = rest.trim_matches(is_space);
+    let is_one = |value| read::read(value).is_ok_and(|tree| tree.tops().len() == 1);
+    if let (LAY, value) = rest.split_once(' ').unwrap_or((rest, "")) {
+        let stored = looks_for(&scoped.outside.stored, word).filter(|_| k == 0 && is_one(value))?;
+        // No sentence says that the module of the `Stored` reads a name in it, too (ADR-0186).
+        let by = Readers::alone(module);
+        return Some(Line {
+            number,
+            k,
+            moves: Moves::Lies(stored, word.to_string()),
+            value: Some(Written {
+                text: Cow::Borrowed(value),
+                by,
+            }),
+            medium: None,
+        });
+    }
     if let Some(moves) = desk_line(tree, scoped, word, rest) {
         return Some(Line {
             number,
@@ -488,7 +525,7 @@ fn line_of<'r>(
     };
     match value {
         // Exactly one expression.
-        Some(value) if read::read(value).is_ok_and(|tree| tree.tops().len() == 1) => {}
+        Some(value) if is_one(value) => {}
         None if rest.is_empty() => {}
         _ => return None,
     }
@@ -550,16 +587,39 @@ fn desk_line(tree: &Tree<'_>, scoped: &Scoped, word: &str, rest: &str) -> Option
     }
 }
 
-/// What the fader of a Control of the type `Float` gets of a number that is written without a point: a `Float` (SRC-28).
-/// None at any other text or Control.
-fn float_at(version: &Version<'_>, control: usize, written: &str) -> Option<Value> {
-    let control = &version.scoped.outside.sources.controls[control];
-    let of = version.checked.elements[control.output].as_ref();
+/// Lays this value where this `Stored` of a version finds it that looks under this name (STORE-34).
+fn lies(
+    version: &Version<'_>,
+    stored: usize,
+    name: &str,
+    value: &Value,
+    store: &mut Store,
+) -> Result<(), &'static str> {
+    let stored = &version.scoped.outside.stored.all[stored];
+    let value = fitted(value, &stored.of, &version.scoped).ok_or(SHAPES)?;
+    let held = Held {
+        of: Arc::clone(&stored.spelled),
+        value: Arc::new(value),
+    };
+    store.begins_with(name, held);
+    Ok(())
+}
+
+/// The `Stored` that finds what lies under this name: the one of the name, else the first that has it behind its `:was`
+/// (STORE-18).
+fn looks_for(stored: &Declarations, name: &str) -> Option<usize> {
+    let was = |of: &Stored| of.was.iter().any(|was| was == name);
+    let of_another = || stored.all.iter().position(was);
+    stored.of(name).or_else(of_another)
+}
+
+/// What the fader of a Control of the type `Float`, or a `Stored`, gets of a number that is written without a point: a
+/// `Float` (SRC-28, STORE-34). None at any other text.
+fn as_a_float(written: &str) -> Option<Value> {
     let tree = read::read(written).ok()?;
     let text = tree.leaf(*tree.tops().first()?)?;
     let is_whole = leaf::kind(text) == Kind::Number && !text.contains('.');
-    let is_a_float = is_whole && of == Some(&Declared::Float);
-    is_a_float.then(|| text.parse().ok().map(Value::Float))?
+    is_whole.then(|| text.parse().ok().map(Value::Float))?
 }
 
 /// The first word of a text, at white space, and what stands behind it.
@@ -568,31 +628,24 @@ fn word_of(text: &str) -> (&str, &str) {
     text.split_once(is_space).unwrap_or((text, ""))
 }
 
-/// The reason to stop at a line that says something the engine does not know yet: what a `Stored` held before the run
-/// (STORE-34).
-fn lacks(line: &str) -> Option<&'static str> {
-    let mut words = line.split(is_space).filter(|word| !word.is_empty()).skip(3);
-    (words.nth(1) == Some(":stored")).then_some(WHAT_WAS_STORED)
-}
-
-/// The first line of the script in a recording that says something of the program, and not only of the computer; or else the
-/// first one that the engine does not know yet.
-pub(crate) fn only_on_the_computer(recording: &Recording) -> Result<(), Halt> {
-    let is_on_it = |line: &str| {
+/// The first line of the script in a recording that does not stand in a block of several versions (LAG-27, LAG-28, LAG-34,
+/// STORE-34): it says something else than how the computer keeps up and what was stored.
+pub(crate) fn fits_several_versions(recording: &Recording) -> Result<(), Halt> {
+    let is_one = |line: &str| {
         let words = line.split(is_space).filter(|word| !word.is_empty());
-        words.skip(3).take(2).any(pace::is_of_the_computer)
+        let mut words = words.skip(3).take(2);
+        words.any(|word| word == LAY || pace::is_of_the_computer(word))
     };
     let lines = recording.inputs().iter().filter_map(|input| match input {
         Input::Script { line, .. } => Some(line),
         Input::Tick => None,
     });
-    let halts = lines.enumerate().filter_map(|(number, line)| {
-        let reason = lacks(line).or((!is_on_it(line)).then_some(NO_LINE))?;
-        let line = Some(number);
-        Some(Halt { reason, line })
-    });
-    match halts.min_by_key(|halt| halt.reason != NO_LINE) {
-        Some(halt) => Err(halt),
+    let mut lines = lines.enumerate();
+    match lines.find(|(_, line)| !is_one(line)) {
+        Some((number, _)) => Err(Halt {
+            reason: NO_LINE,
+            line: Some(number),
+        }),
         None => Ok(()),
     }
 }
@@ -779,17 +832,23 @@ impl Show {
         })
     }
 
-    /// Lets this happen, in this order.
+    /// Lets this happen, in this order, and lays into the store what lay there when the run began.
     pub(crate) fn follow(
         &mut self,
         script: Vec<Happens>,
         version: &Version<'_>,
+        store: &mut Store,
     ) -> Result<(), Halt> {
-        self.is_there |= !script.is_empty();
         script.into_iter().try_for_each(|of| {
             let line = Some(of.line);
-            let placed = self.place(of, version);
-            placed.map_err(|reason| Halt { reason, line })
+            let done = match &of.moves {
+                Moves::Lies(stored, name) => lies(version, *stored, name, &of.value, store),
+                _ => {
+                    self.is_there = true;
+                    self.place(of, version)
+                }
+            };
+            done.map_err(|reason| Halt { reason, line })
         })
     }
 
@@ -876,6 +935,8 @@ impl Show {
                 self.comes.push_back((k, Comes::Clock(setting)));
             }
             Moves::Elsewhere => return Err(SHOW_ENGINE),
+            // That is over in a run that goes on.
+            Moves::Lies(..) => return Err(NO_LINE),
         }
         Ok(())
     }
@@ -1003,6 +1064,7 @@ impl Show {
                 return self.take_from_the_desk(of, version);
             }
             Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
+            Moves::Lies(..) => return Err(NO_LINE),
             Moves::Device(device, Says::Gone) => {
                 let released = self.devices[device].held.clone().map_or(Vec::new(), let_go);
                 let size = released.iter().map(carried::load).sum();
