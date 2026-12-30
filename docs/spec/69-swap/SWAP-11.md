@@ -171,6 +171,26 @@ Und der Name eines Elements, den ein `prev` liest ([[EACH-13]]):
 (for-each [x [1.0 2.0]] (+ x (prev x 0.0)))
 ```
 
+Steht in einem Operator eine Typvariable, zählt, wofür sie an diesem Aufruf steht ([[TYPE-18]]). Hier hält die Zelle einen Int, und nach dem Swap soll sie einen Float halten:
+
+```fuga clean open=shapes ticks=4
+(defop halte [(x t)] -> t (prev x x))
+(halte 1)
+;; === swap 2
+(defop halte [(x t)] -> t (prev x x))
+(halte 1.0)
+```
+
+Bleibt es ein Int, geht es mit dem Wert weiter, auch wo der Operator den Typ anders schreibt:
+
+```fuga clean value=1,1,1,2
+(defop halte [(x t)] -> t (prev x x))
+(halte 1)
+;; === swap 2
+(defop halte [(x Int)] -> Int (prev x x))
+(halte 2)
+```
+
 Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swap ihn, liest `main` sie nach dem Swap unter dem neuen; was dann gilt, sagt E17, und das Modell hält an ([[69-swap]]):
 
 ```fuga clean open=shapes ticks=4

@@ -888,9 +888,20 @@ CELL_TYPES = {}           # name of a cell that no program can bind -> function(
 
 
 def cell_type(cell, side):
-    """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
-    what the xfade looks at, else that of a prev on the name, whose start value alone says it (PREV-07), or of the name
-    where none reads it whole; None for a bit."""
+    """The type of what a cell holds; None for a bit. A type variable of a defop stands in it for what the calls on the way to
+    the cell give for it."""
+    typ, given = type_as_written(cell, side), types_at(cell[0], tuple(side.trees))
+
+    def there(word):
+        name = word.strip('()[]')
+        return word.replace(name, show_type(given[name])) if name in given else word
+    return typ and ' '.join(map(there, typ.split(' ')))
+
+
+def type_as_written(cell, side):
+    """The type of what a cell holds, as it is where the program writes it: that of the form where the cell has no name, for
+    the weights behind :time that of what the xfade looks at, else that of a prev on the name, whose start value alone says
+    it (PREV-07), or of the name where none reads it whole; None for a bit."""
     place, name = site(cell), cell[1]
     if name in CELL_TYPES:
         return CELL_TYPES[name](side.nodes[place], side)
