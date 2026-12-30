@@ -2,10 +2,13 @@
 //! place has the new name that meant the old one, and no other, and that nothing else of the program is another one.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use fugator::edit::{Beside, Refusal, Renamed, Splice, everywhere, places};
 use fugator::graph::{Graph, of_text};
+use specs::programs;
+
+#[path = "shared/specs.rs"]
+mod specs;
 
 /// The text without the sign that marks a place in it, and the places.
 fn unmarked(marked: &str) -> (String, Vec<usize>) {
@@ -434,25 +437,6 @@ fn the_reason_says_what_is_in_the_way() {
     assert!(!matches!(there, Err(Refusal::Taken(_))), "{there:?}");
 }
 
-/// The programs in the notes below a folder, one text each.
-fn programs(folder: &Path, found: &mut Vec<String>) {
-    let mut entries: Vec<_> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|of| of.unwrap().path())
-        .collect();
-    entries.sort();
-    for of in entries {
-        if of.is_dir() {
-            programs(&of, found);
-        } else if of.extension().is_some_and(|of| of == "md") {
-            let text = std::fs::read_to_string(&of).unwrap();
-            let blocks = text.split("```fuga").skip(1);
-            let blocks = blocks.filter_map(|of| of.split_once('\n')?.1.split_once("\n```"));
-            found.extend(blocks.map(|(block, _)| block.to_string()));
-        }
-    }
-}
-
 /// Whether the graph draws a call of this name in its own way, as that of a form or of the library, also where the program
 /// gives the name to something else (#1196).
 fn is_drawn_as_its_own(name: &str) -> bool {
@@ -469,14 +453,10 @@ fn is_drawn_as_its_own(name: &str) -> bool {
 /// that stands there most often, in every seventh any other.
 #[test]
 fn every_program_stays_what_it_is() {
-    let mut texts = Vec::new();
-    programs(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/spec"),
-        &mut texts,
-    );
+    let texts = programs();
     assert!(texts.len() > 1000);
     let (mut renamed, mut asked) = (0, 0);
-    for (k, text) in texts.iter().enumerate() {
+    for (k, text) in &texts {
         let Some(links) = fugator::links::links(text) else {
             continue;
         };

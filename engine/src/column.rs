@@ -15,14 +15,13 @@
 mod bytes;
 
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
-use std::rc::{Rc, Weak};
 use std::slice;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
@@ -31,6 +30,7 @@ use crate::identity::{Hash, Id, bits};
 use crate::kernel::{Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
+pub(crate) use crate::mask::Mask;
 use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
@@ -49,8 +49,8 @@ pub(crate) enum Data {
     Float(Row<f32>),
     Bool(Row<bool>),
     /// Lanes share a text and do not each hold a copy.
-    String(Vec<Rc<str>>),
-    Keyword(Vec<Rc<str>>),
+    String(Vec<Arc<str>>),
+    Keyword(Vec<Arc<str>>),
     Function(Vec<Function>),
     /// The one value of the type `Unit` (EFFECT-03).
     Unit(Vec<()>),
@@ -64,24 +64,24 @@ pub(crate) enum Data {
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Events>),
     /// Values of a record.
-    Record(Rc<Record>),
+    Record(Arc<Record>),
     /// Values of an enum.
-    Case(Rc<Cases>),
+    Case(Arc<Cases>),
     List(Lists),
     Pool(Pools),
     Size(Vec<Extent>),
     TexelPlace(Vec<TexelPlace>),
     Raster(Vec<Raster>),
     /// Sound that is played as a whole (FILE-19).
-    Audio(Vec<Rc<[Voice]>>),
+    Audio(Vec<Arc<[Voice]>>),
     /// Texts that are set (LETTER-08).
-    Layout(Vec<Rc<Layout>>),
+    Layout(Vec<Arc<Layout>>),
     /// What a `Folder` takes (FILE-88): the name of a file and what is to stand in it.
-    ToWrite(Vec<Rc<(String, Value)>>),
+    ToWrite(Vec<Arc<(String, Value)>>),
     /// Messages for the network (DEVICE-91): the address and the arguments.
-    OscMessage(Vec<Rc<(String, Vec<Value>)>>),
+    OscMessage(Vec<Arc<(String, Vec<Value>)>>),
     /// Texels of a raster that lie on a device, or as they came from outside; only in a [`Raster`].
-    Away(Rc<Away>),
+    Away(Arc<Away>),
 }
 
 /// How many elements of lists [`Data::same`] compares in one go, and how many steps one value is there, and a list
@@ -100,43 +100,61 @@ pub(crate) const LOST: &str = "lost GPU";
 /// each, or the number of a case. The CPU has them once it needs one of them.
 #[derive(Debug)]
 pub(crate) struct Away {
-    there: Rc<dyn There>,
+    there: Arc<dyn There>,
     /// The names of the enum, where they are the numbers of its cases.
     pub(crate) cases: Option<Arc<Names>>,
-    here: OnceCell<Data>,
+    here: OnceLock<Data>,
 }
 
 impl Away {
-    pub(crate) fn new(there: Rc<dyn There>) -> Away {
+    pub(crate) fn new(there: Arc<dyn There>) -> Away {
         Away {
             there,
             cases: None,
-            here: OnceCell::new(),
+            here: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn there(&self) -> &Arc<dyn There> {
+        &self.there
     }
 
     /// The same as the numbers of the cases of this enum.
     pub(crate) fn of_an_enum(&self, names: &Arc<Names>) -> Away {
         Away {
             cases: Some(Arc::clone(names)),
-            ..Away::new(Rc::clone(&self.there))
+            ..Away::new(Arc::clone(&self.there))
         }
     }
 
-    /// Brings them to the CPU, where they do not lie there yet.
-    fn bring(&self) -> Result<(), &'static str> {
-        if self.here.get().is_none() {
-            let texels = match self.there.as_any().downcast_ref::<Channel>() {
-                Some(channel) => Data::Float(channel.row()),
-                None => Data::of_a_kernel(self.there.read().map_err(|_| LOST)?),
-            };
-            let texels = match &self.cases {
-                Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
-                None => texels,
-            };
-            self.here.get_or_init(|| texels);
+    /// Brings all of these to the CPU that do not lie there yet: at once, as the CPU waits for the device each time.
+    fn bring(all: &[&Away]) -> Result<(), &'static str> {
+        let mut met = HashSet::new();
+        let are_missing =
+            |of: &&&Away| of.here.get().is_none() && met.insert(std::ptr::from_ref(**of));
+        let (channels, others): (Vec<&Away>, Vec<&Away>) = all
+            .iter()
+            .filter(are_missing)
+            .partition(|of| of.there.as_any().is::<Channel>());
+        for of in channels {
+            let channel = of.there.as_any().downcast_ref::<Channel>();
+            of.has_come(Data::Float(channel.expect("it is one").row()));
+        }
+        if let Some(first) = others.first() {
+            let there: Vec<_> = others.iter().map(|of| &of.there).collect();
+            let texels = first.there.read_all(&there).map_err(|_| LOST)?;
+            for (of, texels) in others.iter().zip(texels) {
+                of.has_come(Data::of_a_kernel(texels));
+            }
         }
         Ok(())
+    }
+
+    fn has_come(&self, texels: Data) {
+        self.here.get_or_init(|| match &self.cases {
+            Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
+            None => texels,
+        });
     }
 }
 
@@ -277,7 +295,7 @@ impl Cases {
 pub(crate) struct Lists {
     pub(crate) spans: Vec<(usize, usize)>,
     /// Where there is no element, its kind of data says nothing.
-    pub(crate) of: Rc<Data>,
+    pub(crate) of: Arc<Data>,
 }
 
 /// The pools of a column (COLL-14): what is in their places, and for each lane where its own places
@@ -287,7 +305,7 @@ pub(crate) struct Pools {
     /// The values of the filled places, in the order of the places.
     pub(crate) values: Lists,
     pub(crate) spans: Vec<(usize, usize)>,
-    pub(crate) places: Rc<Vec<Place>>,
+    pub(crate) places: Arc<Vec<Place>>,
     pub(crate) kinds: Vec<PoolKind>,
     pub(crate) pasts: Vec<Past>,
 }
@@ -329,7 +347,7 @@ pub(crate) struct Past {
     order: u64,
     /// How often the places behind its last one were filled, which a swap has taken away, up to the last that was filled
     /// at all: with these numbers they come back, and no element of them does (COLL-24, SWAP-31).
-    lost: Option<Rc<Vec<u32>>>,
+    lost: Option<Arc<Vec<u32>>>,
 }
 
 impl Past {
@@ -356,7 +374,7 @@ impl Past {
         let mut come: Vec<u32> = lost.drain(..more.min(lost.len())).collect();
         come.resize(more, 0);
         lost.truncate(lost.iter().rposition(|&n| n > 0).map_or(0, |last| last + 1));
-        self.lost = (!lost.is_empty()).then(|| Rc::new(lost));
+        self.lost = (!lost.is_empty()).then(|| Arc::new(lost));
         come
     }
 }
@@ -399,12 +417,12 @@ impl Pools {
         });
         let (spans, rows) = laid_out(lanes, Vec::len);
         let places = match rows[..] {
-            [(places, _)] => Rc::clone(places),
+            [(places, _)] => Arc::clone(places),
             _ => {
                 let parts = rows
                     .iter()
                     .map(|&(places, (begin, length))| &places[begin..begin + length]);
-                Rc::new(parts.flatten().copied().collect())
+                Arc::new(parts.flatten().copied().collect())
             }
         };
         let kinds = pieces
@@ -440,7 +458,7 @@ impl Lists {
     pub(crate) fn of_lengths(lengths: impl IntoIterator<Item = usize>, of: Data) -> Lists {
         Lists {
             spans: one_after_the_other(lengths),
-            of: Rc::new(of),
+            of: Arc::new(of),
         }
     }
 
@@ -454,7 +472,7 @@ impl Lists {
         });
         Lists {
             spans: spans.collect(),
-            of: Rc::new(self.of.pick(&left)),
+            of: Arc::new(self.of.pick(&left)),
         }
     }
 
@@ -472,7 +490,7 @@ impl Lists {
     fn pick(&self, lanes: &[usize]) -> Lists {
         Lists {
             spans: lanes.iter().map(|&lane| self.spans[lane]).collect(),
-            of: Rc::clone(&self.of),
+            of: Arc::clone(&self.of),
         }
     }
 
@@ -484,13 +502,13 @@ impl Lists {
         });
         let (spans, rows) = laid_out(lanes, Data::len);
         let of = match rows[..] {
-            [(of, _)] => Rc::clone(of),
+            [(of, _)] => Arc::clone(of),
             _ => {
                 let pieces: Vec<Piece<'_>> = rows
                     .iter()
                     .map(|&(of, (begin, length))| (&**of, begin, length))
                     .collect();
-                Rc::new(Data::joined(&pieces))
+                Arc::new(Data::joined(&pieces))
             }
         };
         Lists { spans, of }
@@ -555,12 +573,12 @@ pub(crate) fn covered(spans: impl Iterator<Item = Span>) -> Vec<usize> {
 /// parts of the rows to put there. Rows are copied whole, each once, where that is less than a copy
 /// for each lane; a single one needs no copy.
 fn laid_out<'r, T>(
-    lanes: impl Iterator<Item = (&'r Rc<T>, Span)> + Clone,
+    lanes: impl Iterator<Item = (&'r Arc<T>, Span)> + Clone,
     length: impl Fn(&T) -> usize,
-) -> (Vec<Span>, Vec<(&'r Rc<T>, Span)>) {
+) -> (Vec<Span>, Vec<(&'r Arc<T>, Span)>) {
     // Mostly there is a single one, such as for a part of a list of lists.
     let one = lanes.clone().next().map(|(row, _)| row);
-    let one = one.filter(|one| lanes.clone().all(|(row, _)| Rc::ptr_eq(row, one)));
+    let one = one.filter(|one| lanes.clone().all(|(row, _)| Arc::ptr_eq(row, one)));
     if let Some(row) = one {
         let there = lanes.map(|(_, span)| span);
         return (there.collect(), vec![(row, (0, length(row)))]);
@@ -569,7 +587,7 @@ fn laid_out<'r, T>(
     let mut begins: HashMap<*const T, usize> = HashMap::new();
     let (mut rows, mut whole) = (Vec::new(), 0usize);
     for (row, _) in lanes.clone() {
-        begins.entry(Rc::as_ptr(row)).or_insert_with(|| {
+        begins.entry(Arc::as_ptr(row)).or_insert_with(|| {
             let begin = whole;
             rows.push((row, (0, length(row))));
             whole += length(row);
@@ -580,7 +598,7 @@ fn laid_out<'r, T>(
         .clone()
         .fold(0, |all: usize, (_, (_, length))| all.saturating_add(length));
     if whole <= needed {
-        let there = lanes.map(|(row, (begin, length))| (begins[&Rc::as_ptr(row)] + begin, length));
+        let there = lanes.map(|(row, (begin, length))| (begins[&Arc::as_ptr(row)] + begin, length));
         return (there.collect(), rows);
     }
     let lengths = lanes.clone().map(|(_, (_, length))| length);
@@ -620,7 +638,7 @@ impl Data {
     /// How many entries the rows have in which the elements of its collections and the places of
     /// its pools lie: all of them, or those of the rows that nothing else holds.
     pub(crate) fn entries(&self, all: bool) -> usize {
-        let of = |lists: &Lists| match all || Rc::strong_count(&lists.of) == 1 {
+        let of = |lists: &Lists| match all || Arc::strong_count(&lists.of) == 1 {
             true => {
                 let entries = lists.of.len().saturating_mul(lists.of.size());
                 entries.saturating_add(lists.of.entries(all))
@@ -634,14 +652,14 @@ impl Data {
         match self {
             Data::List(v) => of(v),
             Data::Pool(v) => {
-                let places = match all || Rc::strong_count(&v.places) == 1 {
+                let places = match all || Arc::strong_count(&v.places) == 1 {
                     true => v.places.len(),
                     false => 0,
                 };
                 of(&v.values).saturating_add(places)
             }
-            Data::Record(v) if all || Rc::strong_count(v) == 1 => each(&v.fields),
-            Data::Case(v) if all || Rc::strong_count(v) == 1 => {
+            Data::Record(v) if all || Arc::strong_count(v) == 1 => each(&v.fields),
+            Data::Case(v) if all || Arc::strong_count(v) == 1 => {
                 let payloads = v.payloads.iter().map(|(_, payload)| each(payload));
                 payloads.fold(0, usize::saturating_add)
             }
@@ -710,6 +728,11 @@ impl Data {
         }
     }
 
+    /// Whether both are records in one place of the memory.
+    pub(crate) fn is_one_with(&self, other: &Data) -> bool {
+        matches!((self, other), (Data::Record(a), Data::Record(b)) if Arc::ptr_eq(a, b))
+    }
+
     /// The values of these lanes, which lie one after another.
     pub(crate) fn part_of(&self, lanes: Range<usize>) -> Cow<'_, Data> {
         match lanes == (0..self.len()) {
@@ -761,7 +784,7 @@ impl Data {
         let lists = |lists: &Lists| {
             Some(Lists {
                 spans: lists.spans.clone(),
-                of: Rc::new(lists.of.with_rasters(other)?),
+                of: Arc::new(lists.of.with_rasters(other)?),
             })
         };
         Some(match self {
@@ -833,7 +856,7 @@ impl Data {
             Data::Pool(v) => Data::Pool(Pools {
                 values: v.values.pick(lanes),
                 spans: pick(&v.spans, lanes),
-                places: Rc::clone(&v.places),
+                places: Arc::clone(&v.places),
                 kinds: pick(&v.kinds, lanes),
                 pasts: pick(&v.pasts, lanes),
             }),
@@ -1273,7 +1296,7 @@ impl Data {
     pub(crate) fn computed(texels: Computed) -> Data {
         match texels {
             Computed::Here(texels) => Data::of_a_kernel(texels),
-            Computed::There(there) => Data::Away(Rc::new(Away::new(there))),
+            Computed::There(there) => Data::Away(Arc::new(Away::new(there))),
         }
     }
 
@@ -1321,7 +1344,7 @@ impl Data {
     fn of_parts(value: &Value, parts: Vec<Data>, lanes: usize, types: &[Defined]) -> Data {
         let list = |parts: Vec<Data>| Lists {
             spans: vec![(0, parts.len()); lanes],
-            of: Rc::new(Data::one_by_one(&parts)),
+            of: Arc::new(Data::one_by_one(&parts)),
         };
         match value {
             Value::Int(x) => Data::Int(Row::all(*x, lanes)),
@@ -1361,15 +1384,15 @@ impl Data {
             Value::List(_) => Data::List(list(parts)),
             Value::Audio(voices) => Data::Audio(vec![voices.as_slice().into(); lanes]),
             Value::Layout(text) => {
-                let one = Rc::new(text.clone());
+                let one = Arc::new(text.clone());
                 Data::Layout(vec![one; lanes])
             }
             Value::ToWrite { name, content } => {
-                let one = Rc::new((name.clone(), (**content).clone()));
+                let one = Arc::new((name.clone(), (**content).clone()));
                 Data::ToWrite(vec![one; lanes])
             }
             Value::OscMessage { address, arguments } => {
-                let one = Rc::new((address.clone(), arguments.clone()));
+                let one = Arc::new((address.clone(), arguments.clone()));
                 Data::OscMessage(vec![one; lanes])
             }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
@@ -1390,7 +1413,7 @@ impl Data {
                 Data::Pool(Pools {
                     values: list(parts),
                     spans: vec![(0, places.len()); lanes],
-                    places: Rc::new(places.iter().map(place).collect()),
+                    places: Arc::new(places.iter().map(place).collect()),
                     kinds: vec![kind; lanes],
                     pasts: vec![Past::default(); lanes],
                 })
@@ -1401,7 +1424,7 @@ impl Data {
                 Data::of(&texels.value(0), lanes, types)
             }
             Value::Raster { size, texels } => {
-                let texels = Rc::new(Data::of_texels(texels, types));
+                let texels = Arc::new(Data::of_texels(texels, types));
                 Data::Raster(vec![Raster::new(Extent::of(size), texels); lanes])
             }
             Value::Layers(fields) => {
@@ -1443,7 +1466,7 @@ impl Data {
 
     /// The values of a record in so many lanes, whose fields have these values.
     pub(crate) fn record(names: &Arc<Names>, fields: Vec<Data>, lanes: usize) -> Data {
-        Data::Record(Rc::new(Record {
+        Data::Record(Arc::new(Record {
             names: names.clone(),
             size: size(&fields),
             depth: depth(&fields),
@@ -1509,7 +1532,7 @@ impl Data {
         case: Vec<usize>,
         payloads: Vec<(usize, Vec<Data>)>,
     ) -> Data {
-        Data::Case(Rc::new(Cases {
+        Data::Case(Arc::new(Cases {
             names: names.clone(),
             depth: payloads
                 .iter()
@@ -2288,7 +2311,7 @@ fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
 }
 
 /// The value with these names whose parts have these values.
-fn named_as(names: &Names, values: Vec<Value>) -> Value {
+pub(crate) fn named_as(names: &Names, values: Vec<Value>) -> Value {
     let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
     match names.of {
         Of::Vector => {
@@ -2344,14 +2367,21 @@ fn size(parts: &[Data]) -> usize {
 impl Data {
     /// Brings these to the CPU, the texels of a raster, for whoever reads them there.
     pub(crate) fn bring(&self) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        self.find_away(&mut away);
+        Away::bring(&away)
+    }
+
+    /// Finds what of these texels lies on a device or came from outside.
+    fn find_away<'d>(&'d self, away: &mut Vec<&'d Away>) {
         match self {
-            Data::Away(of) => of.bring(),
-            Data::Record(of) => of.fields.iter().try_for_each(Data::bring),
+            Data::Away(of) => away.push(of),
+            Data::Record(of) => of.fields.iter().for_each(|part| part.find_away(away)),
             Data::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
-                parts.try_for_each(Data::bring)
+                let parts = of.payloads.iter().flat_map(|(_, payload)| payload);
+                parts.for_each(|part| part.find_away(away));
             }
-            _ => Ok(()),
+            _ => {}
         }
     }
 
@@ -2359,24 +2389,45 @@ impl Data {
     /// [`Data::value`]. Columns share the elements of their lists: each is asked for once, and those of no
     /// list here stay.
     pub(crate) fn bring_in(&self, lanes: &[bool]) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        self.find_away_in(lanes, &mut away);
+        Away::bring(&away)
+    }
+
+    /// Whether texels of the rasters in the values of these lanes lie on a device or came from outside, also those that the
+    /// CPU has as well.
+    pub(crate) fn has_away(&self, lanes: &[bool]) -> bool {
+        let mut away = Vec::new();
+        self.find_away_in(lanes, &mut away);
+        !away.is_empty()
+    }
+
+    fn find_away_in<'d>(&'d self, lanes: &[bool], away: &mut Vec<&'d Away>) {
         if !self.holds_rasters() {
-            return Ok(());
+            return;
         }
-        let of_lists = |of: &Lists| of.of.bring_in(&of.elements_of(lanes));
+        let mut of_lists = |of: &'d Lists| of.of.find_away_in(&of.elements_of(lanes), away);
         match self {
-            Data::Raster(of) => {
-                let mut of = of.iter().zip(lanes).filter(|&(_, &here)| here);
-                of.try_for_each(|(raster, _)| raster.texels().bring())
-            }
-            Data::Record(of) => of.fields.iter().try_for_each(|part| part.bring_in(lanes)),
-            Data::Case(of) => of.payloads.iter().try_for_each(|(number, payload)| {
-                let cases = of.case.iter().zip(lanes);
-                let lanes: Vec<bool> = cases.map(|(case, &here)| here && case == number).collect();
-                payload.iter().try_for_each(|part| part.bring_in(&lanes))
-            }),
             Data::List(of) => of_lists(of),
             Data::Pool(of) => of_lists(&of.values),
-            _ => Ok(()),
+            Data::Raster(of) => {
+                let of = of.iter().zip(lanes).filter(|&(_, &here)| here);
+                of.for_each(|(raster, _)| raster.texels().find_away(away));
+            }
+            Data::Record(of) => {
+                let parts = of.fields.iter();
+                parts.for_each(|part| part.find_away_in(lanes, away));
+            }
+            Data::Case(of) => {
+                for (number, payload) in &of.payloads {
+                    let cases = of.case.iter().zip(lanes);
+                    let lanes: Vec<bool> =
+                        cases.map(|(case, &here)| here && case == number).collect();
+                    let parts = payload.iter();
+                    parts.for_each(|part| part.find_away_in(&lanes, away));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2395,12 +2446,50 @@ impl Data {
         }
     }
 
+    /// Whether the value in this lane is of so few parts that it can be taken and compared in every tick: no raster,
+    /// no pool, no events and none that is kept as a whole, and of its elements no more than `left`, which are counted down.
+    pub(crate) fn is_of_few(&self, lane: usize, left: &mut usize) -> bool {
+        match self {
+            Data::Raster(_)
+            | Data::Away(_)
+            | Data::Pool(_)
+            | Data::Audio(_)
+            | Data::Layout(_)
+            | Data::ToWrite(_)
+            | Data::OscMessage(_) => false,
+            // Those of one tick are not there in the next.
+            Data::Events(of) => of[lane].values.is_empty(),
+            Data::Record(of) => of.fields.iter().all(|part| part.is_of_few(lane, left)),
+            Data::Case(of) => {
+                let mut payloads = of.payloads.iter();
+                let payload = payloads.find(|(number, _)| *number == of.case[lane]);
+                payload.is_none_or(|(_, of)| of.iter().all(|part| part.is_of_few(lane, left)))
+            }
+            Data::List(of) => {
+                let (begin, length) = of.spans[lane];
+                let Some(rest) = left.checked_sub(length) else {
+                    return false;
+                };
+                *left = rest;
+                (begin..begin + length).all(|lane| of.of.is_of_few(lane, left))
+            }
+            _ => true,
+        }
+    }
+
     /// Texels as they lie on the CPU, once they were brought there.
     pub(crate) fn here(&self) -> &Data {
         match self {
             Data::Away(of) => of.here.get().expect("whoever reads them brings them"),
             of => of,
         }
+    }
+
+    /// Whether these texels of a raster lie on a device, all of them, also where the CPU has asked for them.
+    pub(crate) fn lies_there(&self) -> bool {
+        let mut away = Vec::new();
+        self.find_away(&mut away);
+        !away.is_empty() && !away.iter().any(|of| of.there.as_any().is::<Channel>())
     }
 
     /// The type of the texels, where they are numbers, `Bool` or the numbers of cases.
@@ -2503,6 +2592,17 @@ impl Data {
             _ => unreachable!("a kernel reads numbers and Bool"),
         }
     }
+
+    /// The same for the CPU: numbers and `Bool` that it has brought from a device it reads here.
+    pub(crate) fn slice_here(&self) -> Slice<'_> {
+        match self {
+            Data::Away(of) => match of.here.get() {
+                Some(here) if of.cases.is_none() => here.slice(),
+                _ => self.slice(),
+            },
+            _ => self.slice(),
+        }
+    }
 }
 
 /// A size: how many texels in each of its two or three directions (RASTER-04).
@@ -2545,14 +2645,14 @@ pub(crate) struct TexelPlace {
 pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`], or those of which it has a field.
-    whole: Rc<Data>,
+    whole: Arc<Data>,
     /// What is known of `whole` and of its fields. All that share the texels share it.
-    known: Rc<RefCell<Vec<Rc<Known>>>>,
+    known: Arc<Mutex<Vec<Arc<Known>>>>,
     /// The numbers of the fields that lead to its own texels, one in the other.
     fields: Vec<usize>,
     /// What tells it from another one with the same texels, such as the one that a swap found in a cell from what a `prev`
     /// has read there (SWAP-64).
-    other: Option<Rc<()>>,
+    other: Option<Arc<()>>,
     /// The tick in which a cell held it for the first time. What stands (INCR-06) gives in each tick the texels of the
     /// one before, but another raster, as if it had been computed.
     laid: Option<u64>,
@@ -2564,11 +2664,11 @@ pub(crate) struct Raster {
 pub(crate) struct Known {
     fields: Vec<usize>,
     /// Whether every number is finite.
-    pub(crate) is_finite: OnceCell<bool>,
+    pub(crate) is_finite: OnceLock<bool>,
     /// Whether a part lies there that was never finite in a cell.
-    pub(crate) has_never: OnceCell<bool>,
+    pub(crate) has_never: OnceLock<bool>,
     /// The raster that stands for it as a start value (FINITE-15).
-    pub(crate) start: OnceCell<Raster>,
+    pub(crate) start: OnceLock<Raster>,
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2588,16 +2688,17 @@ impl Identity {
 
     /// Whether that one has the same texels in the same memory, be it another one or not.
     pub(crate) fn has_the_texels_of(&self, raster: &Raster) -> bool {
-        std::ptr::eq(self.whole.as_ptr(), Rc::as_ptr(&raster.whole)) && self.fields == raster.fields
+        std::ptr::eq(self.whole.as_ptr(), Arc::as_ptr(&raster.whole))
+            && self.fields == raster.fields
     }
 
     pub(crate) fn is(&self, raster: &Raster) -> bool {
         let is_no_other = match (&self.other, &raster.other) {
             (None, None) => true,
-            (Some(one), Some(other)) => std::ptr::eq(one.as_ptr(), Rc::as_ptr(other)),
+            (Some(one), Some(other)) => std::ptr::eq(one.as_ptr(), Arc::as_ptr(other)),
             _ => false,
         };
-        std::ptr::eq(self.whole.as_ptr(), Rc::as_ptr(&raster.whole))
+        std::ptr::eq(self.whole.as_ptr(), Arc::as_ptr(&raster.whole))
             && self.fields == raster.fields
             && self.laid == raster.laid
             && is_no_other
@@ -2607,15 +2708,15 @@ impl Identity {
 impl Raster {
     /// What stands in a lane that computes none.
     pub(crate) fn none() -> Raster {
-        Raster::new(Extent::default(), Rc::new(Data::Int(Row::default())))
+        Raster::new(Extent::default(), Arc::new(Data::Int(Row::default())))
     }
 
     /// One that has just been computed.
-    pub(crate) fn new(size: Extent, texels: Rc<Data>) -> Raster {
+    pub(crate) fn new(size: Extent, texels: Arc<Data>) -> Raster {
         Raster {
             size,
             whole: texels,
-            known: Rc::default(),
+            known: Arc::default(),
             fields: Vec::new(),
             other: None,
             laid: None,
@@ -2625,9 +2726,9 @@ impl Raster {
     /// Which one it is.
     pub(crate) fn identity(&self) -> Identity {
         Identity {
-            whole: Rc::downgrade(&self.whole),
+            whole: Arc::downgrade(&self.whole),
             fields: self.fields.clone(),
-            other: self.other.as_ref().map(Rc::downgrade),
+            other: self.other.as_ref().map(Arc::downgrade),
             laid: self.laid,
         }
     }
@@ -2635,7 +2736,7 @@ impl Raster {
     /// Another one with the same texels.
     pub(crate) fn as_another(&self) -> Raster {
         Raster {
-            other: Some(Rc::new(())),
+            other: Some(Arc::new(())),
             laid: None,
             ..self.clone()
         }
@@ -2644,7 +2745,7 @@ impl Raster {
     /// The same with each texel in its format (RASTER-50).
     pub(crate) fn held(size: Extent, texels: Data) -> Raster {
         let texels = in_format(texels, &vec![true; size.texels() as usize]);
-        Raster::new(size, Rc::new(texels))
+        Raster::new(size, Arc::new(texels))
     }
 
     /// The raster of the field of this number of each texel.
@@ -2661,21 +2762,21 @@ impl Raster {
     }
 
     /// What is known of its texels, and the place for what someone finds out about them.
-    pub(crate) fn known(&self) -> Rc<Known> {
-        let mut all = self.known.borrow_mut();
+    pub(crate) fn known(&self) -> Arc<Known> {
+        let mut all = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(known) = all.iter().find(|known| known.fields == self.fields) {
-            return Rc::clone(known);
+            return Arc::clone(known);
         }
-        let known = Rc::new(Known {
+        let known = Arc::new(Known {
             fields: self.fields.clone(),
             ..Known::default()
         });
-        all.push(Rc::clone(&known));
+        all.push(Arc::clone(&known));
         known
     }
 
     /// What holds its texels. As long as someone has it, they lie where they are.
-    pub(crate) fn holder(&self) -> &Rc<Data> {
+    pub(crate) fn holder(&self) -> &Arc<Data> {
         &self.whole
     }
 }
@@ -2709,9 +2810,6 @@ fn resized(lanes: &[bool], many: usize) -> Mask {
     let new = std::iter::repeat_n(false, many.saturating_sub(lanes.len()));
     lanes.iter().copied().take(many).chain(new).collect()
 }
-
-/// Lanes, each on or off. Whoever computes under the same lanes shares it.
-pub(crate) type Mask = Rc<[bool]>;
 
 /// A column with its mask.
 #[derive(Clone, Debug)]
@@ -2772,22 +2870,22 @@ impl Column {
     }
 
     /// The same column for whoever computes in these lanes.
-    pub(crate) fn in_lanes(column: &Rc<Column>, active: &Mask) -> Rc<Column> {
+    pub(crate) fn in_lanes(column: &Arc<Column>, active: &Mask) -> Arc<Column> {
         match column.active == *active {
-            true => Rc::clone(column),
-            false => Rc::new(Column {
-                active: Rc::clone(active),
+            true => Arc::clone(column),
+            false => Arc::new(Column {
+                active: active.clone(),
                 ..Column::clone(column)
             }),
         }
     }
 
     /// The same once a cell holds it from this tick on ([`Data::laid`]).
-    pub(crate) fn laid(self: Rc<Column>, tick: u64) -> Rc<Column> {
+    pub(crate) fn laid(self: Arc<Column>, tick: u64) -> Arc<Column> {
         match self.data.laid(tick) {
-            Some(data) => Rc::new(Column {
+            Some(data) => Arc::new(Column {
                 data,
-                ..Rc::unwrap_or_clone(self)
+                ..Arc::unwrap_or_clone(self)
             }),
             None => self,
         }
@@ -2802,10 +2900,10 @@ impl Column {
     }
 
     /// The same where others may read the two, as well.
-    pub(crate) fn keep_in(cell: &mut Rc<Column>, new: Rc<Column>) {
+    pub(crate) fn keep_in(cell: &mut Arc<Column>, new: Arc<Column>) {
         match cell.is_behind(&new) {
             true => *cell = new,
-            false => Rc::make_mut(cell).take_over(Rc::unwrap_or_clone(new)),
+            false => Arc::make_mut(cell).take_over(Arc::unwrap_or_clone(new)),
         }
     }
 
@@ -2830,7 +2928,7 @@ impl Column {
 
     /// The lanes that compute, to turn them on or off.
     pub(crate) fn lanes_mut(&mut self) -> &mut [bool] {
-        Rc::make_mut(&mut self.active)
+        self.active.to_mut()
     }
 
     /// How much the value in one lane is once it is written out.
@@ -2908,10 +3006,10 @@ mod tests {
     /// what a few lanes take out of long rows is copied without the rest.
     #[test]
     fn shared_elements_are_copied_once() {
-        let row = |of: std::ops::Range<i32>| Rc::new(Data::Int(of.collect()));
-        let lists = |of: &Rc<Data>, spans: &[(usize, usize)]| Lists {
+        let row = |of: std::ops::Range<i32>| Arc::new(Data::Int(of.collect()));
+        let lists = |of: &Arc<Data>, spans: &[(usize, usize)]| Lists {
             spans: spans.to_vec(),
-            of: Rc::clone(of),
+            of: Arc::clone(of),
         };
         let (a, b) = (row(0..100), row(100..200));
         let element = |of: &Lists, lane: usize, at: usize| match &*of.of {
@@ -2920,7 +3018,7 @@ mod tests {
         };
         let shared = lists(&a, &[(0, 100); 50]);
         let one = Lists::joined(&[(&shared, 0, 50), (&shared, 7, 9)]);
-        assert!(Rc::ptr_eq(&one.of, &a));
+        assert!(Arc::ptr_eq(&one.of, &a));
         assert_eq!(one.spans.len(), 59);
 
         let other = lists(&b, &[(10, 90); 50]);

@@ -61,6 +61,7 @@ mod events;
 mod failure;
 mod file;
 mod function;
+mod gathering;
 mod generic;
 mod gpu;
 pub(crate) mod identity;
@@ -869,6 +870,8 @@ pub(crate) struct Scoped {
     /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
     /// (FAIL-02).
     captures: HashMap<usize, Vec<usize>>,
+    /// Each function that, as the step of a `fold`, only puts something behind what that has so far.
+    pub(crate) gathering: HashSet<usize>,
     /// Each `fn` in what a `let` computes for a `_`, where no binding holds it: nobody can use it.
     pub(crate) functions_of_nobody: Vec<usize>,
     /// The names of definitions of the program as values, and the calls of them.
@@ -1621,7 +1624,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             "hud" => self.hud_form(node, children, context),
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
             "pose" | "project" => self.pose_call(node, head, children, context),
-            _ if let Some(of) = self.record_of_the_library(head) => {
+            // `(Model name …)` is the source, `(Model :field …)` the record (MODEL-12).
+            _ if let Some(of) = self.record_of_the_library(head)
+                && !unknown::names_a_source(self.tree, node) =>
+            {
                 self.library_record(node, of, children, context);
             }
             "Error" => self.library_record(node, self.out.error, children, context),
@@ -1645,7 +1651,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "fired?" => self.fired_form(node, children),
             "merge" => self.merge_form(node, &children[1..], context),
             "ok?" | "ready?" | "age" => self.status_form(node, head, children),
-            "texture" | "audio" | "ended?" | "duration" | "count" | "file"
+            "texture" | "audio" | "ended?" | "duration" | "count" | "file" | "model"
                 if self.look_form(node, head, children, context).is_some() => {}
             "silence" => self.silence_form(node, children, context),
             "WriteText" | "WriteImage" => self.file_to_write(node, children, context),
@@ -1902,6 +1908,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 beside_holes: Vec::new(),
                 functions: Vec::new(),
                 captures: HashMap::new(),
+                gathering: HashSet::new(),
                 functions_of_nobody: Vec::new(),
                 defined: Vec::new(),
                 no_cases: HashSet::new(),
@@ -2037,6 +2044,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);
         out.captures = function::captures(&out);
+        out.gathering = gathering::gathering(tree, &out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
             out.cell_names[binding.expression] = Some((binding.name, binding.shows_its_cell));
         }

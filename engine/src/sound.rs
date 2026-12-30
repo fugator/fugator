@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::effect::Goal;
-use crate::island::SECOND;
+use crate::island::{Clock, SECOND};
 use crate::media::{Does, Played, Sounding};
 use crate::port::{Outside, Owner, Turn};
 use crate::read::Tree;
@@ -99,11 +99,11 @@ impl Sounds {
     pub(crate) fn takes_samples(
         &mut self,
         outside: &Outside,
-        turn: &Turn<'_>,
+        of: (Owner, u64, &Clock),
         sent: &[(Goal, Effect)],
         out: &mut Vec<Sampled>,
     ) {
-        self.blocks.takes(outside, turn, sent, self.is_silent, out);
+        self.blocks.takes(outside, of, sent, self.is_silent, out);
     }
 
     /// What an output gets of this.
@@ -154,7 +154,8 @@ impl Sounds {
         turn: &Turn<'_>,
         silent: Vec<String>,
     ) -> Vec<(String, Played)> {
-        let (at, lasts) = (turn.clock.time(turn.k), turn.clock.time(1));
+        let at = turn.clock.time(turn.k);
+        let lasts = turn.clock.time(turn.k + 1) - at;
         let devices = &scoped.outside.sources.devices;
         let sounding = |run: &Run| {
             let device = devices.iter().position(|of| of.name == run.name);

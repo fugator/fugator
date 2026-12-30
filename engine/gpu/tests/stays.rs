@@ -6,10 +6,12 @@
 mod gpus;
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
-use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
+use fugator::kernel::{
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Parts, Refusal, There,
+};
 use fugator::{Outcome, Program, Recording, Size, Texels, run, run_on};
 use fugator_gpu::{Gpu, Travelled};
 use gpus::gpus;
@@ -70,6 +72,8 @@ const STAY: &[&str] = &[
     "(for-each [i (range 6)] (+ r (float i)))",
     "(for-each [i (range 3)] (let [s (+ (prev s r) (float i))] s))",
     "(for-each [i (range (mod t 4) :max 4)] (let [s (+ (prev s r) (float i))] s))",
+    // Two of one size, read one after the other, and not in the order in which they came.
+    "(let [a (+ r h) b (- r h) c (* 2.0 b) d (* 3.0 a) e (- 1.0 b)] (- (* c d) e))",
     // Elements that leave the finite numbers in a tick of their own.
     "(* r (/ 1.0 (- h 3.0)))",
 ];
@@ -169,19 +173,77 @@ fn no_raster_is_one_of_an_earlier_tick() {
             let with = run_on(&program, &recording, &mut brings.0);
             let brought = run_on(&program, &recording, &mut brings);
             assert_eq!(shown(&with), shown(&brought), "{text}");
-            if brings.0.is_software() && !stops_a_gpu(text) {
+            if brings.0.is_software() {
                 assert_eq!(shown(&with), shown(&without), "{text}");
             }
         }
     }
 }
 
-/// Whether it is the program that is there to stop: in its third tick no number is finite (#657).
-fn stops_a_gpu(text: &str) -> bool {
-    text.contains("(- h 3.0)")
+/// Of so many rasters it gives one to the CPU, the one at this place among them, and the others stay there.
+struct GivesOne {
+    gpu: Gpu,
+    of: usize,
+    place: usize,
+    kept: usize,
 }
 
-/// They are programs that go on for all their ticks, on a GPU all but one.
+impl Device for GivesOne {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.gpu.texels(kernel, sides, outside)
+    }
+
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        self.kept += 1;
+        match self.kept % self.of == self.place {
+            true => self.gpu.texels(kernel, sides, outside).map(Kept::from),
+            false => self.gpu.keep(kernel, sides, outside),
+        }
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.gpu.end_a_tick()
+    }
+}
+
+/// RASTER-09: what goes up for a kernel does so before all that waits begins. So it lies in no buffer that a kernel
+/// before it still uses.
+#[test]
+fn what_goes_up_leaves_alone_what_waits() {
+    for gpu in gpus() {
+        let (of, place, kept) = (1, 1, 0);
+        let mut gives = GivesOne {
+            gpu,
+            of,
+            place,
+            kept,
+        };
+        for text in programs() {
+            let program = of_size(&text, [6, 4]);
+            let recording = Recording::of_block(&text, 5);
+            let all_stay = run_on(&program, &recording, &mut gives.gpu);
+            for of in 2..=7 {
+                for place in 0..of {
+                    (gives.of, gives.place, gives.kept) = (of, place, 0);
+                    let with = run_on(&program, &recording, &mut gives);
+                    assert_eq!(shown(&with), shown(&all_stay), "{place} of {of}: {text}");
+                }
+            }
+        }
+    }
+}
+
+/// They are programs that go on for all their ticks, also on a GPU.
 #[test]
 fn the_programs_give_values() {
     let gives = |outcome: &Outcome| matches!(outcome, Outcome::Values { .. });
@@ -191,25 +253,29 @@ fn the_programs_give_values() {
         assert!(gives(&without), "{text}: {without:?}");
         for mut gpu in gpus() {
             let with = run_on(&program, &recording, &mut gpu);
-            assert_eq!(gives(&with), !stops_a_gpu(&text), "{text}: {with:?}");
+            assert!(gives(&with), "{text}: {with:?}");
         }
     }
 }
 
-/// The bytes that a program moves in its last tick on a raster of so many texels, once its buffers are
-/// there.
-fn travelled(gpu: &mut Gpu, body: &str, [width, height]: [u32; 2]) -> Travelled {
+/// Computes so many ticks of a program over a raster `r` of this size.
+fn runs(gpu: &mut Gpu, body: &str, sides: [u32; 2], ticks: usize) {
     let text = format!(
         "(let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x)))] {body})"
     );
-    let program = of_size(&text, [width, height]);
+    let outcome = run_on(&of_size(&text, sides), &Recording::ticks(ticks), gpu);
+    assert!(
+        matches!(outcome, Outcome::Values { .. }),
+        "{text}: {outcome:?}"
+    );
+}
+
+/// The bytes that a program moves in its last tick on a raster of so many texels, once its buffers are
+/// there.
+fn travelled(gpu: &mut Gpu, body: &str, sides: [u32; 2]) -> Travelled {
     let mut in_ticks = |ticks| {
         let begun = gpu.travelled();
-        let outcome = run_on(&program, &Recording::ticks(ticks), gpu);
-        assert!(
-            matches!(outcome, Outcome::Values { .. }),
-            "{text}: {outcome:?}"
-        );
+        runs(gpu, body, sides, ticks);
         let ended = gpu.travelled();
         (ended.up - begun.up, ended.down - begun.down)
     };
@@ -263,52 +329,128 @@ fn only_what_the_cpu_needs_travels() {
     }
 }
 
-/// GPU-09: a number that is not finite stops a program with a GPU in the tick of its kernel (#657), also where the CPU
-/// never reads the raster. Without a GPU it stops nothing (FINITE-01).
+/// GPU-09, NUM-22: a number that is not finite in a raster stops nothing, whether the CPU reads that raster or not, and what
+/// a cell takes of it (FINITE-08) it takes on the GPU: nothing comes back for it.
 #[test]
-fn a_number_that_nobody_reads_still_stops_a_gpu() {
+fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
     let raster = "(generate (rel 1.0) (fn [p] (/ 1.0 (- h (float p.px.x)))))";
-    for body in [
-        format!("(size-of {raster})"),
-        format!("(let [s {raster}] (count [s s]))"),
-        format!("(let [s {raster}] (generate (rel 1.0) (fn [p] (* 0.0 (texel s (ivec2 5 0))))))"),
-    ] {
+    // How many rasters of one number for each texel come back.
+    let bodies = [
+        (format!("(size-of {raster})"), 0),
+        (format!("(let [s {raster}] (count [s s]))"), 0),
+        (
+            format!(
+                "(let [s {raster}] (generate (rel 1.0) (fn [p] (* 0.0 (texel s (ivec2 5 0))))))"
+            ),
+            1,
+        ),
+        (
+            format!("(let [r {raster} s (+ (* 0.5 (prev s r)) r)] (size-of s))"),
+            0,
+        ),
+        (
+            format!("(let [r {raster} s (+ (* 0.5 (prev s r)) r)] s)"),
+            1,
+        ),
+    ];
+    let ticks = 7;
+    for (body, back) in bodies {
         // From its third tick on, a texel is divided by zero.
         let text = format!("(let [t (+ (prev t -3) 1) h (float t)] {body})");
-        let program = of_size(&text, [6, 4]);
-        for (ticks, stops) in [(2, false), (3, true), (5, true)] {
-            let recording = Recording::ticks(ticks);
-            let without = run(&program, &recording);
+        let program = of_size(&text, [96, 64]);
+        let recording = Recording::ticks(ticks);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        for mut gpu in gpus() {
+            let before = gpu.travelled();
+            let with = run_on(&program, &recording, &mut gpu);
+            assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+            let down = gpu.travelled().down - before.down;
+            let texels = back * ticks as u64 * 96 * 64 * 4;
+            let words = 1024 * ticks as u64;
             assert!(
-                matches!(without, Outcome::Values { .. }),
-                "{text}: {without:?}"
+                (texels..texels + words).contains(&down),
+                "{text}: {down} bytes come back"
             );
-            for mut gpu in gpus() {
-                let with = run_on(&program, &recording, &mut gpu);
-                if stops {
-                    assert!(
-                        matches!(&with, Outcome::Stop { reason, .. } if reason == "non-finite"),
-                        "{text}: {with:?}"
-                    );
-                } else {
-                    assert_eq!(with, without, "{text}");
-                }
-            }
         }
+    }
+}
+
+/// The passes of a tick go to the GPU together, when the CPU reads the value or the tick ends. What the CPU needs before goes
+/// there with all that has come together until then: the texels of a raster, and whether a number is not finite of a cell
+/// whose name the tick reads.
+#[test]
+fn the_passes_of_a_tick_go_to_the_gpu_together() {
+    // How many times each tick goes there.
+    let bodies = [
+        ("(* 2.0 (+ (* 2.0 (+ r 1.0)) r))", 1),
+        (
+            "(let [s (prev (+ (* 2.0 r) 1.0) r) u (* 0.5 (+ s r))] (- u s))",
+            1,
+        ),
+        ("(let [s (prev (+ (* 2.0 r) 1.0) r)] (size-of s))", 1),
+        ("(let [a (+ r 1.0)] (+ (* 2.0 a) (sum a)))", 2),
+        (
+            "(let [s (+ (prev s r) r)] (* 2.0 (- (* 2.0 (+ s r)) s)))",
+            2,
+        ),
+        (
+            "(let [s (+ (prev s r) r) u (* 0.5 (+ s (prev u r)))] (- u s))",
+            3,
+        ),
+    ];
+    for mut gpu in gpus() {
+        for (body, times) in bodies {
+            let mut in_ticks = |ticks| {
+                let begun = gpu.handed_over();
+                runs(&mut gpu, body, [96, 64], ticks);
+                gpu.handed_over() - begun
+            };
+            let [four, five] = [in_ticks(4), in_ticks(5)];
+            assert_eq!(five - four, times, "{body}");
+        }
+    }
+}
+
+/// Where the CPU makes the rasters of many passes, some of the work goes there before the others: their buffers do not all
+/// wait for the end of the tick.
+#[test]
+fn much_that_goes_up_does_not_wait() {
+    let sum = (0..6).fold("r".to_string(), |sum, k| format!("(+ f{k} (* 0.5 {sum}))"));
+    let fills = (0..6).map(|k| format!("f{k} (fill (rel 1.0) (+ h {k}.0))"));
+    let fills: Vec<String> = fills.collect();
+    let text = format!(
+        "(let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x))) {}] {sum})",
+        fills.join(" ")
+    );
+    // 8 MiB each.
+    let program = of_size(&text, [2048, 1024]);
+    let without = run(&program, &Recording::ticks(2));
+    for mut gpu in gpus() {
+        let begun = gpu.handed_over();
+        let with = run_on(&program, &Recording::ticks(2), &mut gpu);
+        // Whole rasters are not printed.
+        assert!(with == without && matches!(with, Outcome::Values { .. }));
+        assert!(gpu.handed_over() - begun > 2);
     }
 }
 
 /// Lets go of the GPU before it is asked once more than this, for a raster or for the texels of one.
 struct Goes {
-    gpu: Rc<RefCell<Gpu>>,
+    gpu: Arc<Mutex<Gpu>>,
+    /// Whether it counts, too, when it is asked for what a pass says, and at the end of a tick.
+    counts_all: bool,
     after: usize,
-    asked: Rc<Cell<usize>>,
+    asked: Arc<AtomicUsize>,
 }
 
 /// A raster of [`Goes`].
 #[derive(Debug)]
 struct Read {
-    there: Rc<dyn There>,
+    there: Arc<dyn There>,
     goes: Goes,
 }
 
@@ -320,17 +462,21 @@ impl std::fmt::Debug for Goes {
 
 impl Goes {
     fn is_asked(&self) {
-        if self.asked.get() == self.after {
-            self.gpu.borrow().destroy();
+        if self.asked.fetch_add(1, Ordering::Relaxed) == self.after {
+            self.gpu.lock().unwrap().destroy();
         }
-        self.asked.update(|asked| asked + 1);
+    }
+
+    fn reads(&self, there: Arc<dyn There>) -> Arc<dyn There> {
+        let goes = self.too();
+        Arc::new(Read { there, goes })
     }
 
     fn too(&self) -> Goes {
         Goes {
-            gpu: Rc::clone(&self.gpu),
-            after: self.after,
-            asked: Rc::clone(&self.asked),
+            gpu: Arc::clone(&self.gpu),
+            asked: Arc::clone(&self.asked),
+            ..*self
         }
     }
 }
@@ -349,6 +495,21 @@ impl There for Read {
         self.there.read()
     }
 
+    fn beyond(&self) -> Beyond {
+        if self.goes.counts_all {
+            self.goes.is_asked();
+        }
+        self.there.beyond()
+    }
+
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
+        let settled = self.there.settled(parts)?;
+        Some(settled.map(|all| {
+            let all = all.into_iter().map(|there| self.goes.reads(there));
+            all.collect()
+        }))
+    }
+
     fn as_any(&self) -> &dyn Any {
         self.there.as_any()
     }
@@ -362,7 +523,7 @@ impl Device for Goes {
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
         self.is_asked();
-        self.gpu.borrow_mut().texels(kernel, sides, outside)
+        self.gpu.lock().unwrap().texels(kernel, sides, outside)
     }
 
     fn keep(
@@ -372,15 +533,34 @@ impl Device for Goes {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.is_asked();
-        let mut kept = self.gpu.borrow_mut().keep(kernel, sides, outside)?;
+        let mut kept = self.gpu.lock().unwrap().keep(kernel, sides, outside)?;
         for of in &mut kept.texels {
             if let Computed::There(there) = of {
-                let (there, goes) = (Rc::clone(there), self.too());
-                *of = Computed::There(Rc::new(Read { there, goes }));
+                *of = Computed::There(self.reads(Arc::clone(there)));
             }
         }
         Ok(kept)
     }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        if self.counts_all {
+            self.is_asked();
+        }
+        self.gpu.lock().unwrap().end_a_tick()
+    }
+}
+
+/// What the program gives with a GPU that goes then, and how many times that was asked.
+fn asked_until(after: usize, counts_all: bool, program: &Program<'_>) -> (Outcome, usize) {
+    let gpu = Gpu::best(|_| {}).expect("this computer has a GPU, if only one made of software");
+    let mut goes = Goes {
+        gpu: Arc::new(Mutex::new(gpu)),
+        counts_all,
+        after,
+        asked: Arc::default(),
+    };
+    let outcome = run_on(program, &Recording::ticks(3), &mut goes);
+    (outcome, goes.asked.load(Ordering::Relaxed))
 }
 
 /// GPU-09: a GPU that goes between a kernel and the CPU that reads its raster stops the program with its
@@ -390,29 +570,80 @@ fn a_gpu_that_goes_with_its_rasters_stops_the_program() {
     let text = "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t)))
                       s (+ (prev s r) r)] (+ (sum s) (texel r (ivec2 1 1))))";
     let program = of_size(text, [5, 3]);
-    let recording = Recording::ticks(3);
-    let whole = run(&program, &recording);
+    let whole = run(&program, &Recording::ticks(3));
     assert!(matches!(&whole, Outcome::Values { ticks, .. } if ticks.len() == 3));
-    let asked_until = |after| {
-        let gpu = Gpu::best(|_| {}).expect("this computer has a GPU, if only one made of software");
-        let mut goes = Goes {
-            gpu: Rc::new(RefCell::new(gpu)),
-            after,
-            asked: Rc::default(),
-        };
-        let outcome = run_on(&program, &recording, &mut goes);
-        (outcome, goes.asked.get())
-    };
-    let (all, asked) = asked_until(usize::MAX);
+    let (all, asked) = asked_until(usize::MAX, false, &program);
     assert_eq!(all, whole);
     // In each tick two rasters and the texels of both.
     assert_eq!(asked, 12);
     for after in 0..asked {
-        match asked_until(after) {
+        match asked_until(after, false, &program) {
             (Outcome::Stop { reason, .. }, asked) => {
                 assert_eq!((reason.as_str(), asked), ("lost GPU", after + 1));
             }
             other => panic!("{after}: {other:?}"),
         }
+    }
+}
+
+/// GPU-09: so does one that goes while passes wait for the end of the tick, before the CPU has heard what they say. Only where
+/// nothing is left to do for it, the tick gives what it gives with one that stays.
+#[test]
+fn a_gpu_that_goes_with_work_that_waits_stops_the_program() {
+    let text =
+        "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (/ 1.0 (float (- p.px.x t)))))
+                      s (+ (prev s r) r) u (+ (prev u s) s)] (count [u]))";
+    let program = of_size(text, [5, 3]);
+    let whole = run(&program, &Recording::ticks(3));
+    assert!(matches!(whole, Outcome::Values { .. }), "{whole:?}");
+    let (all, asked) = asked_until(usize::MAX, true, &program);
+    assert_eq!(format!("{all:?}"), format!("{whole:?}"));
+    let mut stops = 0;
+    for after in 0..asked {
+        match asked_until(after, true, &program) {
+            (Outcome::Stop { reason, .. }, _) => {
+                assert_eq!(reason, "lost GPU");
+                stops += 1;
+            }
+            (values, _) => assert_eq!(format!("{values:?}"), format!("{whole:?}"), "{after}"),
+        }
+    }
+    assert!(stops + 3 >= asked, "{stops} of {asked}");
+}
+
+/// GPU-16: whether a texel needs a reader of a port for which the engine has no value is asked at once, also where the texels
+/// stay there: so the program stops where the CPU does.
+#[test]
+fn a_reader_without_a_value_stops_only_where_a_texel_needs_it() {
+    for (width, is_needed) in [(9, false), (10, true)] {
+        let text = format!(
+            "(defenum E (A) (B Int))
+             (let [o (send (A) -> z)
+                   r (generate (vox {width} 1 1) (fn [p]
+                       (if (< p.px.x 9) p.px.x (match (port main z :init 1) ((A) 1) ((B n) 2)))))]
+               (size-of (prev r r)))"
+        );
+        let two = Recording::ticks(2);
+        let expected = run(&Program::new(&text), &two);
+        assert_eq!(matches!(expected, Outcome::Stop { .. }), is_needed);
+        for mut gpu in gpus() {
+            let given = run_on(&Program::new(&text), &two, &mut gpu);
+            assert_eq!(given, expected, "{width}");
+        }
+    }
+}
+
+/// GPU-09: so does one that goes at the end of a tick, where until then nobody asked for anything that the tick computes.
+#[test]
+fn a_gpu_that_goes_at_the_end_of_a_tick_stops_the_program() {
+    let text = "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t))) s (prev r r)] (size-of s))";
+    let program = of_size(text, [5, 3]);
+    let (all, asked) = asked_until(usize::MAX, true, &program);
+    assert!(matches!(all, Outcome::Values { .. }), "{all:?}");
+    assert_eq!(asked, 6);
+    for after in 0..asked {
+        let (given, _) = asked_until(after, true, &program);
+        let stops = matches!(&given, Outcome::Stop { reason, .. } if reason == "lost GPU");
+        assert!(stops, "{after}: {given:?}");
     }
 }

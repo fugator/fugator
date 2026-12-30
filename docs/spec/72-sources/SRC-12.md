@@ -488,6 +488,18 @@ Ein anderer `:default` in demselben Programm hat seinen Befund:
 (Control c :default (match (Rechts) ((Links) 1) ((Rechts) 7)) :range [0 5])
 ```
 
+Heißt noch etwas wie das Control, ist das ein Befund am Namen ([[PORT-02]]) und sagt über die Zahl nichts ([[FIND-02]]):
+
+```fuga finding=E-QUELLE-01@1,E-NAME-02@2
+(Control hell :default (+ 1.0 0.5) :range [0 1])
+(defisland hell :tick 60 :out [(t Float :init 1.0)] (send 0.5 -> t))
+```
+
+```fuga finding=E-QUELLE-01@1,E-NAME-02@2
+(Control wind :default (+ 1.0 0.5) :range [0 1])
+(Timeline wind (Track v (Key 0:00 0.0)))
+```
+
 ## Modell
 
 ```python

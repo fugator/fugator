@@ -5,7 +5,6 @@
 //! their list as `retain` does ([`super::retain`]).
 
 use std::collections::HashSet;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::{Entry, Key, Retained};
@@ -294,7 +293,7 @@ impl Walk<'_, '_, '_> {
         let before = match self.cells.partly.contains(&at) {
             true => {
                 let start = self.computed((instance, args[0]));
-                settled(self.filled_in(&before.data, start)?)
+                settled(self.filled_in(&before.data, start))
             }
             false => before.data.clone(),
         };
@@ -385,13 +384,13 @@ impl Walk<'_, '_, '_> {
         let taken = match self.is_guarded {
             true => {
                 let result = Column::new(result.clone(), ran.to_vec());
-                taken(&new, || Some(&result))?
+                taken(&new, || Some(&result))
             }
             false => None,
         };
         // What a part shows that was never finite comes from the value of now (STATE-44).
         let result = match is_partly {
-            true => self.filled_in(&result, &given[0])?,
+            true => self.filled_in(&result, &given[0]),
             false => result,
         };
         let shown = Data::select(&takes, value, &settled(result.clone()));
@@ -434,11 +433,11 @@ impl Walk<'_, '_, '_> {
             given.push((begin, depth));
             begin += depth;
         }
-        let of = Rc::new(joined(&pieces, value));
+        let of = Arc::new(joined(&pieces, value));
         let lists = |spans| {
             Data::List(Lists {
                 spans,
-                of: Rc::clone(&of),
+                of: Arc::clone(&of),
             })
         };
         Ok((lists(given), lists(kept)))
@@ -473,7 +472,7 @@ impl Walk<'_, '_, '_> {
             .flat_map(|&(lane, _, length)| vec![lane; length]);
         let of_lanes: Vec<usize> = of_lanes.collect();
         let older = match held.filter(|_| !older.is_empty()) {
-            Some(held) => self.filled_in(&held.of.pick(&older), &value.over(&of_lanes))?,
+            Some(held) => self.filled_in(&held.of.pick(&older), &value.over(&of_lanes)),
             None => value.data.pick(&[]),
         };
         let taken = match self.is_guarded {
@@ -482,7 +481,7 @@ impl Walk<'_, '_, '_> {
                 for &(lane, begin, _) in spans.iter().filter(|(_, _, length)| *length > 0) {
                     newest[lane] = Some(begin);
                 }
-                taken_beside(&value.data, &older, &newest)?
+                taken_beside(&value.data, &older, &newest)
             }
             false => value.data.clone(),
         };
@@ -556,7 +555,7 @@ impl Walk<'_, '_, '_> {
         }
         let older = match held {
             Some((values, _)) if is_partly => {
-                self.filled_in(&values.of.pick(&places), &given[0].over(&of_lanes))?
+                self.filled_in(&values.of.pick(&places), &given[0].over(&of_lanes))
             }
             Some((values, _)) => Data::clone(&values.of),
             None => value.pick(&[]),
@@ -566,7 +565,7 @@ impl Walk<'_, '_, '_> {
                 let newest = of_each
                     .iter()
                     .map(|&(first, count)| (count > 0).then_some(first));
-                taken_beside(value, &older, &newest.collect::<Vec<_>>())?
+                taken_beside(value, &older, &newest.collect::<Vec<_>>())
             }
             false => value.clone(),
         };
@@ -755,7 +754,7 @@ impl Walk<'_, '_, '_> {
             });
             let new = lists.of.pick(&laid);
             let taken = match held {
-                Some(held) => taken_beside(&new, &held.of, &places)?,
+                Some(held) => taken_beside(&new, &held.of, &places),
                 None => as_the_first(new),
             };
             if lies_never(&taken) {

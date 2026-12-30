@@ -741,6 +741,7 @@ impl Checker<'_, '_> {
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
                 open_aggregates: self.aggregates_of_anything(|_| true),
+                uncovered: self.lacking.keys().copied().collect(),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
                 endless: std::mem::take(&mut self.sequences.endless),
@@ -776,6 +777,7 @@ impl Checker<'_, '_> {
             with_values: std::mem::take(&mut self.sequences.with_values),
             seen: None,
             hanging,
+            display: self.display,
         }
     }
 }

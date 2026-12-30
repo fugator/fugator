@@ -1,0 +1,15 @@
+; Zeigt fx.blend: Wolken und Streifen, auf fünf Arten gemischt
+(use fx.blend fx.pattern)
+(Control art   :default 0 :range [0 4])
+(Control menge :default 1.0 :range [0.0 1.0] :slew 0.2)
+
+(let [art (control art)
+      unten (clouds (rgb 0.02 0.05 0.2) (rgb 1.0 0.4 0.3))
+      oben  (stripes (rgb 0.0 0.0 0.0) (rgb 0.3 0.9 0.6) 5.0 :turn 0.12 :soft 0.6)
+      m     (control menge)]
+  (cond
+    ((= art 0) (add-light unten oben m))
+    ((= art 1) (screen unten oben m))
+    ((= art 2) (multiply unten oben m))
+    ((= art 3) (difference unten oben m))
+    :else (overlay unten oben m)))

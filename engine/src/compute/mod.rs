@@ -40,7 +40,10 @@
 //!   outside, and [`same`] what is the same for all its texels;
 //! - [`loops`]: the loops and lists of a kernel;
 //! - [`long`]: long loops outside a GPU body, as kernels;
+//! - [`small`]: the small steps of which the plans of the CPU are made, and what each of them computes;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
+//! - [`costs`]: what each expression costs, for whoever wants to make the program faster;
+//! - [`glances`]: what each expression gives, for whoever looks into the program;
 //! - [`lacking`]: expressions without a value (`88-failure`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -59,6 +62,8 @@
 //! again for those alone, and its column takes them over.
 
 mod again;
+mod ahead;
+mod alone;
 mod animation;
 mod blocks;
 mod branch;
@@ -68,6 +73,8 @@ mod civil;
 mod collections;
 mod components;
 mod composed;
+mod corners;
+mod costs;
 mod defop;
 mod draw;
 mod each;
@@ -76,16 +83,20 @@ mod elements;
 mod fade;
 mod fading;
 mod failing;
-mod formula;
+mod figure;
+mod filled;
 mod fragment;
 mod function;
 mod generic;
+mod glances;
 mod grain;
 mod habit;
 mod held;
 mod identity;
+mod in_words;
 mod instances;
 mod kernel;
+mod keyed;
 mod lacking;
 mod lettering;
 mod library;
@@ -98,11 +109,14 @@ mod loops;
 mod maps;
 mod matching;
 mod medium;
+mod meshes;
 mod mixing;
 mod names;
 mod operators;
 mod ordered;
 mod outside;
+mod painting;
+mod picked;
 mod pooled;
 mod port;
 mod raster;
@@ -113,8 +127,11 @@ mod renew;
 mod resized;
 mod retain;
 mod same;
+mod samples;
 mod sequence;
 mod sides;
+mod slots;
+mod small;
 mod spatial;
 mod stands;
 mod state;
@@ -131,12 +148,15 @@ mod time;
 mod timeline;
 mod trace;
 mod triangles;
+mod unrolled;
 mod vertex;
+mod ways;
 
+use crate::column::LOST;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
@@ -144,14 +164,16 @@ use crate::drawing::A_SECOND;
 use crate::effect::{Goal, SIGNATURES};
 use crate::half::in_format;
 use crate::island::Lapse;
-use crate::kernel::{By, Scalar};
+use crate::kernel::By;
 use crate::library::{Generic, Head};
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
 use crate::row::Row;
-use crate::scope::{Declared, Dimensions, OUTPUT_SIZE, RASTER_SIGNATURES, Role, Scoped, Target};
+use crate::scope::{
+    Declared, Dimensions, OUTPUT_SIZE, RASTER_SIGNATURES, Role, Scoped, Stay, Target,
+};
 use crate::stateful::Stateful;
 use crate::{Effect, Lack, Value};
 use cells::{ElementKey, Key};
@@ -159,7 +181,6 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use draw::Drawings;
 use effect::{Act, Place};
 use fade::Share;
-use formula::Known;
 use function::Applied;
 use instances::{Frames, Lanes, TOP};
 use lacking::Lacks;
@@ -170,9 +191,13 @@ use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
 use stands::{Next, Opens};
 use taken::{has_never, lies_never, taken};
+use ways::Trial;
 
 pub(crate) use cells::Cells;
+pub(crate) use costs::Costs;
+pub(crate) use glances::Glances;
 pub(crate) use mixing::{ToMix, mixed_alone};
+pub(crate) use samples::{Sent, Ways, block};
 pub(crate) use swap::{
     Ahead, Firm, Roots, Side, SideOf, called, carried, define_the_same, ended, is_one_open, said,
     same_type,
@@ -216,7 +241,7 @@ impl Task {
     ) -> impl Iterator<Item = Task> {
         nodes.into_iter().map(move |node| Task {
             at: (instance, node),
-            active: Rc::clone(active),
+            active: active.clone(),
         })
     }
 }
@@ -250,7 +275,7 @@ impl Todo {
 /// What a tick writes to a cell.
 struct Written {
     place: Key,
-    column: Rc<Column>,
+    column: Arc<Column>,
     /// The cell holds just this: whoever wrote it down has looked which numbers are finite.
     is_taken: bool,
 }
@@ -321,6 +346,13 @@ struct Walk<'t, 'a, 'r> {
     elements: usize,
     /// How much of all that it may have.
     most: Limits,
+    /// The place of what it computes among all that is begun.
+    place: usize,
+    /// The `fold`s that go one of two ways, the outermost first, how many steps the tick has made when the walk goes back to one of
+    /// them, and the nodes of those that go only one way from then on.
+    trials: Vec<Trial>,
+    a_way_ends: u64,
+    one_by_one: HashSet<usize>,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
     /// How many the CPU has made to say what the texts cover that a device draws ([`Drawing::sheet`]). They have a limit of
@@ -342,12 +374,15 @@ struct Walk<'t, 'a, 'r> {
     without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: Cell<usize>,
+    /// The folders of which a kernel has every picture there, with how many texels those have together
+    /// ([`medium`]).
+    folders: RefCell<BTreeMap<usize, u128>>,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
     /// The strangers: keywords that kernels take from outside, as from a message or a cell, and that do
     /// not stand in the text.
-    strangers: RefCell<Vec<Rc<str>>>,
+    strangers: RefCell<Vec<Arc<str>>>,
     /// The elements in which a `new-id` has made an `Id`, each by the keys and the ranks of itself and of those
     /// around it, with its number.
     makers: RefCell<HashMap<Vec<(ElementKey, usize)>, usize>>,
@@ -372,8 +407,8 @@ struct Walk<'t, 'a, 'r> {
     opens: Opens,
     /// How many steps it took beside the others to compare what these have read.
     looks: u64,
-    /// Room for the values in a formula.
-    numbers: Vec<Scalar>,
+    /// What it has computed ahead, all at once.
+    ahead: Option<ahead::Computed>,
 }
 
 /// What a tick gives: its value or why it has none, nothing where there is no expression (TICK-04), and its
@@ -393,11 +428,25 @@ pub(crate) fn tick(
     scoped: &Scoped,
     typed: &Typed,
     roots: &[usize],
-    cells: &mut Cells,
+    (cells, ways): (&mut Cells, Option<&mut Ways>),
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
+    if let Some(costs) = turn.costs {
+        costs.begins(&mut turn.by);
+    }
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
+    walk.begins_a_look();
     walk.no_events_from_before()?;
+    if let Some(ways) = ways {
+        let code = match walk.turn.owner {
+            Owner::Island(island) => {
+                let node = scoped.outside.islands[island].node;
+                node..scoped.ends[node]
+            }
+            _ => 0..tree.nodes().len(),
+        };
+        walk.compute_ahead(code, roots, ways)?;
+    }
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
     let last = roots.last().filter(|_| !is_an_island);
@@ -426,8 +475,15 @@ pub(crate) fn tick(
     let value = value.transpose()?;
     let effects = walk.leaving()?;
     walk.pools_stay_on_their_side()?;
+    walk.ends_the_look();
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
+    if let By::Device(device) = &mut turn.by {
+        device.end_a_tick().map_err(|_| LOST)?;
+    }
+    if let Some(costs) = turn.costs {
+        costs.ends(&mut turn.by, turn.clock.lasts(turn.k));
+    }
     Ok((value, effects, unsent))
 }
 
@@ -441,7 +497,7 @@ pub(crate) fn alone(
     post: &mut Post,
 ) -> Result<Result<Value, Lack>, &'static str> {
     let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
-    let (value, ..) = tick(tree, scoped, typed, &[node], &mut cells, &mut turn)?;
+    let (value, ..) = tick(tree, scoped, typed, &[node], (&mut cells, None), &mut turn)?;
     Ok(value.expect("it has one expression"))
 }
 
@@ -516,7 +572,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             Owner::Island(island) => !scoped.outside.islands[island].takes_everything(tree),
             _ => true,
         };
-        cells.known.resize(tree.nodes().len(), Known::Nothing);
+        cells.literals.resize(tree.nodes().len(), None);
         let mut frames = std::mem::take(&mut cells.frames);
         frames.begin(tree.nodes().len());
         Walk {
@@ -553,6 +609,10 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             steps: 0,
             elements: 0,
             most: Limits::OF_A_TICK,
+            place: 0,
+            trials: Vec::new(),
+            a_way_ends: u64::MAX,
+            one_by_one: HashSet::new(),
             on_the_device: 0,
             for_the_sheets: 0,
             in_its_place: A_SECOND,
@@ -561,6 +621,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             to_look_at: Cell::new(usize::MAX),
             without_a_kernel: BTreeMap::new(),
             texels: Cell::new(0),
+            folders: RefCell::default(),
             aggregates: RefCell::default(),
             strangers: RefCell::default(),
             makers: RefCell::default(),
@@ -574,7 +635,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             catches_no_hole: false,
             opens: Opens::default(),
             looks: 0,
-            numbers: Vec::new(),
+            ahead: None,
         }
     }
 }
@@ -587,20 +648,57 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Computes what is still to compute, the next on top; each needs what is put above it.
     fn compute_these(&mut self, first: Vec<Task>) -> Result<(), &'static str> {
+        let around = self.turns_to(None);
+        let place = self.place;
+        let begin = place + 1;
         let mut todo: Vec<Todo> = Vec::new();
         let first = first.into_iter().enumerate();
         todo.extend(first.map(|(own, task)| Todo::new(task, 0, own)));
         let mut needs = Vec::new();
-        while let Some(next) = todo.last_mut() {
+        while let Err(why) = self.compute_all(&mut todo, begin, &mut needs) {
+            if !self.goes_back(why, &mut todo, begin) {
+                return Err(why);
+            }
+        }
+        self.place = place;
+        self.turns_to(around);
+        Ok(())
+    }
+
+    /// Computes until nothing is left to do or the tick comes to an end. What is to do begins at this place.
+    fn compute_all(
+        &mut self,
+        todo: &mut Vec<Todo>,
+        begin: usize,
+        needs: &mut Vec<Task>,
+    ) -> Result<(), &'static str> {
+        while let Some(last) = todo.len().checked_sub(1) {
+            self.now_at(begin + last, todo[last].task.at);
+            let next = &mut todo[last];
             let (at, by, mut part_of) = (next.task.at, next.by, next.part_of);
+            self.turns_to(Some(at));
             let mut is_new = std::mem::take(&mut next.is_new);
             let waits_in = next.waits_in.take();
             let mut active: Mask = match self.column(at) {
-                None if !self.lacks_any => Rc::clone(&next.task.active),
+                None if !self.lacks_any => next.task.active.clone(),
                 _ => self.missing(at, &next.task.active).into(),
             };
+            if is_new
+                && at.0 == TOP
+                && let Some(column) = self.what_is_ahead(at)
+            {
+                if self.typed.stays.of[at.1] == Stay::Moves {
+                    // Of which it is a part, that does not stand.
+                    self.opens.goes_on_in(part_of);
+                    self.hangs_on_what_lacks();
+                }
+                let frame = self.frames.get_mut(&TOP).expect("it computes");
+                frame.share(at.1, column);
+                todo.pop();
+                continue;
+            }
             if !active.contains(&true) {
-                let task = Rc::clone(&next.task.active);
+                let task = next.task.active.clone();
                 self.ends_without_a_value(at);
                 let is_needed = by + 1 < todo.len();
                 match is_needed && self.reaches_the_limit && self.is_given_up(at, &task) {
@@ -639,17 +737,19 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             self.opens.goes_on_in(part_of);
-            let formula = self.formula(at.1, active.len());
             if is_new && part_of != 0 {
                 self.note_what_it_begins_with(at, &active);
             }
             if waits_in.is_none_or(|lanes| !within(&active, &lanes)) {
+                if is_new && begins_with_a_kernel(&self.scoped.roles[at.1]) {
+                    self.brings_what_is_needed();
+                }
                 self.begin(at, &active)?;
                 if let Some(why) = self.failed.take() {
                     self.has_no_value(at, why);
                     continue;
                 }
-                self.needs(at, &active, &mut needs);
+                self.needs(at, &active, needs);
                 let done = todo.len();
                 let asks_once = asks_once(&self.scoped.roles[at.1]);
                 let mut goes_on = true;
@@ -679,7 +779,7 @@ impl<'t> Walk<'t, '_, '_> {
                     } else {
                         todo[done..].reverse();
                         if asks_once || self.asks_no_more(at, &active) {
-                            todo[done - 1].waits_in = Some(Rc::clone(&active));
+                            todo[done - 1].waits_in = Some(active.clone());
                         }
                     }
                 }
@@ -688,21 +788,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             if self.lacks_any && self.passes_on(at, &active)? {
-                continue;
-            }
-            if let Some(formula) = formula {
-                match self.compute_formula(at, &formula, &active)? {
-                    Some(column) => {
-                        self.weigh(at, &column)?;
-                        let column = self.shows(at, column.into())?;
-                        let frame = self.frames.get_mut(&at.0).expect("it computes");
-                        frame.set(at.1, column);
-                        if !self.reaches_the_limit {
-                            todo.pop();
-                        }
-                    }
-                    None => todo.last_mut().expect("it is this one").waits_in = None,
-                }
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
@@ -716,7 +801,7 @@ impl<'t> Walk<'t, '_, '_> {
                     Role::Prev { .. } => self.more_elements(column.data.entries(true))?,
                     _ => {}
                 }
-                let column = self.shows(at, column)?;
+                let column = self.shows(at, column);
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
                 if may_stand {
@@ -730,7 +815,7 @@ impl<'t> Walk<'t, '_, '_> {
             let compared = self.compared(at);
             self.more_steps(compared.saturating_mul(active.len()))?;
             self.parts += compared;
-            let column = self.compute(at, Rc::clone(&active))?;
+            let column = self.compute(at, active.clone())?;
             let active = match self.failed.take() {
                 None => active,
                 Some(why) => {
@@ -744,7 +829,7 @@ impl<'t> Walk<'t, '_, '_> {
             let column = match column.active == active {
                 true => column,
                 false => Column {
-                    active: Rc::clone(&active),
+                    active: active.clone(),
                     ..column
                 },
             };
@@ -752,8 +837,9 @@ impl<'t> Walk<'t, '_, '_> {
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
             self.weigh(at, &column)?;
+            self.flows(at, &column.data);
             let (instance, id) = at;
-            let column = self.shows(at, column.into())?;
+            let column = self.shows(at, column.into());
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
             if may_stand {
@@ -771,10 +857,10 @@ impl<'t> Walk<'t, '_, '_> {
     fn takes_over(
         &mut self,
         (instance, node): Key,
-        literal: Rc<Column>,
+        literal: Arc<Column>,
     ) -> Result<(), &'static str> {
         self.more_steps(EXPRESSION + 1)?;
-        let literal = self.shows((instance, node), literal)?;
+        let literal = self.shows((instance, node), literal);
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.share(node, literal);
         Ok(())
@@ -782,7 +868,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The column of another node that is that of this one as it is: that of what a name stands for, or
     /// of the last expression of a body or of an operator that is called.
-    fn of_another(&self, at: Key, active: &Mask) -> Option<Rc<Column>> {
+    fn of_another(&self, at: Key, active: &Mask) -> Option<Arc<Column>> {
         let (instance, id) = at;
         if self.frames[&instance].column(id).is_some() || self.is_an_unfinished_kernel(id) {
             return None;
@@ -818,7 +904,7 @@ impl<'t> Walk<'t, '_, '_> {
             _ => return None,
         };
         let column = self.frames[&owner].shared(node)?;
-        (column.active == *active).then(|| Rc::clone(column))
+        (column.active == *active).then(|| Arc::clone(column))
     }
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
@@ -913,7 +999,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let lanes = active.iter().zip(&**begun);
                 lanes.map(|(&a, &b)| a && !b).collect()
             }
-            None => Rc::clone(active),
+            None => active.clone(),
         };
         if !active.contains(&true) {
             return Ok(());
@@ -976,7 +1062,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         if begun {
             let frame = self.frames.get_mut(&at.0).expect("it computes");
-            frame.begins(at.1, Rc::clone(active));
+            frame.begins(at.1, active.clone());
         }
         Ok(())
     }
@@ -1003,9 +1089,6 @@ impl<'t> Walk<'t, '_, '_> {
         match role {
             Role::Literal => return,
             Role::Operator(_) if !mixes(role) => {
-                if let Some(formula) = self.known_formula(id, active.len()) {
-                    return self.needs_of_a_formula(instance, &formula, active, needs);
-                }
                 let args = self.arguments(id).iter().copied();
                 return needs.extend(Task::of_each(instance, args, active));
             }
@@ -1383,7 +1466,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Writes down what a cell takes once the tick has ended.
-    fn write(&mut self, place: Key, column: impl Into<Rc<Column>>) {
+    fn write(&mut self, place: Key, column: impl Into<Arc<Column>>) {
         self.written.push(Written {
             place,
             column: column.into(),
@@ -1392,7 +1475,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The same where whoever writes it down has taken each part of it as a cell does.
-    fn write_as_it_is(&mut self, place: Key, column: impl Into<Rc<Column>>) {
+    fn write_as_it_is(&mut self, place: Key, column: impl Into<Arc<Column>>) {
         self.written.push(Written {
             place,
             column: column.into(),
@@ -1404,34 +1487,38 @@ impl<'t> Walk<'t, '_, '_> {
     fn write_the_value(&mut self, place: Key, (instance, node): Key) {
         // Without a value the cell keeps the one it has (FAIL-07).
         if let Some(column) = self.frames[&instance].shared(node) {
-            self.write(place, Rc::clone(column));
+            self.write(place, Arc::clone(column));
         }
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).
     fn end(mut self) -> Result<(), &'static str> {
+        self.leave_what_is_ahead();
         self.keep_readbacks();
         for Written {
             place,
             mut column,
-            is_taken,
+            mut is_taken,
         } in self.written
         {
-            let mut is_partly = is_taken && has_never(&column.data, &column.active);
             if self.is_guarded && !is_taken {
                 let held = || self.cells.values.get(&place).map(|cell| &**cell);
-                if let Some(data) = taken(&column, held)? {
-                    let active = Rc::clone(&column.active);
-                    is_partly = has_never(&data, &active);
-                    column = Rc::new(Column { data, active });
+                if let Some(data) = taken(&column, held) {
+                    let active = column.active.clone();
+                    column = Arc::new(Column { data, active });
+                    is_taken = true;
                 }
             }
+            let Column { data, active } = &*column;
+            // What the device has taken it says only once it has done it. Whoever reads the cell looks again.
+            let is_partly = is_taken && (data.has_away(active) || has_never(data, active));
             if is_partly {
                 self.cells.partly.insert(place);
             }
             let column = column.laid(self.cells.ticks);
             if self.cells.keeps {
-                self.cells.computes(place, &column.active);
+                let now = self.cells.ticks + 1;
+                self.cells.computes(place, &column.active, now);
             }
             match self.cells.values.entry(place) {
                 Entry::Vacant(cell) => {
@@ -1455,6 +1542,7 @@ impl<'t> Walk<'t, '_, '_> {
             !all.is_empty()
         });
         self.cells.pictures.end_a_tick(self.cells.ticks);
+        self.cells.meshes.end_a_tick(self.cells.ticks);
         self.cells.ticks += 1;
         self.cells.frames = self.frames.at_the_end();
         Ok(())
@@ -1539,6 +1627,15 @@ impl<'t> Walk<'t, '_, '_> {
             let lanes = active.iter().zip(holds);
             lanes.map(|(&a, &h)| a && h == taken).collect()
         }))
+    }
+}
+
+/// Whether a kernel may be made for the node.
+fn begins_with_a_kernel(role: &Role) -> bool {
+    match role {
+        Role::ForEach { .. } | Role::Generate { .. } | Role::Draw(_) => true,
+        Role::Operation { of, .. } => of.has_delegate(),
+        _ => false,
     }
 }
 

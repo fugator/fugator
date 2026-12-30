@@ -244,7 +244,7 @@ impl Walk<'_, '_> {
         let part = part::of_head(name);
         // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
         // of one that nobody knows.
-        if !matches!(part, part::UNKNOWN | part::LIBRARY) {
+        if !matches!(part, part::UNKNOWN | part::LIBRARY | part::HINTS) {
             return self.is_lacking(node, part);
         }
         let is_a_form = KERN_FORMS.contains(&name)
@@ -309,6 +309,9 @@ impl Walk<'_, '_> {
         context: Context,
     ) {
         match head {
+            "Model" if !names_a_source(self.tree, node) => {
+                self.nobody_knows(node, part::LIBRARY);
+            }
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
             "Timeline" => self.timeline_form(node, context),
@@ -326,6 +329,12 @@ impl Walk<'_, '_> {
             _ => self.unknown_name(node, head),
         }
     }
+}
+
+/// Whether a source has its name behind this head, which is that of a record, too.
+pub(super) fn names_a_source(tree: &Tree<'_>, node: usize) -> bool {
+    let second = tree.children(node).get(1);
+    tree.head(node) == Some("Model") && second.is_some_and(|&name| tree.name(name).is_some())
 }
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.

@@ -56,3 +56,26 @@ Der Zustand, der schon gilt, ist der mit demselben Payload:
 (defenum Z (Zahl Int))
 (match (states (Zahl 1) (_ (to (Zahl 2) :when true))) ((Zahl k) k))
 ```
+
+Ob zwei Pools darin derselbe Wert sind, sagt [[INCR-41]]. `a` und `b` sind es: Beide zeigen `<1|2>`, jeder Platz ist zweimal belegt worden, und die `1` kam vor der `2` hinein. Die Zeit geht also weiter:
+
+```fuga finding=W-HINWEIS-29@7 value=0.0,0.01666666753590107,0.03333333507180214
+(let [t    (+ (prev t 0) 1)
+      leer (pool Int :capacity 2 :domain :cpu)
+      a    (append (filter (append leer [1 2]) (fn [x] false)) [1 2])
+      b    (append (filter (append (append (filter (append leer [1]) (fn [x] false)) [1]) [2])
+                           (fn [x] (= x 1)))
+                   [2])
+      s    (states (Some a) ((Some _) (to (Some (if (= t 1) a b)) :when true)))]
+  (seconds (state-time s)))
+```
+
+Ist jeder Platz in `b` einmal öfter belegt worden, ist es ein anderer Zustand, auch wenn beide dasselbe zeigen. In Tick 2 geht es nach `b` und in Tick 3 zurück nach `a`:
+
+```fuga finding=W-HINWEIS-29@4 value=0.0,0.0,0.0,0.01666666753590107
+(let [t (+ (prev t 0) 1)
+      a (append (pool Int :capacity 2 :domain :cpu) [1 2])
+      b (append (filter a (fn [x] false)) [1 2])
+      s (states (Some a) ((Some _) (to (Some (if (= t 2) b a)) :when true)))]
+  (seconds (state-time s)))
+```

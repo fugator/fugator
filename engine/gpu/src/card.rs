@@ -2,14 +2,15 @@
 //! CPU needs them.
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use fugator::Texels;
-use fugator::kernel::{Slice, There};
+use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed};
 use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
@@ -22,14 +23,104 @@ pub(crate) struct Card {
     /// Why the device is gone, once it is.
     lost: Arc<OnceLock<String>>,
     counts: Mutex<Counts>,
+    /// How the buffers of every kernel lie.
+    pub(crate) layout: wgpu::BindGroupLayout,
+    made: Mutex<Made>,
+    waiting: Mutex<Waiting>,
+    stamps: Mutex<Stamps>,
 }
+
+/// When passes began and ended on the device, for whoever asks how long they took. Without a number for them it takes no
+/// time and no memory.
+#[derive(Default)]
+struct Stamps {
+    /// The number for which the passes count that come now ([`fugator::kernel::Device::times`]).
+    number: Option<u64>,
+    /// Where the device writes them, once there was one, and the number of each pass of the work that waits.
+    set: Option<wgpu::QuerySet>,
+    of: Vec<u64>,
+    /// Those of work that went already, each with the numbers of its passes.
+    gone: Vec<(Lent, Vec<u64>)>,
+    /// What is known.
+    known: Vec<Timed>,
+}
+
+/// How many passes of the work that waits have stamps at most: each has two of them, as eight bytes each.
+const MOST_STAMPED: usize = 1 << 11;
+
+/// What the device was asked for and has not been given yet: all passes of a tick go there together, as the CPU loses time with
+/// each handing over, and still more with each waiting.
+#[derive(Default)]
+struct Waiting {
+    /// The passes and copies, in their order.
+    work: Option<wgpu::CommandEncoder>,
+    /// How many passes these are, and how many bytes the buffers have that the queue fills before any of them begins.
+    passes: usize,
+    filled: u64,
+    /// What passes say, also those of work that went already, for the next time that the CPU waits.
+    said: Vec<Told>,
+}
+
+/// Where a pass says something for all lanes together, and who is told.
+struct Told {
+    there: Lent,
+    said: Arc<Said>,
+}
+
+/// What a pass says for all lanes together: so many words, once the device has done it.
+#[derive(Debug)]
+pub(crate) struct Said {
+    count: usize,
+    pub(crate) words: OnceLock<Vec<u32>>,
+    /// Whether nobody tells it any more, as the work went with the device or found no memory.
+    is_gone: AtomicBool,
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        if self.said.words.get().is_none() {
+            self.said.is_gone.store(true, Relaxed);
+        }
+    }
+}
+
+/// What a device needs so that it can say when a pass begins and ends.
+pub(crate) const TELLS_TIME: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY;
+
+/// Where more passes wait than these, or the buffers that the queue fills for them have more bytes, they go, and nobody waits
+/// for them. Each holds some buffers until then.
+const MOST_PASSES: usize = 1 << 8;
+const MOST_FILLED: u64 = 1 << 26;
+
+/// Where more passes have said something that nobody has heard yet, the CPU waits, as each holds a buffer until then.
+const MOST_SAID: usize = 1 << 12;
+
+/// So many bytes of several rasters come back together at most.
+const MOST_AT_ONCE: u64 = 1 << 28;
+
+/// The shaders that are compiled.
+#[derive(Default)]
+struct Made {
+    /// Those that lie as `layout` says, each by its text.
+    pipelines: HashMap<String, wgpu::ComputePipeline>,
+    /// What makes words of a channel of a picture that came from outside, once there was one.
+    unpacks: Option<wgpu::ComputePipeline>,
+}
+
+/// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
+/// again. At more, all are forgotten: whoever changes a program leaves many behind.
+const MOST_PIPELINES: usize = 256;
 
 /// What it knows of its work so far.
 #[derive(Default)]
 struct Counts {
     /// How many times something came back from there, so that each can tell it from what came before.
     answers: u32,
+    /// How many times work went there.
+    handed_over: u64,
     travelled: Travelled,
+    /// How long the CPU has waited for it.
+    waited: Duration,
     free: Free,
 }
 
@@ -43,7 +134,8 @@ pub struct Travelled {
 /// The buffers that nobody has now, the one that is free the longest first.
 #[derive(Default)]
 struct Free {
-    buffers: VecDeque<wgpu::Buffer>,
+    /// Each with how many times work had gone to the device when it became free.
+    buffers: VecDeque<(u64, wgpu::Buffer)>,
     /// How many bytes these have, and how many those that someone has.
     bytes: u64,
     lent: u64,
@@ -52,23 +144,29 @@ struct Free {
 /// A buffer that is free again once nobody has this any more.
 #[derive(Debug)]
 pub(crate) struct Lent {
-    card: Arc<Card>,
+    /// The card has some itself, for work that waits.
+    card: Weak<Card>,
     buffer: wgpu::Buffer,
 }
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        let free = &mut self.card.counts().free;
+        let Some(card) = self.card.upgrade() else {
+            return;
+        };
+        let mut counts = card.counts();
+        let since = counts.handed_over;
+        let free = &mut counts.free;
         free.lent -= self.buffer.size();
         free.bytes += self.buffer.size();
-        free.buffers.push_back(self.buffer.clone());
+        free.buffers.push_back((since, self.buffer.clone()));
     }
 }
 
 impl Lent {
     /// Whether it lies on this device.
     pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
-        Arc::ptr_eq(&self.card, card)
+        Weak::as_ptr(&self.card) == Arc::as_ptr(card)
     }
 }
 
@@ -94,11 +192,114 @@ impl Card {
             // The first reason is the one that counts.
             let _ = told.set(format!("{reason:?} {message}").trim().to_string());
         });
+        let buffer = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("kernel"),
+            entries: &[buffer(0, true), buffer(1, false), buffer(2, false)],
+        });
         Arc::new(Card {
             device,
             queue,
             lost,
             counts: Mutex::default(),
+            layout,
+            made: Mutex::default(),
+            waiting: Mutex::default(),
+            stamps: Mutex::default(),
+        })
+    }
+
+    fn made(&self) -> MutexGuard<'_, Made> {
+        self.made.lock().expect("nothing breaks down with it")
+    }
+
+    /// The pipeline of this shader, which is compiled where it is not yet.
+    pub(crate) fn pipeline(&self, shader: &str) -> wgpu::ComputePipeline {
+        let known = self.made().pipelines.get(shader).cloned();
+        known.unwrap_or_else(|| {
+            let pipeline = self.compiled(shader);
+            self.has_compiled(shader.to_string(), pipeline.clone());
+            pipeline
+        })
+    }
+
+    pub(crate) fn knows(&self, shader: &str) -> bool {
+        self.made().pipelines.contains_key(shader)
+    }
+
+    pub(crate) fn has_compiled(&self, shader: String, pipeline: wgpu::ComputePipeline) {
+        let known = &mut self.made().pipelines;
+        if known.len() >= MOST_PIPELINES {
+            known.clear();
+        }
+        known.insert(shader, pipeline);
+    }
+
+    /// What makes words of a channel, which this compiles where it is not yet.
+    pub(crate) fn unpacks(
+        &self,
+        compiled: impl FnOnce(&wgpu::Device) -> wgpu::ComputePipeline,
+    ) -> wgpu::ComputePipeline {
+        let known = self.made().unpacks.clone();
+        known.unwrap_or_else(|| {
+            let pipeline = compiled(&self.device);
+            self.made().unpacks = Some(pipeline.clone());
+            pipeline
+        })
+    }
+
+    /// Computes with other shaders in the place of those that it has compiled.
+    #[cfg(test)]
+    pub(crate) fn takes_instead(&self, other: impl Fn(&str) -> String) {
+        for (shader, pipeline) in &mut self.made().pipelines {
+            *pipeline = self.compiled(&other(shader));
+        }
+    }
+
+    /// The pipeline of a shader.
+    pub(crate) fn compiled(&self, shader: &str) -> wgpu::ComputePipeline {
+        let Card { device, layout, .. } = self;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("kernel"),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("kernel"),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("kernel"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("compute"),
+            compilation_options: Default::default(),
+            cache: None,
+        })
+    }
+
+    /// Waits until all work is done, or says why the device is gone.
+    pub(crate) fn catch_up(self: &Arc<Card>) -> Result<(), String> {
+        let is_done = {
+            let waiting = self.waiting();
+            waiting.work.is_none() && waiting.said.is_empty()
+        };
+        let done = self.ask(|| match is_done {
+            true => Ok(()),
+            false => self.answer(&[], |_| ()),
+        });
+        done.map_err(|error| match error {
+            Error::Lost(why) => why,
+            error => unreachable!("{error:?}, where nothing is asked for"),
         })
     }
 
@@ -106,22 +307,147 @@ impl Card {
         self.counts().travelled
     }
 
+    /// How long the CPU has waited for the device, and what went to and fro.
+    pub(crate) fn meter(&self) -> Meter {
+        let counts = self.counts();
+        let Travelled { up, down } = counts.travelled;
+        Meter {
+            waited: counts.waited,
+            up,
+            down,
+        }
+    }
+
+    /// Whether the device can say when a pass begins and ends.
+    pub(crate) fn tells_time(&self) -> bool {
+        self.device.features().contains(TELLS_TIME)
+    }
+
+    /// The passes from now on count for this number, or for none.
+    pub(crate) fn times(&self, number: Option<u64>) {
+        if !self.tells_time() {
+            return;
+        }
+        let mut stamps = self.stamps();
+        stamps.number = number;
+        // Also one without a pass has an answer.
+        let took = Duration::ZERO;
+        stamps
+            .known
+            .extend(number.map(|number| Timed { number, took }));
+    }
+
+    /// Of all numbers how long their passes took, unless some of them are still to come.
+    pub(crate) fn timed(&self) -> Vec<Timed> {
+        let mut stamps = self.stamps();
+        if stamps.number.is_some() || !stamps.of.is_empty() || !stamps.gone.is_empty() {
+            return Vec::new();
+        }
+        let mut known = std::mem::take(&mut stamps.known);
+        known.sort_by_key(|of| of.number);
+        known.dedup_by(|more, of| {
+            let is_the_same = more.number == of.number;
+            if is_the_same {
+                of.took += more.took;
+            }
+            is_the_same
+        });
+        known
+    }
+
+    fn stamps(&self) -> MutexGuard<'_, Stamps> {
+        self.stamps.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the next pass is to write when it begins and ends, if that is asked for.
+    fn stamp(&self) -> Option<(wgpu::QuerySet, u32)> {
+        let mut stamps = self.stamps();
+        let number = stamps.number?;
+        let place = stamps.of.len();
+        if place >= MOST_STAMPED {
+            return None;
+        }
+        stamps.of.push(number);
+        let new = || {
+            self.device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("stamps"),
+                ty: wgpu::QueryType::Timestamp,
+                count: 2 * MOST_STAMPED as u32,
+            })
+        };
+        let set = stamps.set.get_or_insert_with(new).clone();
+        Some((set, 2 * place as u32))
+    }
+
+    /// Puts what the passes of this work have written there where the CPU can read it.
+    fn takes_the_stamps(self: &Arc<Card>, work: &mut wgpu::CommandEncoder) {
+        let numbers = std::mem::take(&mut self.stamps().of);
+        if numbers.is_empty() {
+            return;
+        }
+        let set = self.stamps().set.clone().expect("they were written there");
+        let bytes = 16 * numbers.len() as u64;
+        let resolved = BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC;
+        let to_read = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+        let (Ok(resolved), Ok(there)) = (self.lend(resolved, bytes), self.lend(to_read, bytes))
+        else {
+            // They say nothing of the values, so that nothing stops for them. Of these numbers nobody hears anything.
+            let known = &mut self.stamps().known;
+            known.retain(|of| !numbers.contains(&of.number));
+            return;
+        };
+        work.resolve_query_set(&set, 0..2 * numbers.len() as u32, &resolved, 0);
+        work.copy_buffer_to_buffer(&resolved, 0, &there, 0, bytes);
+        self.stamps().gone.push((there, numbers));
+    }
+
+    /// How many times work went to the device.
+    pub(crate) fn handed_over(&self) -> u64 {
+        self.counts().handed_over
+    }
+
     fn counts(&self) -> MutexGuard<'_, Counts> {
         self.counts.lock().expect("nothing breaks down with it")
     }
 
-    /// A buffer of at least so many bytes, with whatever its last user left there; or why there is none.
+    /// A buffer of at least so many bytes, with whatever its last user left there; or why there is none. Only work of the
+    /// device may write into it: that comes behind all that waits, which may still use it.
     pub(crate) fn lend(self: &Arc<Card>, usage: BufferUsages, bytes: u64) -> Result<Lent, Error> {
+        self.lend_one(usage, bytes, |_, _| true)
+    }
+
+    /// The same for one that the queue fills. It does so before the work that waits begins, so that must not use it.
+    pub(crate) fn lend_to_fill(
+        self: &Arc<Card>,
+        usage: BufferUsages,
+        bytes: u64,
+    ) -> Result<Lent, Error> {
+        let none_waits = self.waiting().work.is_none();
+        self.lend_one(usage, bytes, |since, now| none_waits || since < now)
+    }
+
+    /// One that has become free at a time that will do: given how many times work had gone there then, and now.
+    fn lend_one(
+        self: &Arc<Card>,
+        usage: BufferUsages,
+        bytes: u64,
+        will_do: impl Fn(u64, u64) -> bool,
+    ) -> Result<Lent, Error> {
         // Sizes that are near each other share their buffers.
         let part = (bytes.next_power_of_two() / 8).max(256);
         let size = bytes.next_multiple_of(part);
         let size = size.min(self.device.limits().max_buffer_size).max(bytes);
-        let fits = |of: &wgpu::Buffer| of.usage() == usage && of.size() == size;
         let (known, gone) = {
-            let free = &mut self.counts().free;
+            let mut counts = self.counts();
+            let now = counts.handed_over;
+            let fits = |(since, of): &(u64, wgpu::Buffer)| {
+                of.usage() == usage && of.size() == size && will_do(*since, now)
+            };
+            let free = &mut counts.free;
             // The last one that was used is the first one again.
             let place = free.buffers.iter().rposition(fits);
             let known = place.and_then(|place| free.buffers.remove(place));
+            let known = known.map(|(_, buffer)| buffer);
             free.bytes -= known.as_ref().map_or(0, wgpu::Buffer::size);
             let gone = match known {
                 Some(_) => VecDeque::new(),
@@ -132,17 +458,17 @@ impl Card {
         drop(gone);
         let buffer = match known {
             Some(buffer) => buffer,
-            None => self.made(usage, size)?,
+            None => self.new_buffer(usage, size)?,
         };
         self.counts().free.lent += size;
         Ok(Lent {
-            card: Arc::clone(self),
+            card: Arc::downgrade(self),
             buffer,
         })
     }
 
     /// A new buffer. Where memory runs out, all that nobody uses goes first.
-    fn made(&self, usage: BufferUsages, size: u64) -> Result<wgpu::Buffer, Error> {
+    fn new_buffer(self: &Arc<Card>, usage: BufferUsages, size: u64) -> Result<wgpu::Buffer, Error> {
         let make = || {
             let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -163,7 +489,8 @@ impl Card {
     }
 
     /// Lets go of every buffer that nobody has.
-    fn let_go(&self) -> Result<(), Error> {
+    fn let_go(self: &Arc<Card>) -> Result<(), Error> {
+        self.hand_over();
         let gone = self.counts().free.all();
         drop(gone);
         // Their memory is free once wgpu has seen that no work uses them.
@@ -223,15 +550,95 @@ impl Card {
         so_far.down += down;
     }
 
-    /// Lets the device do this work and then gives what lies in these buffers from these words on, so
-    /// many of each, one after the other.
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        // Where a panic comes in between, all of it is forgotten.
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Puts more behind the work that waits.
+    fn add(&self, work: impl FnOnce(&mut wgpu::CommandEncoder)) {
+        let new = || self.device.create_command_encoder(&Default::default());
+        work(self.waiting().work.get_or_insert_with(new));
+    }
+
+    /// The same for a pass that says something, so many words that begin with 0: they lie in the buffer that the work gets,
+    /// with how the pass is to begin.
+    pub(crate) fn add_a_pass(
+        self: &Arc<Card>,
+        count: usize,
+        work: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer, &wgpu::ComputePassDescriptor<'_>),
+    ) -> Result<Arc<Said>, Error> {
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+        let there = self.lend(usage, 4 * count as u64)?;
+        let stamp = self.stamp();
+        let stamp = stamp
+            .as_ref()
+            .map(|(set, place)| wgpu::ComputePassTimestampWrites {
+                query_set: set,
+                beginning_of_pass_write_index: Some(*place),
+                end_of_pass_write_index: Some(place + 1),
+            });
+        let pass = wgpu::ComputePassDescriptor {
+            label: None,
+            timestamp_writes: stamp,
+        };
+        self.add(|encoder| {
+            encoder.clear_buffer(&there, 0, None);
+            work(encoder, &there, &pass);
+        });
+        let said = Arc::new(Said {
+            count,
+            words: OnceLock::new(),
+            is_gone: AtomicBool::new(false),
+        });
+        let mut waiting = self.waiting();
+        waiting.passes += 1;
+        waiting.said.push(Told {
+            there,
+            said: Arc::clone(&said),
+        });
+        Ok(said)
+    }
+
+    /// The queue fills buffers of so many bytes for the work that waits. Where that is much by now, it goes, so that what comes
+    /// next can have the same buffers again.
+    pub(crate) fn is_filled(self: &Arc<Card>, bytes: u64) -> Result<(), Error> {
+        let (is_much, is_unheard) = {
+            let waiting = &mut *self.waiting();
+            waiting.filled += bytes;
+            let is_much = waiting.passes > MOST_PASSES || waiting.filled > MOST_FILLED;
+            (is_much, waiting.said.len() > MOST_SAID)
+        };
+        if is_unheard {
+            return self.answer(&[], |_| ());
+        }
+        if is_much {
+            self.hand_over();
+        }
+        Ok(())
+    }
+
+    /// Gives the device the work that waits, if there is any, and does not wait for it.
+    pub(crate) fn hand_over(self: &Arc<Card>) {
+        let mut waiting = self.waiting();
+        let Some(mut work) = waiting.work.take() else {
+            return;
+        };
+        (waiting.passes, waiting.filled) = (0, 0);
+        drop(waiting);
+        self.takes_the_stamps(&mut work);
+        self.queue.submit([work.finish()]);
+        self.counts().handed_over += 1;
+    }
+
+    /// Lets the device do all work that waits and then gives what lies in these buffers from these words on, so many of
+    /// each, one after the other. Each pass has then said what it says.
     ///
     /// Not every driver that breaks down says so by itself, and where it drops the work, the memory that is
     /// read can still hold what came before. So a number that only this work brings there comes back with
     /// the words.
     pub(crate) fn answer<T>(
         self: &Arc<Card>,
-        mut work: wgpu::CommandEncoder,
         from: &[(&wgpu::Buffer, usize, usize)],
         take: impl FnOnce(&[[u8; 4]]) -> T,
     ) -> Result<T, Error> {
@@ -240,34 +647,103 @@ impl Card {
             *answers = answers.wrapping_add(1);
             *answers
         };
-        let said = self.lend(BufferUsages::COPY_SRC | BufferUsages::COPY_DST, 4)?;
-        self.queue.write_buffer(&said, 0, &number.to_le_bytes());
-        let words: usize = from.iter().map(|&(_, _, words)| words).sum();
-        let bytes = 4 * words as u64;
-        let back = self.lend(BufferUsages::COPY_DST | BufferUsages::MAP_READ, bytes + 4)?;
-        let mut at = 0;
-        for &(buffer, first, words) in from.iter().chain(&[(&*said, 0, 1)]) {
-            let size = 4 * words as u64;
-            work.copy_buffer_to_buffer(buffer, 4 * first as u64, &back, at, size);
-            at += size;
+        let own = self.lend_to_fill(BufferUsages::COPY_SRC | BufferUsages::COPY_DST, 4)?;
+        self.queue.write_buffer(&own, 0, &number.to_le_bytes());
+        let told = std::mem::take(&mut self.waiting().said);
+        // What passes say comes back beside the words, so that these may be as many as a buffer holds.
+        let beside = told.iter().map(|told| (&*told.there, 0, told.said.count));
+        let beside: Vec<_> = beside.chain([(&*own, 0, 1)]).collect();
+        let to_read = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+        let mut back = Vec::new();
+        for of in [&beside, from] {
+            let words: usize = of.iter().map(|&(_, _, words)| words).sum();
+            let bytes = 4 * words as u64;
+            back.push((of, bytes, self.lend(to_read, bytes)?));
         }
-        self.queue.submit([work.finish()]);
+        self.add(|work| {
+            for (of, _, there) in &back {
+                let mut at = 0;
+                for &(buffer, first, words) in *of {
+                    let size = 4 * words as u64;
+                    work.copy_buffer_to_buffer(buffer, 4 * first as u64, there, at, size);
+                    at += size;
+                }
+            }
+        });
+        self.hand_over();
         // Whether it can be read shows below. A panic in here would keep wgpu from telling that the
         // device is gone.
-        back.map_async(wgpu::MapMode::Read, ..at, |_| {});
+        for (_, bytes, there) in back.iter().filter(|(_, bytes, _)| *bytes > 0) {
+            there.map_async(wgpu::MapMode::Read, ..*bytes, |_| {});
+        }
+        let stamped = std::mem::take(&mut self.stamps().gone);
+        for (there, numbers) in &stamped {
+            there.map_async(wgpu::MapMode::Read, ..16 * numbers.len() as u64, |_| {});
+        }
+        let since = Instant::now();
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("the device answers");
-        let there = back.get_mapped_range(..at).expect("the result is mapped");
-        let (number_there, words) = there.as_chunks().0.split_last().expect("the number is one");
-        if *number_there != number.to_le_bytes() {
-            return Err(Error::Lost(self.is_lost("the driver gave nothing back")));
-        }
-        let taken = take(words);
-        drop(there);
-        back.unmap();
-        self.has_travelled(0, bytes);
+        self.counts().waited += since.elapsed();
+        let [beside, back] = [0, 1].map(|k| {
+            let (_, bytes, there) = &back[k];
+            (*bytes, &**there)
+        });
+        read(beside, |words| {
+            let (own, mut words) = words.split_last().expect("the number is one");
+            if *own != number.to_le_bytes() {
+                return Err(Error::Lost(self.is_lost("the driver gave nothing back")));
+            }
+            for Told { said, .. } in &told {
+                let (these, others) = words.split_at(said.count);
+                let these = these.iter().map(|&word| u32::from_le_bytes(word));
+                let _ = said.words.set(these.collect());
+                words = others;
+            }
+            Ok(())
+        })?;
+        self.reads_the_stamps(&stamped);
+        let taken = read(back, take);
+        self.has_travelled(0, beside.0 - 4 + back.0);
         Ok(taken)
+    }
+
+    /// How long the passes of work that is done took.
+    fn reads_the_stamps(&self, stamped: &[(Lent, Vec<u64>)]) {
+        let one = f64::from(self.queue.get_timestamp_period());
+        for (there, numbers) in stamped {
+            let known = read((16 * numbers.len() as u64, there), |words| {
+                let words = words
+                    .iter()
+                    .map(|&word| u64::from(u32::from_le_bytes(word)));
+                let words: Vec<u64> = words.collect();
+                let passes = words.as_chunks().0.iter().zip(numbers);
+                let passes = passes.map(|(&[a, b, c, d], &number)| {
+                    let (begins, ends) = (a | b << 32, c | d << 32);
+                    let took = ends.saturating_sub(begins) as f64 * one;
+                    let took = Duration::from_nanos(took as u64);
+                    Timed { number, took }
+                });
+                passes.collect::<Vec<_>>()
+            });
+            self.stamps().known.extend(known);
+        }
+    }
+
+    /// How many passes have said something that nobody has heard yet.
+    #[cfg(test)]
+    pub(crate) fn unheard(&self) -> usize {
+        self.waiting().said.len()
+    }
+
+    /// Forgets the work that waits. Whoever asks what one of its passes says hears that it is gone.
+    fn forget(&self) {
+        let gone = std::mem::take(&mut *self.waiting());
+        self.waiting.clear_poison();
+        drop(gone);
+        let gone = std::mem::take(&mut *self.stamps());
+        self.stamps.clear_poison();
+        drop(gone);
     }
 
     /// Why the device is gone, for this reason where wgpu has none.
@@ -276,8 +752,23 @@ impl Card {
     }
 
     /// Asks the device for something, unless it is gone or goes meanwhile. Where memory runs out, what was
-    /// asked for cannot be had, but the device is still there for one that asks for less.
+    /// asked for cannot be had, nor what waits, but the device is still there for one that asks for less.
     pub(crate) fn ask<T>(&self, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let asked = catch_unwind(AssertUnwindSafe(|| self.ask_beside(work)));
+        if matches!(asked, Err(_) | Ok(Err(Error::Lost(_)))) {
+            self.forget();
+        }
+        asked.unwrap_or_else(|fault| resume_unwind(fault))
+    }
+
+    /// The same from another thread, for something that has nothing to do with the work that waits.
+    pub(crate) fn ask_beside<T>(
+        &self,
+        work: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        // Of a device that went meanwhile wgpu tells only when it is asked.
+        let asked = AssertUnwindSafe(|| self.device.poll(wgpu::PollType::Poll));
+        let _ = catch_unwind(asked);
         if let Some(why) = self.lost.get() {
             return Err(Error::Lost(why.clone()));
         }
@@ -318,23 +809,36 @@ impl Card {
 
 impl Free {
     /// Those that have to go where one more of this size is made: then no more bytes are free than are used.
-    fn too_many(&mut self, more: u64) -> VecDeque<wgpu::Buffer> {
+    fn too_many(&mut self, more: u64) -> VecDeque<(u64, wgpu::Buffer)> {
         let mut gone = VecDeque::new();
         while self.bytes > self.lent + more {
             let Some(oldest) = self.buffers.pop_front() else {
                 break;
             };
-            self.bytes -= oldest.size();
+            self.bytes -= oldest.1.size();
             gone.push_back(oldest);
         }
         gone
     }
 
     /// All of them.
-    fn all(&mut self) -> VecDeque<wgpu::Buffer> {
+    fn all(&mut self) -> VecDeque<(u64, wgpu::Buffer)> {
         self.bytes = 0;
         std::mem::take(&mut self.buffers)
     }
+}
+
+/// Takes these words from a buffer that is mapped, and gives it back.
+fn read<T>((bytes, from): (u64, &wgpu::Buffer), take: impl FnOnce(&[[u8; 4]]) -> T) -> T {
+    if bytes == 0 {
+        return take(&[]);
+    }
+    let there = from.get_mapped_range(..bytes);
+    let there = there.expect("the result is mapped");
+    let taken = take(there.as_chunks().0);
+    drop(there);
+    from.unmap();
+    taken
 }
 
 /// Writes these there, each as a word.
@@ -367,10 +871,39 @@ pub(crate) fn texels_of(lanes: Lanes) -> Texels {
     }
 }
 
-/// Texels that lie on the device: some of the words that a pass gave.
+/// Words that a pass gives, on the device.
+#[derive(Debug)]
+pub(crate) struct Words {
+    pub(crate) there: Lent,
+    pub(crate) said: Arc<Said>,
+}
+
+impl Words {
+    pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
+        self.there.is_on(card)
+    }
+
+    /// Whether they went with the device, or never came as it found no memory.
+    pub(crate) fn are_gone(&self) -> bool {
+        self.said.is_gone.load(Relaxed)
+    }
+
+    /// Where they lie, for work that reads them; or that they are gone.
+    pub(crate) fn buffer(&self) -> Result<&wgpu::Buffer, Error> {
+        match self.are_gone() {
+            true => Err(Error::Lost(
+                "there was no memory for the work that gives them".to_string(),
+            )),
+            false => Ok(&self.there),
+        }
+    }
+}
+
+/// Texels that lie on the device: some of the words that a pass gives.
 #[derive(Debug)]
 pub(crate) struct OnTheCard {
-    pub(crate) result: Rc<Lent>,
+    pub(crate) card: Arc<Card>,
+    pub(crate) result: Arc<Words>,
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,
@@ -379,7 +912,29 @@ pub(crate) struct OnTheCard {
 impl OnTheCard {
     /// Whether they lie on this device.
     pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
-        self.result.is_on(card)
+        Arc::ptr_eq(&self.card, card)
+    }
+
+    /// All of these, which lie on this card.
+    fn read(card: &Arc<Card>, all: &[&OnTheCard]) -> Result<Vec<Texels>, String> {
+        let read = card.ask(|| {
+            let from = all
+                .iter()
+                .map(|of| Ok((of.result.buffer()?, of.first, of.len)));
+            let from: Vec<_> = from.collect::<Result<_, _>>()?;
+            card.answer(&from, |mut words| {
+                let texels = all.iter().map(|of| {
+                    let (these, others) = words.split_at(of.len);
+                    words = others;
+                    texels_of(lanes_of(of.kind, these))
+                });
+                texels.collect()
+            })
+        });
+        read.map_err(|error| match error {
+            Error::Lost(why) => why,
+            error => unreachable!("{error:?}, where a pass has given them"),
+        })
     }
 }
 
@@ -393,17 +948,37 @@ impl There for OnTheCard {
     }
 
     fn read(&self) -> Result<Texels, String> {
-        let card = &self.result.card;
-        let read = card.ask(|| {
-            let work = card.device.create_command_encoder(&Default::default());
-            let from = [(&**self.result, self.first, self.len)];
-            card.answer(work, &from, |words| lanes_of(self.kind, words))
-        });
-        match read {
-            Ok(lanes) => Ok(texels_of(lanes)),
-            Err(Error::Lost(why)) => Err(why),
-            Err(error) => unreachable!("{error:?}, where a pass has given them"),
+        let mut texels = OnTheCard::read(&self.card, &[self])?;
+        Ok(texels.remove(0))
+    }
+
+    /// In one go, where all of them lie on this card and one buffer takes them.
+    fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
+        let these = all.iter().map(|of| of.as_any().downcast_ref::<OnTheCard>());
+        let these: Vec<&OnTheCard> = these.flatten().filter(|of| of.is_on(&self.card)).collect();
+        let bytes: u64 = these.iter().map(|of| 4 * of.len as u64).sum();
+        match these.len() == all.len() && bytes <= MOST_AT_ONCE {
+            true => OnTheCard::read(&self.card, &these),
+            false => all.iter().map(|of| of.read()).collect(),
         }
+    }
+
+    /// The CPU waits for it where the device has not said it yet.
+    fn beyond(&self) -> Beyond {
+        let said = &self.result.said;
+        if said.words.get().is_none() {
+            let _ = self.card.catch_up();
+        }
+        match said.words.get().and_then(|words| words.first()) {
+            Some(0) => Beyond::Nothing,
+            Some(1) => Beyond::Some,
+            // They are gone. So whoever asks looks at them, and hears it.
+            None | Some(_) => Beyond::Never,
+        }
+    }
+
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
+        self.card.settled(parts)
     }
 
     fn as_any(&self) -> &dyn Any {

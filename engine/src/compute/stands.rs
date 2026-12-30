@@ -24,11 +24,12 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::instances::{Lanes, TOP, lasts};
+use super::limits::ForALook;
 use super::{Task, Walk, both, within};
 use crate::column::{Column, Counts, Data, Mask, Raster};
 use crate::scope::{Role, Stay};
@@ -87,13 +88,16 @@ pub(super) struct Stood {
     /// The lanes in which it stands.
     lanes: Vec<bool>,
     /// What it gives there. In other lanes that says nothing.
-    value: Rc<Column>,
+    value: Arc<Column>,
     /// In the order in which each lane comes to them.
     read: Vec<Read>,
     /// What it has read of the tick.
     of_the_tick: Vec<OfTheTick>,
     /// How many steps it took to compute it in all lanes that needed it.
     steps: u64,
+    /// How many of them it made itself, without what may stand in it; none if some of its work is no step, as that of a
+    /// kernel and that at texels.
+    own: Option<u64>,
     /// How many ticks had been computed when it was, and not only in a few of its lanes.
     computed: u64,
 }
@@ -114,10 +118,10 @@ struct Read {
     /// In which of its own lanes it did.
     lanes: Vec<bool>,
     /// The lanes there in which it did.
-    there: Rc<[bool]>,
+    there: Mask,
     /// For each of its lanes the one there that it sees; none in its own instance.
     sees: Option<Lanes>,
-    value: Rc<Column>,
+    value: Arc<Column>,
     /// Whether it needed the value, once it comes to it in all of these lanes: a kernel looks at some that no texel
     /// needs.
     needed: bool,
@@ -128,13 +132,13 @@ struct Read {
 enum Found {
     Message(Column),
     /// Its start value, and that of the port, where that is the one.
-    Start(Option<Rc<Column>>),
+    Start(Option<Arc<Column>>),
 }
 
 /// What the walk reads at a place for an expression that may stand.
 struct Noted {
     at: Key,
-    there: Rc<[bool]>,
+    there: Mask,
     needed: bool,
 }
 
@@ -161,6 +165,11 @@ struct Open {
     before: u64,
     /// Whether it stands in some of the lanes that need it.
     stands: bool,
+    /// How many of the steps since then were for others that may stand in it, and whether it has done work that is no step.
+    of_others: u64,
+    does_more: bool,
+    /// What counted before, where it is computed only for whoever looks into it, and what stands: that stays.
+    for_a_look: Option<(ForALook, Option<Stood>)>,
 }
 
 enum Stage {
@@ -177,7 +186,7 @@ pub(super) enum Next {
     /// It has its value.
     Stood,
     /// It is computed in these lanes, and has this number. Whether that begins now.
-    IsComputed(Rc<[bool]>, usize, bool),
+    IsComputed(Mask, usize, bool),
 }
 
 /// The expressions that may stand and are begun.
@@ -194,7 +203,7 @@ pub(super) struct Opens {
 }
 
 /// Two values that were compared. As long as they are held here, no other one can lie where they do.
-type Compared = [Rc<Column>; 2];
+type Compared = [Arc<Column>; 2];
 
 impl Opens {
     /// From here on the walk computes a part of the one with this number.
@@ -216,15 +225,15 @@ impl Opens {
     }
 
     /// Whether these two are the same in all lanes, if someone has found out in this tick.
-    fn are_the_same(&self, then: &Rc<Column>, now: &Rc<Column>) -> Option<bool> {
+    fn are_the_same(&self, then: &Arc<Column>, now: &Arc<Column>) -> Option<bool> {
         let compared = self.compared.borrow();
-        let found = compared.get(&[Rc::as_ptr(then), Rc::as_ptr(now)]);
+        let found = compared.get(&[Arc::as_ptr(then), Arc::as_ptr(now)]);
         found.map(|&(_, is_same)| is_same)
     }
 
-    fn were_compared(&self, then: &Rc<Column>, now: &Rc<Column>, is_same: bool) {
-        let at = [Rc::as_ptr(then), Rc::as_ptr(now)];
-        let held = [Rc::clone(then), Rc::clone(now)];
+    fn were_compared(&self, then: &Arc<Column>, now: &Arc<Column>, is_same: bool) {
+        let at = [Arc::as_ptr(then), Arc::as_ptr(now)];
+        let held = [Arc::clone(then), Arc::clone(now)];
         self.compared.borrow_mut().insert(at, (held, is_same));
     }
 
@@ -292,13 +301,41 @@ impl Walk<'_, '_, '_> {
     /// What was begun at this place ends, if it is an expression that may stand: in no lane that needs it has it a value.
     pub(super) fn ends_without_a_value(&mut self, at: Key) {
         if self.lacks_any && self.opens.is_last(at) {
-            self.opens.of.borrow_mut().pop();
+            let open = self.opens.of.borrow_mut().pop().expect("it has begun");
+            self.ends_in_time(&open);
+            if let Some((before, _)) = open.for_a_look {
+                self.ends_for_a_look(before);
+            }
             self.cells.stood.remove(&at);
             self.does_not_stand(at);
         }
     }
 
-    /// Notes that something has no value on which what the walk computes now hangs: that does not stand.
+    /// What was begun is over: how many steps of the one around it were not its own.
+    fn ends_in_time(&self, open: &Open) {
+        if let Some(around) = self.opens.of.borrow_mut().last_mut() {
+            around.of_others += self.steps + self.looks - open.before;
+        }
+    }
+
+    /// What the walk computes now is work that no step counts: that of a kernel, or at texels.
+    pub(super) fn does_more_than_steps(&self) {
+        if let Some(open) = self.opens.of.borrow_mut().last_mut() {
+            open.does_more = true;
+        }
+    }
+
+    /// The expressions that may stand and in which the walk computes now.
+    pub(super) fn computed_around(&self) -> Vec<Key> {
+        let opens = self.opens.of.borrow();
+        let computed = opens
+            .iter()
+            .filter(|open| matches!(open.stage, Stage::IsComputed(_)));
+        computed.map(|open| open.at).collect()
+    }
+
+    /// Notes that what the walk computes now hangs on something that has no value, or that moves and was computed ahead:
+    /// that does not stand.
     pub(super) fn hangs_on_what_lacks(&self) {
         self.hangs_on(self.opens.now(), None);
     }
@@ -309,7 +346,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         around: usize,
-        active: &Rc<[bool]>,
+        active: &Mask,
     ) -> Result<Next, &'static str> {
         if !self.opens.is_last(at) {
             self.open(at, around, active);
@@ -321,7 +358,7 @@ impl Walk<'_, '_, '_> {
                 match &mut open.stage {
                     Stage::IsComputed(has_begun) => {
                         let begins = !std::mem::replace(has_begun, true);
-                        let lanes = Rc::clone(active);
+                        let lanes = active.clone();
                         #[cfg(test)]
                         if begins {
                             tests::is_computed(self.tree, at, &lanes);
@@ -385,6 +422,9 @@ impl Walk<'_, '_, '_> {
             rests,
             before: self.steps + self.looks,
             stands: false,
+            of_others: 0,
+            does_more: false,
+            for_a_look: None,
         });
     }
 
@@ -465,7 +505,7 @@ impl Walk<'_, '_, '_> {
             self.note_for(around, Some(at.0), &task, read.needed && is_sure);
         }
         let stay_there = is_there && pairs.iter().all(|&[then, now]| then == now);
-        if stay_there && Rc::ptr_eq(value, &read.value) {
+        if stay_there && Arc::ptr_eq(value, &read.value) {
             return (stands, None);
         }
         for (&lane, &[then, now]) in lanes.iter().zip(&pairs) {
@@ -521,15 +561,34 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         stands: &[bool],
-        active: &Rc<[bool]>,
+        active: &Mask,
     ) -> Result<Next, &'static str> {
         let (instance, id) = at;
+        let stood = &self.cells.stood[&at];
+        let (value, own) = (Arc::clone(&stood.value), stood.own);
+        let all_stand = stands == &active[..] && value.active == *active;
+        if stands.contains(&true) {
+            self.weigh(at, &value)?;
+        }
+        let is_for_a_look = self.is_computed_for_a_look(at, (&value, own), [stands, active]);
+        if is_for_a_look {
+            // It has a value, and that is computed anew in all lanes.
+            let is_known = without(&self.cells.stood[&at].lanes, active).contains(&true);
+            let stood = match all_stand || !is_known {
+                true => self.cells.stood.remove(&at),
+                false => None,
+            };
+            self.cells.restless.remove(&at);
+            let before = (self.begins_for_a_look(), stood.filter(|_| all_stand));
+            return Ok(self.begins_in(at, active, |open| {
+                open.for_a_look = Some(before);
+            }));
+        }
         let stood = &self.cells.stood[&at];
         let rest = without(active, stands);
         let is_known = without(&stood.lanes, &rest).contains(&true);
         if stands.contains(&true) {
-            let value = Rc::clone(&stood.value);
-            self.weigh(at, &value)?;
+            self.is_seen_to_stand(at, stands);
             let frame = self.frames.get_mut(&instance).expect("it computes");
             if frame.column(id).is_none() && value.active[..] == *stands {
                 frame.share(id, value);
@@ -546,30 +605,58 @@ impl Walk<'_, '_, '_> {
         }
         if !rest.contains(&true) {
             self.cells.restless.remove(&at);
-            self.opens.of.borrow_mut().pop();
+            let open = self.opens.of.borrow_mut().pop().expect("it has begun");
+            self.ends_in_time(&open);
             return Ok(Next::Stood);
         }
         let rests = !stands.contains(&true) && self.does_not_stand(at);
+        Ok(self.begins_in(at, &rest, |open| {
+            open.rests = rests;
+            open.stands = stands.contains(&true);
+        }))
+    }
+
+    /// The last one that was begun is computed in these lanes.
+    fn begins_in(&mut self, at: Key, lanes: &[bool], more: impl FnOnce(&mut Open)) -> Next {
+        #[cfg(test)]
+        tests::is_computed(self.tree, at, lanes);
+        debug_assert!(
+            self.opens.is_last(at),
+            "what is computed for it ends before it"
+        );
         let mut opens = self.opens.of.borrow_mut();
         let open = opens.last_mut().expect("it has begun");
-        #[cfg(test)]
-        tests::is_computed(self.tree, at, &rest);
-        open.lanes.clone_from(&rest);
+        open.lanes = lanes.to_vec();
         open.stage = Stage::IsComputed(true);
-        open.rests = rests;
-        open.stands = stands.contains(&true);
-        Ok(Next::IsComputed(rest.into(), open.number, true))
+        more(open);
+        Next::IsComputed(lanes.into(), open.number, true)
     }
 
     /// The value of the expression at this place is computed: it stands from now on.
     pub(super) fn stands_from_now_on(&mut self, at: Key) {
-        let open = self.opens.of.borrow_mut().pop().expect("it has begun");
+        let mut open = self.opens.of.borrow_mut().pop().expect("it has begun");
         debug_assert_eq!(open.at, at, "what is computed for it ends before it");
+        self.ends_in_time(&open);
+        let of_a_look = open.for_a_look.take();
+        if let Some((before, stood)) = of_a_look {
+            self.ends_for_a_look(before);
+            if let Some(stood) = stood {
+                // The same value once more: the one before stays, as those that have read it know that one.
+                let frame = self.frames.get_mut(&at.0).expect("it computes");
+                frame.share(at.1, Arc::clone(&stood.value));
+                self.cells.stood.insert(at, stood);
+                return;
+            }
+        }
         if open.rests {
             return;
         }
         let steps = self.steps + self.looks - open.before;
+        let mut own = (!open.does_more).then(|| steps.saturating_sub(open.of_others));
         let stood = self.cells.stood.remove(&at);
+        if let Some(stood) = stood.as_ref().filter(|_| open.stands) {
+            own = own.zip(stood.own).map(|(now, before)| now.max(before));
+        }
         // To compute it in some lanes can take as long as in all of them, as each step goes over all.
         let in_all = stood.as_ref().map_or(0, |stood| stood.steps);
         let is_in_vain = open.stands && steps > in_all / 4 * 3;
@@ -581,7 +668,7 @@ impl Walk<'_, '_, '_> {
             Some(stood) if open.stands && !is_in_vain => stood.computed,
             _ => self.cells.ticks,
         };
-        let stood = self.all_that_stands(at, (open, steps, computed), stood);
+        let stood = self.all_that_stands(at, (open, steps, own, computed), stood);
         if (is_in_vain || stood.is_none()) && self.does_not_stand(at) {
             return;
         }
@@ -592,11 +679,11 @@ impl Walk<'_, '_, '_> {
     fn all_that_stands(
         &self,
         at: Key,
-        (mut open, steps, computed): (Open, u64, u64),
+        (mut open, steps, own, computed): (Open, u64, Option<u64>, u64),
         before: Option<Stood>,
     ) -> Option<Stood> {
         let (instance, id) = at;
-        let value = Rc::clone(self.frames[&instance].shared(id)?);
+        let value = Arc::clone(self.frames[&instance].shared(id)?);
         if open.moves || !can_stand(&value.data) || self.strays.contains(&at) {
             return None;
         }
@@ -619,7 +706,7 @@ impl Walk<'_, '_, '_> {
                 },
                 there: noted.there,
                 sees,
-                value: Rc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
+                value: Arc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
                 needed: noted.needed,
             });
         }
@@ -629,6 +716,7 @@ impl Walk<'_, '_, '_> {
             read,
             of_the_tick: open.of_the_tick,
             steps,
+            own,
             computed,
         };
         let Some(mut before) = before else {
@@ -662,9 +750,6 @@ impl Walk<'_, '_, '_> {
         if self.typed.stays.of[id] == Stay::Moves {
             self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
-        }
-        for node in self.looks_back(id, active.len()) {
-            self.note_what_moves(node, false);
         }
         let mut needs = Vec::new();
         self.needs(at, active, &mut needs);
@@ -726,10 +811,17 @@ impl Walk<'_, '_, '_> {
         self.read_from(read, &[true])
     }
 
+    /// The same where that decides whether the tick reads it once more: what stands counts as read, too.
+    fn found_again(&self, read: usize) -> Result<Option<Column>, &'static str> {
+        self.turn
+            .has_run(self.scoped, &self.scoped.outside.reads[read]);
+        self.found_at(read)
+    }
+
     fn is_as_then(&self, of: &OfTheTick) -> bool {
         match of {
             OfTheTick::Length(length) => *length == self.turn.lapse().dt,
-            OfTheTick::Port(read, then) => match (then, self.found_at(*read)) {
+            OfTheTick::Port(read, then) => match (then, self.found_again(*read)) {
                 (Found::Start(_), Ok(None)) => true,
                 (Found::Message(then), Ok(Some(now))) => {
                     unchanged(&then.data, &now.data, &[[0, 0]])[0]
@@ -798,9 +890,9 @@ impl Open {
             return;
         }
         // Each lane comes to it once.
-        let there: Rc<[bool]> = match known.as_deref() {
+        let there: Mask = match known.as_deref() {
             Some(known) => without(&task.active, known).into(),
-            None => Rc::clone(&task.active),
+            None => task.active.clone(),
         };
         let is_there = |noted: &Noted| noted.at == task.at && within(&there, &noted.there);
         match needed {
@@ -851,7 +943,7 @@ impl Stood {
         let mut value = Column::clone(&self.value);
         let most = from.iter().max().map_or(0, |&lane| lane + 1);
         value.grow(most.max(value.active.len()));
-        self.value = Rc::new(value.over(from));
+        self.value = Arc::new(value.over(from));
         self.lanes = lanes;
         let stay = from.iter().enumerate().all(|(lane, &from)| lane == from);
         for read in &mut self.read {
@@ -910,6 +1002,7 @@ impl Stood {
                 value: self.value,
                 of_the_tick,
                 steps: self.steps,
+                own: self.own,
                 computed: self.computed,
             };
         }
@@ -927,7 +1020,7 @@ impl Stood {
                 // Where it stood before and has no value now, that is what stood.
                 now.active = of_both(&now.active, &stands).into();
                 Column::keep(&mut value, now);
-                Rc::new(value.expect("it holds what was put there"))
+                Arc::new(value.expect("it holds what was put there"))
             }
         };
         before.read.extend(self.read);
@@ -937,6 +1030,7 @@ impl Stood {
             value,
             of_the_tick,
             steps: self.steps,
+            own: self.own,
             computed: self.computed,
         }
     }
@@ -1041,7 +1135,7 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
             }
             same
         }
-        (Data::List(a), Data::List(b)) if Rc::ptr_eq(&a.of, &b.of) => {
+        (Data::List(a), Data::List(b)) if Arc::ptr_eq(&a.of, &b.of) => {
             let same = |&[i, j]: &[usize; 2]| a.spans[i] == b.spans[j];
             lanes.iter().map(same).collect()
         }

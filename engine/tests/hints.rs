@@ -1,7 +1,7 @@
 //! Relations between two versions of a program of which the later one says with `Moved` what a place of the one before is
 //! now (AGENTS.md rule 30). What a program gives is not stated here; the comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, Tick, run};
+use fugator::{Outcome, Program, Recording, Tick, Value, run};
 
 const TICKS: usize = 9;
 
@@ -87,6 +87,52 @@ const TWO_WAYS: &[[[&str; 2]; 2]] = &[
              \x20 (append [K] xs))",
         ],
     ],
+    // One element by its key, which gets a name of its own (SWAP-42).
+    [
+        [
+            "(Moved [main erste] [main xs for-each (key 1) n])",
+            "(let [xs (for-each [x [1 2] :key x] (let [n (+ (prev n 0) x)] n))] (append [K] xs))",
+        ],
+        [
+            "(Moved [main xs for-each (key 1) n] [main erste])",
+            "(let [erste (+ (prev erste 0) 1)\n\
+             \x20     xs (for-each [x [2] :key x] (let [n (+ (prev n 0) x)] n))]\n\
+             \x20 (append [K erste] xs))",
+        ],
+    ],
+    // Elements in elements, each by its key, and an operator that one of the two calls (SWAP-42).
+    [
+        [
+            "(Moved [main xs for-each (key 1) ys for-each (key \"b\") a g a] [main xs for-each (key 1) ys for-each (key \"b\") n])\n\
+             (Moved [main xs for-each (key 1) ys for-each (key \"a\") a g a] [main xs for-each (key 1) ys for-each (key \"a\") n])\n\
+             (Moved [main xs for-each (key 2) ys for-each a g a] [main xs for-each (key 2) ys for-each n])",
+            "(let [xs (for-each [x [1 2] :key x]\n\
+             \x20          (let [ys (for-each [y [\"a\" \"b\"] :key y] (let [n (+ (prev n 0) x)] n))] (fold 0 ys (fn [p q] (+ (* 100 p) q)))))]\n\
+             \x20 (append [K] xs))",
+        ],
+        [
+            "(Moved [main xs for-each (key 1) ys for-each n] [main xs for-each (key 1) ys for-each a g a])\n\
+             (Moved [main xs for-each (key 2) ys for-each (key \"a\") n] [main xs for-each (key 2) ys for-each (key \"a\") a g a])\n\
+             (Moved [main xs for-each (key 2) ys for-each (key \"b\") n] [main xs for-each (key 2) ys for-each (key \"b\") a g a])",
+            "(defop g [(x Int)] -> Int (let [a (+ (prev a 0) x)] a))\n\
+             (let [xs (for-each [x [1 2] :key x]\n\
+             \x20          (let [ys (for-each [y [\"a\" \"b\"] :key y] (let [a (g x)] a))] (fold 0 ys (fn [p q] (+ (* 100 p) q)))))]\n\
+             \x20 (append [K] xs))",
+        ],
+    ],
+    // An operator that an `every-when` calls twice, by a hint for each call: it does not run again (SWAP-46).
+    [
+        [
+            "(Moved [main h (z 1) m] [main h (z 1) n])\n(Moved [main h (z 2) m] [main h (z 2) n])",
+            "(defop z [(p Int)] -> Int (let [n (* 10 p)] (+ n 1)))\n\
+             (let [t (+ (prev t 0) 1) h (every-when (= t 1) (+ (z t) (z (* 2 t))))] [K h])",
+        ],
+        [
+            "(Moved [main h (z 1) n] [main h (z 1) m])\n(Moved [main h (z 2) n] [main h (z 2) m])",
+            "(defop z [(p Int)] -> Int (let [m (* 10 p)] (+ m 1)))\n\
+             (let [t (+ (prev t 0) 1) h (every-when (= t 1) (+ (z t) (z (* 2 t))))] [K h])",
+        ],
+    ],
     // What holds, in an operator and without one (SWAP-37, SWAP-53).
     [
         [
@@ -127,6 +173,85 @@ fn a_program_that_is_written_in_another_way_goes_on() {
                 matters |= with("", " confirm")[k..] != expected[1][k..];
             }
             assert!(matters, "{before}\n{after}");
+        }
+    }
+}
+
+/// SWAP-42: a hint that names one element by its key brings over what this one had, and nothing of the others.
+#[test]
+fn a_hint_for_one_element_is_for_that_one_only() {
+    let program = |name: &str, number: u32| {
+        format!(
+            "(append [{number}] (for-each [x [3 1 2] :key x] (let [{name} (+ (prev {name} 0) x)] {name})))"
+        )
+    };
+    let (before, after) = (program("n", 0), program("summe", 1));
+    let shown = |ticks: Vec<Tick>| -> Vec<Vec<Value>> {
+        let of = ticks.into_iter().map(|tick| match tick.value {
+            Some(Value::List(of)) => of.to_vec(),
+            other => panic!("{other:?}"),
+        });
+        of.collect()
+    };
+    for k in 1..TICKS {
+        let taken = |hint: &str| {
+            shown(ticks(&format!(
+                "{before}\n;; === swap {k} confirm\n{hint}\n{after}"
+            )))
+        };
+        let (all, none) = (
+            taken("(Moved [main for-each n] [main for-each summe])"),
+            taken(""),
+        );
+        for (at, key) in [3, 1, 2].iter().enumerate() {
+            let place = |name: &str| format!("[main for-each (key {key}) {name}]");
+            let one = taken(&format!("(Moved {} {})", place("n"), place("summe")));
+            for tick in 0..TICKS {
+                for (element, value) in one[tick].iter().enumerate() {
+                    let from = if element == at + 1 { &all } else { &none };
+                    assert_eq!(value, &from[tick][element], "{k} {key} {tick} {element}");
+                }
+            }
+        }
+    }
+}
+
+/// SWAP-42, SWAP-36: a hint that leads out of one element takes the state of that one only. The place that it names goes on
+/// with it, that element begins anew, and the others go on.
+#[test]
+fn a_hint_out_of_one_element_leaves_the_others() {
+    let program = |number: u32| {
+        format!(
+            "(let [w (+ (prev w 100) 1)]\n\
+             \u{20} (append [{number} w] (for-each [x [3 1 2] :key x] (let [m (+ (prev m 0) x)] m))))"
+        )
+    };
+    let shown = |text: &str| -> Vec<Vec<i32>> {
+        let of = ticks(text).into_iter().map(|tick| match tick.value {
+            Some(Value::List(of)) => of.to_vec(),
+            other => panic!("{other:?}"),
+        });
+        let number = |of: Value| match of {
+            Value::Int(n) => n,
+            other => panic!("{other:?}"),
+        };
+        of.map(|of| of.into_iter().map(number).collect()).collect()
+    };
+    let none = shown(&program(1));
+    for k in 1..TICKS {
+        for (at, key) in [3, 1, 2].iter().enumerate() {
+            let taken = shown(&format!(
+                "{}\n;; === swap {k} confirm\n(Moved [main for-each (key {key}) m] [main w])\n{}",
+                program(0),
+                program(1)
+            ));
+            let at = at + 2;
+            for tick in k..TICKS {
+                let mut expected = none[tick].clone();
+                expected[1] += none[k - 1][at] - none[k - 1][1];
+                expected[at] = none[tick - k][at];
+                assert_eq!(taken[tick], expected, "{k} {key} {tick}");
+            }
         }
     }
 }
@@ -195,16 +320,21 @@ fn the_value_that_was_computed_last_goes_over() {
 /// versions before had, and also where it is found while the engine asks which version runs when a later one comes.
 #[test]
 fn a_stop_names_the_hint_at_which_it_stops() {
-    let program = |name: &str| {
-        format!("(for-each [x [1 2] :key x] (let [{name} (+ (prev {name} 0) x)] {name}))\n")
+    let program = |island: &str, name: &str| {
+        format!(
+            "(defisland {island} :tick 60 :out [(p Int :init 0)]\n\
+             \x20 (let [{name} (+ (prev {name} 0) 1)] (send {name} -> p)))\n(port {island} p)\n"
+        )
     };
-    let [first, second, third, fourth] = ["a", "b", "c", "d"].map(program);
-    let followed = "(Moved [main for-each a] [main for-each b])\n";
-    let by_its_key = "(Moved [main for-each (key 1) b] [main for-each (key 1) c])\n";
-    let behind = "(Moved [main for-each c] [main for-each d])\n";
+    let [first, second] = ["a", "b"].map(|name| program("uhr", name));
+    let [third, fourth] = ["b", "c"].map(|name| program("takt", name));
+    let followed = "(Moved [uhr a] [uhr b])\n";
+    // What a hint for a whole island says, no rule tells.
+    let an_island = "(Moved [uhr] [takt])\n";
+    let behind = "(Moved [takt b] [takt c])\n";
     let until = format!("{first};; === swap 1\n{followed}{second};; === swap 2\n");
     let line = 1 + until.lines().count() as u32;
-    let until = format!("{until}{by_its_key}{third}");
+    let until = format!("{until}{an_island}{third}");
     for text in [
         until.clone(),
         format!("{until};; === swap 4\n{behind}{fourth}"),

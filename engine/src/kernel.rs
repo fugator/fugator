@@ -16,9 +16,10 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
-use std::rc::Rc;
-use std::sync::OnceLock;
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 use std::thread::available_parallelism;
+use std::time::Duration;
 
 use crate::Texels;
 use crate::drawing::Drawing;
@@ -89,7 +90,7 @@ pub enum Step {
     /// size of the one that is computed.
     Texel(usize),
     /// The side of a raster from outside in a direction, as a `Float`: how many texels there are.
-    Side(usize, usize),
+    Side(usize, usize, Option<Chosen>),
     /// A texel of a raster from outside.
     Read(Read),
     /// A field of the place, and its direction: 0 for `x`, 1 for `y`, 2 for `z`.
@@ -110,6 +111,8 @@ pub enum Step {
     /// The `Float` of the step rounded to binary16, as a raster holds a channel of a colour (RASTER-50); no
     /// finite number where it is beyond that.
     Half(usize),
+    /// What this gives of numbers that are words of times.
+    Words(Words, Vec<usize>),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
@@ -137,6 +140,29 @@ pub enum Step {
     /// together it says of each of these marks whether one of them needs it. It is the last step, and
     /// gives no value itself.
     Give(Vec<usize>, Vec<Note>, Vec<usize>),
+}
+
+/// What a step computes with times, each in words of 32 bits, the lowest first: a `ShowTime` has four of them and a
+/// `Duration` two (TIME-02). Only the kernel of a sample of sound has such steps, and that the CPU computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Words {
+    /// 1 where the sum of two words and of a third one, which is 0 or 1, is more than a word holds, else 0.
+    Carry,
+    /// 1 where the first word is less than the second one and a third one, which is 0 or 1, else 0.
+    Borrow,
+    /// The same of the highest words of two times, as a `Bool`: these can be below zero.
+    Below,
+    /// What stands above the highest word of a time: -1 where that is below zero, else 0.
+    Sign,
+    /// Of so many seconds, an `Int` or a `Float`, the word of this number (TIME-09).
+    OfSeconds(usize),
+    /// The seconds of a time in four words (TIME-10).
+    Seconds,
+    /// The share of a period, in two words, that a time in four words has reached (TIME-12).
+    Cycle,
+    /// What the source of this number has at the time in four words, on the left side or, with a 1, on the right one
+    /// (FILE-07).
+    Sound(usize, usize),
 }
 
 /// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
@@ -175,13 +201,21 @@ impl Step {
             Step::Literal(_)
             | Step::Outside(_)
             | Step::Texel(_)
-            | Step::Side(..)
             | Step::Place(..)
             | Step::State(..)
             | Step::After(..)
             | Step::Mark => Vec::new(),
-            Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
-            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
+            Step::Side(_, _, chosen) => chosen.iter().map(|of| (of.place, None)).collect(),
+            Step::Read(read) => {
+                let at = read.at.iter().map(|&(of, _)| of);
+                let all = at.chain(read.chosen.map(|of| of.place));
+                all.map(|of| (of, None)).collect()
+            }
+            Step::Call(_, of)
+            | Step::Words(_, of)
+            | Step::Loop(of)
+            | Step::Next(_, of)
+            | Step::Give(of, ..) => all(of),
             Step::Hash(a, b) | Step::Same(a, b) => all(&[*a, *b]),
             Step::Noise(at, seed) => all(&[&at[..], &[*seed]].concat()),
             Step::HashFloat(of) | Step::Half(of) | Step::While(_, of) => all(&[*of]),
@@ -194,18 +228,33 @@ impl Step {
         }
     }
 
+    /// The rasters from outside that it needs: their texels or their sizes.
+    pub(crate) fn reads(&self) -> Range<usize> {
+        let (first, chosen) = match self {
+            Step::Texel(raster) => (*raster, None),
+            Step::Side(raster, _, chosen) => (*raster, *chosen),
+            Step::Read(read) => (read.raster, read.chosen),
+            _ => return 0..0,
+        };
+        first..first + chosen.map_or(1, |chosen| chosen.count)
+    }
+
     /// Puts for the number of each step that this one names the one that stands here at it.
     pub(crate) fn renumber(&mut self, place: &[usize]) {
         let of = |step: &mut usize| *step = place[*step];
         match self {
-            Step::Literal(_)
-            | Step::Outside(_)
-            | Step::Texel(_)
-            | Step::Side(..)
-            | Step::Place(..)
-            | Step::Mark => {}
-            Step::Read(read) => read.at.iter_mut().for_each(|(step, _)| of(step)),
-            Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
+            Step::Literal(_) | Step::Outside(_) | Step::Texel(_) | Step::Place(..) | Step::Mark => {
+            }
+            Step::Side(_, _, chosen) => chosen.iter_mut().for_each(|chosen| of(&mut chosen.place)),
+            Step::Read(read) => {
+                read.at.iter_mut().for_each(|(step, _)| of(step));
+                read.chosen
+                    .iter_mut()
+                    .for_each(|chosen| of(&mut chosen.place));
+            }
+            Step::Call(_, steps) | Step::Words(_, steps) | Step::Loop(steps) => {
+                steps.iter_mut().for_each(of);
+            }
             Step::Give(steps, notes, asked) => {
                 steps.iter_mut().for_each(of);
                 asked.iter_mut().for_each(of);
@@ -236,11 +285,30 @@ impl Step {
 pub struct Read {
     /// The number of the raster.
     pub raster: usize,
+    /// Where it is one of several, that is the first of them.
+    pub chosen: Option<Chosen>,
     /// The rule outside the raster.
     pub edge: Edge,
     /// In each direction of the raster the step of the index, an `Int` or a `Float` without a
     /// fraction, and whether the texel after it is meant.
     pub at: Vec<(usize, bool)>,
+}
+
+/// Which one of several rasters from outside is meant, whose numbers follow each other: their texels are of one type, and
+/// each has its own size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    /// The step of its place among them, an `Int` from 0 on.
+    pub place: usize,
+    /// How many there are.
+    pub count: usize,
+}
+
+impl Chosen {
+    /// How far behind the first one the raster of this place stands. A lane that does not need it can hold any number.
+    pub(crate) fn behind(self, place: i32) -> usize {
+        usize::try_from(place).map_or(0, |place| place.min(self.count - 1))
+    }
 }
 
 /// The steps of a kernel. The last one is its [`Step::Give`].
@@ -264,27 +332,6 @@ impl Kernel {
     /// The steps in the order in which they can be computed.
     pub fn steps(&self) -> &[Step] {
         &self.steps
-    }
-
-    /// Whether every number is finite that stands in its text or comes from outside. Those that a device keeps are, and
-    /// those of a picture that came; of those that it computes only the texels can say it.
-    pub(crate) fn starts_from_finite_numbers(&self, outside: Outside<'_>) -> bool {
-        /// So many numbers are looked at in one go.
-        const AT_ONCE: usize = 1 << 12;
-        let is_finite = |value: &Scalar| !matches!(value, Scalar::Float(x) if !x.is_finite());
-        let written = self.steps.iter().all(|step| match step {
-            Step::Literal(value) => is_finite(value),
-            _ => true,
-        });
-        let mut rasters = outside.rasters.iter();
-        written
-            && outside.values.iter().all(is_finite)
-            && rasters.all(|raster| match raster.texels {
-                Slice::Float(texels) => texels
-                    .chunks(AT_ONCE)
-                    .all(|some| some.iter().fold(true, |all, x| all & x.is_finite())),
-                Slice::Int(_) | Slice::Bool(_) | Slice::There(_) => true,
-            })
     }
 
     /// The steps whose values it gives for a texel, and its notes.
@@ -495,7 +542,7 @@ pub enum Slice<'a> {
     Bool(&'a [bool]),
     /// Those that a device has computed and kept ([`Device::keep`]), or a [`Channel`] of a picture that came from
     /// outside.
-    There(&'a Rc<dyn There>),
+    There(&'a Arc<dyn There>),
 }
 
 impl Slice<'_> {
@@ -524,7 +571,7 @@ impl Slice<'_> {
 
 /// Texels that lie where a device computed them, or as they came from outside ([`Channel`]), as long as someone has this.
 /// Whoever reads them later has them by this alone, so that no others can be taken for them.
-pub trait There: fmt::Debug {
+pub trait There: fmt::Debug + Send + Sync {
     fn kind(&self) -> Kind;
 
     /// How many they are.
@@ -537,8 +584,104 @@ pub trait There: fmt::Debug {
     /// Brings them to the CPU, or says why the device is gone.
     fn read(&self) -> Result<Texels, String>;
 
+    /// The same for all of these, of which it is one. A device can bring them in one go.
+    fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
+        all.iter().map(|of| of.read()).collect()
+    }
+
+    /// Which numbers among them are not finite. The CPU waits for that where the device has not computed them yet. Texels that
+    /// are gone it takes for [`Beyond::Never`], so that whoever asks looks at them and hears that.
+    fn beyond(&self) -> Beyond;
+
+    /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
+    /// device is gone. None where the CPU has to do it, for which it reads them.
+    fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
+        None
+    }
+
     /// What the device made, by which it knows them, or the [`Channel`].
     fn as_any(&self) -> &dyn Any;
+}
+
+/// Which of the numbers of texels on a device are not finite, at least as many as this says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Beyond {
+    Nothing,
+    /// One of them.
+    Some,
+    /// And one was never finite in a cell: it is [`NEVER`].
+    Never,
+}
+
+impl Beyond {
+    pub fn of(texels: &Texels) -> Beyond {
+        match texels {
+            Texels::Float(all) if all.iter().any(|x| x.to_bits() == NEVER) => Beyond::Never,
+            Texels::Float(all) if all.iter().any(|x| !x.is_finite()) => Beyond::Some,
+            Texels::Vector(components) => {
+                let components = components.iter().map(Beyond::of);
+                components.max().unwrap_or(Beyond::Nothing)
+            }
+            _ => Beyond::Nothing,
+        }
+    }
+}
+
+/// The bits of a number in a cell that was never finite there: a NaN that no computation gives.
+pub const NEVER: u32 = 0x7FED_5EAF;
+
+/// So many texels that were on a device and went with it before they were computed.
+#[derive(Debug)]
+pub(crate) struct Gone(usize);
+
+impl Gone {
+    pub(crate) fn of(len: usize) -> Gone {
+        Gone(len)
+    }
+}
+
+impl There for Gone {
+    fn kind(&self) -> Kind {
+        Kind::Float
+    }
+
+    fn len(&self) -> usize {
+        self.0
+    }
+
+    fn read(&self) -> Result<Texels, String> {
+        Err("they went with their device".to_string())
+    }
+
+    fn beyond(&self) -> Beyond {
+        Beyond::Nothing
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// Parts of texels, for each texel one: a number, or the numbers of a vector or a colour, which a cell takes or not as a
+/// whole (FINITE-06).
+#[derive(Clone, Copy, Debug)]
+pub struct Parts<'a> {
+    /// For each number of a part the texels of all of them, of `Float`.
+    pub of: &'a [Slice<'a>],
+    pub goes: Goes,
+    /// What takes the place of a part that goes: what these have there, where they are.
+    pub others: Option<&'a [Slice<'a>]>,
+    /// Else each of its numbers is this one.
+    pub instead: f32,
+}
+
+/// Which parts go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goes {
+    /// Those with a number that is not finite.
+    NotFinite,
+    /// Those with one that was never finite in a cell, [`NEVER`].
+    Never,
 }
 
 /// What a device computes for a raster.
@@ -577,15 +720,14 @@ pub enum Computed {
     /// On the CPU.
     Here(Texels),
     /// Where they were computed.
-    There(Rc<dyn There>),
+    There(Arc<dyn There>),
 }
 
 /// Why there are no texels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A number that some texel needs left the finite ones (`98-finite`), with which this device does not compute (#657).
-    /// For each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
-    NotFinite(Vec<bool>),
+    /// A number of a drawing is not finite, or so small that a device may take it for 0: then the CPU draws.
+    NotFinite,
     /// The raster is larger than what computes it takes.
     TooLarge,
     /// The device still gets ready for this drawing, which can take seconds, and until then the CPU draws it. Only where
@@ -596,9 +738,13 @@ pub enum Refusal {
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
-/// crate of its own, because it needs crates from outside (ADR-0117). Every number in the text of a kernel and
-/// from outside is finite: it does not compute with others yet (#657).
-pub trait Device {
+/// crate of its own, because it needs crates from outside (ADR-0117).
+///
+/// NaN and infinity are numbers for it like others (NUM-22), and where it gives the bits of a NaN, they are those of
+/// `f32::NAN` (NUM-24).
+///
+/// It goes with the ticks of `main`, which compute on another thread where they take long and a program plays.
+pub trait Device: Send {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
         &mut self,
@@ -624,10 +770,61 @@ pub trait Device {
         Err(Refusal::TooLarge)
     }
 
+    /// The passes from now on count for this number, until the next call of this: [`Device::timed`] says how long they took.
+    fn times(&mut self, _: Option<u64>) {}
+
+    /// Of which numbers it is known by now, and was not before, how long the device computed for them. It does not wait for
+    /// that.
+    fn timed(&mut self) -> Vec<Timed> {
+        Vec::new()
+    }
+
+    /// Whether it can say that at all.
+    fn tells_time(&self) -> bool {
+        false
+    }
+
+    /// What it has done so far.
+    fn meter(&self) -> Meter {
+        Meter::default()
+    }
+
     /// Whether it reads the pictures of files and cameras as they came, each channel as a [`Channel`]. One that does not
     /// gets a `Float` for each texel.
     fn takes_channels(&self) -> bool {
         false
+    }
+
+    /// The tick has ended. A device may do its work only when something of it is asked for: now it does the rest, or says why
+    /// it is gone.
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// How long a device computed for a number that it was given ([`Device::times`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timed {
+    pub number: u64,
+    pub took: Duration,
+}
+
+/// How long the CPU has waited for a device since its beginning, and how many bytes went there and came back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Meter {
+    pub waited: Duration,
+    pub up: u64,
+    pub down: u64,
+}
+
+impl Meter {
+    /// What has come since this one.
+    pub(crate) fn since(&self, before: &Meter) -> Meter {
+        Meter {
+            waited: self.waited.saturating_sub(before.waited),
+            up: self.up.saturating_sub(before.up),
+            down: self.down.saturating_sub(before.down),
+        }
     }
 }
 
@@ -650,6 +847,18 @@ pub struct Blocks {
     /// Whether an expression that is not small stands as long as nothing changes that it reads, in place of being
     /// computed in every tick (INCR-06). On a device it always does.
     pub stands: bool,
+    /// Whether the ticks of an island in the clock of samples are computed as a kernel, many one after the other.
+    pub samples: bool,
+    /// Whether a tick of `main` and of any other island computes the numbers in it ahead, all of them as one list of steps.
+    /// Beside a device it always does.
+    pub ahead: bool,
+    /// From how long a tick of an island on it is worth a thread of its own beside another one that begins at the same
+    /// time (ISLAND-04).
+    pub beside: Duration,
+    /// From how long a tick of an island on it goes on while the others compute what comes behind it, where a program plays:
+    /// then the show does not wait for it, and a recording says how long it took (LAG-29, LAG-34). One of `main` does so from
+    /// four times as long: that is about a tick of `show`, and nobody is late for a picture that takes less.
+    pub apart: Duration,
 }
 
 impl Blocks {
@@ -660,6 +869,10 @@ impl Blocks {
         for_a_part: 0,
         rounds: usize::MAX,
         stands: false,
+        samples: false,
+        ahead: false,
+        beside: Duration::MAX,
+        apart: Duration::MAX,
     };
 }
 
@@ -674,6 +887,10 @@ impl Default for Blocks {
             for_a_part: 1,
             rounds: 16,
             stands: true,
+            samples: true,
+            ahead: true,
+            beside: Duration::from_micros(200),
+            apart: Duration::from_millis(2),
         }
     }
 }
@@ -700,6 +917,29 @@ impl<'d> By<'d> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
             By::Device(device) => By::Device(*device),
+        }
+    }
+
+    /// What a device has said of the time that it needed ([`Device::timed`]).
+    pub(crate) fn timed(&mut self) -> Vec<Timed> {
+        match self {
+            By::Cpu(_) => Vec::new(),
+            By::Device(device) => device.timed(),
+        }
+    }
+
+    /// Whether there is a device that says so.
+    pub(crate) fn tells_time(&self) -> bool {
+        match self {
+            By::Cpu(_) => false,
+            By::Device(device) => device.tells_time(),
+        }
+    }
+
+    pub(crate) fn meter(&self) -> Meter {
+        match self {
+            By::Cpu(_) => Meter::default(),
+            By::Device(device) => device.meter(),
         }
     }
 

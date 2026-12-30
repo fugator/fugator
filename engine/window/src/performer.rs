@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,21 +13,27 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{
-    Changed, ENDED, Opened, Opens, Performance, Shown, Taken, Told, Watches, computes, in_short,
-    perform_and_look,
+    Changed, END, ENDED, Opened, Opens, Performance, Shown, Taken, Told, Watches, computes,
+    in_short, perform_and_look,
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
 use fugator::lighting::Lighting;
+use fugator::line::aside;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::Project;
+use fugator::refresh::Refresh;
+use fugator::sight::Sight;
+use fugator::sight::beside::Offer;
+use fugator::together::{Follower, Leader, Together};
 use fugator::touch::{TouchScreen, Touched};
 use fugator::wall::{Outputs, Wall};
 
 use crate::report;
+use crate::sheet::Over;
 
 /// How the window was called.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +49,11 @@ pub struct Call {
     /// Whether what a new program has no place for may get lost.
     pub confirm: bool,
     pub mode: Mode,
+    /// Whoever others can follow.
+    pub lead: Option<Leader>,
+    /// Whom this one follows. The program and all that belongs to it come from there; where `program` would lie are the
+    /// pictures, films, sounds and fonts, and what is kept for this computer.
+    pub follow: Option<Follower>,
 }
 
 /// The parts that the engine itself does not have, as they take crates from outside.
@@ -53,6 +64,9 @@ pub struct Parts {
     /// Reads the pictures, films and sounds of a program and plays its sound; without it such a file is as one that no
     /// one can read.
     pub media: Option<fn() -> Arc<dyn Media>>,
+    /// The folder in which stands how other processes on this computer see what the expressions of the program give and cost
+    /// ([`Offer`]); without one they cannot.
+    pub beside: Option<fn() -> Option<PathBuf>>,
 }
 
 /// What the performance tells the window, in its order. The ticks stand in [`Latest`].
@@ -60,6 +74,8 @@ pub struct Parts {
 pub enum News {
     /// A performance of this program begins. What the engine finds in it comes behind it.
     Begins(Project),
+    /// It comes from a leader, whose picture has this size and which performs in this mode. That is told ahead of it.
+    Follows(Size, Mode),
     Told(Told),
     /// What the tick with this number did beside its picture: each value that it sent, with the name of where it went, and
     /// how much too late it was. It comes for each tick, also where the window leaves out its picture.
@@ -111,6 +127,10 @@ pub struct Performer {
     /// How far the window that has this looked at the output that it shows.
     seen: Cell<u64>,
     begins_anew: Arc<AtomicBool>,
+    follows: bool,
+    /// What there is to see of the expressions of the program, here and from beside.
+    sight: Arc<Sight>,
+    _offer: Option<Offer>,
     is_over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -216,16 +236,23 @@ impl View {
 impl Performer {
     /// Reads the program and lets it perform with these parts of the engine. Each time there is something new, it
     /// wakes the window. The error says why there is nothing to perform. The light of the program before goes on until the
-    /// show begins, and that of this one after it has ended.
+    /// show begins, and that of this one after it has ended. It computes as many pictures as the screen shows (LAG-21).
     pub fn of(
         call: &Call,
         parts: Parts,
         lighting: &Lighting,
+        refresh: &Refresh,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Performer, String> {
         let device = parts.device.map(|opens| opens()).transpose()?;
         let record = call.record.as_deref();
-        let (project, watched) = Watched::gathered(&call.program, &call.others, record)?;
+        let (project, watched) = match &call.follow {
+            None => {
+                let read = Watched::gathered(&call.program, &call.others, record)?;
+                (read.0, Some(read.1))
+            }
+            Some(_) => (Project::empty(), None),
+        };
         if let Some(to) = record {
             Record::of(&project, to)?;
         }
@@ -240,8 +267,17 @@ impl Performer {
             at: Mutex::default(),
         });
         let begins_anew = Arc::new(AtomicBool::new(false));
+        let sight = Arc::new(Sight::default());
+        let offer = parts.beside.and_then(|beside| beside()).and_then(|folder| {
+            let offer = Offer::of(Arc::clone(&sight), &folder);
+            // The show does not hang on it.
+            let trouble = |e| aside(&format!("{}: {e}\n", folder.display()));
+            offer.map_err(trouble).ok()
+        });
         let is_over = Arc::new(AtomicBool::new(false));
-        watched.tells(changes.clone(), call.confirm);
+        if let Some(watched) = watched {
+            watched.tells(changes.clone(), call.confirm);
+        }
         let keyboard = Keyboard::default();
         let touch_screen = TouchScreen::default();
         let stage = Stage {
@@ -252,13 +288,17 @@ impl Performer {
             changes: changes_in,
             keyboard: keyboard.clone(),
             touch_screen: touch_screen.clone(),
+            refresh: refresh.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
             walls: Arc::clone(&walls),
             begins_anew: Arc::clone(&begins_anew),
+            sight: Arc::clone(&sight),
             is_over: Arc::clone(&is_over),
             wake: Arc::new(wake),
             versions: Cell::new(0),
+            size: Cell::new(call.size),
+            mode: Cell::new(call.mode),
         };
         let thread = std::thread::spawn(move || stage.performs(project, device));
         Ok(Performer {
@@ -271,9 +311,17 @@ impl Performer {
             walls,
             seen: Cell::new(0),
             begins_anew,
+            follows: call.follow.is_some(),
+            sight,
+            _offer: offer,
             is_over,
             thread: Some(thread),
         })
+    }
+
+    /// Whether one sees what the expressions of the program give, or what they cost: only then the engine says it.
+    pub fn is_watched(&self, over: Over) {
+        self.sight.shows(over == Over::Values, over == Over::Times);
     }
 
     /// Lets a line come in, such as `speed 1.5`.
@@ -354,6 +402,10 @@ impl Drop for Performer {
     /// Ends the performance behind the tick that is computed, so that a recording is whole.
     fn drop(&mut self) {
         self.is_over.store(true, Ordering::Relaxed);
+        if self.follows {
+            // It may wait for its leader and tell nothing.
+            self.send(END.to_string());
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -372,27 +424,42 @@ struct Stage {
     changes: Receiver<Changed>,
     keyboard: Keyboard,
     touch_screen: TouchScreen,
+    refresh: Refresh,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     walls: Arc<Walls>,
     begins_anew: Arc<AtomicBool>,
+    sight: Arc<Sight>,
     is_over: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// How many versions of a program have performed.
     versions: Cell<usize>,
+    /// How large the picture is, and how it performs: a follower does as its leader.
+    size: Cell<Size>,
+    mode: Cell<Mode>,
 }
 
 impl Stage {
     fn performs(&self, mut project: Project, mut first: Option<Opened>) {
         loop {
+            project = match &self.call.follow {
+                None => project.with_mode(self.call.mode),
+                Some(leader) => match self.joins(leader) {
+                    Some(project) => project,
+                    None => return,
+                },
+            };
             project = project.with_media(self.parts.media.map(|media| media()));
-            project = project.with_mode(self.call.mode);
+            if let Some(leader) = &self.call.lead {
+                project = project.with_together(Some(Together::Leads(leader.clone())));
+            }
             // What was turned while nothing performed was turned at another program.
             self.lines.try_iter().for_each(drop);
             self.begins_anew.store(false, Ordering::Relaxed);
             self.tell(News::Begins(project.clone()));
             project = project.with_keyboard(Some(self.keyboard.clone()));
             project = project.with_touch_screen(Some(self.touch_screen.clone()));
+            project = project.with_refresh(Some(self.refresh.clone()));
             project = project.with_lighting(Some(self.lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
@@ -410,7 +477,13 @@ impl Stage {
             if self.is_over() {
                 return;
             }
+            self.sight.has(None);
             self.tell(News::Ended(ended.err()));
+            if self.call.follow.is_some() {
+                // What performs there now, it joins from its beginning.
+                std::thread::sleep(PATIENCE);
+                continue;
+            }
             match self.next() {
                 Some(next) => project = next,
                 None => return,
@@ -418,11 +491,39 @@ impl Stage {
         }
     }
 
+    /// The program that the leader performs, as soon as there is one. None where the window closes before that.
+    fn joins(&self, leader: &Follower) -> Option<Project> {
+        let here = self.call.program.parent().unwrap_or(Path::new(""));
+        let here = Project::empty().in_folder(here);
+        let waited = leader.waits(&here, |why| {
+            if let Some(why) = why {
+                let name = leader.address();
+                self.tell(News::Ended(Some(format!(
+                    "this computer waits for {name}: {why}"
+                ))));
+            }
+            !self.is_over()
+        });
+        let (project, size) = match waited {
+            Ok(joined) => joined?,
+            Err(problem) => {
+                self.tell(News::Ended(Some(problem)));
+                return None;
+            }
+        };
+        self.size.set(size);
+        self.mode.set(project.mode());
+        self.walls.hear(|wall| wall.is_for(project.mode(), size));
+        self.tell(News::Follows(size, project.mode()));
+        Some(project)
+    }
+
     fn performance(&self, project: &Project, device: &mut Option<Opened>) -> Result<(), String> {
         let record = self.call.record.as_deref().map(Record::unused);
         let mut record = record.map(|to| Record::of(project, &to)).transpose()?;
         let performance = Performance {
-            size: self.call.size,
+            size: self.size.get(),
+            keeps_up: true,
             ticks: None,
             lines: &self.lines,
             writes: true,
@@ -439,17 +540,23 @@ impl Stage {
             given.borrow_mut().push((output.to_string(), picture));
         };
         let looked = RefCell::new(Arc::<Seen>::default());
-        let mut look = |seen: Seen| drop(looked.replace(Arc::new(seen)));
+        let mut look = |seen: Seen| {
+            self.sight.sees(&seen);
+            looked.replace(Arc::new(seen));
+        };
         let mut lateness = 0;
+        // What is told last holds for the picture of a tick, too, which has begun before that.
+        let mut is_put_out = false;
         let mut hear = |of: Told| {
             let lost = record.as_mut().map(|record| record.hear(&of));
             let lost = lost.transpose()?.flatten();
             match of {
                 Told::Tick {
                     number,
-                    shown,
+                    mut shown,
                     late,
                 } => {
+                    shown.is_dark = is_put_out;
                     lateness += usize::from(late.is_some());
                     // The window wakes with the tick itself.
                     let _ = self.news.send(News::Ticked {
@@ -459,7 +566,6 @@ impl Stage {
                     });
                     let picture = taken.take();
                     let now = Instant::now();
-                    self.walls.hear(|wall| wall.is_put_out(shown.is_dark));
                     if let Some((output, picture)) = shown.given.as_ref().zip(picture.clone()) {
                         held(&self.walls.first.wall).takes(output, picture, now);
                     }
@@ -467,7 +573,7 @@ impl Stage {
                         held(&self.walls.of(&output).wall).takes(&output, picture, now);
                     }
                     // Whoever works on a program sees its value also where the version before was a picture.
-                    let is_a_value = self.call.mode == Mode::Develop
+                    let is_a_value = self.mode.get() == Mode::Develop
                         && picture.is_none()
                         && held(&self.walls.at).is_none()
                         && shown.value.as_ref().is_some_and(|value| value != "()");
@@ -486,6 +592,13 @@ impl Stage {
                     (self.wake)();
                 }
                 told => {
+                    if let Told::PutOut { is_dark } = told {
+                        is_put_out = is_dark;
+                        self.walls.hear(|wall| wall.is_put_out(is_dark));
+                        if let Some(latest) = held(&self.latest).as_mut() {
+                            latest.shown.is_dark = is_dark;
+                        }
+                    }
                     if matches!(&told, Told::Kept { reason, .. } if reason.says == ENDED) {
                         // It is what the files say now, and nobody else knows of it any more.
                         self.begins_anew.store(true, Ordering::Relaxed);
@@ -501,6 +614,7 @@ impl Stage {
                     };
                     self.tell(News::Told(told));
                     if let Some(version) = version {
+                        self.sight.has(Some(&version));
                         self.has(&version);
                     }
                 }
@@ -518,6 +632,10 @@ impl Stage {
             keep: Some(&mut keep),
             gives: Some(&mut gives),
             look: Some(&mut look),
+            values: Some(self.sight.values()),
+            costs: Some(self.sight.costs()),
+            // Beside them it shows which cue is on, and how the machines stand.
+            rests: false,
         };
         perform_and_look(project, &performance, device, in_short, watches, &mut hear)
     }
@@ -531,7 +649,7 @@ impl Stage {
         let project = project
             .clone()
             .with_media(self.parts.media.map(|media| media()));
-        let size = self.call.size;
+        let size = self.size.get();
         let (walls, wake) = (Arc::clone(&self.walls), Arc::clone(&self.wake));
         let is_over = Arc::clone(&self.is_over);
         std::thread::spawn(move || {

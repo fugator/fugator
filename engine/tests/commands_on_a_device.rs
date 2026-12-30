@@ -65,6 +65,7 @@ fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Tol
     let (_, lines) = channel();
     let performance = Performance {
         size: SIZE,
+        keeps_up: false,
         ticks: Some(3),
         lines: &lines,
         writes: false,
@@ -227,6 +228,54 @@ fn a_device_that_goes_leaves_the_ticks_before() {
         }
         let mut goes = Goes::after(device.kernels.len() - 1);
         assert!(!rehearsed(text, Some(&mut goes)).ticks.is_empty(), "{text}");
+    }
+}
+
+/// Computes like the CPU, counts the ticks that ended, and is gone at the end of the one after so many.
+#[derive(Default)]
+struct Ends {
+    device: StepByStep,
+    ended: usize,
+    after: Option<usize>,
+}
+
+impl Device for Ends {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.device.texels(kernel, sides, outside)
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        if self.after == Some(self.ended) {
+            return Err("the driver broke down".to_string());
+        }
+        self.ended += 1;
+        Ok(())
+    }
+}
+
+/// ADR-0054 sentence 2: a device learns once of the end of each tick. One that does its work only then and is gone
+/// ends the program there: that tick is not given.
+#[test]
+fn a_device_learns_that_a_tick_has_ended() {
+    for text in PROGRAMS {
+        let all = rehearsed(text, None);
+        let mut ends = Ends::default();
+        assert_eq!(rehearsed(text, Some(&mut ends)), all, "{text}");
+        assert_eq!(ends.ended, all.ticks.len(), "{text}");
+        for after in 0..all.ticks.len() {
+            let mut ends = Ends {
+                after: Some(after),
+                ..Ends::default()
+            };
+            let answer = rehearsed(text, Some(&mut ends));
+            assert_eq!(answer.stops, Some("lost GPU".into()), "{text}");
+            assert_eq!(answer.ticks, all.ticks[..after], "{text}");
+        }
     }
 }
 

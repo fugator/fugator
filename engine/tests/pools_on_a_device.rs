@@ -190,10 +190,9 @@ fn a_kernel_in_a_function_leaves_nothing() {
     }
 }
 
-/// IF-02: a number that is not finite stops a device where an element needs it, and only there. Without a device it stops
-/// nothing.
+/// NUM-22, FINITE-01: a number that is not finite is the same for the kernel of an element, also where none needs it.
 #[test]
-fn what_is_not_finite_stops_a_device_where_an_element_needs_it() {
+fn what_is_not_finite_is_the_same_for_an_element() {
     let with = |body: &str| {
         format!(
             "(defenum M (N) (U Float))
@@ -230,11 +229,7 @@ fn what_is_not_finite_stops_a_device_where_an_element_needs_it() {
         "(match (Some (for-each [k (range 2)] (/ (float k) x))) ((Some l) x) ((None) 0.5))",
         "(if (< x 1.0) x (let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y))",
         "(match (if (< x 1.0) (E) (L (for-each [k (range 2)] (/ (float k) x)))) ((L l) x) (_ 0.5))",
-    ] {
-        let text = with(body);
-        assert_eq!(on_a_device(&text, 3).0, without(&text, 3), "{text}");
-    }
-    for body in [
+        // One that an element gives or that decides something.
         "(/ 1.0 x)",
         "(let [y (/ 1.0 x)] (+ (prev y 0.0) 1.0))",
         "(+ x (prev (/ 1.0 x) 0.0))",
@@ -242,16 +237,7 @@ fn what_is_not_finite_stops_a_device_where_an_element_needs_it() {
         "(let [y (if (< (/ 1.0 x) 1.0) (if (entered?) 1 2) 3)] t)",
     ] {
         let text = with(body);
-        without(&text, 3);
-        let outcome = run_on(
-            &Program::new(&text),
-            &Recording::ticks(3),
-            &mut StepByStep::default(),
-        );
-        assert!(
-            matches!(&outcome, Outcome::Stop { reason, .. } if reason == "non-finite"),
-            "{text}: {outcome:?}"
-        );
+        assert_eq!(on_a_device(&text, 3).0, without(&text, 3), "{text}");
     }
 }
 

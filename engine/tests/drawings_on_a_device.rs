@@ -1,19 +1,25 @@
 //! Drawings where a device computes the rasters around them, and where it draws some of them itself (ADR-0184): the
 //! picture is the one that comes out without a device. What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "drawings_on_a_device/corners.rs"]
+mod corners;
 #[path = "shared/device.rs"]
 mod device;
 #[path = "shared/drawings.rs"]
 mod drawings;
+#[path = "shared/figure.rs"]
+mod figure;
 #[path = "shared/scenes.rs"]
 mod scenes;
 
 use std::any::Any;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use device::StepByStep;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Blocks, Computed, Device, Given, Kernel, Kind, Outside, Refusal, There};
+use fugator::kernel::{
+    Beyond, Blocks, Computed, Device, Given, Kernel, Kind, Outside, Refusal, There,
+};
 use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_in_blocks, run_on};
 use scenes::Dice;
 
@@ -271,6 +277,10 @@ impl There for Kept {
         Ok(self.0.clone())
     }
 
+    fn beyond(&self) -> Beyond {
+        Beyond::of(&self.0)
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -303,7 +313,7 @@ impl Device for Refuses {
         }
         self.drawn.push((is_a_part, drawing.needs_the_place()));
         let parts = drawing.on_the_cpu().map_err(Refusal::Lost)?;
-        let there = |of| Computed::There(Rc::new(Kept(of)));
+        let there = |of| Computed::There(Arc::new(Kept(of)));
         Ok(parts.into_iter().map(there).collect())
     }
 }
@@ -397,7 +407,7 @@ impl Device for Waits {
         self.0.push((is_a_part, drawing.is_light()));
         if self.0.len() == 1 {
             let texels = drawing.sides.iter().product::<u32>() as usize;
-            let empty = || Computed::There(Rc::new(Kept(Texels::Float(vec![0.0; texels]))));
+            let empty = || Computed::There(Arc::new(Kept(Texels::Float(vec![0.0; texels]))));
             return Ok((0..4).map(|_| empty()).collect());
         }
         Err(if is_a_part {

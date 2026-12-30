@@ -215,7 +215,7 @@ impl Log {
                 let says = explained(says, texts::of_a_reason(reason));
                 Said::of(Kind::Error, program, says).at(place(reason))
             }
-            Told::Found { stored, file } => Said::of(
+            Told::Found { stored, file, .. } => Said::of(
                 Kind::Program,
                 stored,
                 format!("begins with what {file} holds"),
@@ -274,8 +274,21 @@ impl Log {
                 let says = format!("dropped  line {line}: {expression}");
                 Said::of(Kind::Error, called(file), says).at(Some((file.clone(), *line)))
             }
-            // The one is what [`Log::begins`] says, and of the other [`Log::ticks`] hears.
-            Told::Begins | Told::Tick { .. } => return,
+            Told::Behind(of) => {
+                let longest = of.dearest.as_ref().map(|(at, time)| {
+                    let word = at.word.as_deref().unwrap_or("what stands");
+                    let time = time.as_secs_f64() * 1000.0;
+                    format!(", {word} in line {} longest: {time:.1} ms", at.line)
+                });
+                let says = format!("behind: {}{}", of.says(), longest.unwrap_or_default());
+                let at = of.dearest.as_ref();
+                let at = at.map(|(at, _)| (at.file.clone(), at.line));
+                Said::of(Kind::Hint, &of.island, says).at(at)
+            }
+            Told::KeepsUp { island } => Said::of(Kind::Hint, island, "keeps up again"),
+            // The one is what [`Log::begins`] says, and of the other [`Log::ticks`] hears. An island whose ticks last too long
+            // is behind, and that is told. What has pressed Panic stands there already.
+            Told::Begins | Told::Tick { .. } | Told::Lasted { .. } | Told::PutOut { .. } => return,
         };
         self.goes_on(said, value_of.as_deref(), VALUES);
     }

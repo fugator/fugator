@@ -13,9 +13,8 @@
 //!
 //! What finds no place is a loss (SWAP-12). The reasons to stop beside that:
 //!
-//! - [`HINTS`]: a `Moved` names one element of a `for-each` by its key, or something for some calls of an operator only that
-//!   an `every-when` calls and beside whose code nothing differs in its body (#1057), or two of them bring different values
-//!   of the same tick to one cell, of which no rule says which one counts (SWAP-67, #1065).
+//! - [`HINTS`]: two `Moved` bring different values to one cell that one expression had in the same tick, in two elements or
+//!   two calls (SWAP-72, #1281).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
@@ -59,9 +58,10 @@ use std::ops::{Range, RangeInclusive};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::cells::{Automaton, Cells, Fading, Key, Standing, is_new};
+use super::cells::{Automaton, Cells, ElementKey, Fading, Key, Standing, is_new};
 use super::instances::TOP;
 use super::kernel::NO_KERNEL;
+use super::keyed::Alone;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::Column;
@@ -82,6 +82,7 @@ use fleeting::{Flow, Light, Lying, Of};
 use forms::{Found, Kind, Tables, Told, Version, VersionOf};
 use guide::{Guides, Reads, WHOLE, What as Asked, Where};
 use handed::Handed;
+use hints::Start;
 pub(crate) use hints::{Hints, said};
 use kept::Kept;
 use pools::{Cell, NO_CALL, Refit, Refitted, Ways};
@@ -572,11 +573,7 @@ pub(crate) fn carried<'v, 't: 'v>(
         exact,
         hints,
     };
-    let mut taken = |from: &Cells| Taken::over(between, from, texts);
-    let swap = match taken(from) {
-        Err(OTHER_LANES) => taken(&from.with_common_lanes()),
-        taken => taken,
-    }?;
+    let swap = Taken::over(between, from, texts)?;
     let mut cells = swap.to;
     let [was, is] = roots.map(|of| of.is_guarded);
     if !was || !from.partly.is_empty() {
@@ -647,8 +644,43 @@ impl Taken {
         from: &Cells,
         texts: &mut Texts<'t>,
     ) -> Result<Taken, &'static str> {
+        let keys = between.hints.keys();
+        let mut over = |from: &Cells, alone: Option<Alone>| {
+            let over = Taken::over_all(between, from, &alone, texts);
+            match over {
+                Err(OTHER_LANES) => {
+                    Taken::over_all(between, &from.with_common_lanes(), &alone, texts)
+                }
+                over => over,
+            }
+        };
+        if keys.is_empty() {
+            return over(from, None);
+        }
+        // Which elements a kernel had is not known.
+        if from.elements.keys().any(|&of| from.are_untold(of)) {
+            return Err(NO_KERNEL);
+        }
+        let keys: Arc<[Option<ElementKey>]> = keys.iter().map(ElementKey::named).collect();
+        let nodes = between.sides.map(|side| side.scoped.roles.len());
+        let from = from.with_these_alone(&keys, nodes[OLD]);
+        let to = Alone::with(&keys, nodes[NEW]);
+        let taken = over(&from, Some(to))?;
+        Ok(Taken {
+            to: taken.to.with_all_together(),
+            ..taken
+        })
+    }
+
+    /// The same where each element that a hint names is alone in its instance, as in that of the new version.
+    fn over_all<'v, 't: 'v>(
+        between: Between<'_, 'v>,
+        from: &Cells,
+        alone: &Option<Alone>,
+        texts: &mut Texts<'t>,
+    ) -> Result<Taken, &'static str> {
         let taken = |left: &Cells, is_a_loss: bool, texts: &mut Texts<'t>| {
-            let of = Swap::of(between, [from, left], false, texts)?;
+            let of = Swap::of(between, [from, left], (false, alone), texts)?;
             Ok(Taken {
                 to: of.to,
                 lost: if is_a_loss { Firm::Yes } else { of.lost },
@@ -658,7 +690,7 @@ impl Taken {
         if from.steps.is_empty() {
             return taken(from, false, texts);
         }
-        let looked = Swap::of(between, [from; 2], true, texts)?;
+        let looked = Swap::of(between, [from; 2], (true, alone), texts)?;
         let Undone { sequences, held } = looked.undone;
         if sequences.is_empty() && held.is_empty() {
             return taken(from, false, texts);
@@ -684,7 +716,7 @@ impl<'v, 'c> Swap<'v, 'c> {
     fn of<'t: 'v>(
         between: Between<'_, 'v>,
         [whole, from]: [&'c Cells; 2],
-        looks: bool,
+        (looks, alone): (bool, &Option<Alone>),
         texts: &'c mut Texts<'t>,
     ) -> Result<Self, &'static str> {
         let Between {
@@ -746,6 +778,12 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         // ENTER-13: the top level is a context that stays.
         swap.to.ticks = from.ticks;
+        swap.to.alone = alone.clone();
+        if alone.is_some() {
+            for (ways, side) in swap.ways.iter_mut().zip(sides) {
+                ways.calls.nodes = side.scoped.roles.len();
+            }
+        }
         if !hints.are_none() {
             swap.follows_the_hints()?;
         }
@@ -974,14 +1012,13 @@ impl<'v, 'c> Swap<'v, 'c> {
                 continue;
             }
             let place = found.bodies[OLD].place_of(form).ok_or(FAULT)?;
-            let goes_on = match self.binder_of(found, place, k)? {
-                Some(other) if self.is_free(pair, key, Kept::Name(other))? => {
-                    self.takes_a_name(pair, [k, other], cells)?
-                }
-                _ => false,
-            };
-            if !goes_on {
+            let Some(other) = self.binder_of(found, place, k)? else {
                 self.loses(pair.lying(), Of::Name(k), Some(column))?;
+                continue;
+            };
+            let both = [k, other].map(Kept::Name);
+            if let Some(stays) = self.goes_by_itself(pair, key, both)? {
+                self.loses(pair.lying(), Of::Name(k), stays.held_at(key))?;
             }
         }
         Ok(())
@@ -1065,14 +1102,13 @@ impl<'v, 'c> Swap<'v, 'c> {
             if self.is_led(key) || !self.lies_in(pair.parts, node, Asked::Form)? {
                 continue;
             }
-            let goes_on = match self.form(found, node)? {
-                Some(other) if self.is_free(pair, key, Kept::Prev(other))? => {
-                    self.takes_a_form(pair, [node, other], self.from, None)?
-                }
-                _ => false,
-            };
-            if !goes_on {
+            let Some(other) = self.form(found, node)? else {
                 self.loses(pair.lying(), Of::Form(node), column)?;
+                continue;
+            };
+            let both = [node, other].map(Kept::Prev);
+            if let Some(stays) = self.goes_by_itself(pair, key, both)? {
+                self.loses(pair.lying(), Of::Form(node), stays.held_at(key))?;
             }
         }
         for (every, since) in self.waiting(from) {
@@ -1175,7 +1211,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         // `Timeline`, whatever that is now (LINE-21, LINE-26).
         if let (Role::Look { .. } | Role::Reads(_), Some(column)) = (&here.roles[node], column) {
             let at = self.moved(key, at);
-            self.to.values.insert(at, Rc::clone(column));
+            self.to.values.insert(at, Arc::clone(column));
             return Ok(true);
         }
         if let Role::Fade { value: old, .. } = here.roles[node] {
@@ -1316,7 +1352,23 @@ impl<'v, 'c> Swap<'v, 'c> {
         let levels = self.levels(pair.parts[1]);
         let around =
             [OLD, NEW].map(|side| self.ways[side].calls.seen_from_outside(pair.calls[side]));
-        let are_same = called::are_the_same(&levels, nodes, &around)?;
+        let longest = self.guides.hints.longest();
+        let (mut known, mut codes) = (HashMap::new(), HashMap::new());
+        let mut apart = |side: usize, part: usize, code: usize, calls: &[usize]| {
+            let of = known.entry((side, part, calls.to_vec()));
+            let of = of.or_insert_with(|| {
+                let Start::Defop(defop) = self.versions[side].side.home(code) else {
+                    unreachable!("only the text of an operator is apart")
+                };
+                self.code_of_a_run(side, part, (defop, calls), &mut codes)
+            });
+            of.whole[code]
+        };
+        let mut apart = called::Apart {
+            text: &mut apart,
+            longest,
+        };
+        let are_same = called::are_the_same(&levels, nodes, &around, &mut apart)?;
         let changed = !are_same.ok_or(FAULT)?;
         let waiting = self.from.forced.get(&at[OLD]);
         let waits = |lane: usize| waiting.is_some_and(|of| of.get(lane) == Some(&true));
@@ -1422,10 +1474,26 @@ impl<'v, 'c> Swap<'v, 'c> {
                 continue;
             }
             let at = self.moved((from, call), (to, other));
-            let instance = self.to.instance(at);
+            let alone = cells.is_alone(callee);
+            let k = alone.map(|(k, _)| k);
+            let instance = match k {
+                Some(k) => self.to.instance_alone(at, k),
+                None => self.to.instance(at),
+            };
             let place = found.bodies[NEW].place_of(other).ok_or(FAULT)?;
             let mut context = self.context(pair, found, place);
-            if self.takes_the_elements([callee, instance], [call, other])? {
+            let are_elements = match alone {
+                Some((_, there)) => {
+                    let came = cells.came.get(&callee);
+                    for lane in (0..there.len()).filter(|&lane| there[lane]) {
+                        let came = came.is_some_and(|came| came.get(lane) == Some(&true));
+                        self.to.is_there_alone(instance, lane, came);
+                    }
+                    true
+                }
+                None => self.takes_the_elements([callee, instance], [call, other])?,
+            };
+            if are_elements {
                 let first = |scoped: &Scoped, node: usize| match &scoped.roles[node] {
                     Role::ForEach { body, .. } => body[0],
                     _ => unreachable!("a for-each"),
@@ -1438,9 +1506,14 @@ impl<'v, 'c> Swap<'v, 'c> {
             todo.push(Pair {
                 instances: [callee, instance],
                 codes,
-                calls: [OLD, NEW].map(|side| match is_call {
-                    true => (self.ways[side].calls).within(pair.calls[side], of_the_calls[side]),
-                    false => pair.calls[side],
+                calls: [OLD, NEW].map(|side| {
+                    let ways = &mut self.ways[side].calls;
+                    let (calls, node) = (pair.calls[side], of_the_calls[side]);
+                    match k {
+                        Some(k) => ways.within_an_element(calls, node, k),
+                        None if is_call => ways.within(calls, node),
+                        None => calls,
+                    }
                 }),
                 varied: match is_call {
                     true => self.varies(pair, of_the_calls)?,
@@ -1450,7 +1523,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 there: lies_there,
                 parts: match self.guides.are_none() {
                     true => [WHOLE; 2],
-                    false => [self.below(pair.parts[0], call)?; 2],
+                    false => [self.below(pair.parts[0], (call, k))?; 2],
                 },
             });
         }
@@ -1481,7 +1554,10 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         let below = match self.leads_into(call, pair.instances[OLD]) {
             content::Into::Step => self.step_below(pair.parts[0], call)?,
-            _ => self.below(pair.parts[0], call)?,
+            _ => {
+                let k = self.from.is_alone(callee).map(|(k, _)| k);
+                self.below(pair.parts[0], (call, k))?
+            }
         };
         if self.guides.parts[below].guides.is_empty() {
             return self.loses_a_call(pair.lying(), call, callee);
@@ -1588,9 +1664,10 @@ impl<'v, 'c> Swap<'v, 'c> {
             there: lies_there,
             ..
         } = of.lying;
-        let loops = self.loops_from_outside(from);
+        let (loops, lanes) = (self.loops_from_outside(from), self.lanes_of(from));
         let at = (part.calls[NEW], node);
-        let Some((instance, is_there)) = self.instance_of(&loops, lies_there, at)? else {
+        let found = self.instance_of((&loops, &lanes), lies_there, at)?;
+        let Some((instance, is_there)) = found else {
             return Ok(self.lost_in(of.parts, of.lying));
         };
         Ok(Pair {
@@ -2177,9 +2254,12 @@ impl Cells {
 
     /// Whether it is an instance of the body of a `for-each` that has elements, not only such that a swap gave it.
     fn are_elements(&self, instance: usize) -> bool {
-        let elements = self.elements.get(&instance).into_iter().flatten();
         let came = self.came.get(&instance);
         let came = |lane: usize| came.is_some_and(|of| of.get(lane) == Some(&true));
+        if let Some((_, there)) = self.is_alone(instance) {
+            return (there.iter().enumerate()).any(|(lane, &is_there)| is_there && !came(lane));
+        }
+        let elements = self.elements.get(&instance).into_iter().flatten();
         (elements.enumerate()).any(|(lane, of)| of.is_some() && !came(lane))
     }
 }

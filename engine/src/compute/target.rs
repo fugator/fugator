@@ -3,20 +3,18 @@
 //! DRAW-48).
 
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
+use super::painting::{self, Onto, Painting, Probes};
 use super::vertex::numbers;
 use crate::column::{Data, Extent, Identity, Names, Of, Raster};
 use crate::draw::{
-    self, Band, Blend, Changes, Depths, FAR, FieldDrawn, Hit, Kind, MANY, MIDDLE, ONE, PROBES,
-    Rays, Touched,
+    self, Band, Blend, Changes, Depths, FAR, FieldDrawn, Kind, MANY, MIDDLE, ONE, PROBES, Rays,
 };
 use crate::drawing::Mixes;
-use crate::half::{half, is_half};
 use crate::kernel::Kind::{Bool, Int};
 use crate::kernel::Slice;
 use crate::library::Vector;
@@ -47,7 +45,7 @@ pub(super) struct Target {
 #[derive(Clone)]
 struct Last {
     texels: Raster,
-    changes: Rc<Changes>,
+    changes: Arc<Changes>,
 }
 
 /// What comes out.
@@ -61,17 +59,17 @@ enum Gives {
     Records(Arc<Names>),
 }
 
-struct Field {
+pub(super) struct Field {
     /// Its name, none for the texels themselves of a raster.
-    name: Option<String>,
-    kind: Kind,
+    pub(super) name: Option<String>,
+    pub(super) kind: Kind,
     /// Its texels before anything is drawn, or in a new target the one value of them all.
-    before: Before,
-    after: After,
+    pub(super) before: Before,
+    pub(super) after: After,
 }
 
 /// The texels of a field afterwards, as far as the bands are painted.
-enum After {
+pub(super) enum After {
     /// Each component of all texels.
     Many(Vec<Row<f32>>),
     /// One band after the other.
@@ -116,7 +114,7 @@ impl DepthsOfAll {
 }
 
 #[derive(Clone)]
-enum Before {
+pub(super) enum Before {
     All(Data),
     Each(Raster),
 }
@@ -172,16 +170,6 @@ impl Before {
             here => here.names_of_cases(),
         };
         names.expect("it is an enum")
-    }
-
-    /// The components of its numbers, and where in them the texel at this place of the target lies.
-    fn numbers(&self) -> (Vec<&[f32]>, impl Fn(usize) -> usize) {
-        let (of, is_one) = match self {
-            Before::All(value) => (value, true),
-            Before::Each(raster) => (raster.texels(), false),
-        };
-        let components = numbers(of).expect("it is made of numbers");
-        (components, move |texel| if is_one { 0 } else { texel })
     }
 }
 
@@ -260,32 +248,6 @@ impl Was {
             _ => false,
         }
     }
-}
-
-/// Some rows of the target while the shapes cover them.
-pub(super) struct Painting {
-    pub(super) band: Band,
-    /// The texels into which something is mixed, and those of them whose probes do not all hold the same.
-    touched: Touched,
-    mixed: Touched,
-    onto: Vec<Onto>,
-}
-
-/// What a field holds in a band.
-enum Onto {
-    /// Sixteen probes for each component of each texel (DRAW-40).
-    Many(Probes),
-    /// The one value of each texel (DRAW-44).
-    One(Data),
-}
-
-/// What the probes of the texels hold. In one that is not touched they hold what it had before.
-#[derive(Default)]
-struct Probes {
-    /// What all of them hold, for each component of each touched texel.
-    all: Vec<f32>,
-    /// What each holds, for each component of each texel that is mixed: there `all` no longer counts.
-    each: Vec<[f32; MIDDLE]>,
 }
 
 impl Walk<'_, '_, '_> {
@@ -370,33 +332,6 @@ impl Field {
             after: After::One(Vec::new()),
         }
     }
-
-    /// The mean of the sixteen probes of a texel (DRAW-42), as the raster holds it (RASTER-50).
-    fn rounded(&self, mean: f32) -> f32 {
-        match self.kind == Kind::Vector(Vector::COLOR) {
-            true => half(mean),
-            false => mean,
-        }
-    }
-}
-
-/// What a texel gives whose sixteen probes hold what it had, for each of these.
-fn untouched(field: &Field, before: &[f32], after: &mut [f32]) {
-    /// So many at once.
-    const AT_ONCE: usize = 16;
-    let all_the_same = |x: f32| field.rounded(draw::mean(&[x; MIDDLE]));
-    let is_a_color = field.kind == Kind::Vector(Vector::COLOR);
-    let (before, after) = (before.chunks(AT_ONCE), after.chunks_mut(AT_ONCE));
-    for (before, after) in before.zip(after) {
-        // The sum of sixteen times the same number of binary16 is exact, so their mean is that number.
-        if is_a_color && before.iter().fold(true, |all, &x| all & is_half(x)) {
-            after.copy_from_slice(before);
-        } else {
-            for (after, &x) in after.iter_mut().zip(before) {
-                *after = all_the_same(x);
-            }
-        }
-    }
 }
 
 /// What is there in each field that is drawn into, and in that of the depths.
@@ -445,7 +380,7 @@ impl Target {
         };
         self.last = Some(Last {
             texels: rasters[0].clone(),
-            changes: Rc::new(changes),
+            changes: Arc::new(changes),
         });
     }
 
@@ -488,11 +423,7 @@ impl Target {
 
     /// How many plain values all its texels hold.
     pub(super) fn values(&self) -> usize {
-        let fields = self.fields.iter().map(|field| match field.kind {
-            Kind::Vector(of) => of.count,
-            _ => 1,
-        });
-        let of_a_texel = fields.sum::<usize>() + usize::from(self.depths.is_some());
+        let of_a_texel = self.of_a_value() + usize::from(self.depths.is_some());
         of_a_texel.saturating_mul(self.width * self.height)
     }
 
@@ -517,7 +448,7 @@ impl Target {
                 Kind::Enum(_) => {
                     let names = field.before.names();
                     match next() {
-                        Data::Away(cases) => Data::Away(Rc::new(cases.of_an_enum(names))),
+                        Data::Away(cases) => Data::Away(Arc::new(cases.of_an_enum(names))),
                         cases => Data::without_payload(names, cases.numbers_of_cases()),
                     }
                 }
@@ -688,6 +619,15 @@ impl Target {
         }
     }
 
+    /// How many plain values one value has that mixes into all its fields.
+    pub(super) fn of_a_value(&self) -> usize {
+        let fields = self.fields.iter().map(|field| match field.kind {
+            Kind::Vector(of) => of.count,
+            _ => 1,
+        });
+        fields.sum()
+    }
+
     /// How many plain values the probes of a band hold.
     pub(super) fn probes(&self) -> usize {
         let fields = self.fields.iter().map(|field| match field.kind {
@@ -730,132 +670,32 @@ impl Target {
             };
             Depths::new(depths)
         });
-        let [touched, mixed] = [(); 2].map(|()| Touched::new(texels.len()));
         let band = Band {
             columns,
             ..Band::new(self.width, rows, wanted, depths)
         };
-        Some(Painting {
-            band,
-            touched,
-            mixed,
-            onto,
-        })
+        Some(Painting::new(band, onto))
     }
 
-    /// Mixes the values of these hits, in their order, into the probes (DRAW-43).
-    pub(super) fn mix(&self, painting: &mut Painting, hits: &[Hit], values: &Data) {
-        let first = painting.band.rows.start * self.width;
-        let place = |hit: &Hit| {
-            let texel = hit.texel as usize;
-            let mixed = match hit.probes & MANY == MANY {
-                true => painting.mixed.known(texel),
-                false => Some(painting.mixed.place(texel)),
-            };
-            (painting.touched.place(texel), mixed)
-        };
-        let places: Vec<(usize, Option<usize>)> = hits.iter().map(place).collect();
-        for (field, onto) in self.fields.iter().zip(&mut painting.onto) {
-            // DRAW-91.
-            let values = field
-                .name
-                .as_deref()
-                .and_then(|name| values.field(name))
-                .unwrap_or(values);
-            match onto {
-                Onto::Many(probes) => {
-                    let components = numbers(values).expect("it is made of numbers");
-                    let (before, lane_of) = field.before.numbers();
-                    let count = components.len();
-                    let is_a_color = field.kind == Kind::Vector(Vector::COLOR);
-                    for (lane, (hit, &(place, mixed))) in hits.iter().zip(&places).enumerate() {
-                        let mut value = [0.0; 4];
-                        for (value, of) in value.iter_mut().zip(&components) {
-                            *value = of[lane];
-                        }
-                        let through = is_a_color.then_some(1.0 - value[3]);
-                        let value = &value[..count];
-                        // The places come one after the other.
-                        if place * count == probes.all.len() {
-                            let texel = lane_of(first + hit.texel as usize);
-                            probes.all.extend(before.iter().map(|of| of[texel]));
-                        }
-                        let all = &mut probes.all[place * count..][..count];
-                        let Some(mixed) = mixed else {
-                            for (onto, &value) in all.iter_mut().zip(value) {
-                                *onto = self.blend.mixed(*onto, value, through);
-                            }
-                            continue;
-                        };
-                        if mixed * count == probes.each.len() {
-                            probes.each.extend(all.iter().map(|&x| [x; MIDDLE]));
-                        }
-                        let onto = &mut probes.each[mixed * count..][..count];
-                        self.blend.mix(hit.probes, onto, value, through);
-                    }
-                }
-                Onto::One(held) => {
-                    let texels = held.len();
-                    let mut from: Vec<usize> = (0..texels).collect();
-                    for (lane, hit) in hits
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, hit)| hit.probes & ONE > 0)
-                    {
-                        from[hit.texel as usize] = texels + lane;
-                    }
-                    *held = Data::joined(&[(held, 0, texels), (values, 0, hits.len())]).pick(&from);
-                }
-            }
-        }
+    /// Mixes the values of the hits of these bands, one band after the other, into the probes (DRAW-43), and puts there the
+    /// texels of those that all these shapes have covered (DRAW-42). So many threads may share them.
+    pub(super) fn mix(
+        &mut self,
+        paintings: &mut [Painting],
+        values: Option<&Data>,
+        (shapes, threads): (usize, usize),
+    ) {
+        let onto = (&mut self.fields[..], self.blend, self.width);
+        painting::mix(onto, paintings, values, (shapes, threads));
     }
 
-    /// Takes the texels of a band whose shapes are all drawn (DRAW-42, DRAW-48).
+    /// Takes what is not there yet of a band whose shapes are all drawn: the values of one probe (DRAW-44) and the depths
+    /// (DRAW-48).
     pub(super) fn take(&mut self, painting: Painting) {
-        let Band { rows, columns, .. } = &painting.band;
-        let texels = rows.start * self.width..rows.end * self.width;
-        // What it does not keep of the last picture.
-        let (at_once, columns) = match columns.len() == self.width {
-            true => (texels.len(), 0..texels.len()),
-            false => (self.width, columns.clone()),
-        };
-        let rows = (0..texels.len()).step_by(at_once.max(1));
-        let changed = rows.map(|row| row + columns.start..row + columns.end);
         for (field, onto) in self.fields.iter_mut().zip(painting.onto) {
-            let mut after = std::mem::replace(&mut field.after, After::One(Vec::new()));
-            match (onto, &mut after) {
-                (Onto::One(texels), After::One(after)) => after.push(texels),
-                (Onto::Many(probes), After::Many(after)) => {
-                    let (before, _) = field.before.numbers();
-                    let count = before.len();
-                    for (n, (before, after)) in before.into_iter().zip(after).enumerate() {
-                        let after = &mut after[texels.clone()];
-                        for changed in changed.clone() {
-                            let after = &mut after[changed.clone()];
-                            match &field.before {
-                                Before::All(_) => {
-                                    untouched(field, before, &mut after[..1]);
-                                    after.fill(after[0]);
-                                }
-                                Before::Each(_) => {
-                                    let before = &before[texels.clone()][changed];
-                                    untouched(field, before, after);
-                                }
-                            }
-                        }
-                        let all = probes.all.iter().skip(n).step_by(count);
-                        for (&texel, &x) in painting.touched.texels().iter().zip(all) {
-                            after[texel] = field.rounded(draw::mean(&[x; MIDDLE]));
-                        }
-                        let each = probes.each.iter().skip(n).step_by(count);
-                        for (&texel, probes) in painting.mixed.texels().iter().zip(each) {
-                            after[texel] = field.rounded(draw::mean(probes));
-                        }
-                    }
-                }
-                _ => unreachable!("a field has many probes from its first band to its last"),
+            if let (After::One(after), Onto::One(texels)) = (&mut field.after, onto) {
+                after.push(texels);
             }
-            field.after = after;
         }
         if let (Some(depths), Some(of_the_band)) = (&mut self.depths, painting.band.depths) {
             depths.after.extend_from_slice(&of_the_band.least());
@@ -890,7 +730,7 @@ impl Target {
             .into_iter()
             .map(|field| {
                 let texels = field.after.texels(field.kind);
-                (field.name, Raster::new(size, Rc::new(texels)))
+                (field.name, Raster::new(size, Arc::new(texels)))
             })
             .collect();
         fields.extend(
@@ -901,7 +741,7 @@ impl Target {
         fields.extend(
             depths
                 .take()
-                .map(|of| (Some(DEPTH.to_string()), Raster::new(size, Rc::new(of)))),
+                .map(|of| (Some(DEPTH.to_string()), Raster::new(size, Arc::new(of)))),
         );
         let raster_of = |name: &String| {
             let mut fields = fields.iter();
@@ -923,7 +763,7 @@ impl Target {
                     .iter()
                     .map(|name| raster_of(name).texels().clone());
                 let texels = Data::record(&names, texels.collect(), size.texels() as usize);
-                Data::Raster(vec![Raster::new(size, Rc::new(texels))])
+                Data::Raster(vec![Raster::new(size, Arc::new(texels))])
             }
         }
     }

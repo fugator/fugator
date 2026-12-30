@@ -36,6 +36,14 @@ pub enum Beside {
     Text,
     /// What several islands and devices send at the same time counts in the order of their names (ISLAND-25, SRC-07).
     Order,
+    /// A name that a `prev` looks back at holds its last value where the new one is not finite (FINITE-16), and now another
+    /// one does.
+    Finite,
+    /// A call is not computed where one of the values is missing that go into it (FAIL-03), also where its definition would
+    /// not need it.
+    Missing,
+    /// What the program sends or saves in a tick comes in the order of its text (EFFECT-14), and now in another one.
+    Effects,
     /// The engine does not know all that the program has, so it cannot look for any of these.
     Unknown,
 }
@@ -46,6 +54,9 @@ impl fmt::Display for Beside {
             Beside::Random => "random gives other numbers by it",
             Beside::Text => "a text of the program can have the new name",
             Beside::Order => "what islands and devices send at once can come in another order by it",
+            Beside::Finite => "a number that is not finite is held at another place by it",
+            Beside::Missing => "where a value that goes into the definition is missing, all of it rests",
+            Beside::Effects => "what a tick sends or saves comes in another order by it",
             Beside::Unknown => "the engine does not know all of this program and cannot say what else changes by it",
         })
     }
@@ -137,15 +148,15 @@ fn is_there(text: &str, name: &str) -> bool {
 }
 
 /// Where the links of a text end, each by the place where its name begins.
-struct Roots<'l>(BTreeMap<usize, &'l Link>);
+pub(super) struct Roots<'l>(BTreeMap<usize, &'l Link>);
 
 impl<'l> Roots<'l> {
-    fn of(links: &'l [Link]) -> Roots<'l> {
+    pub(super) fn of(links: &'l [Link]) -> Roots<'l> {
         Roots(links.iter().map(|of| (of.at.start, of)).collect())
     }
 
     /// Where the name stands that is given there and is not that of something else again.
-    fn root(&self, link: &'l Link) -> usize {
+    pub(super) fn root(&self, link: &'l Link) -> usize {
         let mut link = link;
         for _ in 0..self.0.len() {
             match self.0.get(&link.to.start) {
@@ -159,7 +170,7 @@ impl<'l> Roots<'l> {
 
 /// What a place of a program gives its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum What<'t> {
+pub(super) enum What<'t> {
     /// A definition or a declaration on the top level, a case, a method or a preset.
     Whole,
     /// An input or an output of the island or the declaration of this name.
@@ -182,7 +193,7 @@ enum Left {
 }
 
 /// A name that a program gives at a place, and the program.
-struct Given<'g, 't> {
+pub(super) struct Given<'g, 't> {
     text: &'t str,
     tree: &'g Tree<'t>,
     links: &'g [Link],
@@ -194,7 +205,7 @@ struct Given<'g, 't> {
 
 impl<'g, 't> Given<'g, 't> {
     /// What the name at this place of the text means.
-    fn of(
+    pub(super) fn of(
         text: &'t str,
         tree: &'g Tree<'t>,
         links: &'g [Link],
@@ -235,7 +246,7 @@ impl<'g, 't> Given<'g, 't> {
             .unwrap_or_default()
     }
 
-    fn what(&self) -> What<'t> {
+    pub(super) fn what(&self) -> What<'t> {
         let (tree, form) = (self.tree, self.form());
         let Some(around) = tree.around(self.node) else {
             return What::Within;
@@ -496,6 +507,6 @@ impl<'g, 't> Given<'g, 't> {
             let mut errors = before.findings.iter().filter(|of| of.is_error());
             errors.any(|error| lines.contains(&(error.line as usize)))
         };
-        !words.is_empty() && before.is_open || forms.any(is_in)
+        !words.is_empty() && before.open.is_some() || forms.any(is_in)
     }
 }

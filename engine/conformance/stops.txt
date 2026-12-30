@@ -1,10 +1,5 @@
 fault of the model #796
 what a compared value holds #694
-hint for a swap #1057
+hint for a swap #1281
 side of a pool beside a hole #1053
-a rate of the display #1093
-a line of a script on the computer #1093
-a line of a script on how long an island computes #1177
-a line of a script on what was stored #1122
-time-values #1122
 a repeat that never waits #1226

@@ -1,8 +1,7 @@
 //! What a tick reads of a `Timeline` (`95-timeline`): the value of a track, the picture and the sound of its clips, and
 //! the two forms that hold a place on it until the next tick.
 
-use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use super::cells::Key;
@@ -81,7 +80,7 @@ fn over_each_other(size: [u32; 2], pictures: &[(Raster, Vec<f32>)], threads: usi
     });
     let channels = channels.map(Data::Float).into();
     let texels = Data::record(&Vector::COLOR.names(), channels, texels);
-    Raster::new(Extent::of(&size), Rc::new(texels))
+    Raster::new(Extent::of(&size), Arc::new(texels))
 }
 
 /// The channels of what comes out, from this texel on. Each is computed by itself, so that the compiler takes several
@@ -532,7 +531,7 @@ mod tests {
                     let channels =
                         [(); 4].map(|()| Data::Float((0..texels).map(|_| any()).collect()));
                     let texels = Data::record(&Vector::COLOR.names(), channels.into(), texels);
-                    let picture = Raster::new(Extent::of(&size), Rc::new(texels));
+                    let picture = Raster::new(Extent::of(&size), Arc::new(texels));
                     (picture, shares.to_vec())
                 });
                 let pictures: Vec<(Raster, Vec<f32>)> = pictures.collect();

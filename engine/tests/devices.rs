@@ -1363,6 +1363,7 @@ fn each_output_gives_its_pictures() {
             lines: &lines,
             writes: false,
             confirm: false,
+            keeps_up: false,
             changes: None,
         };
         let mut pictures = Vec::new();
@@ -1372,6 +1373,9 @@ fn each_output_gives_its_pictures() {
                 pictures.push((output.to_string(), picture));
             }),
             look: None,
+            values: None,
+            costs: None,
+            rests: false,
         };
         let mut hear = |_| Ok(());
         perform_and_look(
@@ -1416,6 +1420,7 @@ fn performed_as(
     changes.into_iter().for_each(|of| change.send(of).unwrap());
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(if is_read { ticks + LONG } else { ticks }),
         lines: &lines,
         writes: false,
@@ -1452,6 +1457,7 @@ fn performed_once_told(text: &str, ticks: usize) -> Vec<Told> {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
@@ -1484,6 +1490,7 @@ fn a_line_ends_the_performance() {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,
@@ -1544,6 +1551,21 @@ fn states(told: &[Told]) -> Vec<&State> {
         _ => None,
     });
     states.collect()
+}
+
+/// The lines of a script that give this evening again (ZS-10): what has come in, and how long ticks have computed beside others
+/// (LAG-34), which is told only when they have ended.
+fn script_of(told: &[Told]) -> String {
+    let lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    let mut lines: Vec<_> = lines.collect();
+    lines.sort_by_key(|of| of.0);
+    let lines = lines.into_iter();
+    lines
+        .filter_map(|(at, line)| Some(script_line(at, line)? + "\n"))
+        .collect()
 }
 
 /// The lines that were heard of the devices.
@@ -1744,6 +1766,42 @@ fn messages_go_out_over_the_network() {
     let missed: Vec<usize> = missed.collect();
     assert!(matches!(missed[..], [length] if length < 300), "{told:?}");
     assert!(arrived(&receiver).len() >= 10);
+}
+
+/// ISLAND-04, ISLAND-22: islands whose ticks begin at one time send in the order of their names, each all of its block, also
+/// where they compute beside each other: each tick here takes long enough for a thread of its own. The others do not go on
+/// beside one with so many ticks a second, so none of these leaves before another one has ended (LAG-29).
+#[test]
+fn islands_beside_each_other_send_one_after_the_other() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = receiver.local_addr().unwrap().port();
+    let wait = Duration::from_millis(100);
+    receiver.set_read_timeout(Some(wait)).unwrap();
+    for (clock, block) in [("240", 1), ("240 :block 4", 4)] {
+        let mut text = format!("(OscOut q :address \"127.0.0.1\" :port {port})\n");
+        for name in ["c", "a", "b"] {
+            text += &format!(
+                "(defisland {name} :tick {clock} :out [(o (Events OscMessage) :to q)]\n\
+                 \u{20} (let [n (+ (prev n -1) 1)\n\
+                 \u{20}       x (fold n (range 9000) (fn [a k] (mod (+ (* a 7) k) 1009)))]\n\
+                 \u{20}   (send (osc \"/{name}\" n x) -> o)))\n"
+            );
+        }
+        performed(&text, 10, Vec::new(), |_| {});
+        let messages = arrived(&receiver);
+        let of_one = |of: &Message| (of.address.clone(), of.arguments[0].clone());
+        let sent: Vec<_> = messages.iter().map(of_one).collect();
+        let blocks = sent.len() / (3 * block);
+        assert!(blocks >= 9, "{sent:?}");
+        let expected = (0..blocks).flat_map(|k| {
+            let ticks = move |name: &'static str| {
+                (k * block..(k + 1) * block)
+                    .map(move |n| (name.to_string(), Argument::Whole(n as i64)))
+            };
+            ["/a", "/b", "/c"].into_iter().flat_map(ticks)
+        });
+        assert_eq!(sent, expected.collect::<Vec<_>>());
+    }
 }
 
 /// DEVICE-75: a message to a device that is not there is lost, and the program goes on.

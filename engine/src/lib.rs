@@ -20,10 +20,13 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod asleep;
 mod audio;
 mod bare;
+pub mod behind;
 mod beside;
 mod block;
+pub mod blocks;
 mod bytes;
 mod calls;
 mod came;
@@ -36,6 +39,7 @@ mod column;
 pub mod command;
 mod compute;
 mod content;
+pub mod cost;
 mod desk;
 mod device;
 mod disk;
@@ -47,8 +51,10 @@ pub mod edit;
 mod effect;
 mod exact;
 mod fallback;
+pub mod figure;
 pub mod files;
 mod finite;
+pub mod glance;
 pub mod graph;
 mod half;
 mod healed;
@@ -73,6 +79,7 @@ mod light;
 pub mod lighting;
 pub mod line;
 pub mod mapping;
+mod mask;
 pub mod mcp;
 mod meaning;
 mod meant;
@@ -91,6 +98,7 @@ mod nodes;
 mod noise;
 mod op;
 pub mod osc;
+mod pace;
 mod pan;
 mod part;
 pub mod picture;
@@ -99,6 +107,7 @@ mod port;
 pub mod project;
 pub mod read;
 pub mod reading;
+pub mod refresh;
 mod row;
 mod sampled;
 mod scope;
@@ -106,6 +115,7 @@ mod serial;
 mod session;
 mod shelf;
 pub mod shown;
+pub mod sight;
 mod sign;
 mod sound;
 mod source;
@@ -114,6 +124,7 @@ mod stored;
 mod text;
 mod time;
 mod timeline;
+pub mod together;
 pub mod touch;
 pub mod typeface;
 pub mod unfinished;
@@ -132,7 +143,6 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::iter;
 use std::ops::{ControlFlow, Range};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use block::Versions;
@@ -518,7 +528,7 @@ pub struct Effect {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lack {
     /// The text of its `Error` (FAIL-17), `_` at a hole (FAIL-18).
-    pub text: Rc<str>,
+    pub text: Arc<str>,
     /// Whether that began at a hole.
     pub unfinished: bool,
     /// Whether the limit of the depth lies in what it stands in (PURE-26): nothing there holds state or has an effect, so
@@ -536,7 +546,7 @@ pub struct Tick {
     pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
-    /// Whether `Panic` is on in this tick: what an output for a picture shows is black, whatever the program gives it
+    /// Whether `Panic` is on when this tick ends: what an output for a picture shows is black, whatever the program gives it
     /// (CUE-49, CUE-50).
     pub is_dark: bool,
 }
@@ -608,6 +618,18 @@ struct Stopped {
     at: Option<Place>,
     /// What is found all the same, where it does not know the rest.
     sure: Vec<Finding>,
+    /// How many versions had come, in a run over several ones.
+    came: Option<usize>,
+}
+
+impl Stopped {
+    /// The reason, and the word at the place that gives it.
+    fn said(&self) -> String {
+        match self.at.as_ref().and_then(|at| at.word.as_ref()) {
+            Some(word) => format!("{}: {word}", self.reason),
+            None => self.reason.to_string(),
+        }
+    }
 }
 
 impl From<&'static str> for Stopped {
@@ -616,6 +638,7 @@ impl From<&'static str> for Stopped {
             reason,
             at: None,
             sure: Vec::new(),
+            came: None,
         }
     }
 }
@@ -679,16 +702,20 @@ fn run_by(
 ) -> Outcome {
     let each = &mut |tick| each(as_written(tick));
     let program = given.program;
+    // Beside other versions a line stands for what lay there before the first one.
+    let happens = |version: &Version<'_>, script: &Script<'_>| {
+        let last = block::last_module(version.text);
+        let happens = script.happens(version, None, |value, clock| {
+            value_beside(version, program.size, &value.up_to(last), None, clock)
+        });
+        happens.map(|happens| (happens, script.computer.clone()))
+    };
     let result = match block::versions(program.text) {
         Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], &[], given, recording, |block, script, _| {
-                let version = &block.versions[0];
-                let script = script.happens(version, None, |value, clock| {
-                    value_beside(version, program.size, value, None, clock)
-                });
-                let ran = script.and_then(|script| {
+                let ran = happens(&block.versions[0], script).and_then(|script| {
                     let (inputs, came) = (&mut recording.inputs().iter(), &mut Vec::new());
                     session::run(block, inputs, script, by, came, each)
                 });
@@ -696,36 +723,19 @@ fn run_by(
             })
         }
         Ok(Some(Versions { texts, stages })) => {
-            let inputs = recording.inputs().iter();
-            let lines = inputs.filter_map(|input| match input {
-                Input::Script { line, .. } => Some(source::of_the_computer(line)),
-                Input::Tick => None,
-            });
-            let lines: Vec<Option<&str>> = lines.collect();
-            match lines.first() {
-                // A script stands in no such block (ADR-0091), but for what it says of the computer (LAG-27, LAG-28,
-                // LAG-34, STORE-34).
-                Some(&first) => {
-                    let other = lines.iter().position(Option::is_none);
-                    let reason = first.filter(|_| other.is_none());
-                    let halt = Halt {
-                        reason: reason.unwrap_or(source::NO_LINE),
-                        line: other.or(Some(0)),
-                    };
-                    let halt = in_a_script(program.text, recording, halt);
-                    Err(stop(halt, Vec::new()))
-                }
-                None => {
-                    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, &stages, given, recording, |block, _, _| {
-                        let versions = block.versions;
-                        let (inputs, script) = (&mut recording.inputs().iter(), Vec::new());
-                        let mut came = Vec::new();
-                        let ran = session::run(block, inputs, script, by, &mut came, each);
-                        ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
-                    })
-                }
-            }
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            of_versions(&texts, &stages, given, recording, |block, script, _| {
+                let versions = block.versions;
+                let mut came = Vec::new();
+                let ran = happens(&versions[0], script).and_then(|script| {
+                    let inputs = &mut recording.inputs().iter();
+                    session::run(block, inputs, script, by, &mut came, each)
+                });
+                ran.map_err(|halt| match halt.line {
+                    Some(_) => in_a_script(program.text, recording, halt),
+                    None => at_a_stage(versions, &stages, came.len(), halt.reason),
+                })
+            })
         }
     };
     result.unwrap_or_else(|outcome| outcome)
@@ -781,10 +791,17 @@ fn of_versions(
         let names = (texts.len() > 1).then_some(&mut names);
         let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
-        if texts.len() == 1 {
-            match Script::of((&version.tree, version.modules), &version.scoped, recording) {
+        if *k == 0 {
+            // Beside other versions a script stands only for what it says of the computer and of what was stored.
+            let read = match stages {
+                [] => Ok(()),
+                _ => source::fits_several_versions(recording),
+            };
+            let program = (&version.tree, version.modules);
+            let lines = read.and_then(|()| Script::of(program, &version.scoped, recording));
+            match lines {
                 Ok(lines) => script = lines,
-                Err(of) => unread = Some(in_a_script(texts[*k], recording, of)),
+                Err(of) => unread = Some(in_a_script(given.program.text, recording, of)),
             }
         }
         findings.extend(version.checked.findings.iter().cloned());
@@ -807,9 +824,10 @@ fn of_versions(
     }
     let are_readable = trees.iter().zip(0..).take_while(|((k, _), at)| k == at);
     let readable = &versions[..are_readable.count()];
-    let of_hints = hinted(readable, stages, &mut anew).map_err(|of| stop(of, Vec::new()))?;
-    findings.extend(of_hints);
-    let findings = passed(&versions, findings)?;
+    let of_hints =
+        hinted(readable, stages, &mut anew, &script.computer).map_err(|of| stop(of, Vec::new()))?;
+    findings.extend(of_hints.iter().map(|(_, of)| of.clone()));
+    let mut findings = passed(&versions, findings)?;
     if let Some(of) = versions.iter().find(|of| of.scoped.leaves_a_lamp_open) {
         return Err(stop(of.stopped(part::HOLES), findings));
     }
@@ -821,7 +839,15 @@ fn of_versions(
         stages,
         anew: &mut anew,
     };
-    match computed(block, &script, &findings) {
+    let computed = computed(block, &script, &findings);
+    if let Err(Stopped {
+        came: Some(came), ..
+    }) = &computed
+    {
+        // What a run finds at the hints of a version it finds when that comes.
+        findings.retain(|of| !of_hints.iter().any(|(k, later)| k >= came && later == of));
+    }
+    match computed {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
@@ -844,9 +870,13 @@ fn at_a_stage(
     came: usize,
     reason: &'static str,
 ) -> Stopped {
-    match stages[..came].last() {
+    let of = match stages[..came].last() {
         Some(stage) if reason == part::HINTS => versions[stage.version].stopped(reason),
         _ => reason.into(),
+    };
+    Stopped {
+        came: Some(came),
+        ..of
     }
 }
 
@@ -928,21 +958,36 @@ fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
 #[derive(Default)]
 struct Named {
     findings: Vec<Finding>,
-    /// There may be an error that the engine cannot name.
-    is_open: bool,
+    /// Why the engine does not compute the program, nor know whether there is an error that it does not name.
+    open: Option<Stopped>,
     /// Where the numbers of `random` come from ([`scope::identity::of_random`]).
     places: Vec<String>,
+    /// What it does in a tick, in its order ([`scope::identity::of_effects`]).
+    deeds: Vec<scope::identity::Deed>,
     /// In which order a tick reads what comes at once ([`scope::identity::of_senders`]).
     senders: Vec<usize>,
+    /// For each step of a call that an own sign computes, where in the text the call and the sign begin (SIGN-05).
+    signs: Vec<(usize, usize)>,
+}
+
+impl Named {
+    fn errors(&self) -> impl Iterator<Item = &Finding> {
+        self.findings.iter().filter(|of| of.is_error())
+    }
 }
 
 /// Says this of a program of one version, without computing anything; none where the engine cannot say all of it.
 fn named(program: &Program<'_>) -> Option<Named> {
-    let tree = match read_as_far(program.text).ok()? {
+    named_or_stops(program).ok()
+}
+
+/// The same, or the reason to stop.
+fn named_or_stops(program: &Program<'_>) -> Result<Named, Stopped> {
+    let tree = match read_as_far(program.text)? {
         Ok(tree) => tree,
         Err(finding) => {
             let findings = vec![finding];
-            return Some(Named {
+            return Ok(Named {
                 findings,
                 ..Named::default()
             });
@@ -950,13 +995,19 @@ fn named(program: &Program<'_>) -> Option<Named> {
     };
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
-    let written = module::read(program.text, &tree, None).ok()?;
-    let version = version(Given::new(*program), &tree, &written, None).ok()?;
+    let written = module::read(program.text, &tree, None)?;
+    let version = version(Given::new(*program), &tree, &written, None)?;
     let places = scope::identity::of_random(&version.tree, &version.scoped);
-    let is_open = version.checked.open.is_some() || version.scoped.leaves_a_lamp_open;
-    Some(Named {
-        is_open,
-        places: places.into_iter().map(str::to_string).collect(),
+    let lamp = version.scoped.leaves_a_lamp_open.then_some(part::HOLES);
+    let nodes = version.tree.nodes();
+    let start = |of: &read::Node<'_>| of.range().start;
+    let signs = nodes.iter();
+    let signs = signs.filter_map(|of| Some((start(of), start(&nodes[of.sign()?]))));
+    Ok(Named {
+        open: version.checked.open.or(lamp).map(|of| version.stopped(of)),
+        signs: signs.collect(),
+        places,
+        deeds: scope::identity::of_effects(&version.tree, &version.scoped),
         senders: scope::identity::of_senders(&version.tree, &version.scoped),
         findings: version.checked.findings,
     })
@@ -1139,12 +1190,14 @@ fn renamed(versions: [&Version<'_>; 2]) -> Vec<Finding> {
 
 /// What is found at the hints of each version that a stage brings, seen from the version that runs when it comes: where a
 /// swap was refused that is the one before (SWAP-48). Behind a version that does not run nothing is found, and nothing
-/// where the engine does not know what a hint names, as the swap itself stops there.
+/// where the engine does not know what a hint names, as the swap itself stops there. Each stands with the number of its
+/// stage.
 fn hinted<'v>(
     versions: &[Version<'v>],
     stages: &[block::Stage],
     anew: Anew<'_, 'v>,
-) -> Result<Vec<Finding>, Stopped> {
+    says: &[pace::Host],
+) -> Result<Vec<(usize, Finding)>, Stopped> {
     let runs = |of: &Version<'_>| {
         let is_open = of.checked.open.is_some() || of.scoped.leaves_a_lamp_open;
         !is_open && !of.checked.findings.iter().any(Finding::is_error)
@@ -1188,9 +1241,10 @@ fn hinted<'v>(
             stages,
             anew,
         };
-        ran = session::run(block, inputs, Vec::new(), by, &mut running, go_on);
+        let script = (Vec::new(), says.to_vec());
+        ran = session::run(block, inputs, script, by, &mut running, go_on);
     }
-    let mut out = Vec::new();
+    let mut out: Vec<(usize, Finding)> = Vec::new();
     for (k, is_open) in with_hints {
         let running = match (is_open, running.get(k)) {
             (true, Some(&running)) => running,
@@ -1203,8 +1257,11 @@ fn hinted<'v>(
         let Some(found) = of(running, k) else {
             break;
         };
-        let new: Vec<Finding> = found.into_iter().filter(|of| !out.contains(of)).collect();
-        out.extend(new);
+        for of in found {
+            if !out.iter().any(|(_, known)| *known == of) {
+                out.push((k, of));
+            }
+        }
     }
     Ok(out)
 }
@@ -1283,7 +1340,16 @@ fn at_its_place(
     };
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
     let node = node.or_else(of_a_hint);
-    let at = node.map(|node| Place {
+    let at = node.map(|node| place_of(tree, node));
+    Stopped {
+        at,
+        ..reason.into()
+    }
+}
+
+/// Where this stands.
+fn place_of(tree: &read::Tree<'_>, node: usize) -> Place {
+    Place {
         // A text in quotes is no word, and it can hold more than one line.
         word: tree
             .leaf(node)
@@ -1291,10 +1357,6 @@ fn at_its_place(
             .filter(|word| !word.starts_with('"'))
             .map(|word| module::without_a_mark(word).into_owned()),
         line: tree.nodes()[node].line,
-    });
-    Stopped {
-        at,
-        ..reason.into()
     }
 }
 
@@ -1351,7 +1413,7 @@ fn value_beside(
     of: Option<&Declared>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
-    let source::Written { text: value, by } = *value;
+    let (value, by) = (value.text.as_ref(), value.by);
     // To read a large program again can take longer than a tick.
     let hides = (by.line == block::last_module(version.text)).then_some(&version.modules.hides);
     let needs_a_definition = of.is_some_and(Declared::names_a_definition);
@@ -1423,7 +1485,9 @@ fn unreadable(line: u32) -> Finding {
 }
 
 fn stop(of: impl Into<Stopped>, mut findings: Vec<Finding>) -> Outcome {
-    let Stopped { reason, at, sure } = of.into();
+    let Stopped {
+        reason, at, sure, ..
+    } = of.into();
     findings.extend(sure);
     Outcome::Stop {
         reason: reason.to_string(),

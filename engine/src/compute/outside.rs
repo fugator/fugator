@@ -11,11 +11,11 @@
 //! What a `prev` in the delegate gives is its start value in the first tick and what it looks back at
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
+use super::unrolled::MOST_ITEMS;
 use super::{Walk, loops};
 use crate::check::FromOutside;
 use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
@@ -88,12 +88,14 @@ pub(super) enum Shape {
         begins: usize,
         lengths: usize,
         most: usize,
-        of: Rc<Shape>,
+        of: Arc<Shape>,
     },
     /// Rasters: which of these it is.
-    Raster(usize, Rc<[Held]>),
+    Raster(usize, Arc<[Held]>),
     /// One that stands for what is not there yet: whatever is read of it takes this mark.
-    Late(usize, Rc<Shape>),
+    Late(usize, Arc<Shape>),
+    /// One of a start value: whatever is read of it counts as a cell with a guard takes it ([`Builder::as_a_start`]).
+    Start(Arc<Shape>),
     /// What no kernel reads, such as a text.
     Unread,
 }
@@ -106,7 +108,7 @@ impl Shape {
                 Some(*raster)
             }
             Shape::Record(_, fields) => fields.iter().find_map(Shape::first),
-            Shape::Late(_, of) => of.first(),
+            Shape::Late(_, of) | Shape::Start(of) => of.first(),
             Shape::List { .. } | Shape::Raster(..) | Shape::Unread => {
                 unreachable!("no texel has such a part")
             }
@@ -125,23 +127,23 @@ fn every_case(names: &Arc<Names>, numbers: usize) -> Shape {
 /// one for each part of a texel.
 pub(super) struct Image {
     pub(super) raster: Raster,
-    pub(super) shape: Rc<Shape>,
+    pub(super) shape: Arc<Shape>,
 }
 
 impl Walk<'_, '_, '_> {
     /// The number of a stranger: they come behind the nodes of the text.
-    fn stranger(&self, word: &Rc<str>) -> usize {
+    fn stranger(&self, word: &Arc<str>) -> usize {
         let mut strangers = self.strangers.borrow_mut();
         let known = strangers.iter().position(|stranger| stranger == word);
         let place = known.unwrap_or_else(|| {
-            strangers.push(Rc::clone(word));
+            strangers.push(Arc::clone(word));
             strangers.len() - 1
         });
         self.tree.nodes().len() + place
     }
 
     /// The strangers that are known by now, each with its number.
-    pub(super) fn strangers(&self) -> Vec<(usize, Rc<str>)> {
+    pub(super) fn strangers(&self) -> Vec<(usize, Arc<str>)> {
         let strangers = self.strangers.borrow();
         let first = self.tree.nodes().len();
         (first..).zip(strangers.iter().cloned()).collect()
@@ -165,6 +167,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(match data {
             Data::Function(functions) => What::Function(self.walk.outside(functions[lane])?).into(),
             Data::Raster(rasters) => What::Raster(self.image(rasters[lane].clone())?).into(),
+            Data::List(lists) if self.fed.is_some() => {
+                let (begin, length) = lists.spans[lane];
+                let elements = (begin..begin + length.min(MOST_ITEMS + 1))
+                    .map(|k| self.held_outside(&lists.of, k, of.of_the_elements()));
+                let elements = elements.collect::<Result<_, _>>()?;
+                self.items(elements)?
+            }
             Data::List(lists) => self.list_outside(lists, None, lane, of)?,
             // What stands in its places (COLL-17).
             Data::Pool(pools) => {
@@ -268,7 +277,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Some((self.row(Data::Int(places.into()))?, is_on_the_gpu))
             }
         };
-        Ok(loops::list_from_outside(Rc::new(shape), None, pool, length))
+        Ok(loops::list_from_outside(
+            Arc::new(shape),
+            None,
+            pool,
+            length,
+        ))
     }
 
     /// The shape of these elements of a list, one in each lane, which are of this type.
@@ -299,6 +313,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         is_not_too_deep(data)?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
+            Data::Away(of) => {
+                let texels = self.row(data.clone())?;
+                match &of.cases {
+                    Some(names) => every_case(names, texels),
+                    None => Shape::Value(texels),
+                }
+            }
             Data::Keyword(_) => {
                 // Each is looked up.
                 self.more_parts(data.len())?;
@@ -339,7 +360,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     begins: self.numbers(&begins)?,
                     lengths: self.numbers(&lengths)?,
                     most: self.number(&most)?,
-                    of: Rc::new(of),
+                    of: Arc::new(of),
                 }
             }
             Data::Raster(rasters) => {
@@ -374,7 +395,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
     /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
-        let shape = Rc::new(self.shape_of_a_raster(&raster)?);
+        let shape = Arc::new(self.shape_of_a_raster(&raster)?);
         self.images.push(Image { raster, shape });
         Ok(self.images.len() - 1)
     }
@@ -404,16 +425,42 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     .ok_or(NO_KERNEL)?;
                 self.more_copied(cases.len())?;
                 let numbers = numbers_of(cases);
-                let numbers = self.raster(Raster::new(raster.size, Rc::new(numbers)));
+                let numbers = self.raster(Raster::new(raster.size, Arc::new(numbers)));
                 every_case(names, numbers)
             }
+        })
+    }
+
+    /// The same for values of which a kernel may read only some parts: those of a record are not copied.
+    pub(super) fn shape_of_all(&mut self, values: &Data) -> Result<Shape, &'static str> {
+        let Data::Record(_) = values else {
+            return self.shape_of(values, Type::Unknown);
+        };
+        is_not_too_deep(values)?;
+        let row = Extent::of(&[u32::try_from(values.len()).map_err(|_| STEPS)?, 1]);
+        self.shape_of_parts(&Raster::new(row, Arc::new(values.clone())))
+    }
+
+    fn shape_of_parts(&mut self, of: &Raster) -> Result<Shape, &'static str> {
+        self.more_parts(1)?;
+        Ok(match of.texels() {
+            Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.raster(of.clone())),
+            Data::Record(record) => {
+                let fields = 0..of.texels().fields().len();
+                let fields = fields.map(|k| self.shape_of_parts(&of.part(k)));
+                Shape::Record(
+                    Arc::clone(record.names()),
+                    fields.collect::<Result<_, _>>()?,
+                )
+            }
+            other => self.shape_of(other, Type::Unknown)?,
         })
     }
 
     /// The raster of one row with these texels.
     pub(super) fn row(&mut self, texels: Data) -> Result<usize, &'static str> {
         let sides = [u32::try_from(texels.len()).map_err(|_| STEPS)?, 1];
-        Ok(self.raster(Raster::new(Extent::of(&sides), Rc::new(texels))))
+        Ok(self.raster(Raster::new(Extent::of(&sides), Arc::new(texels))))
     }
 
     /// The element of this shape at this place, which a list has or not.
@@ -471,7 +518,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let length = read(self, *lengths)?;
                 let length = self.at_most(length, Some(*most))?;
                 Ok(loops::list_from_outside(
-                    Rc::clone(of),
+                    Arc::clone(of),
                     Some(begin),
                     None,
                     length,
@@ -485,6 +532,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let held = self.read_by(of, read)?;
                 self.with_its_mark(&held, *mark)
             }
+            Shape::Start(of) => {
+                let held = self.read_by(of, read)?;
+                self.as_a_start(&held)
+            }
             Shape::Unread => Ok(What::Other.into()),
         }
     }
@@ -494,7 +545,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let Image { raster, shape } = &self.images[image];
         self.images.push(Image {
             raster: raster.clone(),
-            shape: Rc::new(Shape::Late(mark, Rc::clone(shape))),
+            shape: Arc::new(Shape::Late(mark, Arc::clone(shape))),
         });
         self.images.len() - 1
     }
@@ -605,8 +656,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::ShowTime => Data::ShowTime(vec![0]),
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
-            Declared::Audio => Data::Audio(vec![Rc::new([])]),
-            Declared::Layout => Data::Layout(vec![Rc::new(Layout::empty())]),
+            Declared::Audio => Data::Audio(vec![Arc::new([])]),
+            Declared::Layout => Data::Layout(vec![Arc::new(Layout::empty())]),
             &Declared::ToWrite { is_a_picture } => {
                 let content = match is_a_picture {
                     true => Value::Raster {
@@ -615,9 +666,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     },
                     false => Value::String(String::new()),
                 };
-                Data::ToWrite(vec![Rc::new((String::new(), content))])
+                Data::ToWrite(vec![Arc::new((String::new(), content))])
             }
-            Declared::OscMessage => Data::OscMessage(vec![Rc::new((String::new(), Vec::new()))]),
+            Declared::OscMessage => Data::OscMessage(vec![Arc::new((String::new(), Vec::new()))]),
             Declared::Civil(of) => Data::Civil(*of, vec![0]),
             Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
@@ -630,7 +681,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::List(element) => match self.anything(element, depth + 1)? {
                 Some(of) => Data::List(Lists {
                     spans: vec![(0, 0)],
-                    of: Rc::new(of),
+                    of: Arc::new(of),
                 }),
                 None => return Ok(None),
             },
@@ -681,7 +732,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 };
                 match self.anything(of, depth + 1)? {
                     Some(texel) => {
-                        Data::Raster(vec![Raster::new(Extent::of(sides), Rc::new(texel))])
+                        Data::Raster(vec![Raster::new(Extent::of(sides), Arc::new(texel))])
                     }
                     None => return Ok(None),
                 }
@@ -707,13 +758,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     _ => 2,
                 };
                 let size = Extent::of(&vec![1; directions]);
-                texel.map(|texel| Data::Raster(vec![Raster::new(size, Rc::new(texel))]))
+                texel.map(|texel| Data::Raster(vec![Raster::new(size, Arc::new(texel))]))
             }
             Type::Of(of) => self.anything(of, 0)?,
             Type::Vector(of) => Some(any_vector(of)),
             Type::Vectors(of) => Some(Data::List(Lists {
                 spans: vec![(0, 0)],
-                of: Rc::new(any_vector(of)),
+                of: Arc::new(any_vector(of)),
             })),
         })
     }
@@ -765,7 +816,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// The numbers of these cases, as a kernel holds them.
-fn numbers_of(cases: &[usize]) -> Data {
+pub(super) fn numbers_of(cases: &[usize]) -> Data {
     let numbers = cases.iter().map(|&case| match number_of(case) {
         Scalar::Int(case) => case,
         _ => unreachable!("the number of a case is an Int"),
@@ -776,6 +827,7 @@ fn numbers_of(cases: &[usize]) -> Data {
 fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
     Step::Read(Read {
         raster,
+        chosen: None,
         edge: Edge::Zero,
         at: [place, row].map(|step| (step, false)).to_vec(),
     })

@@ -63,6 +63,14 @@ pub struct File {
     last: u64,
 }
 
+in_bytes!(File {
+    path,
+    entries,
+    problem,
+    is_a_folder,
+    last
+});
+
 /// The numbers behind each `:saved` in a text that is no whole file.
 fn numbers_in(text: &str) -> impl Iterator<Item = u64> {
     let behind = text.split(":saved").skip(1);
@@ -247,6 +255,13 @@ impl Kept {
         let last = of(self.lies.get(name)?)?;
         let own = of(own).filter(|own| own.1.number == last.1.number);
         Some(own.unwrap_or(last))
+    }
+
+    /// In which file it lies what this `Stored` finds under this name, or is to lie from now on.
+    pub(crate) fn file_of(&self, name: &str, of: &Stored) -> String {
+        let own = of.path();
+        self.last(name, &own)
+            .map_or(own.clone(), |last| last.0.to_string())
     }
 
     /// The number of the run that begins now: no `Id` that lies here was made in it (ID-03).
@@ -1056,7 +1071,7 @@ impl Begun<'_> {
 
 /// The value as one of this type, whose records and cases have the names that the program knows them by; none where it
 /// is not of the type. The walk is as deep as the value.
-fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
+pub(crate) fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
     let types = &scoped.types;
     let fit = |values: &[Value], of: &Declared| -> Option<Vec<Value>> {
         let values = values.iter().map(|value| fitted(value, of, scoped));

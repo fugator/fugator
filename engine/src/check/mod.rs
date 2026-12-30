@@ -111,6 +111,7 @@ use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
+use display::Display;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
@@ -127,10 +128,6 @@ pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
 pub(crate) use types::LARGE_TYPES;
-
-/// The reason to stop where a device would have to compute with a number that is not finite (`98-finite`), which none does
-/// yet (#657), and where such a number is what a lamp falls back to.
-pub(crate) const NON_FINITE: &str = "non-finite";
 
 /// The box of the model where no decided text gives a type (`20-expressions`).
 const SIGNATURES: &str = "signatures";
@@ -173,6 +170,8 @@ pub(crate) struct Checked {
     pub(crate) seen: Option<HashMap<usize, Written>>,
     /// The first unfinished thing on which something hangs that the program gives to the outside (MATCH-08).
     pub(crate) hanging: Option<usize>,
+    /// The output whose screen says how often `main` computes, where it writes to one.
+    pub(crate) display: Option<Display>,
 }
 
 /// What a program with something wrong in it leaves open, and what it asks of its types.
@@ -226,6 +225,8 @@ pub(crate) struct Typed {
     /// The aggregates that give numbers or vectors, but of which nobody knows which, for a hole leaves the type of their
     /// elements open.
     pub(crate) open_aggregates: HashSet<usize>,
+    /// The forms with patterns that have no branch for some case (MATCH-06, FADE-12).
+    pub(crate) uncovered: HashSet<usize>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
@@ -609,6 +610,8 @@ struct Checker<'t, 'a> {
     lacking: BTreeMap<usize, Vec<usize>>,
     /// The calls that a hole leaves unfinished as a whole ([`unfinished`]).
     unfinished: Unfinished,
+    /// The output for pictures that `main` writes to first, once the types are known.
+    display: Option<Display>,
     /// The names whose uses have still to meet, in the end of a round.
     unmet: Unmet,
     /// The nodes that read the time zone of the computer, as their types say (TIME-23, TIME-43, TIME-44).
@@ -738,6 +741,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             places: Places::default(),
             lacking: BTreeMap::new(),
             unfinished: Unfinished::default(),
+            display: None,
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
             spoiled: Vec::new(),

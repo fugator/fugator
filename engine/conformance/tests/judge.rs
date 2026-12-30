@@ -1002,11 +1002,11 @@ fn the_report_counts_the_programs_that_a_device_computes() {
     ran.says("with a device: 4 programs with a kernel say the same");
 }
 
-/// No device computes with a number that is not finite (`../../README.md`), so the engine stops only there, though it says
-/// what the model says.
+/// Where a list is the value so far of a loop, the engine makes no kernel (`../../README.md`), so it stops only with a
+/// device, though it says what the model says.
 #[test]
 fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
-    let text = "(generate (vox 2 1 1) (fn [p] (if (< p.px.x 1) 1.0 (/ 1.0 0.0))))";
+    let text = "(generate (vox 2 1 1) (fn [p] (count (iterate (range 2) 2 (fn [x i] (range 3))))))";
     let (found, given) = given(text);
     let texts: Vec<String> = given.iter().map(shown).collect();
     let same = line(text, &values(&found, &texts, None));
@@ -1016,9 +1016,15 @@ fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
     ran.says("the engine: says what the model says 1, stops 0, gives nothing else where the model is not determined 0");
     ran.says("deviations: 1");
 
-    let ran = compared_with("listed-device", &same, "", "non-finite #7\n", &[]);
+    let ran = compared_with(
+        "listed-device",
+        &same,
+        "",
+        "GPU body without a kernel #7\n",
+        &[],
+    );
     ran.passed();
-    ran.says("stops for non-finite #7: 1");
+    ran.says("stops for GPU body without a kernel #7: 1");
 
     // It is the engine beside itself, so what the model says to the program does not matter.
     let open = line(text, "[\"open\", \"box\", []]");

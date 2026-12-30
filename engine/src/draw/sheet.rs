@@ -52,8 +52,15 @@ pub const FOR_THE_DEVICE: usize = 13;
 /// - a table with two words for each part of what the target holds before, that of the depths last: where it begins, and 1, or
 ///   0 where it is the same for all texels. Where some tiles keep the last picture, the same follows for the parts of that;
 /// - these parts that are the same for all.
+///
+/// Of triangles whose corners lie on the device ([`crate::drawing::Corners`]) that makes the parts, the word for each tile and
+/// the lists itself. They come behind the words then, one after the other: of each part as many words as one with five edges takes
+/// ([`OF_A_TRIANGLE`]), and lists for so many entries as it said.
+#[derive(Clone)]
 pub struct Sheet {
     pub words: Vec<u32>,
+    /// How many words come behind these that the device makes itself.
+    pub made: usize,
     /// How many tiles the target has.
     pub tiles: usize,
     /// In how many of them nothing changes, so that they keep the last picture.
@@ -78,6 +85,12 @@ const AT_ONCE: usize = 4096;
 /// How much work a triangle or a piece of a stroke makes beside the tiles in the box around it, each of which counts as 1.
 const OF_A_PIECE_ALONE: usize = 8;
 
+/// How many words a triangle takes with so many edges, and with the most that it has once `near` and `far` cut it.
+const fn of_a_triangle(edges: usize) -> usize {
+    28 + 9 * edges
+}
+pub const OF_A_TRIANGLE: usize = of_a_triangle(5);
+
 /// So many words of the lists are worth a thread.
 const FOR_A_THREAD: usize = 1 << 17;
 
@@ -95,6 +108,9 @@ const ROWS_OF_A_TEXT: usize = 8 * TILE;
 
 /// How many words a list takes for a part beside those for its pieces.
 const OF_AN_ENTRY: usize = 2;
+
+/// For how many of them there is room at most.
+pub const MOST_ENTRIES: usize = MOST / OF_AN_ENTRY;
 
 /// Beyond this a place in the space of the target has no digits left for a texel.
 const FARTHEST: f32 = 16777216.0;
@@ -117,6 +133,8 @@ pub(crate) struct Drawn<'a> {
     /// Whether a stroke of the drawing has more than one colour, also if it stands and is not among the shapes. A device
     /// has one shader for the whole drawing then and for each part of it.
     pub(crate) has_colors: bool,
+    /// How many triangles there are whose corners lie on the device. They are not among the shapes, and then no other is.
+    pub(crate) there: usize,
 }
 
 /// Where the value of a shape in a texel comes from.
@@ -195,10 +213,8 @@ impl Drawn<'_> {
     /// All of it in words; none where a number is so large that something does not fit into binary32, or where it is too
     /// much.
     pub(crate) fn sheet(&self, threads: usize) -> Option<Sheet> {
-        let sides = [self.rays.width, self.rays.height];
-        let [across, down] = sides.map(|side| side.div_ceil(TILE));
-        let mut words = vec![0; BEFORE_ALL];
-        words.extend(self.rays.numbers().flatten().map(f32::to_bits));
+        let [across, down] = self.in_tiles();
+        let mut words = self.first_words();
         let parts = self.parts(&mut words, threads)?;
         let tiles = words.len();
         let entries = lists(&parts, across * down, &mut words, threads)?;
@@ -212,6 +228,56 @@ impl Drawn<'_> {
                 kept.for_each(|(_, word)| *word |= STAYS);
             }
         }
+        let table = self.put_before(&mut words, 0)?;
+        self.put_first(&mut words, [tiles, table]);
+        Some(Sheet {
+            words,
+            made: 0,
+            tiles: across * down,
+            stay,
+            entries,
+        })
+    }
+
+    /// The same without the shapes, whose corners lie on the device: it makes what is missing, with room for so many entries in
+    /// the lists.
+    pub(crate) fn sheet_without_shapes(&self, entries: usize) -> Option<Sheet> {
+        let [across, down] = self.in_tiles();
+        let tiles = across * down;
+        let parts = self.there.checked_mul(OF_A_TRIANGLE)?;
+        let made = parts.checked_add(tiles + 1 + OF_AN_ENTRY * entries)?;
+        let mut words = self.first_words();
+        let table = self.put_before(&mut words, made)?;
+        let begin = words.len() + parts;
+        // Two bits of the place of a part say something else.
+        if words.len() + made >= WHOLE as usize {
+            return None;
+        }
+        self.put_first(&mut words, [begin, table]);
+        Some(Sheet {
+            words,
+            made,
+            tiles,
+            stay: 0,
+            entries,
+        })
+    }
+
+    /// How many tiles stand side by side, and how many above one another.
+    fn in_tiles(&self) -> [usize; 2] {
+        [self.rays.width, self.rays.height].map(|side| side.div_ceil(TILE))
+    }
+
+    /// Room for the first words, and what lies behind them of the rays.
+    fn first_words(&self) -> Vec<u32> {
+        let mut words = vec![0; BEFORE_ALL];
+        words.extend(self.rays.numbers().flatten().map(f32::to_bits));
+        words
+    }
+
+    /// Adds the table of what the target holds before, and what of that is the same for all texels; the rest lies behind all
+    /// words, also behind so many that are still to come. Gives where the table begins.
+    fn put_before(&self, words: &mut Vec<u32>, to_come: usize) -> Option<usize> {
         let one_depth = self.before.last().copied().flatten();
         let one_depth = one_depth.filter(|_| self.has_depths).map(f32::from_bits);
         if one_depth.is_some_and(|depth| !depth.is_finite()) {
@@ -224,17 +290,23 @@ impl Drawn<'_> {
         let before = self.before.iter().chain(repeat_n(&None, last));
         let mut at = table + 2 * (self.before.len() + last);
         // What each texel has for itself lies behind all words.
-        let mut behind = at + ones.clone().count();
+        let mut behind = at + ones.clone().count() + to_come;
         for one in before {
             let (next, texels) = match one {
                 Some(_) => (&mut at, 1),
-                None => (&mut behind, sides[0] * sides[1]),
+                None => (&mut behind, self.rays.width * self.rays.height),
             };
             words.extend([*next as u32, one.is_none().into()]);
             *next += texels;
         }
         words.extend(ones);
-        let sides = [sides[0], sides[1], across].map(|side| side as u32);
+        Some(table)
+    }
+
+    /// Puts the first words, once it is known where the tiles and the table of what the target holds before begin.
+    fn put_first(&self, words: &mut [u32], places: [usize; 2]) {
+        let [across, _] = self.in_tiles();
+        let sides = [self.rays.width, self.rays.height, across].map(|side| side as u32);
         let blend = match self.blend {
             Blend::Over => 0,
             Blend::Add => 1,
@@ -244,15 +316,9 @@ impl Drawn<'_> {
         let view = &self.rays.view;
         let [x, y, z] = view.eye;
         let numbers = [x, y, z, view.near, view.far].map(f32::to_bits);
-        let places = [tiles, table].map(|place| place as u32);
+        let places = places.map(|place| place as u32);
         let first = [&[0, 0], &sides[..], &[blend], &numbers, &places].concat();
         words[..first.len()].copy_from_slice(&first);
-        Some(Sheet {
-            words,
-            tiles: across * down,
-            stay,
-            entries,
-        })
     }
 
     /// How many steps of the engine the CPU makes to say what the texts cover: about as many as where it draws them. What other
@@ -872,6 +938,7 @@ mod tests {
                 asks_the_middle: false,
                 changes: None,
                 has_colors: false,
+                there: 0,
             };
             drawn.sheet(threads)
         };

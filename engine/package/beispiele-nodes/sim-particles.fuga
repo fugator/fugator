@@ -1,0 +1,19 @@
+; Zeigt sim.particles: wechsel blendet von Glut (0) über Fontäne und Schnee zu Schwarm (3), hand und kraft schieben alles zur Seite
+(use sim.particles sim.view)
+(Control wechsel :default 0.0  :range [0.0 3.0] :slew 0.5)
+(Control menge   :default 1.0  :range [0.0 2.0])
+(Control wirbel  :default 1.0  :range [0.0 3.0] :slew 0.3)
+(Control hand    :default 0.0  :range [-1.5 1.5] :slew 0.15)
+(Control kraft   :default 0.3  :range [0.0 1.0])
+(Control farbe   :default 0.0  :range [0.0 1.0] :slew 0.3)
+
+(let [n     8000
+      w     (control wechsel)
+      l     (cond ((< w 1.0) (mix (embers) (fountain) w))
+                  ((< w 2.0) (mix (fountain) (snow) (- w 1.0)))
+                  :else      (mix (snow) (swarm) (- w 2.0)))
+      look  (with l :rate (* 2.0 (* (control menge) l.rate)) :turbulence (* (control wirbel) l.turbulence))
+      ps    (spray n (vec3 0.0 -0.7 0.0) look (vec3 (control hand) 0.0 0.0) (control kraft))
+      jung  (shift-hue (rgb 0.9 0.5 0.12) (control farbe))
+      alt   (shift-hue (rgb 0.5 0.03 0.0) (control farbe))]
+  (draw-spray ps n 0.012 jung alt (front)))

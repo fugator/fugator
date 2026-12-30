@@ -21,8 +21,7 @@ pub mod links;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use crate::desk::{Board, is_of_the_desk};
 use crate::leaf::{self, Kind};
@@ -37,9 +36,9 @@ use crate::{Events, Finding, Texels, Value};
 const UNREACHED: &str = "module without a name";
 
 /// The forms whose first word names an island or a declaration (MOD-14, MOD-21).
-const ASKING: [&str; 18] = [
+const ASKING: [&str; 19] = [
     "port", "control", "stored", "fired?", "Save", "output", "ok?", "ready?", "age", "texture",
-    "audio", "file", "ended?", "duration", "track", "playhead", "passed?", "Clip",
+    "audio", "file", "model", "ended?", "duration", "track", "playhead", "passed?", "Clip",
 ];
 
 /// The forms that name a declaration behind `:font`.
@@ -88,7 +87,7 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
     (
         "media",
         "Image Images Video Sound Audio Timeline Stereo texture audio duration ended? silence track \
-         playhead passed? stereo pan",
+         playhead passed? stereo pan Model model Joint Motion Part Corner",
     ),
     ("view", ""),
     ("net", ""),
@@ -504,6 +503,15 @@ pub(crate) struct Called {
 }
 
 impl Called {
+    /// Gives what lies here under the names of types the names that the run has for them.
+    fn name<T>(&self, of: &mut HashMap<String, T>) {
+        let before = std::mem::take(of).into_iter();
+        of.extend(before.map(|(name, word)| match self.types.get(&name) {
+            Some(name) => (name.clone(), word),
+            None => (name, word),
+        }));
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.types.is_empty() && self.others.is_empty()
     }
@@ -545,9 +553,9 @@ pub(crate) struct Modules {
     /// The words that mean a type of the program or one of its cases there, by its name in the program; none for
     /// one that this module does not see.
     types: HashMap<String, String>,
-    /// For each module of the program the words that mean the others in it, and nothing where those of `types` are read:
-    /// there a line that names something of this module means by them what this one does (ADR-0186).
-    types_beside: Vec<HashMap<String, String>>,
+    /// For each module of the program the words that mean them in it, each with whether it means nothing where those of
+    /// `types` are read: there a line that names something of this module means by them what this one does (ADR-0186).
+    types_within: Vec<HashMap<String, (String, bool)>>,
     /// What the checker finds on the modules, `module` and `use`.
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
@@ -600,9 +608,16 @@ impl Modules {
     /// The word that means this type of the program, or one of its cases, in a line that `play` writes on what stands in the
     /// form at this node; none where no line can name it.
     pub(crate) fn word_for(&self, tree: &Tree<'_>, node: usize, name: &str) -> Option<&str> {
-        let beside = || self.types_beside.get(self.of(tree, node))?.get(name);
+        let within = || self.types_within.get(self.of(tree, node))?.get(name);
+        let beside = || within().filter(|word| word.1).map(|word| &word.0);
         let word = self.types.get(name).or_else(beside);
         word.map(String::as_str)
+    }
+
+    /// The word that means the same in the text of the module in which this node stands.
+    pub(crate) fn word_within(&self, tree: &Tree<'_>, node: usize, name: &str) -> Option<&str> {
+        let word = self.types_within.get(self.of(tree, node))?.get(name);
+        word.map(|word| word.0.as_str())
     }
 
     pub(crate) fn name(&self, module: usize) -> &str {
@@ -738,16 +753,11 @@ impl Written {
             }
             let Modules {
                 types,
-                types_beside,
+                types_within,
                 ..
             } = &mut self.modules;
-            for types in types_beside.iter_mut().chain([types]) {
-                let before = std::mem::take(types).into_iter();
-                types.extend(before.map(|(name, word)| match called.types.get(&name) {
-                    Some(name) => (name.clone(), word),
-                    None => (name, word),
-                }));
-            }
+            called.name(types);
+            types_within.iter_mut().for_each(|of| called.name(of));
         }
         self.modules.called = called;
     }
@@ -963,8 +973,7 @@ fn read_with(
     let last = Reader::new(&view, &block[block.len() - 1], &block, &program);
     out.modules.hides = last.hides();
     out.modules.types = last.types();
-    // What a module of the program calls the types that the last one has no word for.
-    let beside = (program.iter().zip(&sights)).map(|(&module, sight)| {
+    let within = (program.iter().zip(&sights)).map(|(&module, sight)| {
         let within = Within {
             view: &view,
             module,
@@ -972,14 +981,15 @@ fn read_with(
             program: &program,
             many,
         };
-        let mut types = within.types(&program);
-        types.retain(|name, word| {
-            !out.modules.types.contains_key(name)
-                && last.within().meaning(word).1 == Some(Why::Hidden)
+        let types = within.types(&program).into_iter();
+        let types = types.map(|(name, word)| {
+            let is_unseen = !out.modules.types.contains_key(&name)
+                && last.within().meaning(&word).1 == Some(Why::Hidden);
+            (name, (word, is_unseen))
         });
-        types
+        types.collect()
     });
-    out.modules.types_beside = beside.collect();
+    out.modules.types_within = within.collect();
     // The modules that read the value, and what they see.
     let reader = value.map(|readers| {
         let readers = [readers.line, readers.named].map(|number| &block[number]);
@@ -1791,15 +1801,15 @@ struct Within<'v, 't, 'a> {
 /// The names that stand for something else than their form in a part of the program (LET-08).
 struct Bound<'a> {
     names: Vec<&'a str>,
-    around: Option<Rc<Bound<'a>>>,
+    around: Option<Arc<Bound<'a>>>,
 }
 
 impl<'a> Bound<'a> {
     /// These names inside those around.
-    fn within(names: Vec<&'a str>, around: Option<Rc<Bound<'a>>>) -> Option<Rc<Bound<'a>>> {
+    fn within(names: Vec<&'a str>, around: Option<Arc<Bound<'a>>>) -> Option<Arc<Bound<'a>>> {
         match names.is_empty() {
             true => around,
-            false => Some(Rc::new(Bound { names, around })),
+            false => Some(Arc::new(Bound { names, around })),
         }
     }
 
@@ -1818,9 +1828,9 @@ impl<'a> Bound<'a> {
 /// A form where the words get their names in the program.
 struct Place<'a> {
     node: usize,
-    bound: Option<Rc<Bound<'a>>>,
+    bound: Option<Arc<Bound<'a>>>,
     /// The entries of the island around, which a `send` there names first (PORT-36).
-    own: Rc<HashSet<&'a str>>,
+    own: Arc<HashSet<&'a str>>,
     /// Its words stay as they are.
     stays: bool,
 }
@@ -1834,7 +1844,7 @@ impl<'a> Within<'_, '_, 'a> {
         let mut todo = vec![Place {
             node: form,
             bound: None,
-            own: Rc::default(),
+            own: Arc::default(),
             stays: false,
         }];
         // What names no definition of a module.
@@ -1867,7 +1877,7 @@ impl<'a> Within<'_, '_, 'a> {
                     binders.extend(names_of_entries(tree, children, ":in"));
                     let entries = entries(tree, children).into_iter();
                     let names = entries.filter_map(|entry| tree.children(entry).first());
-                    own = Rc::new(names.map(|&name| self.view.text(name)).collect());
+                    own = Arc::new(names.map(|&name| self.view.text(name)).collect());
                 }
                 let goals = self.view.goals(children);
                 let mut names = Vec::new();
@@ -1921,7 +1931,7 @@ impl<'a> Within<'_, '_, 'a> {
                 Place {
                     node,
                     bound,
-                    own: Rc::clone(&own),
+                    own: Arc::clone(&own),
                     stays,
                 }
             }));

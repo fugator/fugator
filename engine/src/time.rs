@@ -8,8 +8,10 @@
 
 use std::cmp::Ordering;
 
+use crate::Value;
 use crate::civil::Civil;
 use crate::island::SECOND;
+use crate::message;
 use crate::scope::Declared;
 
 /// The reason to stop where more time has gone by than a `Duration` holds.
@@ -176,6 +178,16 @@ pub(crate) fn of_int(seconds: i32) -> i64 {
 /// A time that the engine counts and a program sees, so much longer: it does not go beyond its bound (TIME-49).
 pub(crate) fn longer(before: i64, length: i128) -> i64 {
     bounded(length.saturating_add(before.into()))
+}
+
+/// A `Duration` as a program writes it: the nearest number of seconds, and how much is missing then as another one.
+pub(crate) fn written(units: i64) -> String {
+    let seconds = in_seconds(units.into());
+    let text = format!("(seconds {})", message::written(&Value::Float(seconds)));
+    match units.saturating_sub(of_float(seconds)) {
+        0 => text,
+        left => format!("(+ {text} {})", written(left)),
+    }
 }
 
 /// So many units as a `Duration`, outside its range the nearer bound.

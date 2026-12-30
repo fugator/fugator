@@ -1,22 +1,29 @@
 //! What a tick reads of the pictures, films, sounds and fonts of a program (`87-files`), and what it makes for a
 //! `Folder`.
 
-use std::rc::Rc;
-
 use std::sync::Arc;
 
 use super::cells::Key;
+use super::figure;
 use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
-use super::raster::LARGE;
+use super::raster::{LARGE, MOST_TEXELS};
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Raster};
+use crate::kernel::{Scalar, Step};
 use crate::library::Vector;
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
+use crate::op::Op;
 use crate::part::FAULT;
 use crate::row::Row;
 use crate::scope::{OUTPUT_SIZE, Role};
 use crate::{Size, Value, Voice};
+
+/// Between how many pictures of a folder the texels of a kernel choose at most, and how many texels the pictures of all
+/// such folders of a tick have together: all of them have to be there at once. Where they are more, the CPU loads those
+/// that a texel shows.
+const MOST_PICTURES: i32 = 1 << 8;
+const MOST_TO_CHOOSE_FROM: u128 = 1 << 26;
 
 /// A read of a source, as its role has it.
 #[derive(Clone, Copy)]
@@ -82,7 +89,7 @@ pub(super) fn of_the_film(
     }
 }
 
-fn duration(content: Option<&Arc<Medium>>) -> i64 {
+pub(super) fn duration(content: Option<&Arc<Medium>>) -> i64 {
     content.map_or(0, |content| content.duration())
 }
 
@@ -112,8 +119,8 @@ pub(super) fn stereo(active: &Mask, sample: impl Fn(usize) -> [f32; 2]) -> Colum
 }
 
 /// No voices in so many lanes.
-pub(super) fn silence(lanes: usize) -> Vec<Rc<[Voice]>> {
-    (0..lanes).map(|_| Rc::default()).collect()
+pub(super) fn silence(lanes: usize) -> Vec<Arc<[Voice]>> {
+    (0..lanes).map(|_| Arc::default()).collect()
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -134,6 +141,11 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn silent_sample(&self, active: &Mask) -> Option<Column> {
         let silent = |_| [0.0; 2];
         self.turn.samples.then(|| stereo(active, silent))
+    }
+
+    /// Whether this source begins again at its end.
+    pub(super) fn loops(&self, of: usize) -> bool {
+        self.scoped.outside.sources.devices[of].says(self.tree, ":loop", "true")
     }
 
     /// The sample at this time since the beginning of a source that has this content, for an island on the sample clock
@@ -231,6 +243,13 @@ impl<'t> Walk<'t, '_, '_> {
                 Data::Audio(voices)
             }
             Look::Texture => return self.compute_texture(at, reads, content, active),
+            Look::Model => {
+                let stands = self.turn.stands_in(self.scoped, of);
+                if stands.is_none() {
+                    self.turn.post.asked.lock().unwrap().insert(of);
+                }
+                figure::data(stands, &self.scoped.types).pick(&vec![0; lanes])
+            }
             Look::File => unreachable!("it is read like a port"),
         };
         Ok(Column::new(data, active))
@@ -240,7 +259,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn content_of(&self, of: usize) -> Option<Arc<Medium>> {
         let content = self.turn.reads_content(self.scoped, of);
         if content.is_none() {
-            self.turn.post.asked.borrow_mut().insert(of);
+            self.turn.post.asked.lock().unwrap().insert(of);
         }
         content
     }
@@ -376,7 +395,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let finds = || content.stands(number, onto, every);
                 let stands = match content.names(number) {
                     Some(name) => {
-                        let mut stands = self.turn.post.stands.borrow_mut();
+                        let mut stands = self.turn.post.stands.lock().unwrap();
                         stands.instead_of(of, (name, number), finds)
                     }
                     None => finds(),
@@ -405,17 +424,27 @@ impl<'t> Walk<'t, '_, '_> {
     /// The picture on its raster, or a transparent one. The one that a tick shows is there for the next, which most
     /// often shows the same.
     pub(super) fn picture(&self, of: usize, shown: ToShow) -> Result<Raster, &'static str> {
+        self.counted_picture(of, shown, |size| self.count(size))
+    }
+
+    /// The same, where this counts the texels of one that was not there.
+    fn counted_picture(
+        &self,
+        of: usize,
+        shown: ToShow,
+        count: impl Fn(Extent) -> Result<(), &'static str>,
+    ) -> Result<Raster, &'static str> {
         let onto = shown.onto?;
         let picture = OnARaster {
             of: shown.picture,
             onto,
         };
         let now = self.turn.clock.time(self.turn.k);
-        let mut pictures = self.turn.post.pictures.borrow_mut();
+        let mut pictures = self.turn.post.pictures.lock().unwrap();
         if let Some(raster) = pictures.shown(of, &picture, now) {
             return Ok(raster);
         }
-        self.count(Extent::of(&onto.size))?;
+        count(Extent::of(&onto.size))?;
         let raster = picture.raster(self.turn.by.takes_channels());
         pictures.shows(of, picture, now, &raster);
         Ok(raster)
@@ -449,10 +478,10 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let [name, content] = [name, content].map(|k| self.computed((instance, k)));
         content.data.bring_in(&active)?;
-        let made = |lane: usize| -> Rc<(String, Value)> {
+        let made = |lane: usize| -> Arc<(String, Value)> {
             match name.value(lane) {
-                Value::String(name) if active[lane] => Rc::new((name, content.value(lane))),
-                _ => Rc::new((String::new(), Value::Unit)),
+                Value::String(name) if active[lane] => Arc::new((name, content.value(lane))),
+                _ => Arc::new((String::new(), Value::Unit)),
             }
         };
         let made = (0..active.len()).map(made).collect();
@@ -468,7 +497,7 @@ impl<'t> Walk<'t, '_, '_> {
         active: Mask,
     ) -> Result<Column, &'static str> {
         let args: Vec<&Column> = args.iter().map(|&k| self.computed((instance, k))).collect();
-        let made = |lane: usize| -> Rc<(String, Vec<Value>)> {
+        let made = |lane: usize| -> Arc<(String, Vec<Value>)> {
             let (mut address, mut arguments) = (String::new(), Vec::new());
             if active[lane] {
                 let mut values = args.iter().map(|of| of.value(lane));
@@ -482,7 +511,7 @@ impl<'t> Walk<'t, '_, '_> {
                     }
                 }
             }
-            Rc::new((address, arguments))
+            Arc::new((address, arguments))
         };
         let made = (0..active.len()).map(made).collect();
         Ok(Column::new(Data::OscMessage(made), active))
@@ -490,19 +519,22 @@ impl<'t> Walk<'t, '_, '_> {
 }
 
 impl Builder<'_, '_, '_, '_> {
-    /// What a read of a source gives in a GPU body: the CPU finds it out before, as it is the same in all texels. One
-    /// that is not, such as another picture in each texel, has no kernel.
+    /// What a read of a source gives in a GPU body: the CPU finds it out before, as it is the same in all texels, or it
+    /// brings all pictures of a folder there. Another time of a film in each texel has no kernel.
     pub(super) fn looked_at(&mut self, (body, node): At) -> Result<Held, &'static str> {
         let reads = self.walk.look(node);
         let walk = self.walk;
+        if self.fed.is_some() {
+            return self.looked_at_in_a_sample((body, node), reads);
+        }
         // It counts the time since an event, and so has state.
-        if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File) {
+        if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File | Look::Model) {
             return Err(NO_KERNEL);
         }
         let of = reads.of.expect("the checker saw the source");
         let content = walk.turn.reads_content(walk.scoped, of);
         if content.is_none() {
-            walk.turn.post.asked.borrow_mut().insert(of);
+            walk.turn.post.asked.lock().unwrap().insert(of);
         }
         let content = content.as_ref();
         let declared = &walk.scoped.outside.sources.devices[of];
@@ -523,6 +555,15 @@ impl Builder<'_, '_, '_, '_> {
                     }
                 })
             });
+        }
+        // While something else has to be computed first, no step is known, and this is asked again.
+        if let ("Images", [place]) = (declared.kind.name, &args[..])
+            && matches!(place.what, What::Value)
+            && self.needs.is_empty()
+            && place.step.is_some_and(|place| self.known(place).is_none())
+        {
+            let shown = self.one_of_the_folder(of, content, place, otherwise.as_ref())?;
+            return self.with(shown, otherwise.and_then(|otherwise| otherwise.step));
         }
         let shown = self.found_before(&args, &mut |builder, args, known| {
             let which = match declared.kind.name {
@@ -558,6 +599,89 @@ impl Builder<'_, '_, '_, '_> {
             Ok(What::Raster(builder.image(picture)?).into())
         })?;
         self.with(shown, otherwise.and_then(|otherwise| otherwise.step))
+    }
+
+    /// The picture of a folder at a place that a texel computes: all of them are there to choose from. So the host loads
+    /// each, also one that no texel shows.
+    fn one_of_the_folder(
+        &mut self,
+        of: usize,
+        content: Option<&Arc<Medium>>,
+        place: &Held,
+        otherwise: Option<&Held>,
+    ) -> Result<Held, &'static str> {
+        let walk = self.walk;
+        let declared = &walk.scoped.outside.sources.devices[of];
+        let is_as_the_file = declared.says(walk.tree, ":size", ":original");
+        let count = count(content)?;
+        let which =
+            (0..count).map(|place| in_the_folder(content, &Data::Int(vec![place].into()), 0));
+        let which: Vec<Which> = match count {
+            // An empty folder is as a picture that is not there (FILE-36).
+            0 => vec![Which::Missing],
+            _ if count > MOST_PICTURES => return Err(NO_KERNEL),
+            _ => which.collect(),
+        };
+        let texels = |which: &Which| match (which, content) {
+            (Which::Of(number), Some(content)) if is_as_the_file => {
+                Extent::of(&content.size_of(*number)).texels()
+            }
+            _ => walk
+                .size_of_reference()
+                .map_or(0, |size| Extent::of(&size).texels()),
+        };
+        let texels: Vec<u128> = which.iter().map(texels).collect();
+        if texels.iter().any(|&texels| texels > MOST_TEXELS as u128) {
+            return Err(LARGE);
+        }
+        // They do not count for the rasters of the tick: a body that has no kernel in the end needs only some of them.
+        let mut folders = walk.folders.borrow_mut();
+        folders.insert(of, texels.iter().sum());
+        if folders.values().sum::<u128>() > MOST_TO_CHOOSE_FROM {
+            folders.remove(&of);
+            return Err(NO_KERNEL);
+        }
+        // One raster stands for a picture that is not there; what a texel chooses itself does not.
+        let is_plain = |of: &&Held| matches!(of.what, What::Raster(_)) && of.step.is_none();
+        let plain = otherwise.filter(is_plain);
+        let (mut options, mut are_there) = (Vec::new(), Vec::new());
+        for (k, which) in which.into_iter().enumerate() {
+            let shown = walk.shown(of, content, which).map_err(|_| NO_KERNEL)?;
+            are_there.push(!shown.is_missing);
+            if let Some(otherwise) = plain.filter(|_| shown.is_missing) {
+                options.push(otherwise.clone());
+                continue;
+            }
+            let image = match self.pictures.get(&(of, k)) {
+                Some(image) => *image,
+                None => {
+                    shown.onto.map_err(|_| NO_KERNEL)?;
+                    let picture = walk.counted_picture(of, shown, |_| Ok(()))?;
+                    let image = self.image(picture)?;
+                    self.pictures.insert((of, k), image);
+                    image
+                }
+            };
+            options.push(What::Raster(image).into());
+        }
+        // Counted in a circle, also from a place before the first one.
+        let count = self.push(Step::Literal(Scalar::Int(count.max(1))))?;
+        let mut place = self.number(place)?;
+        for op in [Op::Modulo, Op::Add, Op::Modulo] {
+            place = self.push(Step::Call(op, vec![place, count]))?;
+        }
+        let shown = match &options[..] {
+            [one] => self.with(one.clone(), [place])?,
+            _ => self.chosen(place, &options)?,
+        };
+        match otherwise.filter(|_| plain.is_none()) {
+            None => Ok(shown),
+            Some(otherwise) => {
+                let are_there = self.row(Data::Bool(are_there.into()))?;
+                let is_there = self.number_at(are_there, place)?;
+                self.either(is_there, &shown, otherwise)
+            }
+        }
     }
 
     /// Whether one of these hangs on a value that is not there yet.

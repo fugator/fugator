@@ -1,14 +1,19 @@
 //! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
 //! rehearsal of the recording (ZS-10).
 
+#[path = "../../tests/shared/device.rs"]
+mod device;
+
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use device::StepByStep;
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
@@ -17,6 +22,8 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::refresh::Refresh;
+use fugator::together::{Follower, Leader};
 use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
 use fugator::{Size, Value};
@@ -44,6 +51,7 @@ struct Performance {
     call: Call,
     /// As the window has it.
     lighting: Lighting,
+    refresh: Refresh,
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
@@ -76,17 +84,31 @@ impl Performance {
         has_files: bool,
         parts: Parts,
     ) -> Performance {
+        Performance::called(name, program, has_files, parts, |call| call.mode = mode)
+    }
+
+    /// The same where something in the call is otherwise.
+    fn called(
+        name: &str,
+        program: &str,
+        has_files: bool,
+        parts: Parts,
+        changes: impl FnOnce(&mut Call),
+    ) -> Performance {
         let folder = format!("fugator-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir(&folder).unwrap();
-        let call = Call {
+        let mut call = Call {
             program: folder.join("a.fuga"),
             others: Vec::new(),
             size: SIZE,
             record: Some(folder.join("record.fuga")),
             confirm: false,
-            mode,
+            mode: Mode::Develop,
+            lead: None,
+            follow: None,
         };
+        changes(&mut call);
         std::fs::write(&call.program, program).unwrap();
         if has_files {
             // Those that the part for pictures, films and sounds has for its tests, and a picture of the engine itself.
@@ -98,8 +120,8 @@ impl Performance {
             std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
-        let lighting = Lighting::default();
-        let performer = Performer::of(&call, parts, &lighting, move || {
+        let (lighting, refresh) = (Lighting::default(), Refresh::default());
+        let performer = Performer::of(&call, parts, &lighting, &refresh, move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
@@ -107,6 +129,7 @@ impl Performance {
             folder,
             call,
             lighting,
+            refresh,
             performer,
             woken,
             news: Vec::new(),
@@ -362,6 +385,7 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
     let (_lines, lines) = channel();
     let performance = command::Performance {
         size: call.size,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,
@@ -417,6 +441,7 @@ fn films_photos_and_sounds_are_there_in_every_performance() {
         let parts = Parts {
             device,
             media: Some(files),
+            ..Parts::default()
         };
         let mut performance = Performance::with(name, &stops, true, parts);
         let shows_it = |performance: &mut Performance| {
@@ -457,9 +482,17 @@ fn what_cannot_begin_says_why() {
         record: None,
         confirm: false,
         mode: Mode::Develop,
+        lead: None,
+        follow: None,
     };
     let problem = |call: &Call| {
-        let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
+        let performer = Performer::of(
+            call,
+            Parts::default(),
+            &Lighting::default(),
+            &Refresh::default(),
+            || {},
+        );
         performer.err().unwrap()
     };
     assert!(problem(&call).contains("a.fuga"));
@@ -653,6 +686,96 @@ fn a_wall_without_new_pictures_falls_back() {
     performance.closed();
 }
 
+/// Whether the device of [`held`] is to compute on, and whether it waits for that.
+static HOLDS: AtomicBool = AtomicBool::new(false);
+static WAITS: AtomicBool = AtomicBool::new(false);
+
+/// A device that takes a while for each picture, and longer when it is held.
+struct Held;
+
+impl Device for Held {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        std::thread::sleep(Duration::from_millis(20));
+        while HOLDS.load(Ordering::Relaxed) {
+            WAITS.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        WAITS.store(false, Ordering::Relaxed);
+        StepByStep::default().texels(kernel, sides, outside)
+    }
+}
+
+/// Lets the device go on, also where the test fails: else nobody could wait for the end of the performance.
+struct LetsGo;
+
+impl Drop for LetsGo {
+    fn drop(&mut self) {
+        HOLDS.store(false, Ordering::Relaxed);
+    }
+}
+
+/// CUE-49: whoever presses Panic while a picture computes for long does not wait for it. The walls are black at once, and
+/// behind that they show the picture again that they had.
+#[test]
+fn panic_does_not_wait_for_a_picture() {
+    // With one processor everyone waits for the picture.
+    if std::thread::available_parallelism().is_ok_and(|of| of.get() < 2) {
+        return;
+    }
+    let mut performance = Performance::on("panic", PROGRAM, Some(|| Ok(Box::new(Held))));
+    performance.until(|_, latest| latest.is_some_and(|of| of.number > 3));
+    // One tick more, which nobody has looked at yet.
+    let (view, mut seen) = (performance.performer.view("main"), 0);
+    let ends = Instant::now() + PATIENCE;
+    for _ in 0..2 {
+        while view.shows(&mut seen).is_none() {
+            assert!(Instant::now() < ends, "no picture came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let held = LetsGo;
+    HOLDS.store(true, Ordering::Relaxed);
+    while !WAITS.load(Ordering::Relaxed) {
+        assert!(Instant::now() < ends, "it computes nothing");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Time for the window to take the picture before that.
+    std::thread::sleep(Duration::from_millis(50));
+    let performer = &performance.performer;
+    let before = performer.view("main").shows(&mut 0).unwrap().rgba();
+    let black = rehearsed("(generate (rel 1.0) (fn [p] 0.0))", 1).remove(0);
+    let black = black.unwrap().rgba();
+    assert_ne!(before, black);
+    performer.shows();
+    for seen in [&black, &before] {
+        performer.send("(Panic)".to_string());
+        assert_eq!(shown_until(performer, seen).len(), 1);
+    }
+    assert!(WAITS.load(Ordering::Relaxed), "it still computes");
+    let is_put_out = |news: &News| match news {
+        News::Told(Told::PutOut { is_dark }) => Some(*is_dark),
+        _ => None,
+    };
+    let told: Vec<bool> = performer.news().filter_map(|of| is_put_out(&of)).collect();
+    assert_eq!(told, [true, false]);
+    // The desk says why the picture is black, also with the tick before that and with the next one.
+    performer.send("(Panic)".to_string());
+    while performer.news().all(|of| is_put_out(&of).is_none()) {
+        assert!(Instant::now() < ends, "nobody has heard of it");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(performer.latest().unwrap().shown.is_dark);
+    drop(held);
+    let latest = performance.until(|_, latest| latest.is_some());
+    assert!(latest.unwrap().shown.is_dark);
+    performance.closed();
+}
+
 /// Two windows show the same performance, each at the pace of its own screen: a slow one leaves pictures out and sees the
 /// newest that is there, and neither the other nor the program waits for it.
 #[test]
@@ -823,4 +946,104 @@ fn the_light_goes_on_without_the_program() {
     next(|level, is_last| level == 4 && !is_last);
     drop(lighting);
     next(|_, is_last| is_last);
+}
+
+/// A window that follows another one shows the same pictures in the same ticks, also behind a line, for another version and
+/// for another program. As long as there is none it waits, and says so.
+#[test]
+fn a_window_follows_another() {
+    const STEPS: usize = 5;
+    const LONG: Duration = Duration::from_secs(60);
+    let leader = Leader::at(0).unwrap();
+    let address = format!("127.0.0.1:{}", leader.port());
+    let mut follows = Performance::called("follows", "", false, Parts::default(), |call| {
+        // What the leader says of that counts.
+        (call.size, call.record) = (Size::Of(1, 1), None);
+        call.follow = Some(Follower::of(&address));
+    });
+    let waits = |news: &News| matches!(news, News::Ended(Some(why)) if why.contains("waits for"));
+    follows.until(|news, _| news.iter().any(waits));
+
+    let leads = |name: &str, program: &str| {
+        Performance::called(name, program, false, Parts::default(), |call| {
+            (call.mode, call.lead) = (Mode::Show, Some(leader.clone()));
+        })
+    };
+    let show_the_same = |leads: &mut Performance, follows: &mut Performance| {
+        let mut shown = [BTreeMap::new(), BTreeMap::new()];
+        let begun = Instant::now();
+        let both = |shown: &[BTreeMap<usize, Picture>; 2]| {
+            let there = shown[0].keys();
+            there.filter(|tick| shown[1].contains_key(tick)).count()
+        };
+        while both(&shown) < STEPS {
+            assert!(begun.elapsed() < LONG, "they show other ticks");
+            for (of, shown) in [&mut *leads, &mut *follows].into_iter().zip(&mut shown) {
+                let latest = of.until(|_, latest| latest.is_some()).unwrap();
+                shown.insert(latest.number, latest.picture.expect("a picture"));
+            }
+        }
+        for (number, picture) in &shown[0] {
+            if let Some(there) = shown[1].get(number) {
+                assert_eq!(picture, there, "tick {number}");
+                assert_eq!(picture.size(), (4, 2));
+            }
+        }
+    };
+    let mut first = leads("leads", PROGRAM);
+    let is_told = |of: &News| matches!(of, News::Follows(_, Mode::Show));
+    follows.until(|news, _| news.iter().any(is_told));
+    follows.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
+    show_the_same(&mut first, &mut follows);
+    follows.performer.send("light 0.75".to_string());
+    first.until(|news, _| is_taken(news));
+    follows.until(|news, _| is_taken(news));
+    show_the_same(&mut first, &mut follows);
+    let other = PROGRAM.replace("0.0001", "0.0002");
+    // In a show the text of a program is read anew, too.
+    first.saves(&other);
+    let is_swapped = |of: &News| matches!(of, News::Told(Told::Swapped { .. }));
+    first.until(|news, _| news.iter().any(is_swapped));
+    follows.until(|news, _| news.iter().any(is_swapped));
+    show_the_same(&mut first, &mut follows);
+
+    let project = follows.news.iter().rev().find_map(|of| match of {
+        News::Told(Told::Swapped { project, .. }) => Some(project.clone()),
+        _ => None,
+    });
+    let project = project.unwrap();
+    assert_eq!((project.text(), project.mode()), (&*other, Mode::Show));
+    assert!(project.can_change().unwrap_err().contains(&address));
+
+    // The next program of the leader is another show.
+    first.closed();
+    follows.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    let mut second = leads("leads-again", PHOTO);
+    follows.until(|news, _| news.iter().any(|of| begins(of, PHOTO)));
+    show_the_same(&mut second, &mut follows);
+    second.closed();
+    // Also where it waits it closes at once.
+    let begun = Instant::now();
+    follows.closed();
+    assert!(begun.elapsed() < PATIENCE / 2);
+}
+
+/// LAG-21, LAG-26, LAG-29: `main` computes as many pictures as the window says that its screen shows, also where that
+/// changes, and the recording says it, too.
+#[test]
+fn the_window_says_how_many_pictures_a_second_there_are() {
+    let program = "(Venue F (Output wall :display 1))
+(output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (/ 1.0 (seconds tick-dt)))";
+    let mut performance = Performance::of("refresh", program);
+    for rate in [240, 24] {
+        performance.refresh.is(Some(1000 * rate), Vec::new());
+        let rate = rate.to_string();
+        performance
+            .until(|_, latest| latest.is_some_and(|of| of.shown.value.as_deref() == Some(&*rate)));
+    }
+    let record = performance.closed();
+    let lines = record.lines().filter_map(|line| line.split_once(":shows "));
+    let lines: Vec<&str> = lines.map(|(_, rate)| rate).collect();
+    assert_eq!(lines, ["240", "24"], "{record}");
 }
