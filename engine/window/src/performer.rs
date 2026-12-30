@@ -551,6 +551,8 @@ impl Stage {
             look: Some(&mut look),
             values: Some(self.sight.values()),
             costs: Some(self.sight.costs()),
+            // Beside them it shows which cue is on, and how the machines stand.
+            rests: false,
         };
         perform_and_look(project, &performance, device, in_short, watches, &mut hear)
     }
