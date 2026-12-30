@@ -193,6 +193,22 @@ Ein Loch, in das nur eine andere Methode passt, ändert nichts:
   (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x)))))
 ```
 
+Nennt ein GPU-Körper einen Operator nur, zählt er auch neben einem Loch wie einer, den nichts aufruft. Wo er liefe, weiß das Modell nicht (Kasten `rates`), ebenso wenig bei einer Methode, die nur ein Loch in ihr selbst aufrufen kann:
+
+```fuga clean open=rates unfinished=5 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] x))
+(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y (seconds now)))))
+(defop erstes [(x Float) (f (Fn [Float] Float))] -> Float x)
+(generate (rel 1.0) (fn [p] (+ (hell _) (erstes p.uv.x kette))))
+```
+
+```fuga clean open=rates unfinished=2
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (+ (iterate x 3 (fn [y i] (* y 0.5))) (hell _))))
+(seconds now)
+```
+
 Steht das Loch auf der CPU, bleibt die Schleife, was sie dort ist:
 
 ```fuga clean value=[4.0|5.0] unfinished=3
@@ -269,28 +285,26 @@ def runs_on(facts):
     """For each defop, method and fn, by its place, the sides on which the program runs it: 'CPU', 'GPU' or both."""
     if 'runs-on' not in facts.notes:                      # once: every loop asks for it
         facts.notes['runs-on'] = {}
-        follow([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
+        follow([(None, frozenset(), 'CPU')], facts)
         for function in functions(facts):
             begin(function, facts)
     return facts.notes['runs-on']
 
 
 def follow(found, facts):
-    """Notes where these bodies compute, each given with what its names are worth and with its side, and those that they run: what is
-    called there, also through a parameter (functions_from in 66-gpu), what a form gets that is no way to give it on, and what the
-    library mixes with there, on the GPU where it mixes texel by texel (FADE-52)."""
+    """Notes on which side these functions compute, each given by its place, None for what stands in none, with what its names are worth
+    and with its side, and those that they run: what is called there, also through a parameter (functions_from in 66-gpu), what a form
+    gets that is no way to give it on, and what the library mixes with there, on the GPU where it mixes texel by texel (FADE-52)."""
     given = [e for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let')) for e in n.items if is_function(final_type(e, typing(facts)))]
-    for place, worth, side in found:                      # it grows while it is read
-        around = function_around(place, facts)
-        if around is not None:
-            facts.notes['runs-on'].setdefault(around.path, set()).add(side)
-        here = lambda path: lies_in(path, place) and function_around(path, facts) is around
+    for around, worth, side in found:                     # it grows while it is read
+        facts.notes['runs-on'].setdefault(around, set()).add(side)
+        here = lambda path: getattr(function_around(path, facts), 'path', None) == around
         run = [(on_the_gpu(call.path, facts), function, call) for call, head in facts.notes.get('calls', []) if here(call.path)
                for function in functions_from(head.path, worth, facts)]
         run += [(on_the_gpu(e.path, facts), function, None) for e in given if here(e.path) for function in functions_from(e.path, worth, facts)]
         run += [(texels or on_the_gpu(use.path, facts), (form.path, frozenset(), None), None) for use in mixes(facts) if here(use.path)
                 for texels in (True, False) for form in ways_led(use, worth, facts, texels)]
-        begun = [(*body, 'GPU' if gpu else side) for gpu, function, call in run for body in bodies_of(function, facts, call, worth)]
+        begun = [(function[0], known, 'GPU' if gpu else side) for gpu, function, call in run for place, known in bodies_of(function, facts, call, worth)]
         found += [entry for entry in dict.fromkeys(begun) if entry not in found]
 
 
@@ -301,17 +315,16 @@ def begin(function, facts):
         facts.notes['runs-on'][function.path] = set()
         calls = [u.path for u in facts.uses if left_open(u, facts) and any(m is function for m in led_to(u, facts))]
         sides = set().union(*(computes_on(p, facts) for p in calls)) or computes_on(function.path, facts)
-        follow([(*body, side) for side in sorted(sides) for body in bodies_of((function.path, frozenset(), None), facts)], facts)
+        follow([(function.path, known, side) for side in sorted(sides) for place, known in bodies_of((function.path, frozenset(), None), facts)], facts)
 
 
 def computes_on(path, facts):
     """The sides on which the part at this place computes: as the text writes it, or where the function runs in whose body it stands."""
     if on_the_gpu(path, facts):
         return {'GPU'}
-    around = function_around(path, facts)
+    around, runs = function_around(path, facts), runs_on(facts)
     if around is None:
         return {'CPU'}
-    runs = runs_on(facts)
     begin(around, facts)
     return runs[around.path]
 
