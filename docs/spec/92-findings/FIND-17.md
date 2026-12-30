@@ -509,3 +509,9 @@ Zwei Raster können gleich groß werden ([[FAIL-37]]), und ein Operator, der noc
 (let [f (fn [] (entered?))]
   (if true (let [h (reicht f)] 1) 0))
 ```
+
+Was ein Operator bekommt, der noch nicht dasteht, muss nicht in den GPU-Körper kommen, der aus seinem Ergebnis wird:
+
+```fuga clean value=_ unfinished=1 size=2x1
+(generate (rel 1.0) (_ [1 2]))
+```

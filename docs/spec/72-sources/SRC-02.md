@@ -38,13 +38,28 @@ Ein Eingang liest den Ausgang `pen`; ohne Drehbuch kommt nichts an:
   1)
 ```
 
+Heißt eine Island so und ist ihr Kopf falsch, oder heißen zwei Islands so, gilt der Name wie ein Loch ([[FIND-12]], [[TYPE-33]]), und was am Lesen hängt, bekommt keinen zweiten Befund ([[TYPE-36]]):
+
+```fuga finding=E-FORM-03@1,E-NAME-02@2
+(defisland stift :tick x :out [(n Int :init 0)] (send 1 -> n))
+(Pen stift)
+(port stift n)
+```
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(defisland stift :tick 60 :out [(pen (Events Int))] (send 1 -> pen))
+(defisland stift :tick 60 :out [(pen (Events Float))] (send 1.0 -> pen))
+(Pen stift)
+(for-each [p (port stift pen)] (+ p 1))
+```
+
 ## Modell
 
 ```python
 @rule('SRC-02')
 def no_device_output(facts):
     heads = island_heads(facts.top)
-    devices = {d.items[1].text for d in facts.notes.get('devices', []) if not unfinished(d)} - set(heads)
+    devices = {d.items[1].text for d in facts.notes.get('devices', []) if not unfinished(d)} - {*written_islands(facts.top)}
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         if q.text in devices and output_of(heads, q.text, n.text) is None:

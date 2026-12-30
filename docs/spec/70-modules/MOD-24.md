@@ -159,6 +159,30 @@ In einer Form, in der der Prüfer nichts prüft ([[FIND-10]]), steht der Befund 
 (not (a/f))
 ```
 
+Auch ein Record, ein Enum und ein Interface nicht. Mit `x` beginnt der Name zudem klein:
+
+```fuga finding=E-NAME-04@1,E-NAME-04@1
+(defenum x/Ort (Hier) (Dort))
+1
+```
+
+```fuga finding=E-NAME-04@1,E-NAME-04@1
+(definterface x/Hell [t] (hell [(x t)] -> Int))
+1
+```
+
+```fuga finding=E-NAME-04@1,E-NAME-04@1
+(defrecord x/Ort (a Int))
+1
+```
+
+Mit einem großen Vorsatz bleibt der eine Fehler:
+
+```fuga finding=E-NAME-04@1
+(defenum F/Ort (Hier) (Dort))
+1
+```
+
 ## Modell
 
 Ein Name ohne Vorsatz lässt sich binden:
@@ -170,7 +194,10 @@ Ein Name ohne Vorsatz lässt sich binden:
 ```python
 @rule('MOD-24')
 def prefix_bound(facts):
-    for b in facts.bindings:
-        if (is_prefixed(b.name) or b.name.startswith(';')) and not unchecked(node_at(facts, b.place), facts, False):
-            yield Finding('E-NAME-04', b.line, 'einen Namen mit Vorsatz bindet nichts')
+    named = [(b.name, b.line, node_at(facts, b.place)) for b in facts.bindings]
+    named += [(name.text, line, form) for name, kind, enum, line in type_names_of(facts) if kind != 'case'
+              for form in [node_at(facts, name.path[:-1])] if form.items[0].text != 'defrecord']                 # the own name of an enum or an interface no expression uses: it has no binding
+    for name, line, form in named:
+        if (is_prefixed(name) or name.startswith(';')) and not unchecked(form, facts, False):
+            yield Finding('E-NAME-04', line, 'einen Namen mit Vorsatz bindet nichts')
 ```

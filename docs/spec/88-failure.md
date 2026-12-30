@@ -203,7 +203,7 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
     def one_of(found, otherwise):
         return otherwise() if unlike(found) else functools.reduce(either, found)
     own, reading = of_their_own(facts)
-    if is_blank(node) or is_call(node) and is_blank(node.items[0]):
+    if is_blank(node) or is_call(node) and is_blank(node.items[0]) or any(use.path in (node.path, node.path + (0,)) for use in loose_uses(facts)):
         return None                                       # also of an operator that is not chosen yet, the text says nothing
     if node.path in seen:
         return shown(node.path, *map(value, args))
@@ -454,8 +454,7 @@ def effects_kept(facts):
                         else f'die Wirkung an {target}', 'events' if to_events(n, facts) else 'effect', True))
     out += [Stays(call.path, f'die Wirkung in {callee.items[1].text}', 'effect', True) for call, callee in operator_calls(facts)
             if in_body(callee, effect_places(facts), facts)]
-    heads = island_heads(facts.top)
-    ports = [e for head in heads.values() for side in (':in', ':out') for e in entries(head, side)] + list(heads.outside.values())
+    ports = [e for node in facts.notes.get('islands', []) for side in (':in', ':out') for e in entries(island_head(node), side)] + list(heads_in(facts).outside.values())
     out += [Stays(e.node.path, f'der Port {e.name.text}' if is_name(e.name) else f'der Ausgang {text_of(e.node.items[1])}', 'effect') for e in ports]    # the content of a File has no name
     return out + [Stays(tree.path, f'der Ausgang {text_of(tree.items[1])}', 'effect') for tree in facts.notes.get('stored', [])]
 

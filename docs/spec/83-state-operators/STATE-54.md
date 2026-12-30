@@ -201,6 +201,22 @@ Der Hinweis nennt keinen Text der Stelle, denn auch ein bloßes `*` als Funktion
 ['Tempo mal Zeit']
 ```
 
+Welches `takt` gemeint ist und ob es `tempo` liest, zeigt erst die Reparatur ([[TYPE-33]]), welches auch oben steht:
+
+```fuga finding=E-NAME-02@3
+(Control tempo :default 1.0 :range [0 4])
+(defop takt [] -> Float (control tempo))
+(defop takt [] -> Float 1.0)
+(* (takt) (seconds now))
+```
+
+```fuga finding=E-NAME-02@3
+(Control tempo :default 1.0 :range [0 4])
+(defop takt [] -> Float 1.0)
+(defop takt [] -> Float (control tempo))
+(* (takt) (seconds now))
+```
+
 ## Modell
 
 ```python
