@@ -220,6 +220,7 @@ impl Shell {
         let performer = performer?;
         let name = call.program.file_name().unwrap_or_default();
         let mut desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
+        desk.is_in(call.mode);
         desk.keeps_places_in(beside(&call.program));
         desk.keeps_mapping_in(mapping::beside(&call.program));
         desk.takes_over(std::mem::take(&mut self.unsent));
@@ -240,7 +241,7 @@ impl Shell {
     /// Whether the window can close. Where something is typed and not sent, it says so, once.
     fn lets_go(&mut self) -> bool {
         if let Some(Stage { desk, .. }) = &mut self.stage {
-            return desk.lets_go();
+            return desk.lets_go(Instant::now());
         }
         let lets_go = self.unsent.lets_go();
         self.start.trouble(self.unsent.warns());
@@ -393,6 +394,11 @@ impl Shell {
         let Some(first) = dropped.first() else {
             return;
         };
+        if let Some(Stage { desk, .. }) = &mut self.stage
+            && !desk.allows("a program that is dropped on the window")
+        {
+            return self.asks_for_a_frame();
+        }
         if let Some(program) = dropped.iter().find(|of| is_program(of)) {
             self.leaves_whole_screen();
             return self.chooses(program.clone());
@@ -683,6 +689,9 @@ impl Shell {
         };
         let is_whole = self.beamers.all()[at].projector.fills().is_some();
         let is_for_the_program = self.strikes(event, is_whole, false);
+        if !is_for_the_program && self.is_held(event, is_whole) {
+            return;
+        }
         let beamer = &mut self.beamers.all_mut()[at];
         let (id, projector) = (beamer.id, &mut beamer.projector);
         match event {
@@ -722,6 +731,24 @@ impl Shell {
             }
             _ => {}
         }
+    }
+
+    /// Whether a show is on, and this would take the picture of a projector away.
+    fn is_held(&mut self, event: &WindowEvent, is_whole: bool) -> bool {
+        let is_an_end = match event {
+            WindowEvent::CloseRequested => true,
+            WindowEvent::KeyboardInput { event, .. } => {
+                let ends = [NamedKey::F11, NamedKey::Escape].map(Key::Named);
+                is_whole && event.state.is_pressed() && ends.contains(&event.logical_key)
+            }
+            _ => false,
+        };
+        let Some(Stage { desk, .. }) = self.stage.as_mut().filter(|_| is_an_end) else {
+            return false;
+        };
+        let is_held = !desk.allows("the picture on the projector");
+        self.asks_for_a_frame();
+        is_held
     }
 
     fn asks_for_a_frame(&self) {

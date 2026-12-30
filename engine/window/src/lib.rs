@@ -7,6 +7,7 @@
 pub mod areas;
 mod beamers;
 mod canvas;
+pub mod cues;
 pub mod desk;
 mod fonts;
 pub mod kept;
@@ -17,6 +18,7 @@ mod log;
 pub mod mapping;
 pub mod paint;
 pub mod performer;
+pub mod press;
 pub mod projector;
 pub mod report;
 pub mod sheet;
