@@ -133,3 +133,12 @@ Ein Name `port`, den das Programm bindet, liest keinen Port ([[LET-08]]):
       y (port 1)]
   (every-when true y))
 ```
+
+Welches `tipps` gemeint ist, zeigt erst die Reparatur ([[TYPE-33]]), und nur eines gibt Events:
+
+```fuga finding=E-NAME-02@2
+(defop tipps [] -> (Events Int) (port main e :read :all))
+(defop tipps [] -> (List Int) [1])
+(send 1 -> e)
+(every-when true (count (tipps)))
+```

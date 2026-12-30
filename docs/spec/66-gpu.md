@@ -627,12 +627,13 @@ def bodies_lifted(facts):
 def computed_per_element(nodes, facts, also=()):
     """The bodies that compute per element, and those they reach, each as (its place, what the names are worth there, the line
     of the call or of the name that leads there, None for what stands there itself): of the function that comes to each of
-    these nodes, whoever gives it, or the node itself where it is a body; and these also."""
-    found = list(also)
+    these nodes, whoever gives it, or the node itself where it is a body; and these also. What an operator that is not
+    chosen yet gets there, it may leave be (FIND-17)."""
+    found, bodies = list(also), [body.path for body in pool_bodies(facts)]
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
-        found += begun or [(node.path, worth, None) for worth in there]
+        found += begun or [(node.path, worth, None) for worth in there if node.path in bodies or not not_chosen(node.path, facts)]
     return bodies_reached(list(dict.fromkeys(found)), facts)
 
 
