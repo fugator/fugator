@@ -132,7 +132,7 @@ impl Field {
     fn lets_go(&mut self) -> bool {
         match &mut self.shows {
             Shows::Text(text) => text.lets_go(),
-            Shows::Desk(desk, _) => desk.lets_go(),
+            Shows::Desk(desk, _) => desk.lets_go(Instant::now()),
         }
     }
 
@@ -683,7 +683,7 @@ fn nothing_typed_is_lost_unasked() {
     let project = folder.project("a.fuga");
     let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
     desk.hears(News::Begins(project.performing()));
-    assert!(desk.lets_go(), "nothing is typed");
+    assert!(desk.lets_go(Instant::now()), "nothing is typed");
     let mut field = Field::with(Shows::Desk(Box::new(desk), Box::default()));
     field.goes_before("1.0");
     field.types("1");

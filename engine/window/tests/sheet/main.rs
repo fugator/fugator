@@ -4,6 +4,7 @@
 mod chosen;
 mod copied;
 mod grouped;
+mod looks;
 mod nodes;
 mod score;
 mod typed;

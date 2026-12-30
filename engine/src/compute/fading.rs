@@ -372,6 +372,10 @@ impl Builder<'_, '_, '_, '_> {
             let seconds = self.outside(Scalar::Float(in_seconds(length)))?;
             return self.number(&seconds);
         }
+        // It is another one in each sample.
+        if self.fed.is_some() {
+            return Err(NO_KERNEL);
+        }
         let lanes = self.elements.as_ref().ok_or(NO_KERNEL)?.lanes;
         let mut lengths = vec![length; lanes.len()];
         // Where a `reset-when` takes away what has passed, it takes the weights and what a `smooth` holds

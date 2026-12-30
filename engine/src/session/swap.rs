@@ -132,7 +132,7 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                if ended(sides[0], node, &before.cells) {
+                if ended(sides[0], node, &before.cells.settled()) {
                     lost = Firm::Yes;
                 }
                 continue;
@@ -145,7 +145,7 @@ impl Session {
             let of_island = carried(
                 sides,
                 bodies.roots(),
-                &before.cells,
+                &before.cells.settled(),
                 before.exact,
                 &hints,
                 ahead,

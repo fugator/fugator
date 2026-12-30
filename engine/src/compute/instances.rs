@@ -87,6 +87,8 @@ pub(super) struct Frame {
     outward: usize,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Rc<Column>>>,
+    /// The places of those, some of them more than once: a program has far more nodes than most ticks compute.
+    filled: Vec<usize>,
     /// For a node that is computed and has no value in some lanes, why (FAIL-01).
     lacks: Notes<Lacks>,
     /// For each call of a `defop` in it and each `for-each` that has begun, the instance it computes in.
@@ -169,6 +171,7 @@ impl Frame {
             around: None,
             outward: 0,
             columns: Vec::new(),
+            filled: Vec::new(),
             lacks: Notes::default(),
             called: Notes::default(),
             begun: Notes::default(),
@@ -188,6 +191,7 @@ impl Frame {
     fn becomes(&mut self, frame: Frame, nodes: usize) {
         *self = Frame {
             columns: std::mem::take(&mut self.columns),
+            filled: std::mem::take(&mut self.filled),
             lacks: std::mem::take(&mut self.lacks),
             called: std::mem::take(&mut self.called),
             begun: std::mem::take(&mut self.begun),
@@ -202,7 +206,9 @@ impl Frame {
 
     /// Nothing is left of it but its memory.
     fn empty(&mut self) {
-        self.columns.clear();
+        for place in self.filled.drain(..) {
+            self.columns[place] = None;
+        }
         self.lacks.0.clear();
         self.called.0.clear();
         self.begun.0.clear();
@@ -272,6 +278,31 @@ impl Frame {
         !self.stateless && self.deep == 0
     }
 
+    /// Whether it computes on the GPU, as for each texel (GPU-01).
+    pub(super) fn computes_on_the_gpu(&self) -> bool {
+        self.on_the_gpu
+    }
+
+    /// The nodes of its code.
+    pub(super) fn nodes(&self) -> Range<usize> {
+        self.base..self.base + self.columns.len()
+    }
+
+    /// Each node of its code that has a value in some lane, or none and why.
+    pub(super) fn all_computed(
+        &self,
+    ) -> impl Iterator<Item = (usize, Option<&Rc<Column>>, Option<&Lacks>)> {
+        let columns = self.columns.iter().enumerate();
+        columns.filter_map(|(k, column)| {
+            let node = self.base + k;
+            let lacks = match self.lacks.0.is_empty() {
+                true => None,
+                false => self.lacks.get(node),
+            };
+            (column.is_some() || lacks.is_some()).then_some((node, column.as_ref(), lacks))
+        })
+    }
+
     pub(super) fn made_for(&self) -> usize {
         self.made_for
     }
@@ -316,6 +347,11 @@ impl Frame {
         self.columns[node - self.base].as_deref()
     }
 
+    /// Nothing is computed any more for these nodes.
+    pub(super) fn forget(&mut self, nodes: Range<usize>) {
+        self.columns[nodes.start - self.base..nodes.end - self.base].fill(None);
+    }
+
     /// So many lanes, of which the new ones have computed nothing and see nothing yet.
     fn grow(&mut self, lanes: usize) {
         fn grow<T>(seen: &mut Option<(T, Lanes)>, lanes: usize) {
@@ -345,7 +381,10 @@ impl Frame {
     pub(super) fn set(&mut self, node: usize, column: impl Into<Rc<Column>>) {
         let column = column.into();
         match &mut self.columns[node - self.base] {
-            place @ None => *place = Some(column),
+            place @ None => {
+                *place = Some(column);
+                self.filled.push(node - self.base);
+            }
             place => {
                 let mut old = place.take().map(Rc::unwrap_or_clone);
                 Column::keep(&mut old, Rc::unwrap_or_clone(column));
@@ -362,6 +401,7 @@ impl Frame {
     /// A node that has not been computed takes the column of another one.
     pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
         self.columns[node - self.base] = Some(column);
+        self.filled.push(node - self.base);
     }
 
     /// Why this node has no value, in each lane in which it is computed and has none.
@@ -467,6 +507,18 @@ impl Frames {
     /// Whether this tick has made the instance.
     pub(super) fn has(&self, instance: usize) -> bool {
         self.place(instance).is_some()
+    }
+
+    /// All that this tick has made and somebody may still read.
+    pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Frame)> {
+        let numbers = self.places.iter().zip([0, STATELESS]);
+        let numbers = numbers.flat_map(|(of, first)| {
+            of.iter()
+                .enumerate()
+                .map(move |(k, &place)| (first + k, place))
+        });
+        let made = numbers.filter(|&(_, place)| place != NOWHERE);
+        made.map(|(instance, place)| (instance, &self.all[place]))
     }
 
     pub(super) fn get_mut(&mut self, instance: &usize) -> Option<&mut Frame> {
@@ -768,6 +820,7 @@ impl<'t> Walk<'t, '_, '_> {
         inside.extend(self.applied.remove(&at).into_iter().flat_map(callees));
         let mut elements = 0;
         while let Some(instance) = inside.pop() {
+            self.looks_at(instance);
             if let Some(frame) = self.frames.get_mut(&instance) {
                 self.places -= weight(frame.columns.len(), frame.lanes);
                 elements += frame.elements;
@@ -912,6 +965,7 @@ impl<'t> Walk<'t, '_, '_> {
             ..Frame::top()
         };
         self.frames.insert(callee, frame, nodes);
+        self.is_made_for(callee, base, at);
         Ok(callee)
     }
 
