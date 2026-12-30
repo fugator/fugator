@@ -263,7 +263,7 @@ impl Fragment {
                     rasters.push(raster.clone());
                     continue;
                 }
-                Some(Takes::Between) => between(texels, &hits.corners),
+                Some(Takes::Between) => between(texels, &hits.corners, 1),
                 Some(Takes::First) => texels.pick(&firsts),
                 Some(Takes::Point(part)) => hits.points[part].clone(),
                 Some(Takes::Element) => texels.pick(&hits.elements),
