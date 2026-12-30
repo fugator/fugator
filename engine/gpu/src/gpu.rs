@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::pin::pin;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
@@ -436,7 +435,7 @@ impl Gpu {
     ) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let lanes = width * height;
-        let made = made.map(|made| -> Rc<dyn There> { Rc::new(made) });
+        let made = made.map(|made| -> Arc<dyn There> { Arc::new(made) });
         let own = sheet.words.len();
         let all = own + sheet.made;
         let mut rasters: Vec<_> = made.iter().map(|made| (Slice::There(made), own)).collect();
@@ -591,7 +590,7 @@ fn one_after_another(rasters: &[Raster<'_>]) -> (Vec<usize>, usize) {
             Slice::Int(texels) => texels.as_ptr().cast(),
             Slice::Float(texels) => texels.as_ptr().cast(),
             Slice::Bool(texels) => texels.as_ptr().cast(),
-            Slice::There(there) => Rc::as_ptr(there).cast(),
+            Slice::There(there) => Arc::as_ptr(there).cast(),
         };
         (memory, raster.texels.len())
     };
@@ -828,6 +827,7 @@ const DIVIDES: &str = "(let [t (+ (prev t 0) 1)
 #[test]
 fn work_that_finds_no_memory_gives_nothing() {
     use std::cell::Cell;
+    use std::rc::Rc;
     for gpu in Gpu::all() {
         let kernels = Rc::new(Cell::new(0));
         let asked = Rc::clone(&kernels);
@@ -855,7 +855,7 @@ pub(crate) fn finds_no_memory(gpu: &Gpu) {
 }
 
 #[cfg(test)]
-fn there(texels: &Computed) -> &Rc<dyn kernel::There> {
+fn there(texels: &Computed) -> &Arc<dyn kernel::There> {
     match texels {
         Computed::There(there) => there,
         Computed::Here(_) => panic!("they did not stay there"),
@@ -882,6 +882,7 @@ fn a_tick_stops_that_finds_no_memory() {
 #[test]
 fn each_pass_speaks_for_itself() {
     use std::cell::RefCell;
+    use std::rc::Rc;
 
     use fugator::kernel::Beyond;
     for gpu in Gpu::all() {
@@ -909,6 +910,7 @@ fn each_pass_speaks_for_itself() {
 #[test]
 fn many_passes_do_not_wait_together() {
     use std::cell::Cell;
+    use std::rc::Rc;
     let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
                      (sum (fold r (range 2100) (fn [a i] (+ (* a 0.5) (float i))))))";
     for gpu in Gpu::all() {

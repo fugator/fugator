@@ -8,7 +8,7 @@
 //! A loop is left there, and without state it begins anew for the lanes that go on.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::Loop;
@@ -25,7 +25,7 @@ impl Lack {
     /// What fails with this text (FAIL-14, FAIL-18).
     pub(super) fn of(text: &str) -> Lack {
         Lack {
-            text: Rc::from(text),
+            text: Arc::from(text),
             unfinished: false,
             is_too_deep: false,
         }

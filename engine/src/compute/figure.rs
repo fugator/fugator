@@ -2,7 +2,6 @@
 //! is there without a value for each.
 
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use crate::Value;
@@ -95,7 +94,7 @@ fn of_a_figure(figure: &Figure) -> Data {
     ];
     let images = images
         .iter()
-        .map(|image| Raster::new(Extent::of(&image.size()), Rc::new(image.data(false))));
+        .map(|image| Raster::new(Extent::of(&image.size()), Arc::new(image.data(false))));
     let list = |of: Data, many| Data::List(Lists::of_lengths([many], of));
     record(
         Figured::Model,

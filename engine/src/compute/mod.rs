@@ -156,7 +156,7 @@ use crate::column::LOST;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::check::{LARGE_TYPES, Typed};
 use crate::column::{Column, Data, Mask, Pools};
@@ -241,7 +241,7 @@ impl Task {
     ) -> impl Iterator<Item = Task> {
         nodes.into_iter().map(move |node| Task {
             at: (instance, node),
-            active: Rc::clone(active),
+            active: active.clone(),
         })
     }
 }
@@ -275,7 +275,7 @@ impl Todo {
 /// What a tick writes to a cell.
 struct Written {
     place: Key,
-    column: Rc<Column>,
+    column: Arc<Column>,
     /// The cell holds just this: whoever wrote it down has looked which numbers are finite.
     is_taken: bool,
 }
@@ -382,7 +382,7 @@ struct Walk<'t, 'a, 'r> {
     aggregates: RefCell<Aggregates>,
     /// The strangers: keywords that kernels take from outside, as from a message or a cell, and that do
     /// not stand in the text.
-    strangers: RefCell<Vec<Rc<str>>>,
+    strangers: RefCell<Vec<Arc<str>>>,
     /// The elements in which a `new-id` has made an `Id`, each by the keys and the ranks of itself and of those
     /// around it, with its number.
     makers: RefCell<HashMap<Vec<(ElementKey, usize)>, usize>>,
@@ -680,7 +680,7 @@ impl<'t> Walk<'t, '_, '_> {
             let mut is_new = std::mem::take(&mut next.is_new);
             let waits_in = next.waits_in.take();
             let mut active: Mask = match self.column(at) {
-                None if !self.lacks_any => Rc::clone(&next.task.active),
+                None if !self.lacks_any => next.task.active.clone(),
                 _ => self.missing(at, &next.task.active).into(),
             };
             if is_new
@@ -698,7 +698,7 @@ impl<'t> Walk<'t, '_, '_> {
                 continue;
             }
             if !active.contains(&true) {
-                let task = Rc::clone(&next.task.active);
+                let task = next.task.active.clone();
                 self.ends_without_a_value(at);
                 let is_needed = by + 1 < todo.len();
                 match is_needed && self.reaches_the_limit && self.is_given_up(at, &task) {
@@ -779,7 +779,7 @@ impl<'t> Walk<'t, '_, '_> {
                     } else {
                         todo[done..].reverse();
                         if asks_once || self.asks_no_more(at, &active) {
-                            todo[done - 1].waits_in = Some(Rc::clone(&active));
+                            todo[done - 1].waits_in = Some(active.clone());
                         }
                     }
                 }
@@ -815,7 +815,7 @@ impl<'t> Walk<'t, '_, '_> {
             let compared = self.compared(at);
             self.more_steps(compared.saturating_mul(active.len()))?;
             self.parts += compared;
-            let column = self.compute(at, Rc::clone(&active))?;
+            let column = self.compute(at, active.clone())?;
             let active = match self.failed.take() {
                 None => active,
                 Some(why) => {
@@ -829,7 +829,7 @@ impl<'t> Walk<'t, '_, '_> {
             let column = match column.active == active {
                 true => column,
                 false => Column {
-                    active: Rc::clone(&active),
+                    active: active.clone(),
                     ..column
                 },
             };
@@ -857,7 +857,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn takes_over(
         &mut self,
         (instance, node): Key,
-        literal: Rc<Column>,
+        literal: Arc<Column>,
     ) -> Result<(), &'static str> {
         self.more_steps(EXPRESSION + 1)?;
         let literal = self.shows((instance, node), literal);
@@ -868,7 +868,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The column of another node that is that of this one as it is: that of what a name stands for, or
     /// of the last expression of a body or of an operator that is called.
-    fn of_another(&self, at: Key, active: &Mask) -> Option<Rc<Column>> {
+    fn of_another(&self, at: Key, active: &Mask) -> Option<Arc<Column>> {
         let (instance, id) = at;
         if self.frames[&instance].column(id).is_some() || self.is_an_unfinished_kernel(id) {
             return None;
@@ -904,7 +904,7 @@ impl<'t> Walk<'t, '_, '_> {
             _ => return None,
         };
         let column = self.frames[&owner].shared(node)?;
-        (column.active == *active).then(|| Rc::clone(column))
+        (column.active == *active).then(|| Arc::clone(column))
     }
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
@@ -999,7 +999,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let lanes = active.iter().zip(&**begun);
                 lanes.map(|(&a, &b)| a && !b).collect()
             }
-            None => Rc::clone(active),
+            None => active.clone(),
         };
         if !active.contains(&true) {
             return Ok(());
@@ -1062,7 +1062,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         if begun {
             let frame = self.frames.get_mut(&at.0).expect("it computes");
-            frame.begins(at.1, Rc::clone(active));
+            frame.begins(at.1, active.clone());
         }
         Ok(())
     }
@@ -1466,7 +1466,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Writes down what a cell takes once the tick has ended.
-    fn write(&mut self, place: Key, column: impl Into<Rc<Column>>) {
+    fn write(&mut self, place: Key, column: impl Into<Arc<Column>>) {
         self.written.push(Written {
             place,
             column: column.into(),
@@ -1475,7 +1475,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The same where whoever writes it down has taken each part of it as a cell does.
-    fn write_as_it_is(&mut self, place: Key, column: impl Into<Rc<Column>>) {
+    fn write_as_it_is(&mut self, place: Key, column: impl Into<Arc<Column>>) {
         self.written.push(Written {
             place,
             column: column.into(),
@@ -1487,7 +1487,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn write_the_value(&mut self, place: Key, (instance, node): Key) {
         // Without a value the cell keeps the one it has (FAIL-07).
         if let Some(column) = self.frames[&instance].shared(node) {
-            self.write(place, Rc::clone(column));
+            self.write(place, Arc::clone(column));
         }
     }
 
@@ -1504,8 +1504,8 @@ impl<'t> Walk<'t, '_, '_> {
             if self.is_guarded && !is_taken {
                 let held = || self.cells.values.get(&place).map(|cell| &**cell);
                 if let Some(data) = taken(&column, held) {
-                    let active = Rc::clone(&column.active);
-                    column = Rc::new(Column { data, active });
+                    let active = column.active.clone();
+                    column = Arc::new(Column { data, active });
                     is_taken = true;
                 }
             }

@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::again::{Beside, Found, Of};
 use super::cells::Key;
@@ -497,7 +497,7 @@ impl<'t> Walk<'t, '_, '_> {
                 Scene::Strokes(Strokes::new(part(elements, begin, count), count))
             }
             Draws::Texts => match &self.computed(of).data {
-                Data::Layout(texts) => Scene::Texts(Texts::of_one(Rc::clone(&texts[lane]), 1.0)),
+                Data::Layout(texts) => Scene::Texts(Texts::of_one(Arc::clone(&texts[lane]), 1.0)),
                 _ => {
                     self.no_events(of)?;
                     let elements = self.elements_in(of);
@@ -514,7 +514,7 @@ impl<'t> Walk<'t, '_, '_> {
                 });
                 let fonts = self.fonts_of(at.1);
                 let text = self.set(instance, &drawing.lettering(), &fonts, lane)?;
-                Scene::Texts(Texts::of_one(Rc::new(text), opacity.unwrap_or(1.0)))
+                Scene::Texts(Texts::of_one(Arc::new(text), opacity.unwrap_or(1.0)))
             }
             Draws::Mesh => {
                 let (vertices, begin, of_each) = self.computed(of).data.vertices().piece(lane);

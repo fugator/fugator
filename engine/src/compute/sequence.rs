@@ -8,7 +8,7 @@
 //! each other: the one that stands first in the text comes next, and so most lanes compute together.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Key, Standing};
 use super::collections::{EXPRESSION, Loop};
@@ -666,7 +666,7 @@ impl<'t> Walk<'t, '_, '_> {
         data: Data,
     ) -> Result<(), &'static str> {
         if ended.contains(&true) {
-            let column = self.shows((instance, node), Rc::new(Column::new(data, ended)));
+            let column = self.shows((instance, node), Arc::new(Column::new(data, ended)));
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(node, column);
         }
@@ -689,7 +689,7 @@ impl<'t> Walk<'t, '_, '_> {
             let kept = self.written.split_off(written);
             let kept = kept.into_iter().filter_map(|mut of| {
                 if let Some(gone) = gone.get(&of.place.0) {
-                    off(Rc::make_mut(&mut of.column).lanes_mut(), gone);
+                    off(Arc::make_mut(&mut of.column).lanes_mut(), gone);
                 }
                 of.column.active.contains(&true).then_some(of)
             });
@@ -1250,7 +1250,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn forget_names(&mut self, instance: usize, node: usize, lane: usize) {
         for &(leaf, _) in self.scoped.sequences.names(node) {
             if let Some(cell) = self.cells.values.get_mut(&(instance, leaf)) {
-                Rc::make_mut(cell).lanes_mut()[lane] = false;
+                Arc::make_mut(cell).lanes_mut()[lane] = false;
             }
         }
     }

@@ -12,9 +12,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::Walk;
@@ -79,20 +78,20 @@ pub(super) struct Shares {
 
 impl Shares {
     /// Those of these steps, each with its weight.
-    fn of(steps: impl Iterator<Item = ((u32, u32), f64)>, called: &[Option<At>]) -> Rc<Shares> {
+    fn of(steps: impl Iterator<Item = ((u32, u32), f64)>, called: &[Option<At>]) -> Arc<Shares> {
         let mut sums: HashMap<(u32, u32), f64, Quick> = HashMap::default();
         for (at, weight) in steps.filter(|(at, weight)| *at != NOWHERE && *weight > 0.0) {
             *sums.entry(at).or_default() += weight;
         }
         let all: f64 = sums.values().sum();
-        Rc::new(Shares {
+        Arc::new(Shares {
             parts: sums.into_iter().map(|(at, of)| (at, of / all)).collect(),
             called: called.to_vec(),
         })
     }
 
     /// Those of a kernel that many texels go through. What gives the same for all of them the CPU computes only once.
-    fn of_a_kernel(kernel: &Kernel, origins: &Origins, on_a_device: bool) -> Rc<Shares> {
+    fn of_a_kernel(kernel: &Kernel, origins: &Origins, on_a_device: bool) -> Arc<Shares> {
         let mut is_the_same: Vec<bool> = Vec::with_capacity(kernel.steps().len());
         for step in kernel.steps() {
             let of_a_texel = matches!(
@@ -165,7 +164,7 @@ impl OfSmall {
     }
 
     /// What part of these steps comes from which node, where each was made so often.
-    fn shares(&self, steps: &[Small], times: Option<&[u32]>) -> Rc<Shares> {
+    fn shares(&self, steps: &[Small], times: Option<&[u32]>) -> Arc<Shares> {
         let of_all = |times: &dyn Fn(usize) -> f64| {
             let mut sums: Vec<((u32, u32), f64)> = Vec::new();
             let mut last = NOWHERE;
@@ -212,9 +211,9 @@ struct Now {
     /// How many bytes a value has.
     given: Vec<(Key, u64)>,
     /// The kernels: for which expression, for how long, and who shares that.
-    kernels: Vec<(Base, u32, Rc<Shares>)>,
+    kernels: Vec<(Base, u32, Arc<Shares>)>,
     /// The passes of the device, each by its number, and for which expression.
-    passes: Vec<(u64, Base, Option<Rc<Shares>>)>,
+    passes: Vec<(u64, Base, Option<Arc<Shares>>)>,
     /// What each instance was made for.
     made: HashMap<usize, Key, Quick>,
 }
@@ -417,7 +416,7 @@ impl Costs {
         base: Base,
         by: &By<'_>,
         computes: impl FnOnce() -> T,
-        shares: impl FnOnce(&T) -> Rc<Shares>,
+        shares: impl FnOnce(&T) -> Arc<Shares>,
     ) -> T {
         self.now.borrow_mut().charges(by);
         let since = Instant::now();

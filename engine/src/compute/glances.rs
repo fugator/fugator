@@ -20,7 +20,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::{Rc, Weak};
+use std::sync::{Arc, Weak};
 
 use super::Walk;
 use super::cells::{Key, Quick};
@@ -151,7 +151,7 @@ struct Sum {
     places: usize,
     first: Option<Glance>,
     range: Option<[f64; 2]>,
-    lacks: Option<(Rc<str>, usize)>,
+    lacks: Option<(Arc<str>, usize)>,
 }
 
 /// What there is to see of an expression.
@@ -162,7 +162,7 @@ pub(crate) struct Given {
     pub(crate) more: bool,
     pub(crate) gives: Option<Glance>,
     pub(crate) range: Option<[f64; 2]>,
-    pub(crate) lacks: Option<(Rc<str>, usize)>,
+    pub(crate) lacks: Option<(Arc<str>, usize)>,
     /// For how many ticks nothing has asked for it.
     pub(crate) rests: Option<u64>,
     /// The events that came last, or that it was true where it is not now, and how many ticks ago.
@@ -198,8 +198,8 @@ impl Sum {
         }
     }
 
-    fn lacks_one(&mut self, text: &Rc<str>, places: usize) {
-        let (_, all) = self.lacks.get_or_insert_with(|| (Rc::clone(text), 0));
+    fn lacks_one(&mut self, text: &Arc<str>, places: usize) {
+        let (_, all) = self.lacks.get_or_insert_with(|| (Arc::clone(text), 0));
         *all += places;
     }
 
@@ -243,9 +243,9 @@ impl Account {
     }
 
     /// Whether it is this value in these lanes of which it knows what lies in it.
-    fn knows(&self, value: &Rc<Column>, lanes: &[bool]) -> bool {
+    fn knows(&self, value: &Arc<Column>, lanes: &[bool]) -> bool {
         let is_it = |(of, all): &(Weak<Column>, Mask)| {
-            std::ptr::eq(of.as_ptr(), Rc::as_ptr(value)) && all[..] == *lanes
+            std::ptr::eq(of.as_ptr(), Arc::as_ptr(value)) && all[..] == *lanes
         };
         self.content != Content::Unknown && self.value.as_ref().is_some_and(is_it)
     }
@@ -383,7 +383,7 @@ impl Glances {
                 held: self.now,
                 before,
                 content,
-                value: value.map(|of| (Rc::downgrade(of), Rc::clone(&of.active))),
+                value: value.map(|of| (Arc::downgrade(of), of.active.clone())),
                 sum,
             };
             self.of.insert(place, account);
@@ -816,7 +816,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn is_computed_for_a_look(
         &mut self,
         at: Key,
-        (value, own): (&Rc<Column>, Option<u64>),
+        (value, own): (&Arc<Column>, Option<u64>),
         [stands, active]: [&[bool]; 2],
     ) -> bool {
         let Some(steps) = own else { return false };

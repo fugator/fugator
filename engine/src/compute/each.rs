@@ -13,7 +13,6 @@
 //! an instance for this one time with a lane for each element. It has no state (COLL-58).
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::{CaseName, Element, ElementKey, Key, Quick};
@@ -38,28 +37,28 @@ pub(super) struct Arranged {
     /// The lanes around it in which it ran.
     active: Mask,
     /// For each of them how many elements it had.
-    lengths: Rc<[usize]>,
+    lengths: Arc<[usize]>,
     /// For each element the lane around it, its key and its own lane.
-    around: Rc<[usize]>,
-    keys: Rc<[ElementKey]>,
-    lanes: Rc<[usize]>,
+    around: Arc<[usize]>,
+    keys: Arc<[ElementKey]>,
+    lanes: Arc<[usize]>,
     /// Whether each lane has the element of its place.
     pub(super) in_order: bool,
     /// For each lane the element in it, whether there is one, and the lane around that; without one these say nothing.
-    element: Rc<[usize]>,
-    on: Rc<[bool]>,
+    element: Arc<[usize]>,
+    on: Mask,
     seen: Lanes,
     /// What it went over, if those are lists, and what each binder had then, by the lanes of the elements.
-    from: Vec<Rc<Column>>,
-    pub(super) given: Vec<Rc<Column>>,
+    from: Vec<Arc<Column>>,
+    pub(super) given: Vec<Arc<Column>>,
 }
 
 /// A `for-each` that has begun and is not computed yet.
 pub(super) struct Each {
     /// For each lane around it how many elements it has.
-    pub(super) lengths: Rc<[usize]>,
+    pub(super) lengths: Arc<[usize]>,
     /// For each element the lane around it, in the order of the elements.
-    around: Rc<[usize]>,
+    around: Arc<[usize]>,
     /// What each binder has, a lane for each element.
     pub(super) given: Vec<Data>,
     /// The pool it goes over, if it is one.
@@ -67,9 +66,9 @@ pub(super) struct Each {
     /// Over events where each of them stands among the messages, in each lane.
     events: Option<Vec<Vec<Position>>>,
     /// The lane of each element, once its key is known.
-    pub(super) lanes: Option<Rc<[usize]>>,
+    pub(super) lanes: Option<Arc<[usize]>>,
     /// The key of each, from then on; none where it is its place ([`Each::keys`]).
-    keys: Option<Rc<[ElementKey]>>,
+    keys: Option<Arc<[ElementKey]>>,
     /// Where a device computes the body, or the blocks: what has been given.
     pub(super) device: Option<OnTheDevice>,
 }
@@ -85,7 +84,7 @@ impl Each {
     }
 
     /// The key of each element. Without one of the program or of a pool it is its place in the collection (EACH-26).
-    fn keys(&self) -> Rc<[ElementKey]> {
+    fn keys(&self) -> Arc<[ElementKey]> {
         let of_the_place = || {
             let mut keys = Vec::with_capacity(self.around.len());
             for &length in &*self.lengths {
@@ -318,13 +317,13 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(then) = self.goes_over_the_same(at, active) {
             self.more_elements(then.lanes.len())?;
             let each = Each {
-                lengths: Rc::clone(&then.lengths),
-                around: Rc::clone(&then.around),
+                lengths: Arc::clone(&then.lengths),
+                around: Arc::clone(&then.around),
                 given: Vec::new(),
                 pools: None,
                 events: None,
-                lanes: Some(Rc::clone(&then.lanes)),
-                keys: Some(Rc::clone(&then.keys)),
+                lanes: Some(then.lanes.clone()),
+                keys: Some(Arc::clone(&then.keys)),
                 device: None,
             };
             self.begin_the_body(at, each, then, None)?;
@@ -367,7 +366,7 @@ impl<'t> Walk<'t, '_, '_> {
             };
             around.iter().zip(places).map(place).collect()
         };
-        let keys: Option<Rc<[ElementKey]>> = match (&pools, &places) {
+        let keys: Option<Arc<[ElementKey]>> = match (&pools, &places) {
             (Some(pools), Some(places)) => Some(of_places(pools, places)),
             _ => None,
         };
@@ -400,7 +399,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let all = vec![true; each.around.len()];
                 let columns = each.given.iter();
                 let given = columns.map(|data| Column::new(data.clone(), all.clone()));
-                let callee = self.element_of_each(at, Rc::clone(&each.around), true);
+                let callee = self.element_of_each(at, Arc::clone(&each.around), true);
                 self.enter((instance, key), callee, given.collect(), &all)?;
                 self.loops.insert(at, Loop::Each(each));
             }
@@ -441,17 +440,17 @@ impl<'t> Walk<'t, '_, '_> {
         let mut pairs = then.from.iter().zip(self.each(id).pairs);
         let is_same = pairs.all(|(then, &(_, k))| {
             let now = self.frames[&instance].shared(k).expect("computed before");
-            Rc::ptr_eq(then, now) || !unchanged(&then.data, &now.data, &lanes).contains(&false)
+            Arc::ptr_eq(then, now) || !unchanged(&then.data, &now.data, &lanes).contains(&false)
         });
         is_same.then(|| then.clone())
     }
 
     /// What it goes over in this tick, if those are lists.
-    fn lists_of(&self, (instance, id): Key) -> Vec<Rc<Column>> {
+    fn lists_of(&self, (instance, id): Key) -> Vec<Arc<Column>> {
         let frame = &self.frames[&instance];
         let pairs = self.each(id).pairs.iter();
-        let from = pairs.map(|&(_, k)| Rc::clone(frame.shared(k).expect("computed before")));
-        let from: Vec<Rc<Column>> = from.collect();
+        let from = pairs.map(|&(_, k)| Arc::clone(frame.shared(k).expect("computed before")));
+        let from: Vec<Arc<Column>> = from.collect();
         match from.iter().all(|of| matches!(of.data, Data::List(_))) {
             true => from,
             false => Vec::new(),
@@ -488,7 +487,7 @@ impl<'t> Walk<'t, '_, '_> {
         let then = self.lie_the_same(at, each, active);
         let then = then.filter(|then| are_the_keys(&then.keys, &keys.data));
         let keys = match &then {
-            Some(then) => Rc::clone(&then.keys),
+            Some(then) => Arc::clone(&then.keys),
             None => keys_of(&keys.data).into(),
         };
         self.more_steps(text)?;
@@ -585,8 +584,8 @@ impl<'t> Walk<'t, '_, '_> {
         let then = Arranged {
             in_order,
             active: active.into(),
-            lengths: Rc::clone(&each.lengths),
-            around: Rc::clone(&each.around),
+            lengths: Arc::clone(&each.lengths),
+            around: Arc::clone(&each.around),
             keys: keys.expect("elements with state have ranks"),
             lanes: lanes.into(),
             element: element.into(),
@@ -618,10 +617,10 @@ impl<'t> Walk<'t, '_, '_> {
             true => data.clone(),
             false => data.pick(&arranged.element),
         });
-        let given = given.map(|data| Rc::new(Column::new(data, arranged.on.to_vec())));
+        let given = given.map(|data| Arc::new(Column::new(data, arranged.on.to_vec())));
         arranged.given = given.collect();
         arranged.from = self.lists_of(at);
-        each.lanes = Some(Rc::clone(&arranged.lanes));
+        each.lanes = Some(arranged.lanes.clone());
         self.begin_the_body(at, each, arranged, new)
     }
 
@@ -687,7 +686,7 @@ impl<'t> Walk<'t, '_, '_> {
         let all = vec![true; each.around.len()];
         let given = std::mem::take(&mut each.given).into_iter();
         let given = given.map(|data| Column::new(data, all.clone()));
-        let callee = self.element_of_each(at, Rc::clone(&each.around), true);
+        let callee = self.element_of_each(at, Arc::clone(&each.around), true);
         self.enter(at, callee, given.collect(), &all)?;
         if each.pools.as_ref().is_some_and(lie_on_the_gpu) {
             self.calls_on_the_gpu(at);
@@ -711,7 +710,7 @@ impl<'t> Walk<'t, '_, '_> {
         let inner = self.cells.instance(at);
         self.grow(inner, arranged.on.len())?;
         if !arranged.lanes.is_empty() {
-            let callee = self.element_of_each(at, Rc::clone(&arranged.seen), false);
+            let callee = self.element_of_each(at, Arc::clone(&arranged.seen), false);
             self.enter(at, callee, arranged.given.clone(), &arranged.on)?;
             if each.pools.as_ref().is_some_and(lie_on_the_gpu) {
                 self.calls_on_the_gpu(at);

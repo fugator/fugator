@@ -4,7 +4,7 @@
 //! has; only `hash` asks for its text.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
@@ -69,11 +69,11 @@ impl Builder<'_, '_, '_, '_> {
             return self.with(held, steps);
         }
         let known = args.iter().map(|arg| match &arg.what {
-            What::Same(data) => Some(Rc::clone(data)),
-            What::Value => self.known(arg.step?).map(Rc::new),
+            What::Same(data) => Some(Arc::clone(data)),
+            What::Value => self.known(arg.step?).map(Arc::new),
             _ => None,
         });
-        let known: Option<Vec<Rc<Data>>> = known.collect();
+        let known: Option<Vec<Arc<Data>>> = known.collect();
         let known = known.ok_or(NO_KERNEL)?;
         let held = of(
             self,
@@ -168,7 +168,7 @@ impl Builder<'_, '_, '_, '_> {
         let Some(leaves) = self.leaves(held)? else {
             return Ok(None);
         };
-        let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Rc::new));
+        let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Arc::new));
         let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
         let parts = &mut parts.into_iter();
         Ok(Some(self.walk.data_of(held, parts, 1)))
@@ -281,10 +281,10 @@ impl Builder<'_, '_, '_, '_> {
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
                 let keywords = self.keywords().map(|(first, text)| (first, text.into()));
-                let mut keywords: Vec<(usize, Rc<str>)> = keywords.collect();
+                let mut keywords: Vec<(usize, Arc<str>)> = keywords.collect();
                 keywords.extend(self.walk.strangers());
                 for (first, text) in keywords {
-                    let here = match all.insert(Rc::clone(&text)) {
+                    let here = match all.insert(Arc::clone(&text)) {
                         true => self.mixed_with(hash, &text)?,
                         false => continue,
                     };
