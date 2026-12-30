@@ -7,6 +7,7 @@ use std::sync::Arc;
 use fugator::kernel::{Channel, Computed, Refusal, Slice, There};
 use wgpu::BufferUsages;
 
+use crate::blocks;
 use crate::came;
 use crate::card::{Card, OnTheCard, Words, lanes_of, texels_of};
 use crate::gpu::{Error, slice};
@@ -159,10 +160,28 @@ impl Card {
     /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that
     /// read it.
     fn of_a_picture(self: &Arc<Card>, channel: &Channel) -> Result<OnTheCard, Refusal> {
+        let is_there = |kept: &Rc<Words>| kept.is_on(self) && !kept.are_gone();
+        if let Some((picture, number)) = channel.packed() {
+            let kept = channel.all_kept();
+            let kept = kept.and_then(|kept| kept.downcast::<Words>().ok());
+            let made = match kept.filter(is_there) {
+                Some(kept) => Ok(kept),
+                None => blocks::unpacked(self, picture),
+            };
+            match made {
+                Ok(made) => {
+                    channel.keep_all(Rc::clone(&made) as Rc<dyn Any>);
+                    return Ok(self.of_a_channel(made, number, channel.len()));
+                }
+                // Then the CPU unpacks it.
+                Err(Error::TooLarge) => {}
+                Err(error) => return Err(refused(error)),
+            }
+        }
         let kept = channel
             .kept()
             .and_then(|kept| kept.downcast::<Words>().ok());
-        let result = match kept.filter(|kept| kept.is_on(self) && !kept.are_gone()) {
+        let result = match kept.filter(is_there) {
             Some(kept) => kept,
             None => {
                 let made = self.ask(|| came::unpacked(self, channel.halves()));
@@ -171,13 +190,18 @@ impl Card {
                 made
             }
         };
-        Ok(OnTheCard {
+        Ok(self.of_a_channel(result, 0, channel.len()))
+    }
+
+    /// The channel of this number among those that lie there one after the other, each of so many texels.
+    fn of_a_channel(self: &Arc<Card>, result: Rc<Words>, number: usize, len: usize) -> OnTheCard {
+        OnTheCard {
             card: Arc::clone(self),
             result,
-            first: 0,
-            len: channel.len(),
+            first: number * len,
+            len,
             kind: Kind::Float,
-        })
+        }
     }
 }
 
