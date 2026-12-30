@@ -40,6 +40,7 @@ pub mod snap;
 mod svg;
 pub mod timeline;
 mod touch;
+mod values;
 mod ways;
 mod wrong;
 
@@ -60,6 +61,7 @@ pub use room::Opened;
 pub use same::same;
 pub use svg::svg;
 pub use touch::Loose;
+pub use values::{Said, in_a_word, in_lines, looked_at, values};
 pub use wrong::{Faults, Wrong, wrong};
 
 /// The graph of a text.

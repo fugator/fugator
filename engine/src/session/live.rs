@@ -1,6 +1,7 @@
 //! A run that goes on in time: before each tick of the island `show` the host says what has come in, and
 //! between two it can bring another version of the program.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
@@ -11,15 +12,17 @@ use super::leaves::Leaves;
 use super::left::{GoesOn, NOT_TOGETHER, UNKEPT};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use super::{again, swap};
-use crate::compute::Ahead;
+use crate::compute::{Ahead, Glances};
 use crate::desk::Source;
 use crate::device::{self, CAMERA_FILL, Declaration, Ports, Shows};
 use crate::dmx::Levels;
+use crate::glance::{Looked, Watching};
 use crate::island::{Clock, SECOND};
 use crate::kept::{File, Kept, Unfit};
 use crate::kernel::By;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::Look;
+use crate::mode::Mode;
 use crate::module::{Called, as_written};
 use crate::play::{
     self, Change, Comes, Computed, Head, Held, Host, Incoming, Peripheral, Seen, Sent, Snapshot,
@@ -28,6 +31,16 @@ use crate::play::{
 use crate::scope::{Declared, Parts, Role, declared_name};
 use crate::source::Show;
 use crate::{Civil, Finding, Outcome, Place, Stopped};
+
+/// How many ticks of `show` lie between two looks at what the expressions give, of 120 in a second: more often nobody
+/// reads a number.
+const BETWEEN_LOOKS: u64 = 12;
+
+/// For so many places at which it looks one tick more lies between, so that a large program is not held up all the time.
+const PLACES_A_TICK: usize = 1024;
+
+/// An island that ticks more often in a second than this has no time for anyone who looks at its expressions.
+const TOO_QUICK: i128 = 1000;
 
 /// For how many seconds at most the host says at once what a microphone has heard.
 const LONGEST: u64 = 10;
@@ -426,8 +439,16 @@ fn plays<'s, 'v: 's, 'l: 's>(
     let begins = session.now();
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
     let mut done = from;
+    // What the expressions give as someone has seen it last, and from which tick on that is taken anew.
+    let (mut values, mut anew_from) = (Arc::default(), 0);
     let mut k = 0;
     while let Some(come) = host.comes_in(k) {
+        let watching = match (host.looks() && host.watches(), host.mode()) {
+            (false, _) => Watching::Not,
+            (true, Mode::Develop | Mode::Rehearsal) => Watching::Keeps,
+            (true, Mode::Show | Mode::Installation) => Watching::Reads,
+        };
+        session.is_watched(watching, k >= anew_from);
         let incoming = with_loaded(std::mem::take(&mut loaded), come);
         let end = Clock::SHOW.begins(from + k + 1);
         let mut given = None;
@@ -505,6 +526,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     let before = std::mem::replace(&mut version, Arc::from(new.version));
                     gone = Some((before, new.ahead));
                     leaves.is_of(version.text);
+                    // Nobody has looked into the new version yet.
+                    (values, anew_from) = (Arc::default(), k + 1);
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
                 Err(reason) => {
@@ -533,7 +556,13 @@ fn plays<'s, 'v: 's, 'l: 's>(
             leaves.tell(host, (&mut session, &version), &kept, done);
         }
         if !ticks.is_empty() && host.looks() {
-            host.sees(session.seen(&version));
+            if k >= anew_from {
+                values = session.glances(&version);
+                let places = session.running.iter().filter_map(|of| of.glances.as_ref());
+                let places: usize = places.map(Glances::places).sum();
+                anew_from = k + BETWEEN_LOOKS + (places / PLACES_A_TICK) as u64;
+            }
+            host.sees(session.seen(&version, &values));
         }
         if !ticks.is_empty() {
             let mut moved = session.show.moved_by_itself(&version);
@@ -700,7 +729,7 @@ impl Session {
     }
 
     /// What there is to see in the cells of all islands.
-    fn seen(&self, version: &Version<'_>) -> Seen {
+    fn seen(&self, version: &Version<'_>, values: &Arc<[Looked]>) -> Seen {
         let place = |node: usize| version.tree.nodes()[node].range().start;
         let held = self.running.iter().flat_map(|island| {
             island.cells.states().map(move |mut of| {
@@ -731,7 +760,79 @@ impl Session {
         Seen {
             states: held.collect(),
             heads: heads.collect(),
+            cues: self.show.on_cues(version),
+            values: Arc::clone(values),
         }
+    }
+
+    /// From now on someone looks in this way at what the expressions give, and in this tick, if that `is_due`.
+    fn is_watched(&mut self, watching: Watching, is_due: bool) {
+        for island in &mut self.running {
+            let is_too_quick = island.samples || island.clock.rate > TOO_QUICK * island.clock.step;
+            let watching = if is_too_quick {
+                Watching::Not
+            } else {
+                watching
+            };
+            if !island
+                .glances
+                .as_ref()
+                .is_some_and(|of| of.are_for(watching))
+            {
+                island.glances = Glances::new(watching);
+            }
+            island.is_looked_at |= is_due;
+            if let Some(glances) = &mut island.glances {
+                glances.look(island.is_looked_at);
+            }
+        }
+    }
+
+    /// What there is to see of the expressions of all islands.
+    fn glances(&mut self, version: &Version<'_>) -> Arc<[Looked]> {
+        let (tree, stays) = (&version.tree, &version.checked.typed.stays.of);
+        let mut out = Vec::new();
+        for (number, island) in self.running.iter_mut().enumerate() {
+            let Some(glances) = &mut island.glances else {
+                continue;
+            };
+            let (clock, now) = (island.clock, island.begun);
+            let ago = |ticks: u64| lasts(clock.time(now) - clock.time(now.saturating_sub(ticks)));
+            let given = glances.given(tree, &version.scoped, stays).into_iter();
+            out.extend(given.filter_map(|of| {
+                let node = &tree.nodes()[of.node];
+                // What stands only for something else, such as the halves of a pair that is taken apart, is nowhere in the
+                // text.
+                if version.text.get(node.range()) != Some(node.written()) {
+                    return None;
+                }
+                let looked = Looked {
+                    at: node.range(),
+                    places: of.places,
+                    more: of.more,
+                    gives: of.gives,
+                    range: of.range,
+                    lacks: of.lacks.map(|(text, places)| (text.to_string(), places)),
+                    rests: of.rests.map(ago),
+                    came: of.came.map(|(came, ticks)| (came, ago(ticks))),
+                };
+                Some((number, looked))
+            }));
+        }
+        out.sort_by_key(|(_, of)| (of.at.start, Reverse(of.at.end)));
+        // Several islands can call one operator. What an island has twice at one place of the text is a form that is
+        // written out: the outer one of its parts is the one that stands there.
+        out.dedup_by(|(there, more), (here, of)| {
+            let is_the_same = more.at == of.at;
+            if is_the_same && there != here {
+                *here = *there;
+                of.joins(more);
+            }
+            is_the_same
+        });
+        // Where one knows no place, but there may be some, there is nothing to say but which events came.
+        out.retain(|(_, of)| of.places > 0 || !of.more || of.lacks.is_some() || of.came.is_some());
+        out.into_iter().map(|(_, of)| of).collect()
     }
 }
 

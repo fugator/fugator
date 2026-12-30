@@ -100,6 +100,14 @@ Auch wohin ein Argument geht, hängt daran, welches `f` gemeint ist. In nur eine
 (let [g f] (g (range 2)))
 ```
 
+Ob an einem Port ein `:init` steht ([[PORT-07]]), hängt daran, welche Island gemeint ist, auch wenn es hier beiden fehlt:
+
+```fuga finding=E-NAME-02@2
+(defisland welt :tick 60 :out [(z Float)] (send 1.0 -> z))
+(defisland welt :tick 120 :out [(z Float)] (send 2.0 -> z))
+(port welt z)
+```
+
 Ob `F` schon ein `Eq` hat ([[IFACE-05]]), hängt an `K`:
 
 ```fuga finding=E-NAME-02@2
