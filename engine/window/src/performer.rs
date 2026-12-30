@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{
-    Changed, ENDED, Opened, Opens, Performance, Shown, Taken, Told, Watches, computes, in_short,
-    perform_and_look,
+    Changed, END, ENDED, Opened, Opens, Performance, Shown, Taken, Told, Watches, computes,
+    in_short, perform_and_look,
 };
 use fugator::files::{Record, Watched};
 use fugator::keys::{Keyboard, Stroke};
@@ -27,6 +27,7 @@ use fugator::play::Seen;
 use fugator::project::Project;
 use fugator::sight::Sight;
 use fugator::sight::beside::Offer;
+use fugator::together::{Follower, Leader, Together};
 use fugator::touch::{TouchScreen, Touched};
 use fugator::wall::{Outputs, Wall};
 
@@ -47,6 +48,11 @@ pub struct Call {
     /// Whether what a new program has no place for may get lost.
     pub confirm: bool,
     pub mode: Mode,
+    /// Whoever others can follow.
+    pub lead: Option<Leader>,
+    /// Whom this one follows. The program and all that belongs to it come from there; where `program` would lie are the
+    /// pictures, films, sounds and fonts, and what is kept for this computer.
+    pub follow: Option<Follower>,
 }
 
 /// The parts that the engine itself does not have, as they take crates from outside.
@@ -67,6 +73,8 @@ pub struct Parts {
 pub enum News {
     /// A performance of this program begins. What the engine finds in it comes behind it.
     Begins(Project),
+    /// It comes from a leader, whose picture has this size. That is told ahead of it.
+    Follows(Size),
     Told(Told),
     /// What the tick with this number did beside its picture: each value that it sent, with the name of where it went, and
     /// how much too late it was. It comes for each tick, also where the window leaves out its picture.
@@ -118,6 +126,7 @@ pub struct Performer {
     /// How far the window that has this looked at the output that it shows.
     seen: Cell<u64>,
     begins_anew: Arc<AtomicBool>,
+    follows: bool,
     /// What there is to see of the expressions of the program, here and from beside.
     sight: Arc<Sight>,
     _offer: Option<Offer>,
@@ -235,7 +244,13 @@ impl Performer {
     ) -> Result<Performer, String> {
         let device = parts.device.map(|opens| opens()).transpose()?;
         let record = call.record.as_deref();
-        let (project, watched) = Watched::gathered(&call.program, &call.others, record)?;
+        let (project, watched) = match &call.follow {
+            None => {
+                let read = Watched::gathered(&call.program, &call.others, record)?;
+                (read.0, Some(read.1))
+            }
+            Some(_) => (Project::empty(), None),
+        };
         if let Some(to) = record {
             Record::of(&project, to)?;
         }
@@ -258,7 +273,9 @@ impl Performer {
             offer.map_err(trouble).ok()
         });
         let is_over = Arc::new(AtomicBool::new(false));
-        watched.tells(changes.clone(), call.confirm);
+        if let Some(watched) = watched {
+            watched.tells(changes.clone(), call.confirm);
+        }
         let keyboard = Keyboard::default();
         let touch_screen = TouchScreen::default();
         let stage = Stage {
@@ -277,6 +294,8 @@ impl Performer {
             is_over: Arc::clone(&is_over),
             wake: Arc::new(wake),
             versions: Cell::new(0),
+            size: Cell::new(call.size),
+            mode: Cell::new(call.mode),
         };
         let thread = std::thread::spawn(move || stage.performs(project, device));
         Ok(Performer {
@@ -289,6 +308,7 @@ impl Performer {
             walls,
             seen: Cell::new(0),
             begins_anew,
+            follows: call.follow.is_some(),
             sight,
             _offer: offer,
             is_over,
@@ -379,6 +399,10 @@ impl Drop for Performer {
     /// Ends the performance behind the tick that is computed, so that a recording is whole.
     fn drop(&mut self) {
         self.is_over.store(true, Ordering::Relaxed);
+        if self.follows {
+            // It may wait for its leader and tell nothing.
+            self.send(END.to_string());
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -406,13 +430,25 @@ struct Stage {
     wake: Arc<dyn Fn() + Send + Sync>,
     /// How many versions of a program have performed.
     versions: Cell<usize>,
+    /// How large the picture is, and how it performs: a follower does as its leader.
+    size: Cell<Size>,
+    mode: Cell<Mode>,
 }
 
 impl Stage {
     fn performs(&self, mut project: Project, mut first: Option<Opened>) {
         loop {
+            project = match &self.call.follow {
+                None => project.with_mode(self.call.mode),
+                Some(leader) => match self.joins(leader) {
+                    Some(project) => project,
+                    None => return,
+                },
+            };
             project = project.with_media(self.parts.media.map(|media| media()));
-            project = project.with_mode(self.call.mode);
+            if let Some(leader) = &self.call.lead {
+                project = project.with_together(Some(Together::Leads(leader.clone())));
+            }
             // What was turned while nothing performed was turned at another program.
             self.lines.try_iter().for_each(drop);
             self.begins_anew.store(false, Ordering::Relaxed);
@@ -438,6 +474,11 @@ impl Stage {
             }
             self.sight.has(None);
             self.tell(News::Ended(ended.err()));
+            if self.call.follow.is_some() {
+                // What performs there now, it joins from its beginning.
+                std::thread::sleep(PATIENCE);
+                continue;
+            }
             match self.next() {
                 Some(next) => project = next,
                 None => return,
@@ -445,11 +486,38 @@ impl Stage {
         }
     }
 
+    /// The program that the leader performs, as soon as there is one. None where the window closes before that.
+    fn joins(&self, leader: &Follower) -> Option<Project> {
+        let here = self.call.program.parent().unwrap_or(Path::new(""));
+        let here = Project::empty().in_folder(here);
+        let waited = leader.waits(&here, |why| {
+            if let Some(why) = why {
+                let name = leader.address();
+                self.tell(News::Ended(Some(format!(
+                    "this computer waits for {name}: {why}"
+                ))));
+            }
+            !self.is_over()
+        });
+        let (project, size) = match waited {
+            Ok(joined) => joined?,
+            Err(problem) => {
+                self.tell(News::Ended(Some(problem)));
+                return None;
+            }
+        };
+        self.size.set(size);
+        self.mode.set(project.mode());
+        self.walls.hear(|wall| wall.is_for(project.mode(), size));
+        self.tell(News::Follows(size));
+        Some(project)
+    }
+
     fn performance(&self, project: &Project, device: &mut Option<Opened>) -> Result<(), String> {
         let record = self.call.record.as_deref().map(Record::unused);
         let mut record = record.map(|to| Record::of(project, &to)).transpose()?;
         let performance = Performance {
-            size: self.call.size,
+            size: self.size.get(),
             ticks: None,
             lines: &self.lines,
             writes: true,
@@ -497,7 +565,7 @@ impl Stage {
                         held(&self.walls.of(&output).wall).takes(&output, picture, now);
                     }
                     // Whoever works on a program sees its value also where the version before was a picture.
-                    let is_a_value = self.call.mode == Mode::Develop
+                    let is_a_value = self.mode.get() == Mode::Develop
                         && picture.is_none()
                         && held(&self.walls.at).is_none()
                         && shown.value.as_ref().is_some_and(|value| value != "()");
@@ -566,7 +634,7 @@ impl Stage {
         let project = project
             .clone()
             .with_media(self.parts.media.map(|media| media()));
-        let size = self.call.size;
+        let size = self.size.get();
         let (walls, wake) = (Arc::clone(&self.walls), Arc::clone(&self.wake));
         let is_over = Arc::clone(&self.is_over);
         std::thread::spawn(move || {
