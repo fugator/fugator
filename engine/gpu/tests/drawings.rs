@@ -132,7 +132,7 @@ fn of_a_raster(sides: [u32; 2], pos: &str) -> String {
     let corners = corners.map(|at| format!("(V :pos (vec2 {at}) :color (rgba 0.5 0.25 0.0 0.5))"));
     format!(
         "(defrecord V (pos Vec2) (color Color))
-         (let [n (+ (prev n 0.0) 1.0)
+         (let [n (+ (prev n 0.0) 1.0) endless (/ 1.0 (- n n))
                at (generate (pixels {columns} {rows}) (fn [p] (vec2 (- p.uv.x 0.5) (- p.uv.y 0.5))))]
            (draw (mesh [{}]) :instances at :vertex (fn [v i] (with v :pos {pos}))))",
         corners.join(" ")
@@ -150,7 +150,7 @@ fn the_lists_of_the_tiles_get_the_room_that_they_need() {
     let far = "(+ i (* 3000.0 v.pos))";
     // Only in the first two ticks.
     let comes = "(+ i (* (if (< n 3.0) 3000.0 0.1) v.pos))";
-    let none = "(/ v.pos (float (mod (int (* i.x 24.0)) 3)))";
+    let none = "(+ i (* (if (< i.x 0.0) endless 0.1) v.pos))";
     for (pos, [width, height], ticks, there) in [
         (grows, [320, 200], 4, 4),
         // Thin ones from corner to corner, for whose tiles there is no room.
@@ -176,6 +176,66 @@ fn the_lists_of_the_tiles_get_the_room_that_they_need() {
                 "{pos}: {drawn:?}"
             );
             assert_eq!(drawn.refused > 0, there < ticks, "{pos}: {drawn:?}");
+        }
+    }
+}
+
+/// GPU-90, GPU-94: which way around the corners of a triangle go the GPU finds exactly, also of one that is hardly wider than a last
+/// digit and that `near` cuts far beside the target. Here 16384 of them stand side by side, around a corner behind the camera.
+#[test]
+fn a_thin_triangle_that_goes_past_the_camera_is_there() {
+    for [behind, from, wide] in [
+        ["8.02", "-1.0", "0.25"],
+        ["8.005", "-0.5", "0.25"],
+        ["8.3", "-1.3", "0.01"],
+    ] {
+        let text = format!(
+            "(defrecord V (pos Vec3) (color Color))
+             (let [at (generate (pixels 128 128) (fn [p] (/ (float (+ p.px.x (* 128 p.px.y))) 16384.0))) c (rgba 0.5 0.25 0.0 1.0)
+                   next (/ 1.0 16384.0)]
+               (draw (mesh [(V :pos (vec3 1.0 0.0 0.0) :color c) (V :pos (vec3 0.0 0.0 0.0) :color c) (V :pos (vec3 0.0 1.0 0.0) :color c)])
+                 :instances at :blend :add
+                 :vertex (fn [v i] (with v :pos (if (> v.pos.x 0.5) (vec3 0.7 -0.7 {behind})
+                                                 (vec3 (+ {from} (* {wide} (+ i (* v.pos.y next)))) -0.9 0.0))))))"
+        );
+        let program = Program {
+            text: &text,
+            size: Size::Of(64, 64),
+        };
+        for gpu in gpus() {
+            let is_software = gpu.is_software();
+            let mut compared = Compared::on(gpu);
+            let outcome = run_on(&program, &Recording::ticks(1), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let drawn = compared.drawn;
+            assert_eq!((drawn.with_corners, drawn.other), (1, 0), "{drawn:?}");
+            assert!(!is_software || drawn.near_an_edge == 0, "{drawn:?}");
+        }
+    }
+}
+
+/// What the GPU draws for itself takes no more of the limits of the engine than before: a tile of the rectangle around a triangle
+/// in which this covers nothing makes no steps, and the vertices of a mesh that the CPU computes count once.
+#[test]
+fn what_nobody_sees_and_what_is_there_already_does_not_count() {
+    let thin = "(defrecord V (pos Vec2))
+        (let [at (generate (pixels 190 1) (fn [p] (- p.uv.x 0.5)))
+              a (draw (mesh [(V :pos (vec2 -1.0 -1.0)) (V :pos (vec2 1.0 1.0)) (V :pos (vec2 -1.0 -0.99))])
+                  :instances at :blend :max :vertex (fn [v i] (with v :pos (+ v.pos (vec2 (* 0.02 i) 0.0))))
+                  :fragment (fn [f i] (rgb (fold 0.0 (range 100) (fn [s n] (+ (* 0.5 s) (* 0.3 i)))) 0.2 0.1)))]
+          (generate (rel 1.0) (fn [p] (* (texel a p.px) (fold 1.0 (range 1000) (fn [s n] (+ 0.1 (* s 0.5))))))))";
+    let large = "(defrecord V (pos Vec2) (color Color))
+        (let [at (generate (pixels 1 1) (fn [p] (vec2 0.1 0.2))) c (rgba 0.01 0.02 0.03 0.1)]
+          (draw (mesh (for-each [k (range 270000)] (V :pos (vec2 (* 0.01 (float (mod k 7))) (* 0.01 (float (mod k 5)))) :color c)))
+            :instances at :blend :add :vertex (fn [v i] (with v :pos (+ i (* (sin i.x) v.pos))))))";
+    for (text, side) in [(thin, 512), (large, 64)] {
+        let program = Program {
+            text,
+            size: Size::Of(side, side),
+        };
+        for gpu in gpus() {
+            let outcome = run_on(&program, &Recording::ticks(1), &mut gpu.that_waits());
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
         }
     }
 }
@@ -656,10 +716,11 @@ fn until_the_shader_is_there_the_cpu_draws() {
             sleep(Duration::from_millis(5));
         }
         assert!(counted.not_yet > 0);
-        // A device that goes meanwhile ends its work first.
+        // A device that goes meanwhile ends its work first. It is asked for the corners, and then for the shapes.
         let mut other = Counted::opened(false);
         assert_eq!(run_on(&program, &tick, &mut other), without);
-        assert!(other.not_yet > 0 && other.drawings == 0);
+        let asked = if text == strokes { 1 } else { 2 };
+        assert_eq!((other.not_yet, other.drawings), (asked, 0));
     }
     // What takes the CPU too long, waits for the shader.
     let long = Program {

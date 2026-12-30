@@ -115,6 +115,69 @@ fn tiles_between(least: f32, greatest: f32, side: u32) -> vec2u {
   return vec2u(u32(first) / TILE, (u32(end) + TILE - 1u) / TILE);
 }
 
+const MOST_PRODUCTS = 4u * MOST;
+
+// The sum of two numbers, and what rounding took from it.
+fn exact_sum(a: f32, b: f32) -> vec2f {
+  let sum = rounded(a + b);
+  let of_b = rounded(sum - a);
+  return vec2f(sum, rounded(rounded(a - rounded(sum - of_b)) + rounded(b - of_b)));
+}
+
+// The first half of the digits of a number.
+fn first_half(a: f32) -> f32 {
+  let more = times(4097.0, a);
+  return rounded(more - rounded(more - a));
+}
+
+// The same for a product. One that is so small that what is taken from it may have too few digits is lost.
+fn exact_product(a: f32, b: f32) -> vec2f {
+  let all = times(a, b);
+  is_lost |= abs(all) < 1e-30 && a != 0.0 && b != 0.0;
+  let first = vec2f(first_half(a), first_half(b));
+  let last = vec2f(rounded(a - first.x), rounded(b - first.y));
+  let left = rounded(rounded(rounded(all - times(first.x, first.y)) - times(last.x, first.y)) - times(first.x, last.y));
+  return vec2f(all, rounded(times(last.x, last.y) - left));
+}
+
+// The sign of the area of a polygon with these corners: which way around they go, or 0 where it has none.
+fn turn_of(places: array<vec2f, MOST>) -> f32 {
+  var corners = places;
+  var area = 0.0;
+  var size = 0.0;
+  for (var n = 2u; n < count; n++) {
+    let one = vec2f(rounded(corners[n - 1u].x - corners[0].x), rounded(corners[n - 1u].y - corners[0].y));
+    let other = vec2f(rounded(corners[n].x - corners[0].x), rounded(corners[n].y - corners[0].y));
+    let a = times(one.x, other.y);
+    let b = times(one.y, other.x);
+    area = rounded(area + rounded(a - b));
+    size += abs(a) + abs(b);
+  }
+  // Each number in it is rounded a few times. Where that may have turned the sign, the exact sum says it, as numbers that share no
+  // digits, the greatest one last (`sign` in `draw/edge.rs`).
+  if abs(area) > size * 1.9073486328125e-6 { return area; }
+  var sum: array<f32, MOST_PRODUCTS>;
+  var many = 0u;
+  for (var n = 0u; n < count; n++) {
+    let a = corners[(n + count - 1u) % count];
+    let b = corners[n];
+    let products = vec4f(exact_product(a.x, b.y), exact_product(-b.x, a.y));
+    for (var k = 0u; k < 4u; k++) {
+      var carried = products[k];
+      for (var part = 0u; part < many; part++) {
+        let both = exact_sum(carried, sum[part]);
+        carried = both.x;
+        sum[part] = both.y;
+      }
+      sum[many] = carried;
+      many++;
+    }
+  }
+  var greatest = 0.0;
+  for (var part = 0u; part < many; part++) { greatest = select(sum[part], greatest, sum[part] == 0.0); }
+  return greatest;
+}
+
 // Farther away from the target no corner of a triangle may lie of which one sees something: its edges would have too few digits
 // there. Then the CPU cuts them.
 const FARTHEST = 512.0;
@@ -159,14 +222,9 @@ fn look(triangle: u32) {
     return;
   }
   if columns.x >= columns.y || rows.x >= rows.y { return; }
-  // Twice the area. One that is hardly wider than a last digit may count as none.
-  var area = 0.0;
-  for (var n = 2u; n < count; n++) {
-    let one = places[n - 1u] - places[0];
-    let other = places[n] - places[0];
-    area += one.x * other.y - one.y * other.x;
-  }
-  if area == 0.0 { return; }
+  let turn = turn_of(places);
+  if is_lost { atomicStore(&said[0], 1u); }
+  if turn == 0.0 { return; }
   let part = OF_A_PART * triangle;
   for (var n = 0u; n < count; n++) {
     let before = places[(n + count - 1u) % count];
@@ -174,7 +232,7 @@ fn look(triangle: u32) {
     // An edge without a length has nothing on its inner side.
     if all(before == here) { return; }
     let at = part + 28u + 9u * n;
-    put_an_edge(at, select(here, before, area > 0.0), select(before, here, area > 0.0));
+    put_an_edge(at, select(here, before, turn > 0.0), select(before, here, turn > 0.0));
   }
   let normal = crossed(stays(b - a), stays(c - a));
   result[part] = 1u;

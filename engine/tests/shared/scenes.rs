@@ -656,14 +656,21 @@ impl Dice {
         } else {
             numbers.extend(["i.size", "i.at.x", "(float i.k)"]);
             let color = self.color();
+            // Sometimes that of every fifth one is infinite.
+            let size = match self.one_in(5) {
+                true => format!("(/ {size} (float (mod p.px.x 5)))"),
+                false => format!("(* {size} p.uv.y)"),
+            };
+            let tone = "(if (< p.uv.y 0.4) (Rot) (Blau))";
             let texel = format!(
-                "(I :at {at} :size (* {size} p.uv.y) :color {color} :k p.px.x :on (< p.uv.x 0.7))"
+                "(I :at {at} :size {size} :color {color} :k p.px.x :on (< p.uv.x 0.7) :tone {tone})"
             );
             let vertex = self.one_of(&[
                 "(with v :pos (+ i.at (* i.size v.pos)))",
                 "(with v :pos (+ i.at (* i.size v.pos)) :color i.color :k (+ v.k i.k))",
                 "(if i.on (with v :pos (+ i.at (* i.size v.pos)) :on (= i.k v.k)) (with v :pos i.at))",
-                "(with v :pos (+ i.at (* (/ i.size (float (mod (+ v.k i.k) 9))) v.pos)))",
+                "(with v :pos (+ i.at (* (* i.size (float (mod (+ v.k i.k) 3))) v.pos)))",
+                "(match i.tone ((Rot) (with v :pos (+ i.at (* 0.1 v.pos)))) ((Gelb) v) ((Blau) (with v :pos (+ i.at (* i.size v.pos)))))",
             ]);
             (texel, vertex.to_string())
         };
@@ -857,7 +864,7 @@ fn program(axes: usize, gives: &str) -> String {
          (defrecord S (curve (Curve Vec{axes})) (width Float) (color Color) (id Int))\n\
          (defrecord T (curve (Curve P)) (width Float) (color Color) (id Int))\n\
          (defenum Tone (Rot) (Gelb) (Blau))\n\
-         (defrecord I (at Vec{axes}) (size Float) (color Color) (k Int) (on Bool))\n\
+         (defrecord I (at Vec{axes}) (size Float) (color Color) (k Int) (on Bool) (tone Tone))\n\
          (defrecord N (wide Float) (color Color) (way Vec2) (two Color))\n\
          (defrecord A (nr Int) (on Bool) (color Color) (cell IVec2) (wide Float) (tone Tone))\n\
          (let [outside 0.75\n\

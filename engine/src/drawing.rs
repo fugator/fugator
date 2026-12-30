@@ -6,10 +6,10 @@ use std::cell::Cell;
 use std::fmt;
 
 use crate::Texels;
-use crate::draw::{Drawn, MOST_ENTRIES};
+use crate::draw::Drawn;
 use crate::kernel::{Kernel, Kind, Outside, Raster, Slice};
 
-pub use crate::draw::{Are, FOR_THE_DEVICE, OF_A_TRIANGLE, Sheet, TILE};
+pub use crate::draw::{Are, FOR_THE_DEVICE, MOST_ENTRIES, OF_A_TRIANGLE, Sheet, TILE};
 
 /// So many steps for the values of texels the CPU makes in about a second, and no longer than that it draws in a tick in the
 /// place of a device ([`Drawing::is_light`]).
@@ -214,29 +214,30 @@ impl<'a> Drawing<'a> {
         }
         self.steps.for_the_sheet.set(steps);
         let sheet = self.drawn.sheet(self.threads)?;
-        (self.makes(sheet.entries) <= self.steps.most).then_some(sheet)
+        self.makes(sheet.entries);
+        self.has_steps_for(sheet.entries).then_some(sheet)
     }
 
     /// The same where the device has the corners of its triangles: it makes what the sheet says of these, with room for so many
     /// parts in the lists of all tiles.
     pub fn sheet_beside(&self, entries: usize) -> Option<Sheet> {
-        let sheet = self.drawn.sheet_without_shapes(entries)?;
-        (self.makes(entries) <= self.steps.most).then_some(sheet)
+        self.drawn.sheet_without_shapes(entries)
     }
 
-    /// For how many parts of shapes in the lists of all tiles there can be room.
-    pub fn most_entries(&self) -> usize {
-        let steps = self.steps.of_a_hit.saturating_mul((TILE * TILE) as u64);
-        let most = self.steps.most.checked_div(steps).unwrap_or(u64::MAX);
-        usize::try_from(most).map_or(MOST_ENTRIES, |most| most.min(MOST_ENTRIES))
-    }
-
-    /// How many steps the texels make where the lists name so many parts of shapes, which counts for this drawing.
-    pub fn makes(&self, entries: usize) -> u64 {
+    /// How many steps the texels make where the lists name so many parts of shapes.
+    fn steps_of(&self, entries: usize) -> u64 {
         let hits = (entries * TILE * TILE) as u64;
-        let made = hits.saturating_mul(self.steps.of_a_hit);
-        self.steps.made.set(made);
-        made
+        hits.saturating_mul(self.steps.of_a_hit)
+    }
+
+    /// Whether the texels may make as many.
+    pub fn has_steps_for(&self, entries: usize) -> bool {
+        self.steps_of(entries) <= self.steps.most
+    }
+
+    /// So many parts the lists name in the end: that counts for this drawing.
+    pub fn makes(&self, entries: usize) {
+        self.steps.made.set(self.steps_of(entries));
     }
 
     /// Whether the CPU draws it, with all that it draws in this tick in the place of a device, in less than about a second.

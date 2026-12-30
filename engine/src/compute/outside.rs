@@ -778,7 +778,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// The numbers of these cases, as a kernel holds them.
-fn numbers_of(cases: &[usize]) -> Data {
+pub(super) fn numbers_of(cases: &[usize]) -> Data {
     let numbers = cases.iter().map(|&case| match number_of(case) {
         Scalar::Int(case) => case,
         _ => unreachable!("the number of a case is an Int"),

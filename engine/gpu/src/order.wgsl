@@ -93,7 +93,9 @@ fn begin_lists(tile: u32) {
     if result[given[KEYS] + middle] < tile { low = middle + 1u; } else { high = middle; }
   }
   result[given[TILES] + tile] = given[LISTS_THERE] + 2u * low;
+  // How many there are with those in which nothing is covered, and how many without.
   if tile == 0u { atomicStore(&said[1], result[given[ALL]]); }
+  if tile == given[ALL_TILES] { atomicStore(&said[2], low); }
 }
 
 // The entries as the shader that draws reads them, none with a piece.

@@ -779,17 +779,35 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             let mut drawn = self.drawn_by_a_device(current, slot)?;
+            // What the CPU makes only until the device is ready counts toward no limit.
+            let mut aside = None;
             let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
             if is_refused && current.scene.lies_there() {
+                let counted = current.elements;
+                if matches!(drawn, OnADevice::NotYet(_)) {
+                    aside = Some(self.counts_not());
+                }
                 self.comes_here(current)?;
                 self.hold(current, current.scene.makes(Says::Fragment))?;
-                current.lasting = current.elements;
                 let threads = self.threads();
                 let Scene::Mesh(of) = &current.scene else {
                     unreachable!("nothing else lies there")
                 };
                 current.shapes = of.shapes(&current.rays, threads);
                 drawn = self.drawn_by_a_device(current, slot)?;
+                let is_for_now = matches!(drawn, OnADevice::NotYet(_));
+                if let Some(aside) = aside.take_if(|_| !is_for_now) {
+                    let made = current.elements - counted;
+                    self.counts_again(aside);
+                    current.elements = counted;
+                    // The device may have the shader for these shapes before those for the corners.
+                    if matches!(drawn, OnADevice::Not) {
+                        self.hold(current, made)?;
+                    }
+                }
+                if aside.is_none() {
+                    current.lasting = current.elements;
+                }
             }
             // It may have no room for the last picture beside this one. And the CPU never draws a part of what is the device's.
             let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
@@ -807,7 +825,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 OnADevice::NotYet(takes) => {
                     self.in_its_place -= takes;
-                    current.aside = Some(self.counts_not());
+                    current.aside = Some(aside.unwrap_or_else(|| self.counts_not()));
                     current.of = None;
                 }
                 OnADevice::Not => current.of.iter_mut().for_each(Of::is_by_the_cpu),

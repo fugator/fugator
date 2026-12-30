@@ -207,7 +207,7 @@ impl Card {
         stages: &[Stage],
         words: usize,
     ) -> Result<Rc<Words>, Error> {
-        const SAYS: usize = 2;
+        const SAYS: usize = 3;
         let bytes = 4 * words as u64;
         if self.is_too_large(bytes) {
             return Err(Error::TooLarge);

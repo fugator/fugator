@@ -112,12 +112,13 @@ lie ready to go up for them, they go over without a wait, so that the next ones 
 waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
 reads the cell.
 
-The triangles of a mesh with a raster as its `:instances` never come to the CPU where this raster lies on the GPU: a kernel
-gives the vertices of all instances, and eight small shaders make of them what the shader that draws reads. One cuts each
-triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something; the others sort these
-places by their tiles, four bits at a time, and those of one tile stay in the order in which the triangles are drawn. How long
-the lists get shows only then. So the GPU gets the room that they took in the last tick and a quarter more, and where that was
-too little it makes them a second time.
+Where the instances of a mesh are a raster on the GPU, their triangles need not come to the CPU; `../README.md` says when they
+do. A kernel gives the vertices of all instances, and eight small shaders make of them what the shader that draws reads. One
+cuts each triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something, which are those
+of the rectangle around it; the others sort these places by their tiles, four bits at a time, and those of one tile stay in the
+order in which the triangles are drawn. How many there are shows only then. So the GPU gets the room that they took in the last
+tick and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
+rectangle is the whole target: of some thousand such ones there are too many places, and then the CPU draws.
 
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in

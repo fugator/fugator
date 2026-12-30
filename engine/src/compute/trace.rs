@@ -13,6 +13,7 @@ use crate::column::{Column, Data, Extent, TexelPlace};
 use crate::half::half;
 use crate::identity::Hash;
 use crate::kernel::{Given, Kernel, Loop, Near, Outside, Read, Scalar, Slice, Step};
+use crate::library::Head;
 use crate::op::Op;
 use crate::reading;
 use crate::row::Row;
@@ -104,6 +105,13 @@ impl Kernel {
     pub fn calls_near(&self) -> bool {
         let mut steps = self.steps().iter();
         steps.any(|step| matches!(step, Step::Call(Op::Library(head), _) if head.is_rounded_once()))
+    }
+
+    /// Whether a step gives a quotient or a root, which WGSL lets be off by a few last digits. That of two `Int` counts too, as
+    /// the step does not say of what it is.
+    pub(crate) fn divides(&self) -> bool {
+        let mut steps = self.steps().iter();
+        steps.any(|step| matches!(step, Step::Call(Op::Divide | Op::Library(Head::Sqrt), _)))
     }
 
     /// The same as [`Kernel::trace`] where some values are guesses. What a texel only seems to need, since a guess

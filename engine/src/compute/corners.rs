@@ -1,7 +1,7 @@
 //! The vertices of a `draw` on a device (`77-draw`). Where its instances are the texels of a raster that lies there, the
 //! device also computes what `:vertex` gives for each vertex of each of them (DRAW-26, DRAW-29), and that stays there: neither
-//! the instances nor the corners of their triangles come to the CPU. It does so only where it gives the bits of the CPU
-//! (ADR-0119).
+//! the instances nor the corners of their triangles come to the CPU. It does so only where each step of the slot gives the bits
+//! of the CPU, on a graphics card too.
 
 use std::rc::Rc;
 
@@ -51,8 +51,10 @@ impl Walk<'_, '_, '_> {
             Err(_) => return Ok(Corners::Here),
         };
         let kernel = &of.ready.kernel;
-        // A device only comes near to a sine, and it cannot say why there is no value where a vertex needs one.
-        let is_the_same = is_made_of_numbers(&of.value) && !kernel.calls_near();
+        // A device only comes near to a sine, a card may be off by a last digit in a quotient or a root, and it cannot say why
+        // there is no value where a vertex needs one.
+        let is_the_same = !kernel.calls_near() && !kernel.divides();
+        let is_the_same = is_the_same && is_made_of_numbers(&of.value);
         let can_lack = !kernel.asks().is_empty() || of.ready.readers.iter().any(|of| of.always);
         if !is_the_same || can_lack || size.texels() > MOST_TEXELS as u128 {
             return Ok(Corners::Here);

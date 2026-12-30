@@ -256,16 +256,16 @@ fn nothing_comes_to_the_cpu() {
 #[test]
 fn what_a_device_cannot_give_to_the_bit_the_cpu_computes() {
     let there = ":vertex (fn [v i] (with v :pos (+ i (* 0.1 v.pos))))";
+    let pos = |pos: &str| format!(":vertex (fn [v i] (with v :pos {pos}))");
     for (corners, options, are_there) in [
         (6, there.to_string(), true),
         (7, there.to_string(), true),
         (2, there.to_string(), false),
         (6, format!("{there} :order (fn [i] i.x)"), false),
-        (
-            6,
-            ":vertex (fn [v i] (with v :pos (+ i (* (sin i.x) v.pos))))".to_string(),
-            false,
-        ),
+        (6, pos("(+ i (* (sin i.x) v.pos))"), false),
+        // A card may be off by a last digit there.
+        (6, pos("(+ i (/ v.pos (+ i.x 3.0)))"), false),
+        (6, pos("(+ i (* (sqrt (abs i.x)) v.pos))"), false),
     ] {
         let text = crowd(corners, &format!("{options} {FRAGMENT}"));
         let mut device = Keeps::new(Does::Draws);
@@ -278,4 +278,69 @@ fn what_a_device_cannot_give_to_the_bit_the_cpu_computes() {
     device.most = 16 * 9;
     assert_the_same((&text, SIZE), 2, &mut device);
     assert_eq!(device.with_corners, 0);
+}
+
+/// ENUM-01, DRAW-26, DRAW-34: an enum of an instance and one of a vertex are numbers there, and here their cases again.
+#[test]
+fn an_enum_goes_the_same_way() {
+    for (vertex, fragment) in [
+        (
+            "(match i.tone ((Rot) i.at) ((Blau) (vec2 0.1 0.2)))",
+            "(rgb i.at.x 0.5 0.25)",
+        ),
+        (
+            "i.at",
+            "(match i.tone ((Rot) (rgb 1.0 0.5 0.0)) ((Blau) (rgb 0.0 f.pos.x 1.0)))",
+        ),
+        (
+            "i.at",
+            "(match f.tone ((Rot) (rgb 1.0 0.5 0.0)) ((Blau) (rgb 0.0 i.at.y 1.0)))",
+        ),
+    ] {
+        let text = format!(
+            "(defenum Tone (Rot) (Blau))
+             (defrecord V (pos Vec2) (tone Tone))
+             (defrecord I (at Vec2) (tone Tone))
+             (let [is (generate (rel 0.5) (fn [p] (I :at (- p.uv 0.5) :tone (if (< p.uv.x 0.4) (Rot) (Blau)))))]
+               (draw (mesh [(V :pos (vec2 0.0 0.5) :tone (Rot)) (V :pos (vec2 0.5 0.0) :tone (Rot)) (V :pos (vec2 0.0 0.0) :tone (Blau))])
+                 :instances is :vertex (fn [v i] (with v :pos (+ v.pos {vertex}) :tone i.tone))
+                 :fragment (fn [f i] {fragment})))"
+        );
+        for does in [Does::Draws, Does::Refuses, Does::IsNotReady] {
+            let mut device = Keeps::new(does);
+            assert_the_same((&text, SIZE), 1, &mut device);
+            assert_eq!(device.with_corners, 1, "{does:?}: {text}");
+        }
+    }
+}
+
+/// ADR-0054: more triangles than the CPU may have at once. They count as no elements where they lie on the device, nor while the
+/// CPU draws them only until this is ready. What comes to the CPU to stay there counts, but for what only its own steps take.
+#[test]
+fn only_what_stays_on_the_cpu_counts_as_elements() {
+    for (does, columns, is_there) in [
+        (Does::Draws, 400, true),
+        (Does::IsNotReady, 400, true),
+        (Does::Refuses, 1000, false),
+    ] {
+        let text = format!(
+            "(defrecord I (at Vec2) (a Color) (b Color) (c Color))
+             (let [is (generate (pixels {columns} 400) (fn [p] (I :at (- p.uv 0.5) :a (rgb p.uv.x 0.5 0.0)
+                                                            :b (rgb 0.0 p.uv.y 0.0) :c (rgb 0.0 0.0 p.uv.x))))]
+               (draw (mesh [(vec2 0.0 0.0) (vec2 0.00001 0.0) (vec2 0.0 0.00001)]) :instances is
+                 :vertex (fn [v i] (+ v i.at)) :fragment (fn [f i] (+ i.a i.b i.c))))"
+        );
+        let program = Program {
+            text: &text,
+            size: SIZE,
+        };
+        let tick = Recording::ticks(1);
+        let mut device = Keeps::new(does);
+        let with = run_on(&program, &tick, &mut device);
+        assert_eq!(device.with_corners, 1, "{does:?}");
+        let has_too_many = |outcome: &Outcome| matches!(outcome, Outcome::Stop { reason, .. } if reason.contains("more elements"));
+        assert!(has_too_many(&run(&program, &tick)), "{does:?}");
+        assert_eq!(has_too_many(&with), !is_there, "{does:?}");
+        assert_eq!(matches!(with, Outcome::Values { .. }), is_there, "{does:?}");
+    }
 }

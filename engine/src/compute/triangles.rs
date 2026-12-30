@@ -56,7 +56,11 @@ impl Triangles {
 
     /// How many plain values there are of what lies on a device, and how many the shapes take beside them.
     pub(super) fn values_there(&self) -> [usize; 2] {
-        let of = [&self.instances, &self.vertices].map(|of| of.len().saturating_mul(of.size()));
+        // The vertices of the mesh itself lie here.
+        let of = [&self.instances, &self.vertices].map(|of| match of.lies_there() {
+            true => of.len().saturating_mul(of.size()),
+            false => 0,
+        });
         let shapes = (self.vertices() / 3).saturating_mul(draw::TRIANGLE);
         [of[0].saturating_add(of[1]), shapes]
     }
@@ -64,8 +68,10 @@ impl Triangles {
     /// Brings what lies on a device to the CPU.
     pub(super) fn come_here(&mut self) -> Result<(), &'static str> {
         for of in [&mut self.instances, &mut self.vertices] {
-            of.bring()?;
-            *of = of.part(0..of.len());
+            if of.lies_there() {
+                of.bring()?;
+                *of = of.part(0..of.len());
+            }
         }
         self.are_there = false;
         Ok(())

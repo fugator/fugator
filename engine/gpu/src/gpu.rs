@@ -9,7 +9,7 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
 
 use fugator::Texels;
-use fugator::drawing::{Corners, Drawing, FOR_THE_DEVICE, Sheet, TILE};
+use fugator::drawing::{Corners, Drawing, FOR_THE_DEVICE, MOST_ENTRIES, Sheet, TILE};
 use fugator::kernel::{
     self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice, There,
 };
@@ -368,50 +368,57 @@ impl Gpu {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let sort = [corners.triangles(), width, height];
         let tiles = width.div_ceil(TILE) * height.div_ceil(TILE);
-        let most = drawing.most_entries();
         let last = self.entries.get(&sort).copied();
-        // Where the CPU had to draw the last time, the shader that draws waits until one knows.
-        let mut may_draw = last != Some(None);
         // Of one that moves the next picture needs a little more or less.
         let mut room = match last.flatten() {
             Some(last) => last + last / 4 + tiles,
             None => 4 * (sort[0] + tiles),
         };
+        // Where the CPU had to draw the last time, the shader that draws waits until one knows, and so it does where so many
+        // parts could be too many steps for the device.
+        let mut may_be_too_much = last == Some(None);
         loop {
-            let sheet = drawing.sheet_beside(room.min(most));
-            let sheet = sheet.ok_or(Refusal::TooLarge)?;
+            let sheet = drawing
+                .sheet_beside(room.min(MOST_ENTRIES))
+                .ok_or(Refusal::TooLarge)?;
             let has_room_for = sheet.entries;
+            may_be_too_much |= !drawing.has_steps_for(has_room_for);
             let made = corners::made(&self.card, &sheet, corners)?;
-            let there = made.of(&self.card, &sheet);
-            let texels = if may_draw {
-                Some(self.painted(drawing, shader.clone(), kinds, sheet, Some(there)))
-            } else {
+            let painted = |gpu: &mut Gpu| {
+                let there = made.of(&gpu.card, &sheet);
+                gpu.painted(drawing, shader.clone(), kinds, sheet.clone(), Some(there))
+            };
+            let mut texels = None;
+            if may_be_too_much {
                 let waited = self.card.ask(|| self.card.answer(&[], |_| ()));
                 waited.map_err(refused)?;
-                None
-            };
-            let Some((is_lost, needed)) = made.says() else {
+            } else {
+                texels = Some(painted(self));
+            }
+            let Some(said) = made.says() else {
                 // Then why there is no picture says the reason.
                 return Err(texels.and_then(Result::err).unwrap_or(Refusal::TooLarge));
             };
+            let has_room = said.needs <= has_room_for;
+            let is_too_much =
+                said.needs > MOST_ENTRIES || has_room && !drawing.has_steps_for(said.entries);
+            let is_done = !said.is_lost && !is_too_much;
             if self.entries.len() >= MOST_SORTS {
                 self.entries.clear();
             }
-            let is_done = !is_lost && needed <= most;
-            self.entries.insert(sort, is_done.then_some(needed));
+            self.entries.insert(sort, is_done.then_some(said.needs));
             if !is_done {
-                return Err(match is_lost {
+                return Err(match said.is_lost {
                     true => Refusal::NotFinite,
                     false => Refusal::TooLarge,
                 });
             }
-            if let Some(texels) = texels
-                && needed <= has_room_for
-            {
-                drawing.makes(needed);
+            if has_room {
+                let texels = texels.unwrap_or_else(|| painted(self));
+                drawing.makes(said.entries);
                 return texels;
             }
-            (room, may_draw) = (needed, true);
+            (room, may_be_too_much) = (said.needs, false);
         }
     }
 

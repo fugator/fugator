@@ -56,6 +56,7 @@ pub const FOR_THE_DEVICE: usize = 13;
 /// Of triangles whose corners lie on the device ([`crate::drawing::Corners`]) that makes the parts, the word for each tile and
 /// the lists itself. They come behind the words then, one after the other: of each part as many words as one with five edges takes
 /// ([`OF_A_TRIANGLE`]), and lists for so many entries as it said.
+#[derive(Clone)]
 pub struct Sheet {
     pub words: Vec<u32>,
     /// How many words come behind these that the device makes itself.
@@ -109,7 +110,7 @@ const ROWS_OF_A_TEXT: usize = 8 * TILE;
 const OF_AN_ENTRY: usize = 2;
 
 /// For how many of them there is room at most.
-pub(crate) const MOST_ENTRIES: usize = MOST / OF_AN_ENTRY;
+pub const MOST_ENTRIES: usize = MOST / OF_AN_ENTRY;
 
 /// Beyond this a place in the space of the target has no digits left for a texel.
 const FARTHEST: f32 = 16777216.0;

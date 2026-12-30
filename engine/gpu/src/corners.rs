@@ -32,15 +32,28 @@ pub(crate) fn shaders() -> impl Iterator<Item = String> {
     STAGES.iter().map(|stage| wgsl::stage(stage))
 }
 
+/// What the device says of the lists of all tiles.
+pub(crate) struct Says {
+    /// Whether a number of a triangle is lost, so that the CPU has to draw.
+    pub(crate) is_lost: bool,
+    /// For how many parts of shapes they need room: each triangle has one in every tile of the rectangle around it.
+    pub(crate) needs: usize,
+    /// How many they name in the end, where the room was enough.
+    pub(crate) entries: usize,
+}
+
 /// What the device makes for a drawing.
 pub(crate) struct Made(Rc<Words>);
 
 impl Made {
-    /// Whether a number of a triangle is lost, so that the CPU has to draw, and how many parts of shapes the lists of all tiles
-    /// would name, also where there is no room for all of them; none before anyone has waited for the device.
-    pub(crate) fn says(&self) -> Option<(bool, usize)> {
+    /// None before anyone has waited for the device.
+    pub(crate) fn says(&self) -> Option<Says> {
         let said = self.0.said.words.get()?;
-        Some((said[0] != 0, said[1] as usize))
+        Some(Says {
+            is_lost: said[0] != 0,
+            needs: said[1] as usize,
+            entries: said[2] as usize,
+        })
     }
 
     /// What of it lies behind the words of the sheet.
