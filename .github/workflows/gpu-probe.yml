@@ -1,4 +1,4 @@
-# Scratch, never to be merged: a film in HAP that a GPU unpacks on Windows, for #1249.
+# Scratch, never to be merged: corners of many triangles that a GPU computes on Windows, for #1256.
 name: gpu-probe
 on:
   push:
@@ -14,14 +14,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [gpu, media]
+        crate: [gpu]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 8397de08d94c88659bff7a2e82fbb61f3b75fe11
+          ref: 51ae5b5b7fb2b7889001b7129920cf3e40e36248
           path: branch
       - run: cd branch/engine && rustup toolchain install
       - run: cd branch/engine/${{ matrix.crate }} && cargo test --release --locked --no-fail-fast
