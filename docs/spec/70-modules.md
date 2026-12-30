@@ -550,7 +550,7 @@ def own_names(program):
     the form sees, a type variable (TYPE-08), the name behind :step; a word with a prefix means one (MOD-21). So it stays the
     same word where a definition of that name comes to the module, and a swap finds what has the same name (SWAP-08, STEP-34)."""
     typed = {in_program(u, n, kind, program.modules.many) for u in program.modules.program for n, kind, owner in carried(u) if kind in ('type', 'case', 'interface')}
-    if not program.modules.many and not any(small(name) and written_name(name) != name for name in typed):
+    if not program.modules.many and not any(map(small, typed)):
         return program
     facts = scanned(program)
     inner = [b for b in facts.bindings if b.at is not None]
