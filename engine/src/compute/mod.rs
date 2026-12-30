@@ -73,6 +73,7 @@ mod civil;
 mod collections;
 mod components;
 mod composed;
+mod corners;
 mod costs;
 mod defop;
 mod draw;
@@ -91,6 +92,7 @@ mod grain;
 mod habit;
 mod held;
 mod identity;
+mod in_words;
 mod instances;
 mod kernel;
 mod lacking;
@@ -105,11 +107,14 @@ mod loops;
 mod maps;
 mod matching;
 mod medium;
+mod meshes;
 mod mixing;
 mod names;
 mod operators;
 mod ordered;
 mod outside;
+mod painting;
+mod picked;
 mod pooled;
 mod port;
 mod raster;
@@ -123,6 +128,7 @@ mod same;
 mod samples;
 mod sequence;
 mod sides;
+mod slots;
 mod small;
 mod spatial;
 mod stands;
@@ -356,6 +362,9 @@ struct Walk<'t, 'a, 'r> {
     without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: Cell<usize>,
+    /// The folders of which a kernel has every picture there, with how many texels those have together
+    /// ([`medium`]).
+    folders: RefCell<BTreeMap<usize, u128>>,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
@@ -575,6 +584,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             to_look_at: Cell::new(usize::MAX),
             without_a_kernel: BTreeMap::new(),
             texels: Cell::new(0),
+            folders: RefCell::default(),
             aggregates: RefCell::default(),
             strangers: RefCell::default(),
             makers: RefCell::default(),
@@ -1474,6 +1484,7 @@ impl<'t> Walk<'t, '_, '_> {
             !all.is_empty()
         });
         self.cells.pictures.end_a_tick(self.cells.ticks);
+        self.cells.meshes.end_a_tick(self.cells.ticks);
         self.cells.ticks += 1;
         self.cells.frames = self.frames.at_the_end();
         Ok(())

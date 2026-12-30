@@ -81,6 +81,22 @@ Ebenso über einen Neustart, nach dem eine Island weiterrechnet ([[STORE-22]]). 
 (port logik xs)
 ```
 
+Auch hier zählt die Zeit und nicht die Reihenfolge. Stehen die Elemente andersherum, hat vor dem Neustart das zweite als letztes gerechnet, in Tick 4 mit 8, und das erste gibt danach 10 − 8. Mit der 4 aus seinem eigenen letzten Mal gäbe es 6:
+
+```fuga clean value=[0|0],[2|2],[2|0],[0|0],[0|0],[2|0],[0|0]
+(defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))
+(defisland logik :tick 60 :resume true :out [(xs (List Int) :init [0 0])]
+  (let [t (+ (prev t 0) 1) a (* 2 t)]
+    (send (for-each [x [2 1]] (if (or (<= t x) (= t (+ x 3))) (g a) 0)) -> xs)))
+(port logik xs)
+;; === restart 4
+(Moved [logik for-each (then) g d] [logik for-each (then) d])
+(defisland logik :tick 60 :resume true :out [(xs (List Int) :init [0 0])]
+  (let [t (+ (prev t 0) 1) a (* 2 t)]
+    (send (for-each [x [2 1]] (if (or (<= t x) (= t (+ x 3))) (let [d (- a (prev a 0))] d) 0)) -> xs)))
+(port logik xs)
+```
+
 Es zählt die Zeit der Show, nicht die Nummer des Ticks, denn mit einem anderen `:tick` zählen die Ticks einer Island anders. Hier läuft `logik` nach Tick 5 nur noch halb so oft. Das erste Element rechnet zuletzt im fünften Tick von `logik`, das zweite danach im sechsten, dessen Nummer kleiner ist. Beim zweiten Swap geht dessen 12 über, und der siebte gibt 14 − 12:
 
 ```fuga clean value=[0|0],[2|2],[2|0],[2|0],[2|0],[2|0],[2|0],[0|10],[0|10],[0|2],[0|2]

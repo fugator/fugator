@@ -756,11 +756,13 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// Goes through these steps of an island by `computes`, whose numbers lie in the row, and divides the time.
+/// Goes through these steps of an island by `computes`, whose numbers lie in the row, and divides the time. `read` gives
+/// what a step reads of a source.
 pub(super) fn of_small<T>(
     costs: Option<&Costs>,
     by: &By<'_>,
     (steps, of, has_loops): (&[Small], &OfSmall, bool),
+    read: impl Fn(&Small, &[[u32; 1]]) -> u32,
     row: &mut Vec<u32>,
     computes: impl FnOnce(&mut Vec<u32>) -> T,
 ) -> T {
@@ -769,7 +771,7 @@ pub(super) fn of_small<T>(
     };
     let before = has_loops.then(|| row.clone());
     let shares = |_: &T| {
-        let times = before.map(|mut row| alone::counted(steps, &mut row));
+        let times = before.map(|mut row| alone::counted(steps, &mut row, read));
         of.shares(steps, times.as_deref())
     };
     costs.kernel(Base::Island, by, || computes(row), shares)

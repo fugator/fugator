@@ -24,6 +24,10 @@ src/kernel.rs       a kernel: the steps every lane goes through, each with its t
 src/wgsl.rs         a kernel as WGSL
 src/draw.wgsl       the shader that draws
 src/exact.wgsl      its steps to an edge, a depth, a place on a stroke and a colour, each rounded as on the CPU
+src/steps.wgsl      the single ones of these, with places and directions, which the next two take as well
+src/corners.rs      triangles whose corners lie on the GPU: the shaders that make of them what the one that draws reads
+src/corners.wgsl    what a texel needs to know of each of these triangles, and in which tiles it can cover something
+src/order.wgsl      these in the order of the tiles, as one list for each
 src/watch.rs        where the shader looks what a texel needs that is not there
 src/pass.rs         one pass of a shader over its lanes, and what comes of it
 src/parts.rs        what a cell takes of texels that lie on the device
@@ -31,6 +35,8 @@ src/trial.rs        the program with NaN and infinity that a device has to compu
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/came.rs         a picture of a file or a camera on its way to a device
+src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
+src/blocks.wgsl     the shader that unpacks these
 src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
@@ -87,7 +93,8 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
 its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, the shapes of a drawing, the probes that a text covers, and a raster that the CPU has computed, which
+with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very many corners, twice at
+most as long as it stands, the probes that a text covers, and a raster that the CPU has computed, which
 only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the
 noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come
 the few words that the shader says for all lanes together, what it gives for a
@@ -106,6 +113,15 @@ lie ready to go up for them, they go over without a wait, so that the next ones 
 waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
 reads the cell.
 
+Where the instances of a mesh are a raster on the GPU, or where a mesh has very many corners, its triangles need not come from
+the CPU or go to it; `../README.md` says when they
+do. A kernel gives the vertices of all instances, and eight small shaders make of them what the shader that draws reads. One
+cuts each triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something, which are those
+of the rectangle around it; the others sort these places by their tiles, four bits at a time, and those of one tile stay in the
+order in which the triangles are drawn. How many there are shows only then. So the GPU gets the room that they took in the last
+tick and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
+rectangle is the whole target: of some thousand such ones there are too many places, and then the CPU draws.
+
 While someone asks what the expressions of a program cost (`../README.md`), each pass of a tick that is measured writes
 down when it began and ended, where the GPU can do so (`TIMESTAMP_QUERY`). What it says comes with the next answer for
 which the CPU waits anyway. In all other ticks nothing is written and nothing asked.
@@ -116,6 +132,14 @@ this tick or, with `prev` or because it stays, in a later one. So a picture of 1
 CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
 28 now; no card was measured.
+
+A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
+once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the
+raster in the same steps. It takes no compressed texture for that, as each card has its own way to round between the colours
+of a block. On the card it takes 16 bytes for each texel of the raster, also where the program reads one channel alone. The
+CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of the raster shows
+more than 4096 of the picture, where more than two textures make a picture, and where the blocks or the four channels find no
+room in one buffer.
 
 So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
 with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:
@@ -195,9 +219,9 @@ A raster with a side of more than 2^23 texels stops for `larger sizes than the e
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there,
 and the index of a texel that is read likewise. So does one that no buffer of the device holds, and so
 do the rasters that one kernel gets, where they do not fit into one buffer together: they go up in one,
-each of them once. At 3840 × 2160 one of `Float` has 32 MiB, and the software of Mesa takes 128 MiB, so
-`(+ a b c d e)` over five of them stops, and `(+ a (+ b (+ c (+ d e))))`, which gives each operator
-only two, computes.
+each of them once, and so do all pictures of a folder where each texel chooses one of them. At 3840 × 2160
+one of `Float` has 32 MiB, and the software of Mesa takes 128 MiB, so `(+ a b c d e)` over five of them
+stops, and `(+ a (+ b (+ c (+ d e))))`, which gives each operator only two, computes.
 
 ## One step after the other
 
@@ -211,7 +235,7 @@ in two ways, since Mesa sees through two that are alike in the branches of an `i
 `(float 0)` in `(if c (float 0) -1.0)`. What that costs on a graphics card is not measured.
 
 The shader that draws hides the steps that say on which side of an edge a probe lies, which colour a triangle has in a
-texel, and how colours mix (`src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
+texel, and how colours mix (`src/steps.wgsl`, `src/exact.wgsl`, and `height_over` and `mixed` in `src/draw.wgsl`). It also divides as the CPU
 does, which WGSL lets be off by some last digits. So a colour gets the bits of the CPU, and a probe at the edge of a stroke
 lies on the same side as there; `src/coarse.rs` draws with quotients and roots that are off. Where one of these steps has
 no number, or loses digits because it is too small, the CPU draws the picture: so do the depths of strokes in a scene whose

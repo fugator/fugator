@@ -719,6 +719,11 @@ impl Data {
         }
     }
 
+    /// Whether both are records in one place of the memory.
+    pub(crate) fn is_one_with(&self, other: &Data) -> bool {
+        matches!((self, other), (Data::Record(a), Data::Record(b)) if Rc::ptr_eq(a, b))
+    }
+
     /// The values of these lanes, which lie one after another.
     pub(crate) fn part_of(&self, lanes: Range<usize>) -> Cow<'_, Data> {
         match lanes == (0..self.len()) {
@@ -2471,6 +2476,13 @@ impl Data {
         }
     }
 
+    /// Whether these texels of a raster lie on a device, all of them, also where the CPU has asked for them.
+    pub(crate) fn lies_there(&self) -> bool {
+        let mut away = Vec::new();
+        self.find_away(&mut away);
+        !away.is_empty() && !away.iter().any(|of| of.there.as_any().is::<Channel>())
+    }
+
     /// The type of the texels, where they are numbers, `Bool` or the numbers of cases.
     pub(crate) fn kind(&self) -> Option<Kind> {
         match self {
@@ -2569,6 +2581,17 @@ impl Data {
             Data::Bool(of) => Slice::Bool(of),
             Data::Away(of) => Slice::There(&of.there),
             _ => unreachable!("a kernel reads numbers and Bool"),
+        }
+    }
+
+    /// The same for the CPU: numbers and `Bool` that it has brought from a device it reads here.
+    pub(crate) fn slice_here(&self) -> Slice<'_> {
+        match self {
+            Data::Away(of) => match of.here.get() {
+                Some(here) if of.cases.is_none() => here.slice(),
+                _ => self.slice(),
+            },
+            _ => self.slice(),
         }
     }
 }

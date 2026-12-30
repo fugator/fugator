@@ -318,10 +318,15 @@ texels that a shape does not reach, the probes of a texel that lies wholly insid
 a stroke, and the pieces of a stroke that are farther away than another. The bounds for this are wide enough for every
 rounding (`src/draw/bound.rs`, `src/draw/tree.rs`); where they say nothing, each probe and each piece is asked. A texel
 has probes of its own only once a shape covers a part of it. A target is painted in bands of rows, so that only the
-probes of a few bands lie in memory; where it is much work, the shapes cover several bands at once, on as many threads
-as the computer has processors for, with the same bits. A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
+probes of some bands lie in memory; where it is much work, the shapes cover several bands at once, on as many threads
+as the computer has processors for, with the same bits. Where there are many triangles, it is found once for all bands which
+of them reach its rows (`src/draw/rows.rs`). What several bands wait for is computed at once, too, and each band mixes the
+values into its probes and gives its texels for itself (`src/compute/painting.rs`). A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
 and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
-each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
+each texel that a shape covers (DRAW-29, DRAW-59). For 1024 values or more the blocks compute what it gives
+(`src/compute/slots.rs`, "Rasters in blocks"), and the walk in parts of 1024 where it has no kernel, such as one that gives a
+text, or where something outside it lacks a value that not each element may need, such as the start value of a port (IF-02).
+`curve`, `mesh` and `fit-curve` give values of the CPU,
 which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
@@ -346,8 +351,21 @@ texts (ADR-0184). The CPU still computes where they are, with all slots but `:fr
 it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,
 and which cover all of it (`src/draw/sheet.rs`). Where there are many, all threads share this. The device asks only for
 probes near an edge, and mixes, into each field of the target. Of a text it gets the probes that this covers in a tile, as a sign can have hundreds of edges,
-and the CPU goes along them. `:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers
-is a lane of it (`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device
+and the CPU goes along them. Where the instances of a mesh are the texels of a raster that lies on the device, or where its
+triangles have 4096 corners or more, the device does this work,
+too: `:vertex` is a kernel over the vertices of all instances (`src/compute/corners.rs`), and the device cuts the triangles
+and makes the lists of the tiles, with the steps of the CPU, so that each corner has the same bits. Then neither the
+instances nor the corners come to the CPU, and they count as no elements. A large mesh that is the same one as in the last
+tick, such as a figure of which only the joints move, lies there from then on and goes over no more (`src/compute/meshes.rs`);
+without a `:vertex` the device draws only such a one from there. The CPU computes the corners as before with an `:order`;
+where `:vertex` gives something else than numbers and Bools, or could lack a value; and where a
+step of it may be off by a last digit on a card, such as a quotient, a root or a sine. It also takes over where the shaders are not
+ready yet, where the device has no room, where the triangles have more than four million tiles in the rectangles around
+them, and where a corner of one that is seen lies more than 512 times the side of the target beside it, or has numbers with
+too few digits. What it has to bring for that counts, except while the shaders are not ready: so with very many triangles a
+program can stop for `more elements than the engine counts` only at a later tick, when a corner comes to lie that far away.
+`:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers is a lane of it
+(`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device
 computes. There a probe may lie on the other side of an edge than on the CPU (GPU-90), but two triangles at one edge
 never leave a gap (GPU-94). How far away a shape is under `:depth true`, which probes a stroke covers and to which
 point of its curve a texel belongs, the device computes with the steps that the CPU takes; one that rounds each to the
@@ -358,7 +376,8 @@ does to see what the texts of a tick cover counts apart, up to as many steps as 
 the CPU draws, and stops where it does without a device. What a device gets has an end of its own, eight million words
 of lists for the tiles, where one for a piece of a stroke counts as sixteen with `:depth true` and as three where its
 colour changes, and a tile that a text covers only in part takes 64; what needs more, the CPU draws.
-All other drawings the CPU draws, too: those whose `:fragment` is nothing for a device, such as one with a `readback`,
+All other drawings the CPU draws, too: those whose `:fragment` is nothing for a device, such as one with a `readback`, or
+could read something outside it that has no value,
 what is too large for the device or for a number of binary32, or too small for all its digits, and any that comes for
 the first time, until the device has its shader ready, if all such drawings of a tick take the CPU less than about a
 second, which it guesses before (`src/draw/light.rs`). Then what is drawn into comes from the device before that, and
@@ -444,10 +463,11 @@ hold comes in at the first sample and goes back to them behind the last, so each
 the one before. A number that a port gives comes in anew where a message arrives, and what a microphone or a file gives
 for each sample; where a port gives something else, or another file comes in, a kernel is made for it. The walk computes
 the first tick of such an island, a sample that reads an event, one in which a number that is not finite would go to a
-cell that takes none or out of the island, and all samples of a body that has no kernel: one with the time in it, one whose loops make more than four million steps, one that plays a file at a time which it computes (`(audio q t)`), one that reads an output of its own, one with a
-`smooth` or an `(audio q :on e)` or the like in an `every-when`, one with a list of more than 64 elements or of
-something else than numbers, records and lists of these, or one beside voices. Where no kernel can be made, the engine
-tries again after 2 blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
+cell that takes none or out of the island, and all samples of a body that has no kernel: one with the `wall-clock` in it,
+one whose loops make more than four million steps, one that reads an output of its own, one with a `smooth` or an
+`(audio q :on e)` or the like in an `every-when`, one with a list of more than 64 elements or of something else than
+numbers, times, records and lists of these, or one beside voices. Where no kernel can be made, the engine tries again
+after 2 blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
 
 In such a kernel a list is written out, each element by itself, and so is each body of a `for-each`: each voice has its
 state in the same row (`src/compute/unrolled.rs`). How many elements there are, which of them a `filter` keeps and which
@@ -456,6 +476,11 @@ one in which a voice comes, goes or changes its place, computes the walk, and th
 there are now. To make a kernel takes about as long as the walk needs for 16 samples and more, by how large it is. Where
 a kernel ends before that many samples, the walk computes as many before the next one, then twice as many and so on, up
 to eight times as many; so a cloud of grains in which one comes every few samples takes little longer than by the walk.
+
+To the kernel of a texel a time is the same in all of them; here it is another one in each sample. A number of a kernel
+has 32 bits, so such a `ShowTime` is four of them and a `Duration` two, and `+`, `-`, `<`, `seconds`, `cycle` and the rest
+are steps over these words (`src/compute/in_words.rs`). An `(audio q t)`, such as a grain reads it, stands between
+two steps: once the words of `t` are there, the source is read at that time.
 
 **A tick at once.** What a tick of `main` or of any other island computes of numbers, `Bool`, records of them and
 lists of at most 64 of these becomes such a list of small steps, too, with the calls, the short loops and the cells in
@@ -563,11 +588,12 @@ needs it:
 
 - for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
-  body, since a kernel computes with `Int` and `Float` only; at a source of which each texel, round or element
-  asks for another picture ("Pictures, films and sound" below), or which is on a raster of the size of reference
-  where nobody gave one; at a raster that an element of a pool keeps from tick
-  to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
-  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
+  body, since a kernel computes with `Int` and `Float` only; at a film of which each texel, round or element asks
+  for another time, or a folder with too many pictures of which each asks for another one ("Pictures, films and
+  sound" below), and at a source on a raster of the size of reference where nobody gave one; at a raster that an
+  element of a pool keeps from tick to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an
+  `every-when` or in the payload of a case under an `xfade` with a `:time`; at a list or a function as the value so
+  far of a loop; at `first`,
   `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
   at a `project` with a `:camera`;
   at an `at` in a list that the body computes, as in `(at (for-each [x xs] (* x p.uv.x)) 0)`;
@@ -847,8 +873,8 @@ src/column.rs         columns of values with their masks
 src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
-                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples and in
-                      unrolled.rs the lists there
+                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples, in
+                      unrolled.rs the lists there and in in_words.rs the times
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve; in sheet.rs the same for a device that draws
@@ -912,6 +938,7 @@ src/content/          what stands in the file of a program: text, JSON, tables, 
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
 src/came.rs           a picture of a file or a camera as it came, for a GPU
+src/blocks.rs         a picture in blocks of four by four texels, which a GPU can unpack
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/sampled.rs        the samples that islands in the clock of samples give to them, from tick to tick
@@ -1022,14 +1049,17 @@ Beside them:
   `guide.rs` which pairs of bodies that makes, `kept.rs` which cells get which values, and `reads.rs` what is the same
   text. `ahead.rs` gathers beforehand what the texts of two versions alone say, so that the tick of the swap need not.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
-  what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
+  what `src/draw/` covers of them, `compute/slots.rs` computes a slot for many values at once, `compute/corners.rs` lets a
+  device do so for the vertices of many instances, with `compute/meshes.rs` for the meshes that it has already, and
+  `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
   order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
-  node gives there, `compute/blocks/` computes a kernel on the CPU for many values, `compute/alone.rs` for one,
-  `compute/long.rs` long loops with that, and `compute/trace.rs` one step by step, to compare with.
+  in `compute/same.rs`, which of several rasters a texel reads in `compute/picked.rs`, and what orders records and
+  enums in `compute/ordered.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel
+  on the CPU for many values, `compute/alone.rs` for one, `compute/long.rs` long loops with that, and
+  `compute/trace.rs` one step by step, to compare with.
 - `compute/small.rs` is the machine for the small steps of samples, ticks and blocks: `compute/samples.rs` and
   `compute/ahead.rs` write them down from the kernel of a body, `compute/unrolled.rs` writes its lists out, and
   `compute/alone.rs` those of a kernel for one value.
@@ -1528,13 +1558,19 @@ cameras. What the engine does with them is the same for whoever reads them:
 - What a body of a raster reads of a source, such as `(sample (texture film t) p.uv)`, the CPU finds out before it
   computes the texels, as it is the same in all of them. It does so for each branch of the body, so a film with
   `:preload :on-use` is also read where no texel takes its branch yet. Where each texel, each round of a loop or each
-  element of a pool asks for another picture, as in `(texture bilder p.px.x)`, the body has no kernel: the CPU computes
-  it texel by texel, and a GPU stops (`GPU body without a kernel`, #564), so a program in the window ends there.
+  element of a pool asks for another picture of a folder, as in `(texture bilder p.px.x)`, all pictures of the folder are
+  loaded, and each texel reads only the one that it asks for. That holds for a folder with up to 256 pictures, or 32 where
+  a loop keeps such a picture from round to round, and as long as those of all such folders of a tick have up to
+  67,108,864 texels together, which is 32 pictures on rasters of 1920 x 1080. With more of them, and where each texel asks
+  for another name or another time of a film, the body has no kernel: the CPU computes it texel by texel and loads what it
+  shows, and a GPU stops (`GPU body without a kernel`, #564, or at a loop `larger kernels than the engine counts`), so a
+  program in the window ends there.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.
-- A picture of a file, a film or a camera is held in binary16, as it was unpacked, and becomes rows of `Float` only where
-  the CPU computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads, measured beside other work. A GPU
+- A picture of a file, a film or a camera is held in binary16, as it was unpacked, or in the blocks of a film in HAP until
+  someone reads it here ([media/](media/README.md), "How long things stay"). It becomes rows of `Float` only where the CPU
+  computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads, measured beside other work. A GPU
   takes it as it came ([gpu/](gpu/README.md), "What goes up and what comes back").
 - What an island in the clock of samples gives to an `AudioOut` is heard sample by sample (DEVICE-76): `play` hands on
   what it has computed for the time from one tick of `show` to the next as soon as the tick has it, and says when each

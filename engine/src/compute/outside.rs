@@ -309,6 +309,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         is_not_too_deep(data)?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
+            Data::Away(of) => {
+                let texels = self.row(data.clone())?;
+                match &of.cases {
+                    Some(names) => every_case(names, texels),
+                    None => Shape::Value(texels),
+                }
+            }
             Data::Keyword(_) => {
                 // Each is looked up.
                 self.more_parts(data.len())?;
@@ -417,6 +424,32 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let numbers = self.raster(Raster::new(raster.size, Rc::new(numbers)));
                 every_case(names, numbers)
             }
+        })
+    }
+
+    /// The same for values of which a kernel may read only some parts: those of a record are not copied.
+    pub(super) fn shape_of_all(&mut self, values: &Data) -> Result<Shape, &'static str> {
+        let Data::Record(_) = values else {
+            return self.shape_of(values, Type::Unknown);
+        };
+        is_not_too_deep(values)?;
+        let row = Extent::of(&[u32::try_from(values.len()).map_err(|_| STEPS)?, 1]);
+        self.shape_of_parts(&Raster::new(row, Rc::new(values.clone())))
+    }
+
+    fn shape_of_parts(&mut self, of: &Raster) -> Result<Shape, &'static str> {
+        self.more_parts(1)?;
+        Ok(match of.texels() {
+            Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.raster(of.clone())),
+            Data::Record(record) => {
+                let fields = 0..of.texels().fields().len();
+                let fields = fields.map(|k| self.shape_of_parts(&of.part(k)));
+                Shape::Record(
+                    Arc::clone(record.names()),
+                    fields.collect::<Result<_, _>>()?,
+                )
+            }
+            other => self.shape_of(other, Type::Unknown)?,
         })
     }
 
@@ -779,7 +812,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// The numbers of these cases, as a kernel holds them.
-fn numbers_of(cases: &[usize]) -> Data {
+pub(super) fn numbers_of(cases: &[usize]) -> Data {
     let numbers = cases.iter().map(|&case| match number_of(case) {
         Scalar::Int(case) => case,
         _ => unreachable!("the number of a case is an Int"),
@@ -790,6 +823,7 @@ fn numbers_of(cases: &[usize]) -> Data {
 fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
     Step::Read(Read {
         raster,
+        chosen: None,
         edge: Edge::Zero,
         at: [place, row].map(|step| (step, false)).to_vec(),
     })

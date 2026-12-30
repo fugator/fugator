@@ -12,7 +12,8 @@ use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
 use crate::half::half;
 use crate::identity::Hash;
-use crate::kernel::{Given, Kernel, Loop, Near, Outside, Read, Scalar, Slice, Step};
+use crate::kernel::{Chosen, Given, Kernel, Loop, Near, Outside, Read, Scalar, Slice, Step};
+use crate::library::Head;
 use crate::op::Op;
 use crate::reading;
 use crate::row::Row;
@@ -104,6 +105,13 @@ impl Kernel {
     pub fn calls_near(&self) -> bool {
         let mut steps = self.steps().iter();
         steps.any(|step| matches!(step, Step::Call(Op::Library(head), _) if head.is_rounded_once()))
+    }
+
+    /// Whether a step gives a quotient or a root, which WGSL lets be off by a few last digits. That of two `Int` counts too, as
+    /// the step does not say of what it is.
+    pub(crate) fn divides(&self) -> bool {
+        let mut steps = self.steps().iter();
+        steps.any(|step| matches!(step, Step::Call(Op::Divide | Op::Library(Head::Sqrt), _)))
     }
 
     /// The same as [`Kernel::trace`] where some values are guesses. What a texel only seems to need, since a guess
@@ -372,9 +380,15 @@ impl Trace<'_> {
                 Slice::Bool(of) => Data::Bool(Row::from(&of[texels.clone()])),
                 Slice::There(_) => unreachable!("{ON_THE_CPU}"),
             },
-            Step::Side(k, direction) => {
+            Step::Side(k, direction, None) => {
                 all(Scalar::Float(outside.rasters[*k].sides[*direction] as f32))
             }
+            Step::Side(first, direction, chosen) => {
+                let side =
+                    |lane| outside.rasters[self.raster(*first, *chosen, lane)].sides[*direction];
+                Data::Float((0..lanes).map(|lane| side(lane) as f32).collect())
+            }
+            Step::Read(read) if read.chosen.is_some() => self.of_the_chosen(read, outside, lanes),
             Step::Read(read) => {
                 let raster = outside.rasters[read.raster];
                 let texel = (0..lanes).map(|lane| self.texel(read, raster.sides, lane));
@@ -424,6 +438,7 @@ impl Trace<'_> {
                 let [then, otherwise] = [then, otherwise].map(|&k| Some(self.column(k)));
                 return Column::select(holds(self.column(*condition)), then, otherwise, &on);
             }
+            Step::Words(..) => unreachable!("only a sample has a time in words"),
             Step::With(value, _) => return self.column(*value).clone(),
             Step::State(_, k) => {
                 return self.open.last().expect("it stands in its loop").states[*k].clone();
@@ -434,6 +449,49 @@ impl Trace<'_> {
             }
         };
         Column::new(data, on)
+    }
+
+    /// The number of the raster that this lane reads: this one, or the one of those from it on that it chooses.
+    fn raster(&self, first: usize, chosen: Option<Chosen>, lane: usize) -> usize {
+        let behind = |of: Chosen| match &self.column(of.place).data {
+            Data::Int(places) => of.behind(places[lane]),
+            _ => unreachable!("a place is an Int"),
+        };
+        first + chosen.map_or(0, behind)
+    }
+
+    /// What each lane reads of the raster that it chooses.
+    fn of_the_chosen(&self, read: &Read, outside: Outside<'_>, lanes: usize) -> Data {
+        let texel = |lane| {
+            let raster = outside.rasters[self.raster(read.raster, read.chosen, lane)];
+            Some((raster.texels, self.texel(read, raster.sides, lane)?))
+        };
+        let texels = (0..lanes).map(texel);
+        // All of them are of the type of the first one.
+        match outside.rasters[read.raster].texels {
+            Slice::Int(_) => Data::Int(
+                texels
+                    .map(|of| match of {
+                        Some((Slice::Int(of), at)) => of[at],
+                        _ => 0,
+                    })
+                    .collect(),
+            ),
+            Slice::Float(_) => Data::Float(
+                texels
+                    .map(|of| match of {
+                        Some((Slice::Float(of), at)) => of[at],
+                        _ => 0.0,
+                    })
+                    .collect(),
+            ),
+            Slice::Bool(_) => Data::Bool(
+                texels
+                    .map(|of| matches!(of, Some((Slice::Bool(of), at)) if of[at]))
+                    .collect(),
+            ),
+            Slice::There(_) => unreachable!("{ON_THE_CPU}"),
+        }
     }
 
     /// The number of the texel that is read in this lane, none for the neutral value.

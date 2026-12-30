@@ -111,8 +111,8 @@ impl Kernel {
                 kernel::Step::Texel(k) => {
                     of.push(texel(*k), of.inputs[*k]);
                 }
-                kernel::Step::Side(k, direction) => {
-                    let side = format!("f32({})", wgsl::side(*k, *direction));
+                kernel::Step::Side(k, direction, chosen) => {
+                    let side = format!("f32({})", wgsl::side(*k, *chosen, *direction));
                     of.push(What::Computed(side), Kind::Float);
                 }
                 kernel::Step::Read(read) => {
@@ -157,6 +157,8 @@ impl Kernel {
                 kernel::Step::With(value, _) => {
                     of.push(What::Computed(wgsl::name(*value)), of.steps[*value].1);
                 }
+                // Only the kernel of a sample of sound has one, and no device computes that.
+                kernel::Step::Words(..) => unreachable!("only a sample has a time in words"),
                 kernel::Step::Loop(first) => {
                     of.push(What::Loop(first.clone()), Kind::Bool);
                 }

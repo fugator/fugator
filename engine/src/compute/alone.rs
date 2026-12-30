@@ -12,7 +12,7 @@ use super::kernel::NO_KERNEL;
 use super::small::{Code, Small, bits_of, compute, go, kind_of, small_of};
 use super::trace::Guesses;
 use crate::column::Data;
-use crate::kernel::{Field, Kernel, Kind, Outside, Raster, Read, Scalar, Slice, Step};
+use crate::kernel::{Chosen, Field, Kernel, Kind, Outside, Raster, Scalar, Slice, Step, Words};
 use crate::reading;
 
 /// Where the row has the number of a step, of which kind it is, and whether it is the same however often the list is gone
@@ -40,7 +40,8 @@ pub(super) struct List<'k> {
     /// What gives the same however often the list is gone through.
     pub(super) once: Vec<Small>,
     pub(super) each: Vec<Small>,
-    reads: Vec<(&'k Read, Vec<(u32, Kind)>)>,
+    /// The steps that read a raster, and where what they take lies.
+    reads: Vec<(&'k Step, Vec<(u32, Kind)>)>,
     /// Where it says that the value may have needed one of the marks that the kernel asks for.
     in_doubt: Option<u32>,
 }
@@ -102,7 +103,7 @@ impl<'k> List<'k> {
     }
 
     fn puts(&mut self, code: Code, [a, b, c]: [u32; 3], to: u32) {
-        let from = [a, b, c, 0];
+        let from = [a, b, c, 0, 0, 0];
         self.each.push(Small { code, from, to });
     }
 
@@ -212,16 +213,19 @@ impl<'k> List<'k> {
                 Step::With(value, _) => of(*value),
                 Step::Give(..) => NOWHERE,
                 step => match (outside(self, step)?, step) {
-                    (Some(place), of) if !matches!(of, Step::Read(_)) => place,
+                    (Some(place), of) if !reads_a_raster(of) => place,
                     (reads, _) => {
                         let to = self.place(0);
-                        let mut is_the_same = !matches!(step, Step::Read(_));
+                        // What stands in a source is not there yet as the list is made.
+                        let mut is_the_same = !reads_a_raster(step)
+                            && !matches!(step, Step::Words(Words::Sound(..), _));
                         let small = match step {
-                            Step::Read(read) => {
+                            step if reads_a_raster(step) => {
                                 let (_, kind, _) = reads.ok_or(NO_KERNEL)?;
-                                let at = read.at.iter().map(|&(at, _)| (of(at).0, of(at).1));
-                                self.reads.push((read, at.collect()));
-                                let from = [(self.reads.len() - 1) as u32, 0, 0, 0];
+                                let takes = step.takes().into_iter();
+                                let takes = takes.map(|(step, _)| (of(step).0, of(step).1));
+                                self.reads.push((step, takes.collect()));
+                                let from = [(self.reads.len() - 1) as u32, 0, 0, 0, 0, 0];
                                 let code = Code::Read;
                                 Some((Small { code, from, to }, kind))
                             }
@@ -291,13 +295,18 @@ impl<'k> List<'k> {
     }
 }
 
+/// Whether the step reads something of a raster that only its numbers say.
+fn reads_a_raster(step: &Step) -> bool {
+    matches!(step, Step::Read(_) | Step::Side(_, _, Some(_)))
+}
+
 /// Goes through these steps. Each round of a loop takes from `left` how many it has; where there are not as many, it gives
-/// up. `read` gives the texel that a step reads, by its number.
+/// up. `read` gives what a [`Code::Read`] reads.
 pub(super) fn run(
     steps: &[Small],
     row: &mut [u32],
     left: &mut u64,
-    read: impl Fn(usize, &[[u32; 1]]) -> u32,
+    read: impl Fn(&Small, &[[u32; 1]]) -> u32,
 ) -> bool {
     let row = row.as_chunks_mut().0;
     let mut at = 0;
@@ -317,15 +326,19 @@ pub(super) fn run(
                 *left -= many;
                 at -= step.to as usize;
             }
-            Code::Read => row[step.to as usize] = [read(step.from[0] as usize, row)],
+            Code::Read => row[step.to as usize] = [read(step, row)],
             _ => compute(step, row),
         }
     }
     true
 }
 
-/// How often each of these steps is made, from this row on: they read no raster, and their loops have ended before.
-pub(super) fn counted(steps: &[Small], row: &mut [u32]) -> Vec<u32> {
+/// How often each of these steps is made, from this row on: their loops have ended before. `read` as for [`run`].
+pub(super) fn counted(
+    steps: &[Small],
+    row: &mut [u32],
+    read: impl Fn(&Small, &[[u32; 1]]) -> u32,
+) -> Vec<u32> {
     let row = row.as_chunks_mut().0;
     let mut times = vec![0; steps.len()];
     let mut at = 0;
@@ -338,6 +351,7 @@ pub(super) fn counted(steps: &[Small], row: &mut [u32]) -> Vec<u32> {
                 at += if holds == 0 { step.to as usize } else { 0 };
             }
             Code::Back => at -= step.to as usize,
+            Code::Read => row[step.to as usize] = [read(step, row)],
             _ => compute(step, row),
         }
     }
@@ -373,9 +387,10 @@ pub(super) fn one(
             Step::Outside(k) => outside.values[*k],
             Step::Mark => Scalar::Bool(true),
             Step::Texel(raster) => texel(*raster, 0),
-            Step::Side(raster, direction) => {
+            Step::Side(raster, direction, None) => {
                 Scalar::Float(outside.rasters[*raster].sides[*direction] as f32)
             }
+            Step::Side(_, _, Some(_)) => return Ok(Some((0, Kind::Float, false))),
             Step::Place(Field::Px, _) => Scalar::Int(0),
             Step::Place(Field::Size, _) => Scalar::Int(1),
             Step::Place(Field::Uv, _) => Scalar::Float(middle(0, 1)),
@@ -401,9 +416,26 @@ pub(super) fn one(
         in_doubt,
     } = list;
     go::<1>(&once, row.as_chunks_mut().0);
-    let read = |number: usize, row: &[[u32; 1]]| {
-        let (read, at) = &reads[number];
-        let raster = &outside.rasters[read.raster];
+    let read = |step: &Small, row: &[[u32; 1]]| {
+        let (step, takes) = &reads[step.from[0] as usize];
+        // The place of the raster that it chooses comes behind what it takes else.
+        let raster_of = |first: usize, chosen: Option<Chosen>| {
+            let behind = chosen.zip(takes.last()).map_or(0, |(chosen, &(place, _))| {
+                let [bits] = row[place as usize];
+                chosen.behind(bits.cast_signed())
+            });
+            first + behind
+        };
+        let (read, at) = match step {
+            Step::Read(read) => (read, takes),
+            Step::Side(first, direction, chosen) => {
+                let raster = &outside.rasters[raster_of(*first, *chosen)];
+                return (raster.sides[*direction] as f32).to_bits();
+            }
+            _ => unreachable!("no other step reads a raster"),
+        };
+        let number = raster_of(read.raster, read.chosen);
+        let raster = &outside.rasters[number];
         let index = at.iter().zip(&read.at).map(|(&(place, kind), &(_, next))| {
             let [bits] = row[place as usize];
             let index = match kind {
@@ -413,7 +445,7 @@ pub(super) fn one(
             index + i64::from(next)
         });
         let at = reading::texel(index, raster.sides, read.edge);
-        at.map_or(0, |at| bits_of(texel(read.raster, at)))
+        at.map_or(0, |at| bits_of(texel(number, at)))
     };
     let had = *left / ALONE;
     let mut may = had;

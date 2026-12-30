@@ -606,6 +606,60 @@ fn a_kernel_has_limits() {
     }
 }
 
+/// FILE-34, GPU-09: a kernel for texels that choose among the pictures of a folder has as many steps for many of them as for
+/// few, and it stops where there are too many.
+#[test]
+fn a_kernel_does_not_grow_with_the_pictures() {
+    let recording = |text: &str| Recording::of_block(text, 2);
+    let others = (1..12).map(|k| format!(" (sample (texture bilder (+ {k} (* {k} p.px.x))) p.uv)"));
+    let others: String = others.collect();
+    let text = |many: usize| {
+        let names = (0..many).map(|k| format!(" \"{k:03}.png\""));
+        let names: String = names.collect();
+        format!(
+            "(Images bilder :folder \"bilder/\" :size :original)
+             (let [n (+ (prev n 0) 1)]
+               (generate (pixels 40 9) (fn [p] (+ (sample (texture bilder (+ n (* p.px.x p.px.y))) p.uv){others}))))
+             ;; @ 0 bilder (Images :size 3 2 :names{names})"
+        )
+    };
+    let steps = [2, 9, 256].map(|many| {
+        let text = text(many);
+        let program = rasters::program(&text);
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording(&text), &mut device);
+        assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+        assert_eq!(shown(&with), shown(&run(&program, &recording(&text))));
+        let steps = device.kernels.iter().map(|kernel| kernel.steps().len());
+        steps.collect::<Vec<_>>()
+    });
+    assert!(!steps[0].is_empty());
+    assert!(steps.iter().all(|of| *of == steps[0]), "{steps:?}");
+    let text = text(257);
+    let program = rasters::program(&text);
+    let without = run(&program, &recording(&text));
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+    let with = run_on(&program, &recording(&text), &mut StepByStep::default());
+    assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
+}
+
+/// The pictures that a kernel has there to choose from take nothing from what the rasters of a tick may hold: here those
+/// before them leave room for one of the three.
+#[test]
+fn pictures_to_choose_from_do_not_count_for_the_tick() {
+    let text = "(Images bilder :folder \"bilder/\" :size :original)
+        (let [a (generate (pixels 8192 4096) (fn [p] true)) b (generate (pixels 8192 4096) (fn [p] false))
+              c (generate (pixels 4096 8192) (fn [p] true)) d (generate (pixels 8192 4095) (fn [p] false))
+              e (generate (pixels 20 20) (fn [p]
+                  (let [f (sample (texture bilder (/ p.px.x 20)) p.uv)]
+                    (if (or (texel b p.px) (texel d p.px)) 0.0 (if (and (texel a p.px) (texel c p.px)) f.r 1.0)))))]
+          (texel e (ivec2 1 1)))
+        ;; @ 0 bilder (Images :size 64 64 :names \"a.png\" \"b.png\" \"c.png\")";
+    let program = rasters::program(text);
+    let without = run(&program, &Recording::of_block(text, 1));
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+}
+
 /// GPU-09: what has no kernel stops with a reason, and the CPU does not compute it instead. The
 /// checker says the same with and without a device.
 #[test]

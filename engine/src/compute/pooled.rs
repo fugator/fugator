@@ -1534,6 +1534,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         for (mark, at, under, of) in cells {
             let held = self.given(of);
+            let held = self.with_times_in_words(&held)?;
             // What else counts there counts already: whoever needs the mark needs the value.
             let (leaves, _) = self.leaves_that_count(&held)?.ok_or(NO_KERNEL)?;
             let parts = leaves.len();

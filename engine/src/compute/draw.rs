@@ -3,25 +3,30 @@
 //! (`triangles.rs`, `strokes.rs`, `texts.rs`), and in the end, band by band of the target (`target.rs`), what is in
 //! the pixels that the shapes cover. The numbers in between come from `crate::draw`.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::again::{Beside, Found, Of};
 use super::cells::Key;
 use super::collections::{ELEMENTS, MOST_STEPS};
+use super::corners;
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::limits::Aside;
-use super::raster::AT_ONCE;
+use super::painting::{self, Painting};
+use super::raster::{AT_ONCE, InBlocks};
+use super::slots::AtOnce;
 use super::strokes::{self, Strokes};
-use super::target::{Holds, Painting, Target};
+use super::target::{Holds, Target};
 use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::column::{Column, Data, LOST, Mask, Piece};
-use crate::draw::{self, BESIDE, Band, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View};
-use crate::drawing::{Drawing, Mixes, Steps};
+use crate::draw::{
+    self, BESIDE, Band, ByRows, Camera, Drawn, Rays, Reach, Room, Shape, V3, Values, View,
+};
+use crate::drawing::{Compares, Corners, Drawing, Mixes, Steps};
 use crate::kernel::{Blocks, By, Refusal};
 use crate::part::FAULT;
 use crate::scope::{self, Draws, Says};
@@ -36,6 +41,19 @@ const BANDS_OF_A_THREAD: usize = 4;
 /// How many bands there are ahead at most: what covers one counts only when its values are computed, and takes some
 /// megabytes until then.
 const MOST_BANDS: usize = 32;
+
+/// How many hits the bands have together at most whose values are computed at once, if they are more than one.
+const MOST_HITS: usize = 1 << 18;
+
+/// How many plain values the probes of the bands hold together at most that mix at once, if they are more than one.
+const MOST_PROBES: usize = 1 << 24;
+
+/// From so many hits in a band on several threads are worth the next bands, also where these are covered quickly.
+const HITS_OF_A_BAND: usize = 1 << 11;
+
+/// So many corners at least of the triangles of a mesh a device computes also where neither the mesh nor its instances lie
+/// there: for fewer the CPU takes less time than the way there.
+const CORNERS_FOR_A_DEVICE: usize = 1 << 12;
 
 /// How many steps count for each element that a drawing makes.
 const STEPS_OF_AN_ELEMENT: usize = 16;
@@ -60,15 +78,21 @@ struct Current {
     shapes: Vec<Shape>,
     /// The bands that are painted, once there are shapes: the first one now, the others after it.
     bands: VecDeque<Painting>,
-    /// On how many threads the shapes cover them.
+    /// How many of the first bands get the values of their hits at once, and whether the last ones had many.
+    together: usize,
+    is_dense: bool,
+    /// How many threads there are for them, how many of these are worth the shapes, and which shapes reach which band.
     threads: usize,
+    covering: usize,
+    by_rows: Option<ByRows>,
     /// How many of the elements of the tick it holds, and how many of these until all its shapes are drawn.
     elements: usize,
     lasting: usize,
     /// Why it has no value, where a slot has none for an element (FAIL-02).
     why: Option<Lack>,
-    /// What must be computed before a device can draw it.
+    /// What must be computed before a device can draw it, and whether the CPU does so, as something of that lacks a value.
     outside: Vec<Task>,
+    stays_here: bool,
     /// Whether nothing is left to draw: a device has drawn all of it, or it comes out as the last one here.
     is_drawn: bool,
     /// What its picture hangs on, if that is to be kept for the next tick, and the last picture where it comes out as that.
@@ -97,8 +121,10 @@ enum Scene {
     Texts(Texts),
 }
 
-/// A call of a slot for many values, in parts.
+/// A call of a slot for many values: for all at once, or in parts.
 struct Call {
+    /// None once the walk computes it, in parts.
+    at_once: Option<AtOnce>,
     given: Vec<Data>,
     lanes: usize,
     done: usize,
@@ -145,12 +171,12 @@ impl Scene {
         }
     }
 
-    /// The value of each hit without `:fragment`.
-    fn colors(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Data {
+    /// The value of each hit of these bands without `:fragment`. So many threads share them.
+    fn colors(&self, bands: &[&Band], shapes: &[Shape], rays: &Rays, threads: usize) -> Data {
         match self {
-            Scene::Mesh(of) => Triangles::without_a_slot(&of.fragments(band, shapes, rays)),
-            Scene::Strokes(_) => Strokes::without_a_slot(band, shapes),
-            Scene::Texts(of) => of.colors(&band.hits),
+            Scene::Mesh(of) => of.without_a_slot(bands, shapes, rays, threads),
+            Scene::Strokes(_) => Strokes::without_a_slot(bands, shapes, threads),
+            Scene::Texts(of) => of.colors(bands),
         }
     }
 
@@ -161,6 +187,22 @@ impl Scene {
             Scene::Strokes(of) => of.hits(band, shapes),
             Scene::Texts(_) => unreachable!("no device draws a text"),
         }
+    }
+
+    /// Whether a device has the corners of a mesh, or shall compute them.
+    fn lies_there(&self) -> bool {
+        matches!(self, Scene::Mesh(of) if of.are_there())
+    }
+
+    /// Where a device has these triangles, the same on the CPU with their shapes; none where it is gone.
+    fn brought(&self, rays: &Rays, threads: usize) -> Option<(Scene, Vec<Shape>)> {
+        let Scene::Mesh(of) = self else {
+            return None;
+        };
+        let mut of = of.clone();
+        of.come_here().ok()?;
+        let shapes = of.shapes(rays, threads);
+        Some((Scene::Mesh(of), shapes))
     }
 
     /// How many plain values `:fragment` gets for each hit.
@@ -184,15 +226,16 @@ impl Scene {
         target.bring()?;
         let mut row = 0;
         while let Some(mut painting) = target.paint_from(row) {
-            while painting.band.shapes < shapes.len() {
+            while !painting.is_done {
                 let band = vec![&mut painting.band];
-                draw::cover(band, (rays, shapes), usize::MAX, 1);
+                draw::cover(band, (rays, shapes, None), usize::MAX, 1);
                 let values = match fragment {
-                    Some(of) => of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?,
-                    None => self.colors(&painting.band, shapes, rays),
+                    _ if painting.band.hits.is_empty() => None,
+                    Some(of) => Some(of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?),
+                    None => Some(self.colors(&[&painting.band], shapes, rays, 1)),
                 };
-                let hits = painting.band.take_hits();
-                target.mix(&mut painting, &hits, &values);
+                let bands = std::slice::from_mut(&mut painting);
+                target.mix(bands, values.as_ref(), (shapes.len(), 1));
             }
             row = painting.band.rows.end;
             target.take(painting);
@@ -204,20 +247,21 @@ impl Scene {
 impl Current {
     /// What a slot gets.
     fn asks(&self, says: Says) -> Call {
-        let (given, lanes) = match (&self.scene, self.bands.front()) {
-            (Scene::Mesh(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
-                (given, painting.band.hits.len())
-            }
-            (Scene::Strokes(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes);
-                (given, painting.band.hits.len())
-            }
-            (Scene::Mesh(of), None) => of.asks(says),
-            (Scene::Strokes(of), None) => of.asks(says),
+        let bands = self.bands_together();
+        let lanes = bands.iter().map(|band| band.hits.len()).sum();
+        let threads = painting::worth(lanes, self.threads);
+        let (given, lanes) = match (&self.scene, &bands[..]) {
+            (Scene::Mesh(of), []) => of.asks(says),
+            (Scene::Strokes(of), []) => of.asks(says),
+            (Scene::Mesh(of), bands) => (
+                of.fragments(bands, &self.shapes, &self.rays, threads),
+                lanes,
+            ),
+            (Scene::Strokes(of), bands) => (of.fragments(bands, &self.shapes, threads), lanes),
             (Scene::Texts(of), _) => of.asks(),
         };
         Call {
+            at_once: None,
             given,
             lanes,
             done: 0,
@@ -277,10 +321,15 @@ impl Current {
         true
     }
 
-    /// Adds the bands behind the first one that several threads cover with it.
+    /// Adds the bands behind the first one that go with it, where several threads are worth it.
     fn look_ahead(&mut self) {
-        let many = if self.threads > 1 {
-            (BANDS_OF_A_THREAD * self.threads).min(MOST_BANDS)
+        let threads = if self.is_dense {
+            self.threads
+        } else {
+            self.covering
+        };
+        let many = if threads > 1 {
+            (BANDS_OF_A_THREAD * threads).min(MOST_BANDS)
         } else {
             1
         };
@@ -293,28 +342,38 @@ impl Current {
         }
     }
 
-    /// Mixes the values of the hits; whether the whole target is painted then.
-    fn painted(&mut self, values: Option<Data>) -> Result<bool, &'static str> {
+    /// The first bands, which get the values of their hits at once.
+    fn bands_together(&self) -> Vec<&Band> {
+        let bands = self.bands.iter().take(self.together);
+        bands.map(|painting| &painting.band).collect()
+    }
+
+    /// Mixes the values of the hits of the first bands; whether the whole target is painted then.
+    fn painted(&mut self, values: Option<Data>) -> bool {
         if self.is_drawn {
-            return Ok(true);
+            return true;
         }
-        let mut painting = self.bands.pop_front().expect("it paints");
-        if !painting.band.hits.is_empty() {
-            let (band, shapes, rays) = (&painting.band, &self.shapes, &self.rays);
-            let values = values.unwrap_or_else(|| self.scene.colors(band, shapes, rays));
-            let hits = painting.band.take_hits();
-            self.target.mix(&mut painting, &hits, &values);
+        let bands = self.bands_together();
+        let hits = bands.iter().map(|band| band.hits.len()).sum::<usize>();
+        let values = values.or_else(|| {
+            let threads = painting::worth(hits, self.threads);
+            let colors = || (self.scene).colors(&bands, &self.shapes, &self.rays, threads);
+            (hits > 0).then(colors)
+        });
+        let together = std::mem::take(&mut self.together);
+        self.is_dense = hits > together * HITS_OF_A_BAND;
+        let bands = &mut self.bands.make_contiguous()[..together];
+        let how = (self.shapes.len(), self.threads);
+        self.target.mix(bands, values.as_ref(), how);
+        // They come into the target in their order, also one that is done before another.
+        while let Some(painting) = self.bands.pop_front_if(|painting| painting.is_done) {
+            let next = painting.band.rows.end;
+            self.target.take(painting);
+            if self.bands.is_empty() {
+                self.bands.extend(self.target.paint_from(next));
+            }
         }
-        if painting.band.shapes < self.shapes.len() {
-            self.bands.push_front(painting);
-            return Ok(false);
-        }
-        let next = painting.band.rows.end;
-        self.target.take(painting);
-        if self.bands.is_empty() {
-            self.bands.extend(self.target.paint_from(next));
-        }
-        Ok(self.bands.is_empty())
+        self.bands.is_empty()
     }
 }
 
@@ -428,7 +487,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut held = target.probes();
         let mut part = |of: &Data, begin: usize, count: usize| {
             held = held.saturating_add(count.saturating_mul(of.size()));
-            of.part(begin..begin + count)
+            of.part_of(begin..begin + count).into_owned()
         };
         let scene = match drawing.of {
             Draws::Strokes => {
@@ -460,8 +519,21 @@ impl<'t> Walk<'t, '_, '_> {
             Draws::Mesh => {
                 let (vertices, begin, of_each) = self.computed(of).data.vertices().piece(lane);
                 let vertices = part(vertices, begin, of_each);
-                let (instances, count) = self.instances(drawing, instance, lane, part)?;
-                Scene::Mesh(Triangles::new(instances, count, vertices, of_each))
+                let there = self.instances_there(drawing, instance, lane);
+                let there = there.filter(|_| of_each >= 3);
+                let are_there = there.is_some();
+                let (instances, count) = match there {
+                    Some(there) => {
+                        let count = there.len();
+                        (there, count)
+                    }
+                    None => self.instances(drawing, instance, lane, part)?,
+                };
+                let of = Triangles::new(instances, count, vertices, of_each);
+                Scene::Mesh(match are_there || self.is_for_a_device(drawing, &of) {
+                    true => self.there((at, lane), drawing, of)?,
+                    false => of,
+                })
             }
         };
         let elements = self.room_for(held)?;
@@ -475,11 +547,16 @@ impl<'t> Walk<'t, '_, '_> {
             call: None,
             shapes: Vec::new(),
             bands: VecDeque::new(),
+            together: 0,
+            is_dense: false,
             threads: 1,
+            covering: 1,
+            by_rows: None,
             elements,
             lasting: 0,
             why: None,
             outside: Vec::new(),
+            stays_here: false,
             is_drawn: false,
             of: None,
             again: None,
@@ -490,7 +567,12 @@ impl<'t> Walk<'t, '_, '_> {
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
             current.slots = current.scene.slots().len();
-            while !current.painted(None)? {}
+            loop {
+                current.together = current.bands.len();
+                if current.painted(None) {
+                    break;
+                }
+            }
         }
         Ok(current)
     }
@@ -512,11 +594,16 @@ impl<'t> Walk<'t, '_, '_> {
             call: None,
             shapes: Vec::new(),
             bands: VecDeque::new(),
+            together: 0,
+            is_dense: false,
             threads: 1,
+            covering: 1,
+            by_rows: None,
             elements,
             lasting: 0,
             why: None,
             outside: Vec::new(),
+            stays_here: false,
             is_drawn: false,
             of: None,
             again: None,
@@ -526,12 +613,62 @@ impl<'t> Walk<'t, '_, '_> {
         loop {
             let covers = self.shapes_cover(&mut current, None)?;
             assert!(covers, "without a slot nothing must be computed before");
-            if current.painted(None)? {
+            if current.painted(None) {
                 break;
             }
         }
         self.no_longer_counts(&mut current);
         Ok(current.target.done())
+    }
+
+    /// The instances of `draw` where they are the texels of a raster on a device that may also compute what `:vertex` gives for
+    /// them. An `:order` the CPU makes (DRAW-27).
+    fn instances_there(
+        &self,
+        drawing: &scope::Drawing,
+        instance: usize,
+        lane: usize,
+    ) -> Option<Data> {
+        if !self.turn.by.is_a_device() || drawing.option(Says::Order).is_some() {
+            return None;
+        }
+        drawing.option(Says::Vertex)?;
+        let instances = (instance, drawing.option(Says::Instances)?);
+        let Data::Raster(rasters) = &self.computed(instances).data else {
+            return None;
+        };
+        let texels = rasters[lane].texels();
+        texels.lies_there().then(|| texels.clone())
+    }
+
+    /// Whether a device shall compute the corners of these triangles, as they are so many.
+    fn is_for_a_device(&self, drawing: &scope::Drawing, of: &Triangles) -> bool {
+        self.turn.by.is_a_device()
+            && of.vertices() >= CORNERS_FOR_A_DEVICE
+            && of.sides()[0] >= 3
+            && drawing.option(Says::Order).is_none()
+            && (drawing.option(Says::Vertex).is_some() || of.sides()[1] == 1)
+    }
+
+    /// These triangles for a device that computes their corners, or has them.
+    fn there(
+        &mut self,
+        at: (Key, usize),
+        drawing: &scope::Drawing,
+        of: Triangles,
+    ) -> Result<Triangles, &'static str> {
+        let [vertices, _] = of.given();
+        let vertices = match vertices.len() >= CORNERS_FOR_A_DEVICE {
+            true => self.mesh_there(at, vertices)?,
+            false => None,
+        };
+        // Without a slot only a mesh that stands is worth it.
+        Ok(
+            match vertices.is_none() && drawing.option(Says::Vertex).is_none() {
+                true => of,
+                false => of.there(vertices),
+            },
+        )
     }
 
     /// The instances of `draw` in the order of their collection (DRAW-26 to DRAW-29), and how many they are.
@@ -597,6 +734,19 @@ impl<'t> Walk<'t, '_, '_> {
                         return Ok(false);
                     }
                 }
+                (Says::Vertex, None) if current.scene.lies_there() => {
+                    match drawing.option(says) {
+                        Some(slot) if !self.vertices_there((at, slot), current)? => {
+                            return Ok(false);
+                        }
+                        _ => {}
+                    }
+                    if current.scene.lies_there() {
+                        current.slots += 1;
+                        continue;
+                    }
+                    self.hold(current, current.scene.makes(says))?;
+                }
                 (_, None) => self.hold(current, current.scene.makes(says))?,
             }
             let slot = drawing.option(says);
@@ -612,7 +762,11 @@ impl<'t> Walk<'t, '_, '_> {
                     Some(value.pick(&vec![current.lane; of.count()]))
                 }
                 (Some(slot), _) => {
-                    let call = call.unwrap_or_else(|| current.asks(says));
+                    let call = call.unwrap_or_else(|| {
+                        let call = current.asks(says);
+                        let at_once = self.begin_at_once(slot, call.lanes);
+                        Call { at_once, ..call }
+                    });
                     match self.go_on((at, slot), says, current, call)? {
                         Answer::Is(values) => Some(values),
                         Answer::Waits(call) => {
@@ -627,7 +781,7 @@ impl<'t> Walk<'t, '_, '_> {
                     // What the texels of these hits had is gone with them.
                     self.elements -= current.elements - current.lasting;
                     current.elements = current.lasting;
-                    current.painted(answer)?
+                    current.painted(answer)
                 }
                 (Scene::Mesh(of), _) => {
                     of.answered(says, answer);
@@ -645,6 +799,46 @@ impl<'t> Walk<'t, '_, '_> {
             current.slots += usize::from(is_over);
         }
         Ok(true)
+    }
+
+    /// Lets the device compute this slot for the corners of all triangles, or brings what lies there. Or not yet, where something
+    /// outside the slot must be computed before.
+    fn vertices_there(
+        &mut self,
+        (at, slot): (Key, usize),
+        current: &mut Current,
+    ) -> Result<bool, &'static str> {
+        current.outside.clear();
+        let Data::Function(functions) = &self.computed((at.0, slot)).data else {
+            unreachable!("the checker gives a slot its function")
+        };
+        let function = functions[current.lane];
+        let Scene::Mesh(of) = &mut current.scene else {
+            unreachable!("only a mesh has vertices")
+        };
+        let [vertices, instances] = of.given();
+        match self.corners(function, vertices, instances)? {
+            corners::Corners::There(vertices) => of.answered(Says::Vertex, Some(vertices)),
+            corners::Corners::Needs(tasks) => {
+                current.outside = tasks;
+                return Ok(false);
+            }
+            corners::Corners::Here => {
+                self.cells.meshes.is_not_for_a_device((at, current.lane));
+                self.comes_here(current)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Brings what lies on the device of a mesh.
+    fn comes_here(&mut self, current: &mut Current) -> Result<(), &'static str> {
+        let Scene::Mesh(of) = &mut current.scene else {
+            unreachable!("nothing else lies there")
+        };
+        let [values, _] = of.values_there();
+        of.come_here()?;
+        self.hold(current, values)
     }
 
     /// Nothing of a drawing that is done counts any more but what it gives.
@@ -676,7 +870,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         if current.bands.is_empty() {
             // Else a device has waited with them.
-            if std::mem::take(&mut current.outside).is_empty() {
+            if std::mem::take(&mut current.outside).is_empty() && !current.stays_here {
                 if let Scene::Texts(of) = &mut current.scene {
                     self.look_at_signs(of, &current.rays)?;
                 }
@@ -693,6 +887,36 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             let mut drawn = self.drawn_by_a_device(current, slot)?;
+            // What the CPU makes only until the device is ready counts toward no limit.
+            let mut aside = None;
+            let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
+            if is_refused && current.scene.lies_there() {
+                let counted = current.elements;
+                if matches!(drawn, OnADevice::NotYet(_)) {
+                    aside = Some(self.counts_not());
+                }
+                self.comes_here(current)?;
+                self.hold(current, current.scene.makes(Says::Fragment))?;
+                let threads = self.threads();
+                let Scene::Mesh(of) = &current.scene else {
+                    unreachable!("nothing else lies there")
+                };
+                current.shapes = of.shapes(&current.rays, threads);
+                drawn = self.drawn_by_a_device(current, slot)?;
+                let is_for_now = matches!(drawn, OnADevice::NotYet(_));
+                if let Some(aside) = aside.take_if(|_| !is_for_now) {
+                    let made = current.elements - counted;
+                    self.counts_again(aside);
+                    current.elements = counted;
+                    // The device may have the shader for these shapes before those for the corners.
+                    if matches!(drawn, OnADevice::Not) {
+                        self.hold(current, made)?;
+                    }
+                }
+                if aside.is_none() {
+                    current.lasting = current.elements;
+                }
+            }
             // It may have no room for the last picture beside this one. And the CPU never draws a part of what is the device's.
             let is_refused = matches!(drawn, OnADevice::Not | OnADevice::NotYet(_));
             if is_refused && self.turn.by.is_a_device() && current.draws_all(self.threads()) {
@@ -709,14 +933,16 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 OnADevice::NotYet(takes) => {
                     self.in_its_place -= takes;
-                    current.aside = Some(self.counts_not());
+                    current.aside = Some(aside.unwrap_or_else(|| self.counts_not()));
                     current.of = None;
                 }
                 OnADevice::Not => current.of.iter_mut().for_each(Of::is_by_the_cpu),
             }
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
-            current.threads = self.threads_for(current);
+            current.threads = self.threads();
+            current.covering = self.threads_for(current);
+            current.by_rows = ByRows::of(&current.shapes, &current.rays, self.threads());
         }
         let Some(painting) = current.bands.front() else {
             return Ok(true);
@@ -725,14 +951,36 @@ impl<'t> Walk<'t, '_, '_> {
             if painting.band.shapes == 0 {
                 current.look_ahead();
             }
-            let bands = current.bands.iter_mut().map(|painting| &mut painting.band);
-            let what = (&current.rays, &current.shapes[..]);
-            draw::cover(bands.collect(), what, self.steps_left(), current.threads);
+            let bands = current
+                .bands
+                .iter_mut()
+                .filter(|painting| !painting.is_done);
+            let bands = bands.map(|painting| &mut painting.band);
+            let by_rows = current.by_rows.as_ref();
+            let what = (&current.rays, &current.shapes[..], by_rows);
+            draw::cover(bands.collect(), what, self.steps_left(), current.covering);
         }
-        let painting = &current.bands[0];
-        self.more_steps(painting.band.covered.expect("it is covered"))?;
-        let hits = painting.band.hits.len();
-        self.hold(current, hits.saturating_mul(current.scene.of_a_hit()))?;
+        let of_a_hit = current.scene.of_a_hit();
+        let with_its_value = of_a_hit + current.target.of_a_value();
+        let with_probes = (MOST_PROBES / current.target.probes()).max(1);
+        let mut hits = 0;
+        for painting in current.bands.iter().take(with_probes) {
+            let steps = match painting.band.covered {
+                Some(steps) => steps,
+                None if painting.is_done => 0,
+                None => break,
+            };
+            let with_these = hits + painting.band.hits.len();
+            let is_little = with_these <= MOST_HITS
+                && with_these.saturating_mul(with_its_value) <= self.elements_left() / 4;
+            if current.together > 0 && !is_little {
+                break;
+            }
+            self.more_steps(steps)?;
+            hits = with_these;
+            current.together += 1;
+        }
+        self.hold(current, hits.saturating_mul(of_a_hit))?;
         Ok(true)
     }
 
@@ -743,12 +991,14 @@ impl<'t> Walk<'t, '_, '_> {
         slot: Option<Key>,
     ) -> Result<OnADevice, &'static str> {
         let (target, shapes, rays) = (&current.target, &current.shapes[..], &current.rays);
-        if !self.turn.by.is_a_device() {
+        if !self.turn.by.is_a_device() || current.stays_here {
             return Ok(OnADevice::Not);
         }
+        let are_there = current.scene.lies_there();
+        let is_empty = shapes.is_empty() && !are_there;
         let fragment = match slot {
             // No texel asks for it.
-            Some(_) if shapes.is_empty() => None,
+            Some(_) if is_empty => None,
             Some(slot) => match self.fragment_of(slot, current) {
                 Ok(Made::Fragment(fragment)) => Some(fragment),
                 Ok(Made::Needs(tasks)) => return Ok(OnADevice::Needs(tasks)),
@@ -772,8 +1022,19 @@ impl<'t> Walk<'t, '_, '_> {
             }
             _ => Vec::new(),
         };
+        let corners = match &current.scene {
+            Scene::Mesh(of) if are_there => {
+                let room = self.elements_left();
+                let takes = of.values_there().into_iter().fold(0, usize::saturating_add);
+                Some(Corners {
+                    can_come: takes <= room / 2,
+                    ..of.corners(fragment.is_some(), rays)
+                })
+            }
+            _ => None,
+        };
         let values = match (&current.scene, &fragment) {
-            _ if shapes.is_empty() => Values::OfTheCorners(&[]),
+            _ if is_empty => Values::OfTheCorners(&[]),
             (_, None) if !is_a_color => return Ok(OnADevice::Not),
             (Scene::Mesh(_), None) => Values::OfTheCorners(&of_the_corners),
             (Scene::Mesh(of), Some(_)) => Values::FromVertices(of.for_a_device().1),
@@ -795,6 +1056,7 @@ impl<'t> Walk<'t, '_, '_> {
             asks_the_middle: (content.fields.iter()).any(|field| matches!(field, Mixes::Never(..))),
             changes: content.last.as_ref().map(|&(_, changes)| changes),
             has_colors: matches!(&current.scene, Scene::Strokes(of) if of.has_colors()),
+            there: corners.as_ref().map_or(0, Corners::triangles),
         };
         let steps = Steps {
             of_a_hit: fragment.as_ref().map_or(0, |of| of.made()),
@@ -806,21 +1068,35 @@ impl<'t> Walk<'t, '_, '_> {
             left: self.in_its_place,
             takes: Cell::new(0.0),
         };
-        let on_the_cpu = || {
-            let fragment = fragment.as_deref();
-            let texels = current
-                .scene
-                .painted(target.again(), (rays, shapes), fragment);
-            texels.map_err(str::to_string)
-        };
         let sides = [target.width, target.height].map(|side| side as u32);
         let threads = self.threads();
+        // Who compares needs the shapes also where the device has their corners.
+        let brought = OnceCell::new();
+        let here = || match are_there {
+            true => brought
+                .get_or_init(|| current.scene.brought(rays, threads))
+                .as_ref()
+                .map(|(scene, shapes)| (scene, &shapes[..])),
+            false => Some((&current.scene, shapes)),
+        };
+        let on_the_cpu = || {
+            let (scene, shapes) = here().ok_or(LOST)?;
+            let fragment = fragment.as_deref();
+            let texels = scene.painted(target.again(), (rays, shapes), fragment);
+            texels.map_err(str::to_string)
+        };
+        let is_near_an_edge = |texel| {
+            here().is_some_and(|(_, shapes)| Drawn { shapes, ..drawn }.is_near_an_edge(texel))
+        };
         let drawing = Drawing::new(
-            (drawn, kernel),
+            (drawn, kernel, corners),
             (sides, content.fields.clone(), rasters_before.collect()),
             threads,
             &steps,
-            &on_the_cpu,
+            Compares {
+                on_the_cpu: &on_the_cpu,
+                is_near_an_edge: &is_near_an_edge,
+            },
         );
         let number = self.costs_a_pass(None);
         let By::Device(device) = &mut self.turn.by else {
@@ -909,6 +1185,41 @@ impl<'t> Walk<'t, '_, '_> {
         current: &mut Current,
         mut call: Call,
     ) -> Result<Answer, &'static str> {
+        let Data::Function(functions) = &self.computed((at.0, slot)).data else {
+            unreachable!("the checker gives a slot its function")
+        };
+        let function = functions[current.lane];
+        let is_a_vertex = matches!((&current.scene, says), (Scene::Mesh(_), Says::Vertex));
+        if let Some(mut at_once) = call.at_once.take() {
+            let in_a_row = || call.given.iter().map(|of| (of, 0)).collect();
+            let given: (Vec<_>, _) = match &current.scene {
+                Scene::Mesh(of) if is_a_vertex => {
+                    let [vertices, instances] = of.given();
+                    (vec![(vertices, 0), (instances, 1)], of.sides())
+                }
+                _ => (in_a_row(), [call.lanes, 1]),
+            };
+            let (is_on_the_gpu, given) = (says.is_on_the_gpu(), (&given.0[..], given.1));
+            let slot = (slot, function);
+            match self.slot_at_once(slot, given, is_on_the_gpu, &mut at_once)? {
+                InBlocks::Computed(values) => {
+                    self.hold(current, values.size().saturating_mul(call.lanes))?;
+                    return Ok(Answer::Is(values));
+                }
+                InBlocks::Needs(tasks) => {
+                    at_once.outside = tasks;
+                    call.at_once = Some(at_once);
+                    return Ok(Answer::Waits(call));
+                }
+                InBlocks::Never => {}
+            }
+        }
+        if let Scene::Mesh(of) = &current.scene
+            && is_a_vertex
+            && call.given.is_empty()
+        {
+            call.given = of.one_by_one();
+        }
         if call.now > 0 {
             let lanes = vec![true; call.now];
             if self.has_applied(at, &lanes) {
@@ -935,10 +1246,7 @@ impl<'t> Walk<'t, '_, '_> {
         if call.now == 0 {
             return Ok(Answer::Is(one_of(call.parts)));
         }
-        let Data::Function(functions) = &self.computed((at.0, slot)).data else {
-            unreachable!("the checker gives a slot its function")
-        };
-        let functions = vec![functions[current.lane]; call.now];
+        let functions = vec![function; call.now];
         let active = vec![true; call.now];
         let texels = call.done..call.done + call.now;
         let given = call
@@ -965,11 +1273,42 @@ impl<'t> Walk<'t, '_, '_> {
             .and_then(|drawings| drawings.current.as_ref());
         match current {
             Some(Current {
+                call: Some(Call {
+                    at_once: Some(of), ..
+                }),
+                ..
+            }) => of.outside.clone(),
+            Some(Current {
                 call: Some(call), ..
             }) => self.needs_of_the_applied(at, &vec![true; call.now]),
             Some(current) if !current.outside.is_empty() => current.outside.clone(),
             _ => Task::each(at.0, drawing.parts(), active),
         }
+    }
+
+    /// Goes on with a drawing for which all is done that the blocks or a device want before they compute a slot, but something
+    /// of that lacks a value: now the walk computes the slot, or the CPU, as not each lane may need it (IF-02). Whether it did.
+    pub(super) fn draws_another_way(&mut self, at: Key) -> Result<bool, &'static str> {
+        let current = self.drawn.get(&at).and_then(|of| of.current.as_ref());
+        let outside = current.and_then(|current| match &current.call {
+            Some(call) => call.at_once.as_ref().map(|of| &of.outside),
+            None => Some(&current.outside).filter(|outside| !outside.is_empty()),
+        });
+        if outside.is_none_or(|outside| self.are_all_there(outside)) {
+            return Ok(false);
+        }
+        let mut drawings = self.drawn.remove(&at).expect("it draws");
+        let current = drawings.current.as_mut().expect("it draws");
+        current.outside.clear();
+        match &mut current.call {
+            Some(call) => call.at_once = None,
+            None if current.scene.slots()[current.slots] == Says::Fragment => {
+                current.stays_here = true;
+            }
+            None => self.comes_here(current)?,
+        }
+        self.drawn.insert(at, drawings);
+        Ok(true)
     }
 
     pub(super) fn compute_draw(&self, at: Key, active: Mask) -> Column {

@@ -395,6 +395,27 @@ impl<'t> Walk<'t, '_, '_> {
         self.does_more_than_steps();
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
+        let given = self.of_the_device(ready, size, stay);
+        let given = given.map_err(|refusal| match refusal {
+            Refusal::TooLarge => LARGE,
+            Refusal::NotFinite | Refusal::NotYet => {
+                unreachable!("only a drawing is left to the CPU")
+            }
+            Refusal::Lost(_) => LOST,
+        })?;
+        if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
+            return Err(reason);
+        }
+        Ok(given.texels)
+    }
+
+    /// The same, or why the device does not compute them. Nobody has counted their steps.
+    pub(super) fn of_the_device(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+        stay: bool,
+    ) -> Result<Kept, Refusal> {
         let number = self.costs_a_pass(Some(ready));
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device computes it")
@@ -415,17 +436,7 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(costs) = self.turn.costs {
             costs.goes_on_beside(&mut self.turn.by);
         }
-        let given = given.map_err(|refusal| match refusal {
-            Refusal::TooLarge => LARGE,
-            Refusal::NotFinite | Refusal::NotYet => {
-                unreachable!("only a drawing is left to the CPU")
-            }
-            Refusal::Lost(_) => LOST,
-        })?;
-        if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
-            return Err(reason);
-        }
-        Ok(given.texels)
+        given
     }
 
     /// Whether the blocks may compute a raster of this size.
@@ -482,16 +493,13 @@ impl<'t> Walk<'t, '_, '_> {
         if ready.readers.iter().any(|reader| reader.always) {
             return InBlocks::Never;
         }
-        let rasters = ready.rasters_of_a_kernel();
+        let rasters = ready.rasters_here();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
         };
         let how = How {
-            threads: match &self.turn.by {
-                By::Cpu(blocks) => blocks.threads,
-                By::Device(_) => 1,
-            },
+            threads: self.turn.by.on_the_cpu().threads,
             made: ready.made,
             traces_all,
             idle,

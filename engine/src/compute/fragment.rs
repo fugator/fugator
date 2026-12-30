@@ -8,8 +8,8 @@ use std::sync::Arc;
 use super::blocks::{self, How};
 use super::held::{Held, What};
 use super::kernel::{Builder, Callee, NO_KERNEL, OfATexel};
-use super::outside::{Shape, Type};
-use super::vertex::{between, names_of_a_stroke_point, numbers};
+use super::outside::{Shape, Type, numbers_of};
+use super::vertex::{between, mixes, names_of_a_stroke_point};
 use super::{Task, Walk};
 
 use crate::column::{Data, Extent, Function, Names, Of, Raster};
@@ -96,9 +96,9 @@ impl Builder<'_, '_, '_, '_> {
     ) -> Result<Shape, &'static str> {
         let mut field = |field: &Data| {
             let shape = self.shape_of(field, Type::Unknown)?;
-            let mixes = match numbers(field) {
-                Some(_) => Takes::Between,
-                None => Takes::First,
+            let mixes = match mixes(field) {
+                true => Takes::Between,
+                false => Takes::First,
             };
             takes.resize(self.rasters.len(), mixes);
             Ok(shape)
@@ -183,7 +183,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// Whether the kernel gives a value of a target as it is: a number, a `Bool` or the number of a case, or a vector of them.
-fn is_made_of_numbers(held: &Held) -> bool {
+pub(super) fn is_made_of_numbers(held: &Held) -> bool {
     match &held.what {
         What::Value => true,
         What::Record(of) => of.fields.iter().all(is_made_of_numbers),
@@ -263,16 +263,23 @@ impl Fragment {
                     rasters.push(raster.clone());
                     continue;
                 }
-                Some(Takes::Between) => between(texels, &hits.corners),
+                Some(Takes::Between) => between(texels, &hits.corners, 1),
                 Some(Takes::First) => texels.pick(&firsts),
                 Some(Takes::Point(part)) => hits.points[part].clone(),
                 Some(Takes::Element) => texels.pick(&hits.elements),
             };
             rasters.push(Raster::new(sides, Rc::new(of_the_hits)));
         }
-        let rasters = rasters.iter().map(|of| kernel::Raster {
+        // The cases of an enum that came from a device are no numbers any more here.
+        let numbers = rasters.iter().map(|of| {
+            let cases = of.texels().here().cases();
+            cases.map(numbers_of)
+        });
+        let numbers: Vec<Option<Data>> = numbers.collect();
+        let rasters = rasters.iter().zip(&numbers);
+        let rasters = rasters.map(|(of, numbers)| kernel::Raster {
             sides: of.size.sides(),
-            texels: of.texels().here().slice(),
+            texels: numbers.as_ref().unwrap_or(of.texels().here()).slice(),
         });
         let outside = Outside {
             values: &ready.values,
