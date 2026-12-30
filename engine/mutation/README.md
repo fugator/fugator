@@ -6,8 +6,23 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in thirty-two parts, eight at a time, and
-keeps one issue of what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in parts, eight at a time, and keeps one
+issue of what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
+
+## What a night computes
+
+In the night to Sunday, and by hand on any day, the run computes every fault. In any other night it computes only what may
+be another now ([ADR-0205](../../docs/decisions/ADR-0205.md)): a fault that the last run did not know, or whose function
+read otherwise then. Where it only moved down in its file it is the same; for a fault outside of every function the
+whole file counts. The last run is the one of the newest state of `main` that came to its end. Of every other fault the
+list says what was found last, so it always holds all of them, and the issue says on which day all were computed last.
+
+So a new test for an old fault shows only on Sunday, and so does a test that is gone. Who wants to know it earlier runs
+these faults with `--only`, or the workflow by hand.
+
+`run.py --choose` writes down what a night computes and what it keeps, each part takes its share of that with
+`--chosen`, and `run.py --list` puts the parts and what was kept together, into the list and into the file that the
+next night begins from. There are as many parts as the faults need, `ENOUGH` for each.
 
 ## All faults in one engine
 

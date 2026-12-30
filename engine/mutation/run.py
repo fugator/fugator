@@ -1,7 +1,8 @@
 """run.py: faults built into the engine and its comparison, one on at a time, and which of them nothing notices.
 
-    python engine/mutation/run.py ANSWERS [--part K/N] [--jobs J] [--only REGEX] [--alone]
-    python engine/mutation/run.py --list FOLDER [--before FOLDER]
+    python engine/mutation/run.py ANSWERS [--part K/N] [--jobs J] [--only REGEX] [--alone] [--chosen FILE]
+    python engine/mutation/run.py --choose FILE [--before RESULTS]
+    python engine/mutation/run.py --list FOLDER --chosen FILE [--before RESULTS] --results FILE
 
 The first form asks cargo-mutants for every fault it can build into the Rust code of `engine/`, writes them all into
 one copy of it, each behind a switch, and turns on one after another: over the programs of ANSWERS, the file
@@ -10,11 +11,17 @@ cargo-mutants, which builds the engine anew for each (README.md); with `--alone`
 for each fault that nothing notices and ends with `Result: complete`; without that line the run did not come to its end
 and says nothing about the engine. It writes into a folder of its own that it removes, and Cargo into `engine/target`.
 
-The second form puts what the parts of one run printed, `part-*.txt` in a folder, together into one list, and says
-which faults of it an earlier run, if there is one, did not name.
+The other two are for a run in parts (ADR-0205). The second writes down which faults a run computes: those that the last
+run, whose RESULTS it reads, did not know, or whose function read otherwise then; without RESULTS that is every fault.
+For all others it keeps what was found last. With `--chosen` the first form takes the faults written down there. Each
+part leaves what it found beside what it printed, as `part-*.jsonl`. The third form puts these parts, in a folder, and
+what was kept together into the results of this run, and prints the list of what nothing notices and which of it
+RESULTS did not name.
 """
 import argparse
 import collections
+import datetime
+import hashlib
 import json
 import math
 import os
@@ -39,6 +46,7 @@ IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, su
 LEAST = 60                            # seconds the tests of a stage may run in any case: --jobs faults run at once
 UNNOTICED = '  UNNOTICED '
 COMPLETE = 'Result: complete'
+ENOUGH = 1400                         # faults for one part: about four hours on a machine of GitHub
 BUILDING = 6_000_000_000              # bytes for one build of the engine: two compilers at once, each with more than 2
 
 
@@ -282,17 +290,31 @@ def one_by_one(chosen, everything, stages, out, jobs):
     return faults
 
 
-def run(args):
+def ask_for_the_tool():
+    """It must be there, in the one version."""
     if not shutil.which('cargo-mutants'):
         raise Stop(f'{VERSION} is missing: cargo install --locked cargo-mutants@{VERSION.split()[1]}')
     version = subprocess.run(['cargo', 'mutants', '--version'], text=True, stdout=subprocess.PIPE).stdout.strip()
     if version != VERSION:
         raise Stop(f'this is {version}, not {VERSION}')
+
+
+def to_judge(everything):
+    """All of these faults but those that `.cargo/mutants.toml` leaves out."""
     nothing_hidden()
-    everything = faults_in(ENGINE, '--workspace')
     without = left_out()
-    chosen = [name for name in everything
-              if re.search(args.only or '', name) and not any(entry.search(name) for entry in without)]
+    return [name for name in everything if not any(entry.search(name) for entry in without)]
+
+
+def run(args):
+    ask_for_the_tool()
+    everything = faults_in(ENGINE, '--workspace')
+    chosen = [name for name in to_judge(everything) if re.search(args.only or '', name)]
+    if args.chosen:
+        compute = set(json.loads(pathlib.Path(args.chosen).read_text(encoding='utf-8'))['compute'])
+        if not compute <= set(chosen):
+            raise Stop(f'{args.chosen} was written for another state of the engine')
+        chosen = [name for name in chosen if name in compute]
     if args.part:
         k, n = map(int, args.part.split('/'))
         chosen = chosen[k - 1::n]
@@ -326,7 +348,23 @@ def run(args):
     print(f'Minutes: {after[0] / 60:.1f} in one engine, {after[1] / 60:.1f} for {len(alone)} built one by one')
     for name in chosen:
         print(f'{UNNOTICED}{faults[name][0]} {name}')
+    if args.results:
+        found = {name: summary for name, (_, summary) in faults.items()}
+        write_lines(args.results, [found])
     print(COMPLETE)
+
+
+def write_lines(file, lines):
+    """All of it or nothing: whoever finds the file finds the whole."""
+    file = pathlib.Path(file)
+    beside = file.with_name(file.name + '.new')
+    beside.write_text(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines), encoding='utf-8')
+    beside.replace(file)
+
+
+def read_lines(file):
+    with open(file, encoding='utf-8') as lines:
+        return [json.loads(line) for line in lines]
 
 
 def without_place(name):
@@ -334,38 +372,87 @@ def without_place(name):
     return re.sub(r':\d+:\d+: ', ': ', name)
 
 
-def parts_of(folder):
-    """The counts and the faults left of all parts of one run."""
-    total, left = collections.Counter(), []
-    parts = sorted(pathlib.Path(folder).glob('part-*.txt'))
-    for part in parts:
-        lines = part.read_text(encoding='utf-8').splitlines()
-        if not lines or lines[-1] != COMPLETE:
-            raise Stop(f'{part.name} did not come to its end')
-        for what, n in re.findall(r'([a-zA-Z ]+): (\d+)(?:, |$)', lines[0]):
-            total[what] += int(n)
-        left += [line.removeprefix(UNNOTICED) for line in lines if line.startswith(UNNOTICED)]
-    if not parts:
-        raise Stop(f'no part-*.txt in {folder}')
-    return total, sorted(left)
+def marked(everything):
+    """Each fault with what it is known by as long as its function reads the same: the file, the name and the text of
+    the function, the place in there and what it does. Outside of every function the whole file stands for one."""
+    texts = {}
+    for name, fault in everything.items():
+        file = fault['file']
+        if file not in texts:
+            texts[file] = (ENGINE / file).read_text(encoding='utf-8').split('\n')
+        around = fault['function'] or {'function_name': '', 'span': None}
+        first, last = (around['span']['start']['line'], around['span']['end']['line']) if around['span'] else (1, None)
+        text = hashlib.sha256('\n'.join(texts[file][first - 1:last]).encode()).hexdigest()[:16]
+        at = fault['span']['start']
+        yield name, [file, around['function_name'], text, at['line'] - first, at['column'], fault['genre'],
+                     fault['replacement']]
 
 
-def listed(folder, before):
-    total, left = parts_of(folder)
-    print(', '.join(f'{what}: {n}' for what, n in total.items()))
-    known, new, old = None, [], []
-    if before:
-        try:
-            known = collections.Counter(map(without_place, parts_of(before)[1]))
-        except Stop as stop:
-            print(f'The run before cannot be read, so nothing is called new: {stop}', file=sys.stderr)
+def results_of(file):
+    """What an earlier run left: what it says of itself, and its faults; nothing where it had other faults to build."""
+    if not file:
+        return None, []
+    head, *found = read_lines(file)
+    return (head, found) if head['version'] == VERSION else (None, [])
+
+
+def choose(args):
+    """Writes down what this run computes and what it keeps, and says how many faults and parts that is."""
+    ask_for_the_tool()
+    everything = faults_in(ENGINE, '--workspace')
+    marks = dict(marked(everything))
+    head, found = results_of(args.before)
+    known = collections.defaultdict(list)      # two functions of one name can read the same
+    for result in found:
+        known[json.dumps(result['mark'])].append(result['summary'])
+    compute, kept = [], []
+    for name in to_judge(everything):
+        before = known[json.dumps(marks[name])]
+        if before:
+            kept.append({'name': name, 'summary': before.pop(0)})
+        else:
+            compute.append(name)
+    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ENGINE, text=True, stdout=subprocess.PIPE,
+                            check=True).stdout.strip()
+    now = {'commit': commit, 'day': datetime.datetime.now(datetime.UTC).date().isoformat()}
+    about = {'version': VERSION, **now, 'all': head['all'] if head else now}
+    chosen = {'about': about, 'compute': compute, 'kept': kept,
+              'faults': {name: [everything[name]['package'], marks[name]] for name in to_judge(everything)}}
+    pathlib.Path(args.choose).write_text(json.dumps(chosen, ensure_ascii=False), encoding='utf-8')
+    print(f'count={len(compute)}')
+    print(f'parts={json.dumps(list(range(1, math.ceil(len(compute) / ENOUGH) + 1)))}')
+
+
+def listed(args):
+    """Puts the parts and what was kept together: the results of the whole, and the list of what nothing notices."""
+    chosen = json.loads(pathlib.Path(args.chosen).read_text(encoding='utf-8'))
+    found = {}
+    for part in sorted(pathlib.Path(args.list).glob('part-*.jsonl')):
+        for some in read_lines(part):
+            found |= some
+    if set(found) != set(chosen['compute']):
+        raise Stop(f'the parts judged {len(found)} faults, not the {len(chosen["compute"])} chosen')
+    found |= {fault['name']: fault['summary'] for fault in chosen['kept']}
+    about, faults = chosen['about'], chosen['faults']
+    write_lines(args.results, [about, *({'name': name, 'package': package, 'mark': mark, 'summary': found[name]}
+                                        for name, (package, mark) in faults.items())])
+    count = collections.Counter(found.values())
+    left = sorted(f'{faults[name][0]} {name}' for name, summary in found.items() if summary == 'MissedMutant')
+    print(f'Faults: {len(found)}, cannot be built: {count["Unviable"]}, noticed by a failure: {count[NOTICED]}, '
+          f'noticed by the time: {count[TIME]}, unnoticed: {len(left)}')
+    print(f'Computed in this run: {len(chosen["compute"])}. All of them last on {about["all"]["day"]}, '
+          f'at {about["all"]["commit"][:10]}.')
+    head, before = results_of(args.before)
+    known = collections.Counter(without_place(f'{fault["package"]} {fault["name"]}') for fault in before
+                                if fault['summary'] == 'MissedMutant')
+    new, old = [], []
     for name in left:
-        there = known is None or known[without_place(name)] > 0
-        if known and there:
+        there = not head or known[without_place(name)] > 0
+        if head and there:
             known[without_place(name)] -= 1
         (old if there else new).append(name)
-    for title, names in (('New since the last run', new), ('There before' if known is not None else 'Unnoticed', old)):
-        if names or known is not None:
+    for title, names in (('New since the last run', new), ('There before' if head else 'Unnoticed', old)):
+        if names or head:
             print('\n'.join(['', f'{title}: {len(names)}', *(['```', *names, '```'] if names else [])]))
 
 
@@ -376,14 +463,21 @@ def main():
     parser.add_argument('--alone', action='store_true', help='build the engine anew for every fault')
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--only', metavar='REGEX', help='only the faults whose name matches')
+    parser.add_argument('--choose', metavar='FILE', help='write down which faults a run computes and what it keeps')
+    parser.add_argument('--chosen', metavar='FILE', help='only the faults that --choose wrote down there')
     parser.add_argument('--list', metavar='FOLDER', help='put the parts of a run in this folder together')
-    parser.add_argument('--before', metavar='FOLDER', help='with --list: the parts of the run before')
+    parser.add_argument('--before', metavar='RESULTS', help='with --choose and --list: what the last run left')
+    parser.add_argument('--results', metavar='FILE', help='where to leave what was found of each fault')
     args = parser.parse_args()
-    if bool(args.answers) == bool(args.list):
-        parser.error('either a file of answers or --list')
+    if sum(map(bool, (args.answers, args.choose, args.list))) != 1:
+        parser.error('either a file of answers or --choose or --list')
+    if args.list and not (args.chosen and args.results):
+        parser.error('--list needs --chosen and --results')
     try:
         if args.list:
-            listed(args.list, args.before)
+            listed(args)
+        elif args.choose:
+            choose(args)
         else:
             run(args)
     except Stop as stop:
