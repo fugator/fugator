@@ -10,23 +10,13 @@ defaults:
     shell: bash
 jobs:
   tests:
-    name: ${{ matrix.how }}
+    name: gpu on Windows
     runs-on: windows-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        how: [a, b, c]
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
         with:
-          ref: 51ae5b5b7fb2b7889001b7129920cf3e40e36248
+          ref: 5916df6080e833e4f7202ed4d940280c5ca1b45d
           path: branch
-      - run: cd branch && git apply --ignore-whitespace ../probe/${{ matrix.how }}.patch
       - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/gpu && cargo build --release --locked --bin fugator-gpu
-      - run: |
-          set +e; cd probe
-          exe=$(find ../branch/engine -name fugator-gpu.exe | head -n 1); echo "$exe"
-          for v in waits late; do bash go.sh "$exe" $v; done
+      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
