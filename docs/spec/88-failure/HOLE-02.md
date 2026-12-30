@@ -108,7 +108,7 @@ def unfinished_in(trees):
     facts.notes = notes_copy(typing(facts).facts.notes['untyped']) | {'expected': {}}
     typing(facts)
     out, bound = [], {u.path for u in facts.uses if u.binding is not None}
-    for node in {n.path: n for n in facts.notes.get('holes', [])}.values():
+    for node in {n.path: n for n in facts.notes.get('holes', []) if not ways_beside(n.path, facts.top)}.values():
         call = tree_at(facts, node.path[:-1]) if len(node.path) > 1 else node
         at_head = is_call(call) and node is call.items[0] and (call.path in facts.notes['expected'] or not is_declaration(facts.top[node.path[0]]))
         typ = facts.notes['expected'].get(node.path[:-1] if at_head else node.path)
@@ -121,5 +121,6 @@ def unfinished_in(trees):
         else:
             shown = 'ein beliebiger Typ' if isinstance(resolved(typ), Var) or resolved(typ) == ANY else show_type(typ)
         out.append((node.line, f'_ am Kopf eines Aufrufs, für den Aufruf erwartet: {shown}' if at_head else f'_, erwartet: {shown}'))
-    return out + [(node.line, f'einem {text_of(node.items[0])} fehlt {", ".join(cases)}') for node, cases in facts.notes.get('missing-cases', {}).values()]
+    return out + [(node.line, f'einem {text_of(node.items[0])} fehlt {", ".join(cases)}') for node, cases in facts.notes.get('missing-cases', {}).values()
+                  if not ways_beside(node.path, facts.top)]
 ```

@@ -773,7 +773,10 @@ impl Walk<'_, '_, '_> {
             | Operation::IterateAll => {
                 let steps = match self.loops.remove(&at) {
                     Some(Loop::Steps(steps)) => steps,
-                    Some(Loop::Given(value)) => return Ok(value),
+                    Some(Loop::Given(value)) => {
+                        self.is_computed_in_one_go(at);
+                        return Ok(value);
+                    }
                     _ => unreachable!("it has begun"),
                 };
                 match steps.stages {

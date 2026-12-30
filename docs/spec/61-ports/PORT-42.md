@@ -165,7 +165,7 @@ Was ein Gerät liefert, sagt seine Art ([[86-devices]]), hier `held` von `Gpio` 
   (nothing))
 ```
 
-Nur `PenEvent`, was `Pen` liefert, kennt der Prüfer nicht ([[72-sources]]). Nennt der Eingang ihn, wie das Gerät ihn nennt, liest er Events; nennt er einen anderen Typ, ist das der Befund, auch einen des Programms, der nur so heißt:
+Ein `Pen` liefert Events vom Typ `PenEvent` ([[SRC-03]]). Nennt der Eingang einen anderen Typ, ist das der Befund, auch einen des Programms, der nur so heißt:
 
 ```fuga finding=E-TYP-06@3
 (Pen stift)
@@ -218,13 +218,6 @@ def type_of_source(source, e, t):
         if port in t.facts.notes.get('open-outputs', ()):    # what no send says and no reader, an input does: two are the same (TYPE-35)
             t.at_end.append(lambda: names(sent()) if any(not v.number for v in open_vars(sent())) else None)
     elif entry is not None and entry is not e and (sender not in heads_of(t) or own_output(heads_of(t)[sender], port) is not None):
-        return names(CONTROL_TYPES[0](port, t) if text_of(entry.type) == 'Control' else delivered(sender, entry, t))
+        return names(CONTROL_TYPES[0](port, t) if text_of(entry.type) == 'Control' else type_from(entry.type, t))
     return True
-
-
-def delivered(sender, entry, t):
-    """The type an output names; one of a device that the checker does not know (UNTYPED) is none of the program."""
-    name = text_of(carried(entry))
-    return Con('Events', (Con(f'{name} der Bibliothek'),)) if sender in heads_of(t).devices and name in UNTYPED else type_from(entry.type, t)
-
 ```

@@ -1,12 +1,10 @@
-//! WGSL that says whether a number that a texel needs left the finite ones, where the engine stops, and
-//! which marks it needs, for the notes of the kernel. Which texels need a step says a `Bool` for each
-//! (`n` and its number), from the last step on: a branch of an `if` that a texel does not take does not
-//! count for it (IF-02).
+//! WGSL that says which marks a texel needs, for the notes of the kernel and for what it says of all texels together.
+//! Which texels need a step says a `Bool` for each (`n` and its number), from the last step on: a branch of an `if` that
+//! a texel does not take does not count for it (IF-02).
 //!
-//! In a loop that is said for each round, before the loop can end and before the next one begins.
-//! There `left` and the number of the loop says whether one of its rounds met such a number, and `o`
-//! with that and the number of a step before the loop whether a round needed that one. Both count
-//! only where the texel needs what the loop gives, and that is said behind it.
+//! In a loop that is said for each round, before the loop can end and before the next one begins. There `o` with the
+//! number of the loop and that of a step before it says whether a round needed that one. It counts only where the texel
+//! needs what the loop gives, and that is said behind it.
 
 use std::collections::BTreeMap;
 
@@ -20,8 +18,7 @@ pub(crate) struct Watch<'k> {
     kernel: &'k Kernel,
     needs: &'k [Vec<Need>],
     loops: &'k [Loop],
-    /// For each step whether it, or one that it is computed from, can leave the finite numbers or is a
-    /// mark. No other needs to be watched.
+    /// For each step whether it is a mark, or computed from one. No other needs to be watched.
     watched: Vec<bool>,
 }
 
@@ -42,7 +39,7 @@ impl<'k> Watch<'k> {
         let OfARaster { needs, loops, .. } = of;
         let mut watched = vec![false; needs.len()];
         for (k, of) in needs.iter().enumerate() {
-            watched[k] |= matches!(kernel.steps[k].0, What::Rounded(_) | What::Mark);
+            watched[k] |= matches!(kernel.steps[k].0, What::Mark);
             if watched[k] {
                 of.iter().for_each(|need| watched[need.by] = true);
             }
@@ -70,13 +67,7 @@ impl<'k> Watch<'k> {
             (k, needed)
         });
         let marks = marks.collect();
-        let text = match pass.text {
-            text if text.is_empty() => text,
-            text => {
-                format!("  var left = false;\n{text}  if left {{ atomicStore(&said[0], 1u); }}\n")
-            }
-        };
-        (text, marks)
+        (pass.text, marks)
     }
 
     /// Before a loop: what its rounds say.
@@ -85,11 +76,10 @@ impl<'k> Watch<'k> {
         if !self.watched[of.next] {
             return String::new();
         }
-        let mut text = format!("  var left{begin} = false;\n");
-        for step in self.outer(of, of.next) {
-            text += &format!("  var {} = false;\n", outer(of, step));
-        }
-        text
+        let steps = self.outer(of, of.next);
+        steps
+            .map(|step| format!("  var {} = false;\n", outer(of, step)))
+            .collect()
     }
 
     /// In a round, before the step that ends the loop or the round.
@@ -129,10 +119,6 @@ impl<'k> Watch<'k> {
 impl Pass<'_> {
     fn go(&mut self) {
         let from = self.around.map_or(0, |of| of.begin + 1);
-        let left = match self.around {
-            None => String::from("left"),
-            Some(of) => format!("left{}", of.begin),
-        };
         self.said[self.root] = Some(true);
         for k in (from..=self.root).rev() {
             if self.inner(k).is_some() || !self.watch.watched[k] {
@@ -149,16 +135,6 @@ impl Pass<'_> {
                     self.text += &format!("  let n{k} = {};\n", needed.join(" || "));
                 }
             }
-            let met = match self.watch.kernel.steps[k].0 {
-                What::Rounded(_) => format!("beyond({})", name(k)),
-                What::Next(begin, _) if k != self.root => format!("left{begin}"),
-                _ => continue,
-            };
-            let needed = match self.said[k] {
-                Some(true) => String::new(),
-                _ => format!("n{k} && "),
-            };
-            self.text += &format!("  {left} |= {needed}{met};\n");
         }
         let Some(around) = self.around else {
             return;

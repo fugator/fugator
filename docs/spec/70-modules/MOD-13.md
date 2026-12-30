@@ -228,6 +228,27 @@ Eine Typvariable ist kein Name eines Moduls ([[TYPE-08]]); dass `stat` einen `de
 (defop t [] -> Int 2)
 ```
 
+Ebenso der Typparameter eines Interfaces; `lib` nennt hier einen `defop` und im zweiten Programm eine Methode wie ihn:
+
+```fuga clean value=2
+(use lib)
+(hell 1)
+;; ---
+(module lib)
+(definterface Hell [t] (hell [(x t)] -> Int))
+(instance Hell Int (hell [x] (+ x 1)))
+(defop t [(x Float)] -> Float x)
+```
+
+```fuga clean value=2
+(use lib)
+(t 1)
+;; ---
+(module lib)
+(definterface Hell [t] (t [(x t)] -> Int))
+(instance Hell Int (t [x] (+ x 1)))
+```
+
 Ob ein Name klein geschrieben ist, zählt nach seinem ersten Zeichen ([[TYPE-08]]); `tA` ist eine Typvariable:
 
 ```fuga clean value=1

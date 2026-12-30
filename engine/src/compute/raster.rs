@@ -13,10 +13,9 @@ use super::function::APPLIED;
 use super::instances::Callee;
 use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{common_size, one_of, texels_of};
-use super::{Task, Walk, blocks, port};
+use super::{Task, Walk, alone, blocks, port};
 use crate::Size;
 use crate::arithmetic::whole;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
 use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
@@ -141,6 +140,28 @@ pub(super) enum InBlocks<T = Data> {
     /// Some texel needs these expressions outside the delegate, which are not computed yet.
     Needs(Vec<Task>),
     Never,
+}
+
+/// What a kernel gives that the CPU computes, or which of what it misses it needs.
+fn in_blocks(ready: &Ready, given: Result<Vec<Data>, Refused>) -> InBlocks<Vec<Rc<Data>>> {
+    match given {
+        Ok(given) => InBlocks::Computed(given.into_iter().map(Rc::new).collect()),
+        Err(Refused::Never) => InBlocks::Never,
+        Err(Refused::Needs(marks)) => {
+            // The marks of the readers come first. Where a texel needs what one of them does not give, the
+            // walk says why the engine stops.
+            let readers = marks.len() - ready.missing.len();
+            if marks[..readers].iter().any(Option::is_some) {
+                return InBlocks::Never;
+            }
+            let missing = ready.missing.iter().zip(&marks[readers..]).rev();
+            let missing = missing.filter_map(|(of, first)| Some(((*first)?, &of.task)));
+            let mut missing: Vec<(usize, &Task)> = missing.collect();
+            // What the first texels need is computed first, as without blocks: the last task is.
+            missing.sort_by_key(|&(first, _)| Reverse(first));
+            InBlocks::Needs(missing.into_iter().map(|(_, task)| task.clone()).collect())
+        }
+    }
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -371,20 +392,40 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         stay: bool,
     ) -> Result<Vec<Computed>, &'static str> {
+        self.does_more_than_steps();
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
+        let given = self.of_the_device(ready, size, stay);
+        let given = given.map_err(|refusal| match refusal {
+            Refusal::TooLarge => LARGE,
+            Refusal::NotFinite | Refusal::NotYet => {
+                unreachable!("only a drawing is left to the CPU")
+            }
+            Refusal::Lost(_) => LOST,
+        })?;
+        if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
+            return Err(reason);
+        }
+        Ok(given.texels)
+    }
+
+    /// The same, or why the device does not compute them. Nobody has counted their steps.
+    pub(super) fn of_the_device(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+        stay: bool,
+    ) -> Result<Kept, Refusal> {
+        let number = self.costs_a_pass(Some(ready));
         let By::Device(device) = &mut self.turn.by else {
             unreachable!("a device computes it")
         };
+        device.times(number);
         let rasters = ready.rasters_of_a_kernel();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
         };
-        // It says so only of a number that it computes itself.
-        if !ready.kernel.starts_from_finite_numbers(outside) {
-            return Err(NON_FINITE);
-        }
         let given = match stay {
             true => device.keep(&ready.kernel, size.sides(), outside),
             false => {
@@ -392,19 +433,10 @@ impl<'t> Walk<'t, '_, '_> {
                 given.map(Kept::from)
             }
         };
-        let given = given.map_err(|refusal| match refusal {
-            // That may come of the value that stands for what a reader does not give.
-            Refusal::NotFinite(needed) => {
-                port::without_a_value(&ready.readers, &needed).unwrap_or(NON_FINITE)
-            }
-            Refusal::TooLarge => LARGE,
-            Refusal::NotYet => unreachable!("only a drawing waits for the device"),
-            Refusal::Lost(_) => LOST,
-        })?;
-        if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
-            return Err(reason);
+        if let Some(costs) = self.turn.costs {
+            costs.goes_on_beside(&mut self.turn.by);
         }
-        Ok(given.texels)
+        given
     }
 
     /// Whether the blocks may compute a raster of this size.
@@ -461,37 +493,48 @@ impl<'t> Walk<'t, '_, '_> {
         if ready.readers.iter().any(|reader| reader.always) {
             return InBlocks::Never;
         }
-        let rasters = ready.rasters_of_a_kernel();
+        let rasters = ready.rasters_here();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
         };
         let how = How {
-            threads: match &self.turn.by {
-                By::Cpu(blocks) => blocks.threads,
-                By::Device(_) => 1,
-            },
+            threads: self.turn.by.on_the_cpu().threads,
             made: ready.made,
             traces_all,
             idle,
         };
-        match blocks::texels(&ready.kernel, size.sides(), outside, how, left) {
-            Ok(given) => InBlocks::Computed(given.into_iter().map(Rc::new).collect()),
-            Err(Refused::Never) => InBlocks::Never,
-            Err(Refused::Needs(marks)) => {
-                // The marks of the readers come first. Where a texel needs what one of them does not give, the
-                // walk says why the engine stops.
-                let readers = marks.len() - ready.missing.len();
-                if marks[..readers].iter().any(Option::is_some) {
-                    return InBlocks::Never;
-                }
-                let missing = ready.missing.iter().zip(&marks[readers..]).rev();
-                let missing = missing.filter_map(|(of, first)| Some(((*first)?, &of.task)));
-                let mut missing: Vec<(usize, &Task)> = missing.collect();
-                // What the first texels need is computed first, as without blocks: the last task is.
-                missing.sort_by_key(|&(first, _)| Reverse(first));
-                InBlocks::Needs(missing.into_iter().map(|(_, task)| task.clone()).collect())
+        self.does_more_than_steps();
+        let given = self.costs_of_a_kernel(ready, || {
+            blocks::texels(&ready.kernel, size.sides(), outside, how, left)
+        });
+        in_blocks(ready, given)
+    }
+
+    /// The value that this kernel gives for the only texel of a raster ([`alone::one`]). It says what the texel needs,
+    /// however long it takes to find that out, or not.
+    pub(super) fn alone(&mut self, of: &OfATexel, traces_all: bool) -> InBlocks {
+        let ready = &of.ready;
+        if ready.readers.iter().any(|reader| reader.always) {
+            return InBlocks::Never;
+        }
+        let rasters = ready.rasters_of_a_kernel();
+        let outside = Outside {
+            values: &ready.values,
+            rasters: &rasters,
+        };
+        self.does_more_than_steps();
+        let mut left = self.in_blocks;
+        let given = self.costs_of_a_kernel(ready, || {
+            alone::one(&ready.kernel, outside, traces_all, &mut left)
+        });
+        self.in_blocks = left;
+        match in_blocks(ready, given) {
+            InBlocks::Computed(given) => {
+                InBlocks::Computed(self.data_of(&of.value, &mut given.into_iter(), 1))
             }
+            InBlocks::Needs(tasks) => InBlocks::Needs(tasks),
+            InBlocks::Never => InBlocks::Never,
         }
     }
 
@@ -538,6 +581,7 @@ impl<'t> Walk<'t, '_, '_> {
         if texels > MOST_TEXELS as u128 {
             return Err(LARGE);
         }
+        self.does_more_than_steps();
         self.texels.set(self.texels.get() + texels as usize);
         if self.texels.get() > MOST_IN_A_TICK {
             return Err(LARGE);

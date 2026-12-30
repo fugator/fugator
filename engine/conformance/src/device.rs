@@ -18,10 +18,6 @@ impl Device for StepByStep {
     ) -> Result<Given, Refusal> {
         self.kernels.push(kernel.clone());
         let all = sides.iter().map(|&side| side as usize).product();
-        let traced = kernel.trace(sides, outside, 0..all);
-        match traced.not_finite.contains(&true) {
-            true => Err(Refusal::NotFinite(traced.given.needed)),
-            false => Ok(traced.given),
-        }
+        Ok(kernel.trace(sides, outside, 0..all).given)
     }
 }

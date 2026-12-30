@@ -22,9 +22,9 @@ Zwei Tablette, beide beim Namen genannt. Solange niemand zeichnet, kommt an kein
 (+ (count (port links pen)) (count (port rechts pen)))
 ```
 
-Ein Strich der Maus steht im Drehbuch deshalb zweimal, einmal je `Pen`. Von Hand gibt das Programm 0, 2, 0; das Modell hält an, bis es die Typen von [[SRC-04]] kennt:
+Ein Strich der Maus steht im Drehbuch deshalb zweimal, einmal je `Pen`. Das Programm gibt 0, 2, 0:
 
-```fuga clean open=library
+```fuga clean value=0,2,0
 (use core input)
 (Pen links :device "Huion")
 (Pen rechts :device "Wacom")

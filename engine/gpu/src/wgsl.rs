@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use fugator::drawing::{Are, Drawing, Mixes, TILE, Takes};
-use fugator::kernel::{Edge, Field, Read, Scalar};
+use fugator::drawing::{Are, Drawing, Mixes, OF_A_TRIANGLE, TILE, Takes};
+use fugator::kernel::{Chosen, Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
 use crate::kernel::{self, Gives, Kernel, What};
 use crate::lanes::Kind;
 use crate::near;
+use crate::pass::OF_A_STAGE;
 use crate::watch::Watch;
 
 /// How many lanes one workgroup computes; the largest number every device allows by default.
@@ -64,18 +65,25 @@ pub(crate) fn place(field: Field, direction: usize) -> (What, Kind) {
 /// are given, and its three sides.
 pub(crate) const IN_THE_TABLE: usize = 4;
 
-fn in_the_table(raster: usize, word: usize) -> String {
-    format!("given[rasters + {}u]", IN_THE_TABLE * raster + word)
+fn in_the_table(raster: usize, chosen: Option<Chosen>, word: usize) -> String {
+    let word = IN_THE_TABLE * raster + word;
+    match chosen {
+        None => format!("given[rasters + {word}u]"),
+        Some(of) => format!(
+            "given[rasters + {word}u + {IN_THE_TABLE}u * u32({})]",
+            name(of.place)
+        ),
+    }
 }
 
 /// How many texels a raster has in a direction, as an `i32`.
-pub(crate) fn side(raster: usize, direction: usize) -> String {
-    format!("i32({})", in_the_table(raster, 1 + direction))
+pub(crate) fn side(raster: usize, chosen: Option<Chosen>, direction: usize) -> String {
+    format!("i32({})", in_the_table(raster, chosen, 1 + direction))
 }
 
 /// The word of the texel in a raster of the size that is computed, at the place of the lane.
 pub(crate) fn texel_of_the_lane(raster: usize) -> String {
-    format!("given[{} + lane]", in_the_table(raster, 0))
+    format!("given[{} + lane]", in_the_table(raster, None, 0))
 }
 
 /// The word of a texel that is read at a place (RASTER-42 to RASTER-46). 0 is the neutral value of
@@ -84,7 +92,7 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
     let mut at = Vec::new();
     let mut inside = Vec::new();
     for (direction, &(step, next)) in read.at.iter().enumerate() {
-        let side = side(read.raster, direction);
+        let side = side(read.raster, read.chosen, direction);
         let mut index = name(step);
         if is_whole(step) {
             index = match read.edge {
@@ -103,11 +111,12 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
         at.push(format!("u32({edge}({index}, {side}))"));
         inside.push(format!("is_inside({index}, {side})"));
     }
-    let mut texel = in_the_table(read.raster, 0);
+    let mut texel = in_the_table(read.raster, read.chosen, 0);
     let mut step = String::new();
     for (direction, at) in at.iter().enumerate() {
         texel += &format!(" + {step}{at}");
-        step += &format!("{} * ", in_the_table(read.raster, 1 + direction));
+        let side = in_the_table(read.raster, read.chosen, 1 + direction);
+        step += &format!("{side} * ");
     }
     match read.edge {
         Edge::Zero => format!("select(nothing, given[{texel}], {})", inside.join(" && ")),
@@ -117,7 +126,7 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
 
 /// What a kernel that reads calls: the texel at an index in a direction of `n` texels, and an index for a whole number
 /// that a `Float` holds, on the same side of the raster. Where the edge rule asks for more than the side, the index is
-/// that of the number itself, and beyond the range of an `Int` its nearer end (RASTER-94, `whole`). No side is larger
+/// that of the number itself, beyond the range of an `Int` its nearer end, and 0 for NaN (RASTER-94, `whole`). No side is larger
 /// than [`LARGEST_SIDE`], so nothing here leaves an `i32`.
 const READING: &str = "
 fn clamped(at: i32, n: i32) -> i32 { return clamp(at, 0, n - 1); }
@@ -127,7 +136,9 @@ fn mirrored(at: i32, n: i32) -> i32 {
   let left = wrapped(at, 2 * n);
   return select(left, 2 * n - 1 - left, left >= n);
 }
-fn near(whole: f32, n: i32) -> i32 { return i32(clamp(whole, -2.0, f32(n) + 1.0)); }
+fn near(whole: f32, n: i32) -> i32 {
+  return select(i32(clamp(whole, -2.0, f32(n) + 1.0)), 0, is_none(whole));
+}
 ";
 
 /// An operator over arguments of these types with these names, and the type of its value; none
@@ -142,15 +153,11 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
         let (first, rest) = names.split_first().expect("there is a first argument");
         rest.iter().fold(first.clone(), step)
     };
-    let infix = |sign: &str| {
-        What::Computed(from_the_left(&|so_far, next| {
-            format!("({so_far} {sign} {next})")
-        }))
-    };
-    let rounded = |sign: &str| {
-        What::Rounded(from_the_left(&|so_far, next| {
-            format!("rounded({so_far} {sign} {next})")
-        }))
+    let infix = |sign: &str| from_the_left(&|so_far, next| format!("({so_far} {sign} {next})"));
+    let rounded =
+        |sign: &str| from_the_left(&|so_far, next| format!("rounded({so_far} {sign} {next})"));
+    let of_others = |sign: &str| {
+        from_the_left(&|so_far, next| format!("rounded({so_far} {sign} other({next}))"))
     };
     let sign = match op {
         Op::Add => "+",
@@ -165,43 +172,60 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
     };
     let what = match (op, kind, names.len()) {
         (Op::Add | Op::Subtract | Op::Multiply, Kind::Int, 2..) => infix(sign),
-        (Op::Add | Op::Subtract | Op::Multiply, Kind::Float, 2..) => rounded(sign),
-        (Op::Divide, Kind::Float, 2..) => What::Rounded(from_the_left(&|so_far, next| {
-            format!("rounded({so_far} / other({next}))")
-        })),
-        (Op::Subtract, Kind::Float, 1) => What::Computed(format!("negative({})", names[0])),
-        (Op::Subtract, Kind::Int, 1) | (Op::Not, Kind::Bool, 1) => {
-            What::Computed(format!("{sign}{}", names[0]))
+        (Op::Add | Op::Multiply, Kind::Float, 2..) => rounded(sign),
+        (Op::Subtract | Op::Divide, Kind::Float, 2..) => of_others(sign),
+        (Op::Subtract, Kind::Float, 1) => format!("negative({})", names[0]),
+        (Op::Subtract, Kind::Int, 1) | (Op::Not, Kind::Bool, 1) => format!("{sign}{}", names[0]),
+        (Op::Divide, Kind::Int, 2..) => {
+            from_the_left(&|so_far, next| format!("quotient({so_far}, {next})"))
         }
-        (Op::Divide, Kind::Int, 2..) => What::Computed(from_the_left(&|so_far, next| {
-            format!("quotient({so_far}, {next})")
-        })),
         (Op::Modulo, Kind::Int, 2) => infix(sign),
         (Op::Less, Kind::Int | Kind::Float, 2) | (Op::Equal, _, 2) => {
-            return Some((infix(sign), Kind::Bool));
+            return Some((compared(sign, kind, names), Kind::Bool));
         }
         _ => return None,
     };
-    Some((what, kind))
+    Some((What::Computed(what), kind))
+}
+
+/// What a comparison of two values says. One that has to do with NaN holds nowhere, and a compiler may take for granted
+/// that there is none: so what it says is hidden, and one of two `Float`, which may be the same one: see [`shader`].
+fn compared(sign: &str, kind: Kind, names: &[String]) -> What {
+    let (a, b) = (&names[0], &names[1]);
+    What::Computed(match kind {
+        Kind::Float => format!("holds({a} {sign} other({b}))"),
+        Kind::Int | Kind::Bool => format!("({a} {sign} {b})"),
+    })
 }
 
 /// A name of the library over arguments of this type with these names, and the type of its value; none
 /// where it does not take them, and for `fract` and `mix`, which are several steps of a kernel.
 fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
-    // The first one where neither is less (LIB-14, LIB-15).
-    let smaller = |a: &str, b: &str| format!("select({a}, {b}, {b} < {a})");
-    let larger = |a: &str, b: &str| format!("select({a}, {b}, {a} < {b})");
+    // The first one where neither is less, and the second one beside NaN (LIB-14, LIB-15).
+    let smaller = |a: &str, b: &str| match kind {
+        Kind::Float => format!("smaller({a}, {b})"),
+        _ => format!("select({a}, {b}, {b} < {a})"),
+    };
+    let larger = |a: &str, b: &str| match kind {
+        Kind::Float => format!("larger({a}, {b})"),
+        _ => format!("select({a}, {b}, {a} < {b})"),
+    };
     let of_a_float = |rounded: &str| format!("with_sign({rounded}({}), {})", names[0], names[0]);
     let called = |arguments: &str| {
         let name = near::name(head).expect("it has a function");
         format!("{name}({arguments})")
     };
+    let sign = match head {
+        Head::Greater => ">",
+        Head::AtMost => "<=",
+        _ => ">=",
+    };
     let (text, of) = match (head, kind, names) {
         (Head::And, Kind::Bool, [_, _, ..]) => (names.join(" && "), Kind::Bool),
         (Head::Or, Kind::Bool, [_, _, ..]) => (names.join(" || "), Kind::Bool),
-        (Head::Greater, Kind::Int | Kind::Float, [a, b]) => (format!("{a} > {b}"), Kind::Bool),
-        (Head::AtMost, Kind::Int | Kind::Float, [a, b]) => (format!("{a} <= {b}"), Kind::Bool),
-        (Head::AtLeast, Kind::Int | Kind::Float, [a, b]) => (format!("{a} >= {b}"), Kind::Bool),
+        (Head::Greater | Head::AtMost | Head::AtLeast, Kind::Int | Kind::Float, [_, _]) => {
+            return Some((compared(sign, kind, names), Kind::Bool));
+        }
         (Head::Min, Kind::Int | Kind::Float, [a, b]) => (smaller(a, b), kind),
         (Head::Max, Kind::Int | Kind::Float, [a, b]) => (larger(a, b), kind),
         // LIB-16.
@@ -211,9 +235,7 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
         // LIB-09: that of the lowest `Int` is itself, in WGSL too.
         (Head::Abs, Kind::Int, [a]) => (format!("abs({a})"), kind),
         (Head::Abs, Kind::Float, [a]) => (format!("without_sign({a})"), kind),
-        (Head::Sqrt, Kind::Float, [a]) => {
-            return Some((What::Rounded(format!("root({a})")), Kind::Float));
-        }
+        (Head::Sqrt, Kind::Float, [a]) => (format!("root({a})"), kind),
         (Head::Floor, Kind::Float, [_]) => (of_a_float("floor"), kind),
         (Head::Ceil, Kind::Float, [_]) => (of_a_float("ceil"), kind),
         (Head::Round, Kind::Float, [_]) => (of_a_float("round"), kind),
@@ -222,16 +244,13 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
         (Head::RoundInt, Kind::Float, [a]) => (format!("whole(round({a}))"), Kind::Int),
         (Head::Int, Kind::Float, [a]) => (format!("whole({a})"), Kind::Int),
         (Head::Float, Kind::Int, [a]) => (format!("of_int({a})"), Kind::Float),
-        // Their values stay among the finite numbers, those of the others can leave them.
-        (Head::Sin | Head::Cos | Head::Tan, Kind::Float, [a]) => (called(a), kind),
+        (
+            Head::Sin | Head::Cos | Head::Tan | Head::Asin | Head::Acos | Head::Exp | Head::Log,
+            Kind::Float,
+            [a],
+        ) => (called(a), kind),
         (Head::Atan, Kind::Float, [y]) => (called(&format!("{y}, 1.0")), kind),
-        (Head::Atan2, Kind::Float, [y, x]) => (called(&format!("{y}, {x}")), kind),
-        (Head::Asin | Head::Acos | Head::Exp | Head::Log, Kind::Float, [a]) => {
-            return Some((What::Rounded(called(a)), kind));
-        }
-        (Head::Pow, Kind::Float, [x, y]) => {
-            return Some((What::Rounded(called(&format!("{x}, {y}"))), kind));
-        }
+        (Head::Atan2 | Head::Pow, Kind::Float, [a, b]) => (called(&format!("{a}, {b}")), kind),
         _ => return None,
     };
     Some((What::Computed(text), of))
@@ -243,18 +262,18 @@ pub(crate) fn hash(before: usize, value: usize, kind: Kind) -> String {
     let (before, value) = (name(before), name(value));
     let word = match kind {
         Kind::Int => format!("bitcast<u32>({value})"),
-        Kind::Float => format!("select(bitcast<u32>({value}), 0u, {value} == 0.0)"),
+        Kind::Float => format!("select(bits_of({value}), 0u, {value} == 0.0)"),
         Kind::Bool => format!("u32({value})"),
     };
     format!("bitcast<i32>(pcg(bitcast<u32>({before}) ^ {word}))")
 }
 
-/// Whether two values of this type have the same bits.
+/// Whether two values of this type have the same bits, as each NaN has the same (NUM-24).
 pub(crate) fn same(a: usize, b: usize, kind: Kind) -> String {
     let (a, b) = (name(a), name(b));
     match kind {
         Kind::Int | Kind::Bool => format!("{a} == {b}"),
-        Kind::Float => format!("bitcast<u32>({a}) == bitcast<u32>({b})"),
+        Kind::Float => format!("bits_of({a}) == bits_of({b})"),
     }
 }
 
@@ -278,7 +297,7 @@ pub(crate) fn half(value: usize) -> String {
 
 /// What the names of the library call. A whole number that a `Float` is rounded to has the sign of
 /// that, also where it is 0, which WGSL leaves open (LIB-21, LIB-22). The root of a number below 0 is
-/// none, which WGSL leaves open too; -0.0 is its own root. A `Float` beyond the range of an `Int`
+/// NaN, which WGSL leaves open too; -0.0 is its own root. A `Float` beyond the range of an `Int`
 /// gives the nearer bound (LIB-25), where naga takes the largest `Float` in the range.
 ///
 /// To binary16 a number is rounded in its bits. From 2 to the -14 on, 13 of its 23 digits go; below that it is
@@ -295,7 +314,7 @@ fn pcg(word: u32) -> u32 {
   let t = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
   return (t >> 22u) ^ t;
 }
-fn negative(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ 0x80000000u); }
+fn negative(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ (0x80000000u | nothing)); }
 fn without_sign(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) & 0x7fffffffu); }
 fn with_sign(x: f32, like: f32) -> f32 {
   let sign = bitcast<u32>(like) & 0x80000000u;
@@ -303,17 +322,20 @@ fn with_sign(x: f32, like: f32) -> f32 {
 }
 fn root(x: f32) -> f32 {
   let bits = bitcast<u32>(x);
-  let found = select(bitcast<u32>(sqrt(x)), 0x7fc00000u, x < 0.0);
+  let found = select(bitcast<u32>(sqrt(x)), 0x7fc00000u, bits > 0x80000000u);
   return bitcast<f32>(select(found, bits, x == 0.0) ^ nothing);
 }
 fn whole(x: f32) -> i32 {
   let below = select(i32(x), 2147483647, x >= 2147483648.0);
-  return select(below, -2147483647 - 1, x <= -2147483648.0);
+  let found = select(below, -2147483647 - 1, x <= -2147483648.0);
+  return select(found, 0, is_none(x));
 }
+fn smaller(a: f32, b: f32) -> f32 { return select(a, b, holds(b < other(a)) || is_none(a)); }
+fn larger(a: f32, b: f32) -> f32 { return select(a, b, holds(a < other(b)) || is_none(a)); }
 ";
 
 /// A number rounded to binary16: see [`LIBRARY`].
-const HALF: &str = "
+pub(crate) const HALF: &str = "
 fn half(x: f32) -> f32 {
   let bits = bitcast<u32>(x) & 0x7fffffffu;
   let shorter = (bits + 0xfffu + ((bits >> 13u) & 1u)) & 0xffffe000u;
@@ -323,7 +345,8 @@ fn half(x: f32) -> f32 {
   let small = bitcast<u32>(f32(parts) * 5.9604644775390625e-8);
   let found = select(small, shorter, bits >= 0x38800000u);
   let held = select(found, 0x7f800000u, found > 0x477fe000u);
-  return bitcast<f32>((held | (bitcast<u32>(x) & 0x80000000u)) ^ nothing);
+  let given = select(held, 0x7fc00000u, bits > 0x7f800000u);
+  return bitcast<f32>((given | (bitcast<u32>(x) & 0x80000000u)) ^ nothing);
 }
 ";
 
@@ -337,11 +360,15 @@ var<private> zero: u32;
 
 fn rounded(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ nothing); }
 fn beyond(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }
+fn is_none(x: f32) -> bool { return (bitcast<u32>(x) & 0x7fffffffu) > 0x7f800000u; }
+fn none() -> f32 { return bitcast<f32>(0x7fc00000u ^ nothing); }
+fn bits_of(x: f32) -> u32 { return select(bitcast<u32>(x), 0x7fc00000u, is_none(x)); }
 ";
 
 /// What the operators over a `Float` or an `Int` call beside [`LIBRARY`]: see [`shader`].
 const OPERATORS: &str = "
 fn other(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ zero); }
+fn holds(x: bool) -> bool { return (u32(x) ^ nothing) != 0u; }
 fn of_int(x: i32) -> f32 { return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ nothing))); }
 fn quotient(a: i32, b: i32) -> i32 { return select(a / b, 0, b == 0); }
 ";
@@ -353,7 +380,8 @@ pub(crate) fn drawing(
     drawing: &Drawing<'_>,
     fragment: Option<(&Kernel, &[Option<Takes>])>,
 ) -> String {
-    let [exact, shader] = [include_str!("exact.wgsl"), include_str!("draw.wgsl")];
+    let exact = [include_str!("steps.wgsl"), include_str!("exact.wgsl")].concat();
+    let shader = include_str!("draw.wgsl");
     let fields = &drawing.fields[..];
     // What it does not need its compiler does not have to read, which takes some of them seconds.
     let has_depths = drawing.has_depths();
@@ -393,6 +421,32 @@ const NUMBERS = {numbers}u;
 const SOME_NUMBERS = {some_numbers}u;
 const SOME_LASTS = {some_lasts}u;
 {HALF}{exact}{shader}{of_the_target}{value}"
+    )
+}
+
+/// One of the shaders that make the parts of triangles and the lists of the tiles from the corners of these ([`crate::corners`]):
+/// that function of `corners.wgsl` or `order.wgsl`, which gets the number of its lane.
+pub(crate) fn stage(name: &str) -> String {
+    let text = match name {
+        "look" | "spread" => [include_str!("steps.wgsl"), include_str!("corners.wgsl")].concat(),
+        _ => include_str!("order.wgsl").to_string(),
+    };
+    format!(
+        "{BUFFERS}
+const TILE = {TILE}u;
+const OF_A_PART = {OF_A_TRIANGLE}u;
+{text}
+@compute @workgroup_size({OF_A_STAGE})
+fn compute(
+  @builtin(workgroup_id) group: vec3u,
+  @builtin(num_workgroups) groups: vec3u,
+  @builtin(local_invocation_index) local: u32,
+) {{
+  nothing = given[0];
+  zero = given[1];
+  {name}((group.x + group.y * groups.x) * {OF_A_STAGE}u + local);
+}}
+"
     )
 }
 
@@ -500,9 +554,9 @@ fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {
 
 /// What stands for the texel of a raster in a texel that a shape covers.
 pub(crate) fn taken(raster: usize, takes: Takes) -> What {
-    let begins = in_the_table(raster, 0);
+    let begins = in_the_table(raster, None, 0);
     match takes {
-        Takes::Between => What::Rounded(format!("product(shares, three({begins} + first))")),
+        Takes::Between => What::Computed(format!("product(shares, three({begins} + first))")),
         Takes::First => What::Word(format!("given[{begins} + first]")),
         Takes::Element => What::Word(format!("given[{begins} + element]")),
         Takes::Point(part @ ..4) => What::Computed(format!("there.color[{part}]")),
@@ -536,7 +590,7 @@ fn of_a_fragment(places: &[Place], kernel: &Kernel, takes: &[Option<Takes>]) -> 
             unreachable!("it has no notes")
         };
         match kind {
-            Kind::Float => name(k),
+            Kind::Float => format!("finite(bitcast<u32>({}))", name(k)),
             Kind::Int => format!("bitcast<u32>({})", name(k)),
             Kind::Bool => format!("u32({})", name(k)),
         }
@@ -582,10 +636,14 @@ fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {{
 /// same `^` twice, which would undo it: a literal hidden by `^ zero` came out of `other` in the open,
 /// and Windows made one division of the two in `(/ x 3.0 7.0)`.
 ///
-/// Of a raster a third buffer says first whether a number that a texel needs left the finite ones,
-/// where the engine stops, and then of each mark that the kernel asks for whether a texel needs it.
-/// WGSL lets a compiler take for granted that no number leaves them; the bits that `beyond` reads come
-/// out of `rounded`, so it cannot tell which number they are of.
+/// NaN and infinity are numbers like others (NUM-22), but WGSL lets a compiler take for granted that there is none. A step
+/// over one that nobody can tell from its text goes the way of the hardware, which is that of the norm, and `Gpu` asks each
+/// device for that before it uses it. So what would show such a compiler something is hidden: a number that is taken from
+/// itself or compared with itself goes through `other`, and what a comparison says through `holds`, else a compiler makes
+/// `a >= b` of `!(a < b)` and the smaller one of the two of a `select` over it. Which number is NaN, its bits say.
+///
+/// Of a raster a third buffer says first whether a number that a texel gives is not finite, and then of each mark that the
+/// kernel asks for whether a texel needs it. Each NaN goes out with the same bits (NUM-24).
 pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     let mut before = String::new();
     if kernel.raster.is_some() {
@@ -607,17 +665,26 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         needed,
     } = written(kernel, &same, &input);
     let results = kernel.results();
+    let mut beyond = Vec::new();
     for (n, (result, kind)) in results.iter().enumerate() {
         let of_step = |k: usize| match kind {
             Kind::Bool => format!("u32({})", name(k)),
-            _ => format!("bitcast<u32>({})", name(k)),
+            Kind::Int => format!("bitcast<u32>({})", name(k)),
+            Kind::Float => format!("bits_of({})", name(k)),
         };
+        if let (Gives::Of(k), Kind::Float) = (result, kind) {
+            beyond.push(format!("beyond({})", name(*k)));
+        }
         let bits = match *result {
             Gives::Of(k) => of_step(k),
             Gives::Needs(mark) => format!("u32({})", needed[&mark]),
             Gives::Where(mark, k) => format!("select(0u, {}, {})", of_step(k), needed[&mark]),
         };
         body += &format!("  result[{n}u * lanes + lane] = {bits};\n");
+    }
+    if !beyond.is_empty() {
+        let beyond = beyond.join(" || ");
+        body += &format!("  if {beyond} {{ atomicStore(&said[0], 1u); }}\n");
     }
     for (n, mark) in kernel.asks().iter().enumerate() {
         let needed = &needed[mark];
@@ -669,7 +736,7 @@ fn written(
             continue;
         }
         let word = match what {
-            What::Computed(text) | What::Rounded(text) => {
+            What::Computed(text) => {
                 body += &format!("  let {} = {text};\n", name(k));
                 continue;
             }
@@ -733,6 +800,7 @@ mod tests {
         let texts = [
             BUFFERS,
             HALF,
+            include_str!("steps.wgsl"),
             include_str!("exact.wgsl"),
             include_str!("draw.wgsl"),
             OPERATORS,

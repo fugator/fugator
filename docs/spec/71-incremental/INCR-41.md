@@ -69,3 +69,17 @@ Auch wo nur `:overflow` ein anderes ist:
               (pool Int :capacity 2 :domain :cpu)
               (pool Int :capacity 2 :domain :cpu :overflow :ring))))
 ```
+
+Es zählt jeder Platz, der da ist. Hier nimmt der Swap `q` einen Platz, der einmal belegt worden ist; der Pool, der bleibt, ist derselbe Wert wie `r`, das nie einen zweiten hatte. Kommt der Platz mit einem späteren Swap wieder, beginnt ein Element dort trotzdem neu ([[SWAP-31]]):
+
+```fuga clean value=[2|0],[2|0],[1|0],[1|0],[1|0]
+(let [t (+ (prev t 0) 1)
+      q (append (prev q (pool Int :capacity 2 :domain :cpu)) (if (= t 1) [1 1] []))
+      r (append (pool Int :capacity 1 :domain :cpu) [1])]
+  [(count q) 0])
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)
+      q (append (prev q (pool Int :capacity 1 :domain :cpu)) (if (= t 1) [1 1] []))
+      r (append (pool Int :capacity 1 :domain :cpu) [1])]
+  [(count q) (if (changed? (if (= (mod t 2) 0) q r)) 1 0)])
+```

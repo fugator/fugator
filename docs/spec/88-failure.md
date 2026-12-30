@@ -244,10 +244,10 @@ def size_shown(node, facts, given=None, seen=(), fields=(), whole=False):
         return more(args[0], fields=(), whole=False)
     if head == 'prev' and len(args) > 1:                  # the cell keeps the size it began with (RASTER-76)
         size, b = None if whole else more(args[1]), binding_at(args[0], facts)
-        met = [(x, name) for x in facts.bindings if x.index is not None and lies_in(node.path, x.place) for name in (x.name, None)] if is_blank(args[0]) else [] if b is None else [(b, text_of(args[0]))]
-        cells = frozenset(cell_of(x, name, given, facts) for x, name in met) or {place_in(node.path, given)}
-        cell = cells if len(cells) > 1 else next(iter(cells))      # of a hole that of each name around it, and of a field of it (FIND-17)
-        return size if not whole and settled(size) else shown(cell, *map(value, args[1:]))
+        around = [x for x in facts.bindings if x.index is not None and lies_in(node.path, x.place)] if is_blank(args[0]) else []
+        cell = place_in(node.path, given) if b is None else cell_of(b, text_of(args[0]), given, facts)
+        cells = frozenset(cell_of(x, None, given, facts) for x in around)      # a hole there may name each of them, or a field of it (FIND-17)
+        return size if not whole and settled(size) else shown(cells or cell, *map(value, args[1:]))
     if not whole:
         if head in ('generate', 'fill') and args:
             return value(args[0])
@@ -322,9 +322,10 @@ def unlike(sizes):
 
 
 def cell_of(b, name, given, facts):
-    """The cell of this name, or of a field of it, as size_shown gives it; as one text where it looks back on a number, which stays (settled, RASTER-58)."""
-    cell, back = (*place_in(b.place, given), name), let_parts(node_at(facts, b.place))[1][b.index] if bound_by_let(b, facts) else None
-    return cell if back is None or isinstance(back, Seq) or is_name(back) else str(cell)
+    """The cell of this name, or of a field of it, as size_shown gives it, None: of any; as one text where it looks back on a
+    number, which has no field and stays (settled, RASTER-58)."""
+    place, back = place_in(b.place, given), let_parts(node_at(facts, b.place))[1][b.index] if bound_by_let(b, facts) else None
+    return (*place, name) if back is None or isinstance(back, Seq) or is_name(back) else str((*place, name or b.name))
 
 
 class Given(tuple):

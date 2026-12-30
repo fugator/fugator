@@ -57,6 +57,8 @@ pub(crate) struct CueList {
 pub(crate) struct Cue {
     pub(crate) node: usize,
     pub(crate) key: String,
+    /// What stands behind that as its title (CUE-03).
+    pub(crate) title: Option<usize>,
     /// The name of a preset.
     pub(crate) recall: Option<usize>,
     pub(crate) set: Vec<Pair>,
@@ -349,6 +351,7 @@ fn cue_of(tree: &Tree<'_>, node: usize) -> Option<Cue> {
     let mut cue = Cue {
         node,
         key,
+        title: title.copied(),
         recall: None,
         set: Vec::new(),
         fade: None,

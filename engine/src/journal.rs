@@ -106,7 +106,7 @@ pub(crate) enum Journal {
     #[default]
     Closed,
     /// They write into it.
-    Written(Writes),
+    Written(Box<Writes>),
     /// They are computed once more, as it says.
     Read(Reads),
 }
@@ -254,6 +254,11 @@ impl Book {
             let told = told.map(|(asked, told)| ((row.island, asked), Rc::new(told)));
             reads.known.extend(told);
         }
+    }
+
+    /// Whether ticks are computed once more: they can ask only for what they asked for then.
+    pub(crate) fn is_read(&self) -> bool {
+        matches!(&*self.0.borrow(), Journal::Read(_))
     }
 
     /// Whether a tick that was computed once more has asked for something that does not stand there.

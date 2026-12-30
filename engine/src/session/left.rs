@@ -148,7 +148,7 @@ impl Rest {
                     went: went
                         .map(|(output, value)| (output, value.clone()))
                         .collect(),
-                    cells: island.cells.clone(),
+                    cells: island.cells.settled().into_owned(),
                 }
             }
         }

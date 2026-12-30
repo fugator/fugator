@@ -24,6 +24,7 @@ mod audio;
 mod bare;
 mod beside;
 mod block;
+pub mod blocks;
 mod bytes;
 mod calls;
 mod came;
@@ -36,6 +37,7 @@ mod column;
 pub mod command;
 mod compute;
 mod content;
+pub mod cost;
 mod desk;
 mod device;
 mod disk;
@@ -47,8 +49,10 @@ pub mod edit;
 mod effect;
 mod exact;
 mod fallback;
+pub mod figure;
 pub mod files;
 mod finite;
+pub mod glance;
 pub mod graph;
 mod half;
 mod healed;
@@ -106,6 +110,7 @@ mod serial;
 mod session;
 mod shelf;
 pub mod shown;
+pub mod sight;
 mod sign;
 mod sound;
 mod source;
@@ -114,6 +119,7 @@ mod stored;
 mod text;
 mod time;
 mod timeline;
+pub mod together;
 pub mod touch;
 pub mod typeface;
 pub mod unfinished;
@@ -610,6 +616,16 @@ struct Stopped {
     sure: Vec<Finding>,
 }
 
+impl Stopped {
+    /// The reason, and the word at the place that gives it.
+    fn said(&self) -> String {
+        match self.at.as_ref().and_then(|at| at.word.as_ref()) {
+            Some(word) => format!("{}: {word}", self.reason),
+            None => self.reason.to_string(),
+        }
+    }
+}
+
 impl From<&'static str> for Stopped {
     fn from(reason: &'static str) -> Stopped {
         Stopped {
@@ -928,21 +944,36 @@ fn findings_of(program: &Program<'_>) -> Option<Vec<Finding>> {
 #[derive(Default)]
 struct Named {
     findings: Vec<Finding>,
-    /// There may be an error that the engine cannot name.
-    is_open: bool,
+    /// Why the engine does not compute the program, nor know whether there is an error that it does not name.
+    open: Option<Stopped>,
     /// Where the numbers of `random` come from ([`scope::identity::of_random`]).
     places: Vec<String>,
+    /// What it does in a tick, in its order ([`scope::identity::of_effects`]).
+    deeds: Vec<scope::identity::Deed>,
     /// In which order a tick reads what comes at once ([`scope::identity::of_senders`]).
     senders: Vec<usize>,
+    /// For each step of a call that an own sign computes, where in the text the call and the sign begin (SIGN-05).
+    signs: Vec<(usize, usize)>,
+}
+
+impl Named {
+    fn errors(&self) -> impl Iterator<Item = &Finding> {
+        self.findings.iter().filter(|of| of.is_error())
+    }
 }
 
 /// Says this of a program of one version, without computing anything; none where the engine cannot say all of it.
 fn named(program: &Program<'_>) -> Option<Named> {
-    let tree = match read_as_far(program.text).ok()? {
+    named_or_stops(program).ok()
+}
+
+/// The same, or the reason to stop.
+fn named_or_stops(program: &Program<'_>) -> Result<Named, Stopped> {
+    let tree = match read_as_far(program.text)? {
         Ok(tree) => tree,
         Err(finding) => {
             let findings = vec![finding];
-            return Some(Named {
+            return Ok(Named {
                 findings,
                 ..Named::default()
             });
@@ -950,13 +981,19 @@ fn named(program: &Program<'_>) -> Option<Named> {
     };
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
-    let written = module::read(program.text, &tree, None).ok()?;
-    let version = version(Given::new(*program), &tree, &written, None).ok()?;
+    let written = module::read(program.text, &tree, None)?;
+    let version = version(Given::new(*program), &tree, &written, None)?;
     let places = scope::identity::of_random(&version.tree, &version.scoped);
-    let is_open = version.checked.open.is_some() || version.scoped.leaves_a_lamp_open;
-    Some(Named {
-        is_open,
-        places: places.into_iter().map(str::to_string).collect(),
+    let lamp = version.scoped.leaves_a_lamp_open.then_some(part::HOLES);
+    let nodes = version.tree.nodes();
+    let start = |of: &read::Node<'_>| of.range().start;
+    let signs = nodes.iter();
+    let signs = signs.filter_map(|of| Some((start(of), start(&nodes[of.sign()?]))));
+    Ok(Named {
+        open: version.checked.open.or(lamp).map(|of| version.stopped(of)),
+        signs: signs.collect(),
+        places,
+        deeds: scope::identity::of_effects(&version.tree, &version.scoped),
         senders: scope::identity::of_senders(&version.tree, &version.scoped),
         findings: version.checked.findings,
     })
@@ -1351,7 +1388,7 @@ fn value_beside(
     of: Option<&Declared>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
-    let source::Written { text: value, by } = *value;
+    let (value, by) = (value.text.as_ref(), value.by);
     // To read a large program again can take longer than a tick.
     let hides = (by.line == block::last_module(version.text)).then_some(&version.modules.hides);
     let needs_a_definition = of.is_some_and(Declared::names_a_definition);
