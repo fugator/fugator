@@ -43,7 +43,8 @@ const MOST_ANEW_IN_ALL: u64 = 1 << 14;
 
 /// How many nodes a tick writes out at most in the bodies of elements, and how many more for each node of the program. The
 /// walk goes through such a body once for all elements, but to write it out takes about a microsecond for each node of
-/// each element, all in one tick.
+/// each element, all in one tick. As many go into expressions that have no kernel in the end, over all tries at one: after
+/// that it leaves every expression to the walk that would write out more, but for those that had one.
 const MOST_WRITTEN_OUT: usize = 1 << 13;
 const WRITTEN_FOR_A_NODE: usize = 8;
 
@@ -70,8 +71,21 @@ pub(super) struct Beside {
     /// How many nodes are written out by now in the bodies of elements, and how many can be.
     written: usize,
     most_written: usize,
+    /// How many nodes the code up to each node takes with those of the operators that it calls ([`Walk::sizes`]).
+    sizes: Rc<Vec<usize>>,
+    tried: Tried,
+    /// Whether the expression that it goes through had a kernel in the try before.
+    had_one: bool,
     /// The node at which it has found out last that there is no kernel.
     fails_at: Option<At>,
+}
+
+/// What the tries at one kernel leave to the next one: how many nodes they have written out for nothing, and which
+/// expressions had a kernel.
+#[derive(Clone, Default)]
+struct Tried {
+    in_vain: usize,
+    had_one: BTreeSet<usize>,
 }
 
 /// The way of an island, and when it is made.
@@ -148,8 +162,8 @@ impl Computed {
 
 /// The kernel of a tick, or what more the walk has to compute.
 enum Built {
-    Left(Vec<usize>),
-    Kernel(Box<OfASample>),
+    Left(Vec<usize>, Tried),
+    Kernel(Box<OfASample>, Tried),
 }
 
 /// Whether it is a number, or a record, a vector or a list of such.
@@ -269,15 +283,21 @@ impl Builder<'_, '_, '_, '_> {
         if let Some(beside) = self.fed.as_mut().and_then(|fed| fed.beside.as_mut()) {
             beside.written += nodes;
         }
+        #[cfg(test)]
+        tests::note_written(nodes);
         Ok(())
     }
 
-    /// Whether a tick has room for so many of them.
+    /// Whether a tick has room for so many of them, each with the operators that it calls.
     fn can_be_written_out(&self, base: usize, many: usize) -> Result<(), &'static str> {
-        let nodes = self.walk.scoped.ends[base] - base;
-        match self.what_is_beside() {
-            Some(of) if of.written + nodes.saturating_mul(many) > of.most_written => Err(NO_KERNEL),
-            _ => Ok(()),
+        let Some(of) = self.what_is_beside() else {
+            return Ok(());
+        };
+        let nodes = of.sizes[self.walk.scoped.ends[base]] - of.sizes[base];
+        let all = of.written.saturating_add(nodes.saturating_mul(many));
+        match all > of.most_written || of.tried.in_vain > of.most_written && !of.had_one {
+            true => Err(NO_KERNEL),
+            false => Ok(()),
         }
     }
 
@@ -613,6 +633,8 @@ impl Walk<'_, '_, '_> {
     ) -> Result<OfATick, &'static str> {
         let mut left = BTreeSet::new();
         let mut without_loops = false;
+        let sizes = Rc::new(self.sizes());
+        let mut tried = Tried::default();
         loop {
             let all = self.can_be_ahead(roots, &left);
             let beside = || Beside {
@@ -620,12 +642,18 @@ impl Walk<'_, '_, '_> {
                 of_the_time: Rc::clone(of_the_time),
                 without_loops,
                 most_written: MOST_WRITTEN_OUT + WRITTEN_FOR_A_NODE * self.tree.nodes().len(),
+                sizes: Rc::clone(&sizes),
+                tried: tried.clone(),
                 ..Beside::default()
             };
             let built = self.built(|builder| builder.kernel_of_a_tick(code, &all, beside()))?;
             match built {
-                Built::Left(more) => left.extend(more),
-                Built::Kernel(of) => {
+                Built::Left(more, so_far) => {
+                    left.extend(more);
+                    tried = so_far;
+                }
+                Built::Kernel(of, so_far) => {
+                    tried = so_far;
                     let way = match self.way_of(*of) {
                         Err(LOOPS) if !without_loops => {
                             without_loops = true;
@@ -666,6 +694,51 @@ impl Walk<'_, '_, '_> {
                 }
             }
         }
+    }
+
+    /// How many nodes stand before each node, and behind the last one, where each call counts as the body of the operator
+    /// that it takes: at least so many are written out for the code between two nodes. An operator that calls itself, and
+    /// a method, whose instance the types say, count once.
+    fn sizes(&self) -> Vec<usize> {
+        let calls = |of: Range<usize>| {
+            of.filter_map(|node| match self.scoped.roles[node] {
+                Role::Call { defop, .. } => Some((node, defop)),
+                _ => None,
+            })
+        };
+        // Of each operator the size, once it is known, and before that whether it is being looked at.
+        let mut known: Vec<Option<usize>> = vec![None; self.scoped.defops.len()];
+        let mut is_begun = vec![false; known.len()];
+        for first in 0..known.len() {
+            let mut todo = vec![first];
+            while let Some(&defop) = todo.last() {
+                let base = self.scoped.defops[defop].node;
+                let code = base..self.scoped.ends[base];
+                if !is_begun[defop] {
+                    is_begun[defop] = true;
+                    todo.extend(calls(code).map(|of| of.1).filter(|&of| !is_begun[of]));
+                    continue;
+                }
+                todo.pop();
+                if known[defop].is_none() {
+                    let called = calls(code.clone()).filter_map(|of| known[of.1]);
+                    known[defop] = Some(called.fold(code.len(), usize::saturating_add));
+                }
+            }
+        }
+        let nodes = self.tree.nodes().len();
+        let mut sizes = vec![0_usize; nodes + 1];
+        for (node, defop) in calls(0..nodes) {
+            sizes[node + 1] = known[defop].unwrap_or(0);
+        }
+        let mut before = 0_usize;
+        for (k, size) in sizes.iter_mut().enumerate() {
+            before = before
+                .saturating_add(usize::from(k > 0))
+                .saturating_add(*size);
+            *size = before;
+        }
+        sizes
     }
 
     /// The largest expressions that read nothing but the time and give a number: the walk computes them ahead of the
@@ -760,7 +833,9 @@ impl Builder<'_, '_, '_, '_> {
         let mut more = Vec::new();
         for &(node, is_needed) in all {
             let (from, made) = (self.steps.len(), self.made);
-            let written = self.what_is_beside().map_or(0, |of| of.written);
+            let beside = self.of_the_tick();
+            beside.had_one = beside.tried.had_one.contains(&node);
+            let written = beside.written;
             let walked = self.walk_through((0, node));
             let is_there = walked.is_ok()
                 && self.needs.is_empty()
@@ -773,16 +848,20 @@ impl Builder<'_, '_, '_, '_> {
                 self.needs.clear();
                 self.readers.clear();
                 self.made = made;
-                let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
-                beside.expect("it is one of a tick").written = written;
+                let beside = self.of_the_tick();
+                beside.tried.in_vain += beside.written - written;
+                beside.written = written;
                 for node in self.what_fails(node, walked.err()) {
                     self.leave_to_the_walk(node);
                     more.push(node);
                 }
+            } else {
+                self.of_the_tick().tried.had_one.insert(node);
             }
         }
         if !more.is_empty() {
-            return Ok(Built::Left(more));
+            let tried = std::mem::take(&mut self.of_the_tick().tried);
+            return Ok(Built::Left(more, tried));
         }
         let (mut gives, mut given) = (Vec::new(), Vec::new());
         for &(node, is_needed) in all {
@@ -817,18 +896,23 @@ impl Builder<'_, '_, '_, '_> {
             let what = Wrote::Given(held, parts);
             notes.add(mark, (0, node), None, leaves[..parts].to_vec(), what);
         }
+        let tried = std::mem::take(&mut self.of_the_tick().tried);
         let fed = self.fed.take().expect("it is one of a tick");
         let of = self.of_a_sample(gives, notes, fed)?;
         if !of.ready.missing.is_empty() || !of.ready.readers.is_empty() {
             return Err(NO_KERNEL);
         }
-        Ok(Built::Kernel(Box::new(of)))
+        Ok(Built::Kernel(Box::new(of), tried))
     }
 
     /// What needs this expression has no kernel either.
     fn leave_to_the_walk(&mut self, node: usize) {
+        self.of_the_tick().left.insert(node);
+    }
+
+    fn of_the_tick(&mut self) -> &mut Beside {
         let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
-        beside.expect("it is one of a tick").left.insert(node);
+        beside.expect("it is one of a tick")
     }
 }
 
@@ -842,12 +926,18 @@ mod tests {
     thread_local! {
         /// How many ticks have computed something ahead on this thread, and how many times the walk has asked for it.
         static AHEAD: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+        /// How many nodes it has written out in the bodies of elements, over all tries.
+        static WRITTEN: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(super) fn note(which: usize) {
         let mut many = AHEAD.get();
         many[which] += 1;
         AHEAD.set(many);
+    }
+
+    pub(super) fn note_written(nodes: usize) {
+        WRITTEN.set(WRITTEN.get() + nodes);
     }
 
     /// The same for this program in so many ticks.
@@ -902,6 +992,42 @@ mod tests {
             let text = format!("{COUNT}(let [n (+ (prev n 0) 1)] {body})");
             let [ticks, asked] = ahead(&text, 40);
             assert!(ticks >= 38 && asked >= ticks, "{body}: {ticks}, {asked}");
+        }
+    }
+
+    /// Many lists over operators, of which only some have room, or none has: over all tries it writes out no more than
+    /// twice what a tick has room for.
+    #[test]
+    fn what_has_no_room_is_not_written_out_again_and_again() {
+        let terms = |many: usize| -> String {
+            let term = |k| format!(" (* 0.{k} (+ x (float k)))");
+            (10..10 + many).map(term).collect()
+        };
+        // Beside the last ones stands what has no kernel, which shows only once the list is written out.
+        for (lists, many, beside) in [
+            (100, 1, ""),
+            (5, 20, ""),
+            (30, 60, ""),
+            (100, 5, " (float (count [(str x)]))"),
+        ] {
+            let step = format!("(+ x{})", terms(many));
+            let names = (0..lists).map(|k| {
+                format!(
+                    " v{k} (+ 0.0 (sum (for-each [j (range 60)] (one-of (+ j {k}) x))){beside})"
+                )
+            });
+            let names: String = names.collect();
+            let sum: String = (0..lists).map(|k| format!(" v{k}")).collect();
+            let text = format!(
+                "(defop one-of [(k Int) (x Float)] -> Float (let [s (+ (* 0.9 (prev s 0.0)) {step})] s))\n\
+                 (let [n (+ (prev n 0) 1) x (float n){names}] (+ 0.0{sum}))"
+            );
+            WRITTEN.set(0);
+            ahead(&text, 2);
+            let nodes = text.split([' ', '(', ')']).count();
+            let room = super::MOST_WRITTEN_OUT + super::WRITTEN_FOR_A_NODE * nodes;
+            let written = WRITTEN.get();
+            assert!(written <= 2 * room, "{lists} lists: {written} of {room}");
         }
     }
 }

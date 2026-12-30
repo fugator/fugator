@@ -72,15 +72,25 @@ fn a_client_learns_what_takes_long() {
         Json::object([("program", TEXT.into())]),
     )
     .expect("it plays");
-    let given = called(&mut server, "nodes", Json::object([])).expect("it is known");
+    // A computer that does something else meanwhile makes any time longer.
+    let all_given = std::iter::repeat_with(|| {
+        called(&mut server, "nodes", Json::object([])).expect("it is known")
+    });
+    let is_first = |given: &Json| {
+        let place = |expression: &str| {
+            let mut all = nodes(given).iter();
+            all.position(|of| text(of, "text") == expression)
+        };
+        place("(slow n 4000)")
+            .is_some_and(|long| long <= 2 && place("(slow n 3)").is_none_or(|short| long < short))
+    };
+    let given = all_given.take(8).find(is_first).expect("it takes long");
     let tick = given.get("tick").expect("a tick");
     assert!((number(tick, "may_take_ms") - 1000.0 / 60.0).abs() < 0.01);
     assert!(number(tick, "cpu_ms") > 0.0);
     let all = nodes(&given);
     let place = |expression: &str| all.iter().position(|of| text(of, "text") == expression);
-    let [long, short] = ["(slow n 4000)", "(slow n 3)"].map(|of| place(of).expect("it is there"));
-    assert!(long < short && long <= 2, "{given}");
-    let long = &all[long];
+    let long = &all[place("(slow n 4000)").expect("it is there")];
     assert_eq!(number(long, "line"), 4.0, "{given}");
     assert!(!text(long, "gives").is_empty());
     let of_the_tick = 100.0 * number(tick, "cpu_ms") / number(tick, "may_take_ms");

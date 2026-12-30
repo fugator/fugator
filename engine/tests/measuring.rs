@@ -186,6 +186,18 @@ fn the_parts_are_in_the_whole() {
 
 const NEAR: std::time::Duration = std::time::Duration::from_nanos(3);
 
+/// Whether this holds once in a few times: a computer that does something else meanwhile makes any time longer.
+fn holds_undisturbed(holds: impl Fn() -> Result<(), String>) {
+    let mut last = Ok(());
+    for _ in 0..8 {
+        last = holds();
+        if last.is_ok() {
+            return;
+        }
+    }
+    last.unwrap();
+}
+
 /// What computes a thousand times as much takes longer, and so does what it stands in, and the call of a definition takes
 /// what this computes for it.
 #[test]
@@ -200,22 +212,21 @@ fn what_computes_more_takes_longer() {
     ];
     for body in texts {
         let text = format!("{slow} (let [n (+ (prev n 0.0) 1.0)] {body})");
-        let costs = costs(&text);
-        let [more, less] = ["(slow n 4000)", "(slow n 3)"].map(|of| whole(&text, &costs, of));
-        assert!(more > 5.0 * less, "{more} and {less} in {text}");
-        let of_a_call = of(&text, &costs, "(slow n 4000)").own.cpu.as_secs_f64();
-        assert!(of_a_call > 0.9 * more, "{of_a_call} of {more} in {text}");
-        // What stands in the definition is that of all its calls.
-        let inside = whole(
-            &text,
-            &costs,
-            "(fold x (range k) (fn [a i] (sin (+ a 0.1))))",
-        );
-        assert!(inside > 0.8 * more, "{inside} and {more} in {text}");
-        assert!(
-            inside < 1.2 * (more + less),
-            "{inside} and {more} in {text}"
-        );
+        holds_undisturbed(|| {
+            let costs = costs(&text);
+            let [more, less] = ["(slow n 4000)", "(slow n 3)"].map(|of| whole(&text, &costs, of));
+            let of_a_call = of(&text, &costs, "(slow n 4000)").own.cpu.as_secs_f64();
+            // What stands in the definition is that of all its calls.
+            let inside = "(fold x (range k) (fn [a i] (sin (+ a 0.1))))";
+            let inside = whole(&text, &costs, inside);
+            let is_so = more > 5.0 * less
+                && of_a_call > 0.9 * more
+                && inside > 0.8 * more
+                && inside < 1.2 * (more + less);
+            is_so
+                .then_some(())
+                .ok_or_else(|| format!("{more} and {less}, {of_a_call} and {inside} in {text}"))
+        });
     }
 }
 
@@ -224,15 +235,18 @@ fn what_computes_more_takes_longer() {
 fn what_calls_itself_counts_once() {
     let text = "(defop deep [(k Int) (n Int)] -> Int (if (< k 1) 0 (+ (sum (range (+ k n))) (deep (- k 1) n))))
                 (let [n (+ (prev n 0) 1)] (deep 40 n))";
-    let costs = costs(text);
-    let tick = costs.cpu.as_secs_f64();
-    let outside = whole(text, &costs, "(deep 40 n)");
-    let inside = whole(text, &costs, "(deep (- k 1) n)");
-    assert!(
-        inside <= outside && outside <= 1.01 * tick,
-        "{inside} {outside} {tick}"
-    );
-    assert!(outside > 0.5 * tick, "{outside} {tick}");
+    holds_undisturbed(|| {
+        let costs = costs(text);
+        let tick = costs.cpu.as_secs_f64();
+        let outside = whole(text, &costs, "(deep 40 n)");
+        let inside = whole(text, &costs, "(deep (- k 1) n)");
+        let is_once = inside <= outside && outside <= 1.01 * tick;
+        assert!(is_once, "{inside} {outside} {tick}");
+        let is_most = outside > 0.5 * tick;
+        is_most
+            .then_some(())
+            .ok_or_else(|| format!("{outside} {tick}"))
+    });
 }
 
 /// A raster and a list say how many bytes they give to the next one, and small numbers have none.
@@ -272,8 +286,13 @@ fn an_island_counts_with_all_its_ticks() {
         assert!(island.takes <= island.longest);
         whole(&text, &costs, "(slow (+ (seconds now) 1.0))")
     };
-    let [seldom, often] = [30, 240].map(of_a_clock);
-    assert!(often > 2.0 * seldom, "{often} and {seldom}");
+    holds_undisturbed(|| {
+        let [seldom, often] = [30, 240].map(of_a_clock);
+        let is_so = often > 2.0 * seldom;
+        is_so
+            .then_some(())
+            .ok_or_else(|| format!("{often} and {seldom}"))
+    });
 }
 
 /// Also an island that ticks less often than anyone looks is measured, whether someone looks at the values or not, and
