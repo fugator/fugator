@@ -2,7 +2,7 @@
 //! goes on after it (STORE-23). It is written as bytes, for a rehearsal with a line `;; === restart k`, too: so that shows
 //! the same as a program that plays, stops and begins again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::{Running, Session, TIME_VALUES, Version};
@@ -10,6 +10,7 @@ use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::compute::Cells;
 use crate::earlier::Before;
 use crate::island::Clock;
+use crate::module::Called;
 use crate::port::{Outside, Owner, Post};
 use crate::{Size, Value};
 
@@ -27,6 +28,10 @@ pub(super) const NOT_TOGETHER: &str =
     "no island beside it has a tick together with `main` within two seconds";
 
 in_bytes!(Size: 0 Of(width, height), 1 Without, 2 Unknown);
+
+/// What stands before all islands: the size, the number of the run, the time, and what it calls what wandered from one
+/// module to another ([`Called`]).
+type Head = ((Size, (u64, i128)), [BTreeMap<String, String>; 2]);
 
 /// An island as the run before has left it.
 pub(super) struct Rest {
@@ -163,8 +168,11 @@ impl Session {
     /// What it leaves where it stops at this time, before which every tick that begins is computed; in about so many bytes.
     pub(super) fn leaves(&self, version: &Version<'_>, at: i128, about: usize) -> Left<'_> {
         let mut out = Out::behind(Vec::with_capacity(about + about / 8));
+        let called = &version.modules.called;
         let head = (version.size, (self.number, at));
-        head.puts(&mut out).expect("numbers can always be kept");
+        let head: Head = (head, [called.types.clone(), called.others.clone()]);
+        head.puts(&mut out)
+            .expect("numbers and texts can always be kept");
         let (mut state, mut unkept) = (out.bytes, Vec::new());
         for island in self.resuming(version) {
             let outside = &version.scoped.outside;
@@ -175,6 +183,13 @@ impl Session {
         Left { state, unkept }
     }
 
+    /// What the run before has called what wandered in it.
+    pub(super) fn called(state: &[u8]) -> Result<Called, &'static str> {
+        let head = Head::takes(&mut In::of(state, Vec::new()));
+        let (_, [types, others]) = head.ok_or(BROKEN)?;
+        Ok(Called { types, others })
+    }
+
     /// The run of this version that goes on after what is left of the run before; `number` gives it a number after that of
     /// this one.
     pub(super) fn after(
@@ -183,8 +198,7 @@ impl Session {
         number: impl FnOnce(u64) -> u64,
     ) -> Result<GoesOn, &'static str> {
         let mut left = version.reads(state);
-        let head = InBytes::takes(&mut left);
-        let (size, (run, at)): (Size, (u64, i128)) = head.ok_or(BROKEN)?;
+        let ((size, (run, at)), _) = Head::takes(&mut left).ok_or(BROKEN)?;
         if size != version.size {
             return Err(OTHER_SIZE);
         }

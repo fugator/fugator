@@ -192,43 +192,16 @@ impl Checker<'_, '_> {
         let spoiled: Vec<u32> = spoiled.collect();
         let texels = spoiled.iter().map(|&v| self.types.open_texel(Type::Var(v)));
         let texels: Vec<Option<Type>> = texels.collect();
-        let is_spoiled: HashSet<u32> = spoiled.iter().copied().collect();
-        let is_alone = self.only_unused();
-        let mut in_use = Vec::new();
-        for (binding, own) in self.own.iter().enumerate() {
-            if let (Some(own), false) = (*own, is_alone[binding]) {
-                in_use.extend(self.types.open(own));
-            }
-        }
-        in_use.retain(|v| !is_spoiled.contains(v));
+        self.spoiled = spoiled.iter().copied().map(Type::Var).collect();
+        let in_use = self.said_in_use();
+        self.spoiled.clear();
         self.are_values(&in_use);
-        let scoped = self.scoped;
-        let is_exempt = |&(_, owner): &(usize, usize)| self.wanted[owner].is_none();
-        let exempt = scoped.functions.iter().filter(|of| is_exempt(of));
-        let exempt = exempt
-            .map(|&(form, _)| form)
-            .chain(scoped.functions_of_nobody.iter().copied());
-        let exempt: HashSet<usize> = exempt.collect();
-        if !exempt.is_empty() {
+        if !self.of_nobody().is_empty() {
             // What stays open there takes no number from them (NUM-08).
             let numbers: Vec<Type> = in_use.into_iter().map(Type::Var).collect();
-            self.are_ints(&numbers);
+            self.are_ints(&numbers, None);
         }
-        let mut either = Vec::new();
-        for binding in 0..self.own.len() {
-            let form = scoped.bindings[binding].form();
-            if let Some(own) = self.own[binding]
-                && self.is_unused(form)
-            {
-                let mut open = self.types.open_rasters(own);
-                open.retain(|&v| {
-                    let texel = self.types.open_texel(Type::Var(v));
-                    exempt.contains(&form) || texel.is_some_and(|of| self.types.is_open(of))
-                });
-                either.extend(open);
-            }
-        }
-        for v in either {
+        for v in self.never_said() {
             self.types.bind(v, ANY);
         }
         self.run_waiting();
@@ -241,6 +214,55 @@ impl Checker<'_, '_> {
         }
         let open = self.open_rasters_seen();
         self.are_values(&open);
+    }
+
+    /// Every type that a name or a field has at all its uses, with the binding of that name.
+    fn own_types(&self) -> Vec<(usize, Type)> {
+        let own = self.own.iter().enumerate();
+        let own = own.filter_map(|(binding, own)| Some((binding, (*own)?)));
+        let of_fields = self.own_of_fields.iter().map(|of| (of.binding, of.own));
+        own.chain(of_fields).collect()
+    }
+
+    /// What the names in use leave open, but for what lies in the type of a name that already has a finding.
+    pub(super) fn said_in_use(&mut self) -> Vec<u32> {
+        let spoiled = self.open_in(&self.spoiled.clone());
+        let is_alone = self.only_unused();
+        let mut in_use = Vec::new();
+        for (binding, own) in self.own_types() {
+            if !is_alone[binding] {
+                in_use.extend(self.types.open(own));
+            }
+        }
+        in_use.retain(|v| !spoiled.contains(v));
+        in_use
+    }
+
+    /// The forms `fn` that nobody uses (FN-08).
+    fn of_nobody(&self) -> HashSet<usize> {
+        let is_exempt = |&(_, owner): &(usize, usize)| self.wanted[owner].is_none();
+        let exempt = self.scoped.functions.iter().filter(|of| is_exempt(of));
+        let exempt = exempt.map(|&(form, _)| form);
+        let of_nobody = self.scoped.functions_of_nobody.iter().copied();
+        exempt.chain(of_nobody).collect()
+    }
+
+    /// What the parameters of a `fn` that nobody uses leave open, and what else in it has no type for its texel.
+    pub(super) fn never_said(&mut self) -> Vec<u32> {
+        let exempt = self.of_nobody();
+        let mut either = Vec::new();
+        for (binding, own) in self.own_types() {
+            let form = self.scoped.bindings[binding].form();
+            if self.is_unused(form) {
+                let mut open = self.types.open_rasters(own);
+                open.retain(|&v| {
+                    let texel = self.types.open_texel(Type::Var(v));
+                    exempt.contains(&form) || texel.is_some_and(|of| self.types.is_open(of))
+                });
+                either.extend(open);
+            }
+        }
+        either
     }
 
     fn open_rasters_seen(&mut self) -> Vec<u32> {

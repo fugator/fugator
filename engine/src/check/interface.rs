@@ -9,6 +9,9 @@ use crate::part::LIBRARY;
 use crate::scope::{Common, Declared, Dimensions};
 use std::sync::Arc;
 
+/// The question what an instance needs for a further type variable of its method (`59-interfaces`).
+const OF_A_METHOD: &str = "NR-249";
+
 impl Checker<'_, '_> {
     /// `<` needs a type with `Ord`, never two functions (FN-27); of two vectors or two ids no table of the
     /// library has it (LIB-35, ID-01), and any other type lacks it (IFACE-22).
@@ -18,11 +21,10 @@ impl Checker<'_, '_> {
             return self.report("E-FUNKTION-04", line);
         }
         if !self.has(Common::Ord, of, node) {
-            let code = match self.types.name(of) {
-                Some(Name::Id | Name::Vector(_)) => MISFIT,
-                _ => "E-TYP-12",
-            };
-            self.report(code, line);
+            match self.types.name(of) {
+                Some(Name::Id | Name::Vector(_)) => self.report(MISFIT, line),
+                _ => self.lacks(Common::Ord, of, node),
+            }
         }
     }
 
@@ -33,7 +35,34 @@ impl Checker<'_, '_> {
             return self.report("E-FUNKTION-04", line);
         }
         if !self.has(Common::Eq, of, node) {
-            self.report("E-TYP-12", line);
+            self.lacks(Common::Eq, of, node);
+        }
+    }
+
+    /// A type lacks an interface of the library that this expression needs.
+    fn lacks(&mut self, interface: Common, of: Type, node: usize) {
+        self.lacks_as_it_is(of, node, |checker, inside| {
+            checker.has(interface, inside, node)
+        });
+    }
+
+    /// A type lacks what this expression needs. Where it has this in a GPU body, in which a value on the GPU counts as its
+    /// texel, the place says whether that is a finding (GPU-79); so it does where only the library knows what holds there.
+    fn lacks_as_it_is(&mut self, of: Type, node: usize, has_it: impl Fn(&mut Self, Type) -> bool) {
+        let inside = self.types.in_a_gpu_body(of);
+        if self.types.are_same(inside, self.types.now(of)) {
+            return self.report("E-TYP-12", self.line(node));
+        }
+        let open = self.open.take();
+        let has_it = has_it(self, inside);
+        let only_the_library_knows = self.open.is_some();
+        self.open = open;
+        if !has_it {
+            return self.report("E-TYP-12", self.line(node));
+        }
+        self.sides.push(Side::new(node, "E-TYP-12"));
+        if only_the_library_knows {
+            self.sides.push(Side::new(node, LIBRARY));
         }
     }
 
@@ -140,12 +169,14 @@ impl Checker<'_, '_> {
     }
 
     /// The definition lacks an interface in its `:where` (IFACE-03); one that is not written as such has
-    /// its finding already (IFACE-06).
+    /// its finding already (IFACE-06). An instance has no `:where`, and what holds there no rule says (NR-249).
     fn lacks_an_interface(&mut self, variable: usize) {
         let of = &self.scoped.variables[variable];
         if of.bounded {
             // It says something of the head of the definition, not of the form that needs the interface (TYPE-22).
             self.find_in((self.line(of.definition), "E-TYP-13"), None);
+        } else {
+            self.leave_open(OF_A_METHOD);
         }
     }
 
@@ -186,12 +217,9 @@ impl Checker<'_, '_> {
                 of,
                 node,
             }),
-            Some(texel)
-                if !self.types.has_sides(of) && self.has_an_instance(interface, texel, node) =>
-            {
-                self.sides.push(Side::new(node, "E-TYP-12"));
-            }
-            _ => self.report("E-TYP-12", self.line(node)),
+            _ => self.lacks_as_it_is(of, node, |checker, inside| {
+                checker.has_an_instance(interface, inside, node)
+            }),
         }
     }
 
@@ -271,6 +299,10 @@ impl Checker<'_, '_> {
             if !self.expect(want, got, arg, MISFIT) && want != FLOAT {
                 known = ANY;
             }
+        }
+        if self.types.is_any(known) {
+            // Its method runs here all the same, that for the type of the first one.
+            self.note_mixed(id, fresh);
         }
         self.soon(Later::NoFunction {
             of: known,

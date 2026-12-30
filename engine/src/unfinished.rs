@@ -41,6 +41,10 @@ pub enum Expected {
     Type(String),
     /// Something that must stand in the text of the program (HOLE-05).
     Written(Written),
+    /// The size of an island, with two axes (RASTER-67).
+    Size,
+    /// The checker does not come to it, as in a method of an interface that does not exist.
+    Unknown,
     /// The engine does not say it, for this reason.
     Unsaid(String),
 }
@@ -79,6 +83,8 @@ impl fmt::Display for Expected {
                     "of which the engine does not say what is expected: {why}"
                 );
             }
+            Expected::Size => return write!(out, "expected: a size with two axes"),
+            Expected::Unknown => return write!(out, "at which the engine does not look"),
             Expected::Written(Written::Int) => "an Int",
             Expected::Written(Written::Float) => "a Float",
             Expected::Written(Written::String) => "a String",

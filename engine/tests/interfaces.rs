@@ -325,9 +325,8 @@ fn a_method_twice_is_one_for_an_instance() {
     assert!(twice(wrong) > twice(fits));
 }
 
-/// IFACE-11: an instance that no call takes changes nothing, also where a method has a further type variable. Where
-/// that variable stands for the type of another instance, the model takes that instance, too (#784), and the engine
-/// gives no value.
+/// IFACE-11: an instance that no call takes changes nothing, also where a method has a further type variable, and where that
+/// variable stands for the type of another instance.
 #[test]
 fn a_further_variable_chooses_no_instance() {
     let of = |other: &str, second: &str| {
@@ -338,16 +337,12 @@ fn a_further_variable_chooses_no_instance() {
         )
     };
     let other = "(instance Hell Float (hell [x y] (if (= \"a\" \"b\") 1.0 x)))";
-    for second in ["1", "true"] {
+    for second in ["1", "true", "1.0"] {
         alike(&of("", second), &of(other, second));
     }
-    assert!(values(&of("", "1.0")).is_some());
-    let outcome = answer(&of(other, "1.0"));
-    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
 }
 
-/// IFACE-11: an operator that calls itself with a value of another type takes the method for that one there. Where the
-/// engine stops instead, it gives nothing wrong.
+/// IFACE-11: an operator that calls itself with a value of another type takes the method for that one there.
 #[test]
 fn each_depth_of_a_recursion_takes_its_method() {
     const DEFINITIONS: &str = "(definterface N [t] (m [(a t)] -> Int))
@@ -364,8 +359,7 @@ fn each_depth_of_a_recursion_takes_its_method() {
     ] {
         let of = |main: &str| values(&format!("{DEFINITIONS}\n{main}"));
         let there = of(deep);
-        assert!(there.is_none() || there == of(direct), "{deep}: {there:?}");
-        // Where one type stands at every depth, nothing stops it.
-        assert_eq!(there.is_none(), deep.starts_with("(g 1.5"), "{deep}");
+        assert!(there.is_some(), "{deep}");
+        assert_eq!(there, of(direct), "{deep}");
     }
 }
