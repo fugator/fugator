@@ -914,6 +914,12 @@ impl<'x, 'a> Small<'x, 'a> {
         body.map_or(Ok(true), |body| self.look(&body, Some(id)))
     }
 
+    /// Whether a part of this form is a name that two definitions define and that the model follows to one of them.
+    pub(super) fn is_beside_one_of_two(&self, id: usize) -> bool {
+        let mut parts = self.tree.children(id).iter();
+        parts.any(|&part| !self.out.followed_by_the_model(part).is_empty())
+    }
+
     /// The expressions of the branches of a `match` or an `xfade`.
     fn expressions_of(&self, branches: &[usize]) -> Vec<usize> {
         let branches = branches.iter();
