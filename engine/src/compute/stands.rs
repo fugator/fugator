@@ -298,7 +298,8 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Notes that something has no value on which what the walk computes now hangs: that does not stand.
+    /// Notes that what the walk computes now hangs on something that has no value, or that moves and was computed ahead:
+    /// that does not stand.
     pub(super) fn hangs_on_what_lacks(&self) {
         self.hangs_on(self.opens.now(), None);
     }
@@ -663,9 +664,6 @@ impl Walk<'_, '_, '_> {
             self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
         }
-        for node in self.looks_back(id, active.len()) {
-            self.note_what_moves(node, false);
-        }
         let mut needs = Vec::new();
         self.needs(at, active, &mut needs);
         if let Role::If { condition, .. } = self.scoped.roles[id] {
@@ -726,10 +724,17 @@ impl Walk<'_, '_, '_> {
         self.read_from(read, &[true])
     }
 
+    /// The same where that decides whether the tick reads it once more: what stands counts as read, too.
+    fn found_again(&self, read: usize) -> Result<Option<Column>, &'static str> {
+        self.turn
+            .has_run(self.scoped, &self.scoped.outside.reads[read]);
+        self.found_at(read)
+    }
+
     fn is_as_then(&self, of: &OfTheTick) -> bool {
         match of {
             OfTheTick::Length(length) => *length == self.turn.tick_dt(),
-            OfTheTick::Port(read, then) => match (then, self.found_at(*read)) {
+            OfTheTick::Port(read, then) => match (then, self.found_again(*read)) {
                 (Found::Start(_), Ok(None)) => true,
                 (Found::Message(then), Ok(Some(now))) => {
                     unchanged(&then.data, &now.data, &[[0, 0]])[0]

@@ -1,6 +1,5 @@
-//! Operators in one another that are computed in one go (`src/compute/formula.rs`): a program gives what it gives
-//! where the walk comes to each of them by itself, as it does over many elements. What that is, is not stated here
-//! (AGENTS.md rule 30).
+//! Operators in one another over the few lanes of a small loop, and over many: a program gives the same wherever they
+//! are computed. What that is, is not stated here (AGENTS.md rule 30).
 
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, Size, run_in_blocks};
@@ -68,6 +67,8 @@ fn it_gives_what_its_nodes_give() {
     let without_standing = Blocks::NONE;
     let with = Blocks {
         stands: true,
+        samples: true,
+        ahead: true,
         ..Blocks::NONE
     };
     for body in BODIES {
