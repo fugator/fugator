@@ -1,0 +1,35 @@
+diff --git a/engine/gpu/src/corners.rs b/engine/gpu/src/corners.rs
+index b08be8069..58059b8b9 100644
+--- a/engine/gpu/src/corners.rs
++++ b/engine/gpu/src/corners.rs
+@@ -189,6 +189,15 @@ pub(crate) fn made(
+     for (place, texels) in &brought {
+         rasters[*place].0 = slice_of(texels);
+     }
+-    let made = card.run_all(&given, &rasters, &stages, end);
+-    Ok(Made(made.map_err(refused)?))
++    let made = card.run_all(&given, &rasters, &stages, end).map_err(refused)?;
++    if let Ok(path) = std::env::var("FUGATOR_DUMP") {
++        use fugator::kernel::There as _;
++        let all = OnTheCard { card: Arc::clone(card), result: Rc::clone(&made), first: 0, len: end, kind: Kind::Int };
++        let fugator::Texels::Int(words) = all.read().expect("it lies there") else { unreachable!() };
++        let mut out = format!("parts 0 tiles {of_tiles} lists {lists} counts {counts} boxes {boxes} keys {} values {} other_keys {} other_values {} digits {digits} sums {sums} end {end}\n", sorted.1[0], sorted.1[1], sorted.2[0], sorted.2[1]);
++        for word in words { out += &format!("{:08x}\n", word as u32); }
++        let n = (0..).find(|n| !std::path::Path::new(&format!("{path}-{n}.txt")).exists()).unwrap();
++        std::fs::write(format!("{path}-{n}.txt"), out).unwrap();
++    }
++    Ok(Made(made))
+ }
+diff --git a/engine/gpu/src/gpu.rs b/engine/gpu/src/gpu.rs
+index 827bc7897..80fadb9e8 100644
+--- a/engine/gpu/src/gpu.rs
++++ b/engine/gpu/src/gpu.rs
+@@ -99,7 +99,7 @@ impl Gpu {
+             card: Card::new(device, queue),
+             info: adapter.get_info(),
+             begun: None,
+-            waits: false,
++            waits: std::env::var("FUGATOR_DUMP").is_ok(),
+             entries: HashMap::new(),
+         };
+         tried(&mut gpu).map_err(Error::NoDevice)?;

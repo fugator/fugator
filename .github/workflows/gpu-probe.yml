@@ -1,4 +1,4 @@
-# Scratch, never to be merged: corners of many triangles that a GPU computes on Windows, for #1256.
+# Scratch, never to be merged: what differs in the lists of the tiles that a GPU makes on Windows, for #1256.
 name: gpu-probe
 on:
   push:
@@ -10,18 +10,20 @@ defaults:
     shell: bash
 jobs:
   tests:
-    name: ${{ matrix.crate }}
-    strategy:
-      fail-fast: false
-      matrix:
-        crate: [gpu]
+    name: dump
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
           ref: 51ae5b5b7fb2b7889001b7129920cf3e40e36248
           path: branch
+      - run: cd branch && git apply --ignore-whitespace ../probe/dump.patch
       - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/${{ matrix.crate }} && cargo test --release --locked --no-fail-fast
+      - run: cd branch/engine/gpu && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked --bin fugator-gpu
+      - run: |
+          cd probe && mkdir w
+          exe=$(find ../branch/engine -name fugator-gpu.exe | head -n 1); echo "$exe"
+          for p in a b c d; do FUGATOR_DUMP=w/w-$p "$exe" run --size 64x40 --ticks 1 --pictures w/$p $p.fuga | cut -c1-200; cmp w/$p/000001.png pl-$p.png || true; done
+          python cmp.py . w
