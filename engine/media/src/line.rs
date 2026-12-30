@@ -114,11 +114,12 @@ mod tests {
         let late = |k: u32| f64::from(k * 7919 % 13) / 1000.0;
         for rate in [48_000.0, 48_010.0, 47_990.0] {
             for off in ended(rate, late, |_| 0).into_iter().skip(20) {
-                assert!((-0.0001..0.0007).contains(&off), "{rate}: {off}");
+                // In two seconds these clocks part by less than half a millisecond.
+                assert!(off.abs() < 0.0005, "{rate}: {off}");
             }
         }
         let lost = |k: u32| if k == 1000 { 400 } else { 0 };
         let after = &ended(48_000.0, late, lost)[1000 + 210..];
-        assert!(after.iter().all(|off| off.abs() < 0.0007));
+        assert!(after.iter().all(|off| off.abs() < 0.0005));
     }
 }
