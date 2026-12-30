@@ -19,7 +19,7 @@ const PART: usize = 4096;
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// What the first byte of a part says of the bytes in it: why the port cannot be opened now, that it is open, what came
-/// in, and that what was to go out is out.
+/// in, and that what was to go out is out. Behind that it is open stands how the system calls the port.
 const WHY: u8 = 0;
 const OPEN: u8 = 1;
 const CAME: u8 = 2;
@@ -43,16 +43,30 @@ pub(crate) type Cable = Process;
 
 #[cfg(windows)]
 pub(super) fn open(
-    name: &str,
+    named: &crate::named::Named,
     baud: u32,
     says: &mut dyn FnMut(io::Error) -> bool,
-) -> io::Result<Process> {
+) -> io::Result<(String, Process)> {
+    use crate::named::Named;
     use std::os::windows::process::CommandExt;
+    // A name that is empty is no variable there.
+    let (name, number) = match named {
+        Named::By(name) => (name.as_str(), None),
+        // None has the number -1.
+        Named::Number(number) => (
+            "",
+            Some(number.and_then(|k| i32::try_from(k).ok()).unwrap_or(-1)),
+        ),
+    };
     let mut command = Command::new("powershell.exe");
     command
         .args(["-NoLogo", "-NoProfile", "-NonInteractive"])
         .args(["-InputFormat", "None", "-Command", include_str!("port.ps1")])
         .env("FUGATOR_PORT", name)
+        .env(
+            "FUGATOR_NUMBER",
+            number.map_or(String::new(), |number| number.to_string()),
+        )
         .env("FUGATOR_BAUD", baud.to_string())
         // CREATE_NO_WINDOW: a window of its own would come up for each port.
         .creation_flags(0x0800_0000);
@@ -65,12 +79,12 @@ pub(super) fn closes(process: Process) {
 }
 
 impl Process {
-    /// Starts it, and waits until the port is open. Says each time why it is not; when that is false, nobody waits for
-    /// the port any more.
+    /// Starts it, and waits until the port is open: what it is called comes with it. Says each time why it is not; when
+    /// that is false, nobody waits for the port any more.
     fn begin(
         command: &mut Command,
         says: &mut dyn FnMut(io::Error) -> bool,
-    ) -> io::Result<Process> {
+    ) -> io::Result<(String, Process)> {
         let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let child = command.stderr(Stdio::piped()).spawn();
         let named = |e: io::Error| {
@@ -90,7 +104,7 @@ impl Process {
             came: VecDeque::new(),
             is_going_out,
         };
-        loop {
+        let name = loop {
             match part(&mut out) {
                 Ok((WHY, why)) => {
                     let why = String::from_utf8_lossy(&why).into_owned();
@@ -98,7 +112,7 @@ impl Process {
                         return Err(ErrorKind::NotConnected.into());
                     }
                 }
-                Ok((OPEN, _)) => break,
+                Ok((OPEN, name)) => break String::from_utf8_lossy(&name).into_owned(),
                 Ok(_) => {}
                 Err(problem) => {
                     // What it wrote on standard error says more, if it is over.
@@ -108,7 +122,7 @@ impl Process {
                     return Err(problem);
                 }
             }
-        }
+        };
         std::thread::spawn(move || {
             while let Ok((kind, bytes)) = part(&mut out) {
                 match kind {
@@ -118,7 +132,7 @@ impl Process {
                 }
             }
         });
-        Ok(process)
+        Ok((name, process))
     }
 }
 
@@ -182,7 +196,10 @@ mod tests {
 
     /// A process that says this and then hands back, as what came in, each line that goes out, before it says that it is
     /// out.
-    fn begun(first: &str, says: &mut dyn FnMut(io::Error) -> bool) -> io::Result<Process> {
+    fn begun(
+        first: &str,
+        says: &mut dyn FnMut(io::Error) -> bool,
+    ) -> io::Result<(String, Process)> {
         let then =
             r"while read -r line; do printf '\002\005\000%s' $line; printf '\003\000\000'; done";
         Process::begin(
@@ -191,7 +208,7 @@ mod tests {
         )
     }
 
-    const OPENS: &str = r"printf '\001\000\000';";
+    const OPENS: &str = r"printf '\001\004\000COM3';";
 
     /// Reads so many bytes, however long they take.
     fn read(process: &mut Process, count: usize) -> Vec<u8> {
@@ -209,7 +226,8 @@ mod tests {
 
     #[test]
     fn bytes_go_both_ways_without_waiting() {
-        let mut process = begun(OPENS, &mut |_| false).unwrap();
+        let (name, mut process) = begun(OPENS, &mut |_| false).unwrap();
+        assert_eq!(name, "COM3");
         let mut writes = |line: &[u8]| {
             let begun = Instant::now();
             loop {

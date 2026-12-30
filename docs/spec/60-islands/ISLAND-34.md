@@ -53,11 +53,14 @@ Ein Control und ein Trigger sind Eingänge des Ticks, der sie liest ([[SRC-20]])
 
 ```python
 def island_bodies(trees, facts):
-    """Where each island of the program computes, by name: main its expressions, every other island its body."""
-    bodies = {'main': [tree.path for tree in expressions(trees)]}
-    for node in facts.notes.get('islands', []):
-        bodies.setdefault(node.items[1].text, [e.path for e in island_head(node).body])
-    return bodies
+    """(the head, the places) for each island of the program: main has no head and computes its expressions, every other
+    island computes its body."""
+    return [(None, [tree.path for tree in expressions(trees)])] + [
+        (head, [e.path for e in head.body]) for head in map(island_head, facts.notes.get('islands', []))]
+
+
+def name_of(head):
+    return 'main' if head is None else head.name.text
 
 
 AT_TICK_DT = []       # functions(facts) -> the calls that read tick-dt without its name; later chapters add theirs (chapter 63)
@@ -69,7 +72,6 @@ def tick_inputs(trees):
     if facts.undetermined:
         question, _, what = facts.undetermined[0].partition(': ')
         raise Unspecified(question, what)
-    heads = {node.items[1].text: island_head(node) for node in facts.notes.get('islands', [])}
     reads = ([(n, 'port ' + ' '.join(i.text for i in n.items[1:3])) for n in facts.notes.get('port-reads', [])]
              + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
              + [(n, 'fired? ' + n.items[1].text) for n in facts.notes.get('fired-reads', [])]
@@ -78,10 +80,10 @@ def tick_inputs(trees):
              + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
              + [(n, 'tick-dt') for calls in AT_TICK_DT for n in calls(facts)])
     found = {}
-    for name, paths in sorted(island_bodies(trees, facts).items()):
+    for head, paths in sorted(island_bodies(trees, facts), key=lambda island: name_of(island[0])):
         places = reached(paths, facts)
-        named = {'in ' + e.name.text for e in (entries(heads[name], ':in') if name in heads else ())}
+        named = {'in ' + e.name.text for e in (() if head is None else entries(head, ':in'))}
         named |= {what for node, what in reads if any(lies_in(node.path, p) for p in places)}
-        found[name] = tuple(sorted(named))
+        found[name_of(head)] = tuple(sorted(named))
     return found
 ```

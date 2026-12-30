@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::body::{Body, Branches, Led, Part, Walker};
+use super::wander::Kin;
 use super::{NEW, OLD, Side};
 use crate::module;
 use crate::moved::{self, Branch, Key, Segment};
@@ -63,6 +64,8 @@ pub(crate) struct Hints {
     pub(super) moves: Vec<Move>,
     /// The operators that are the same under two names (SWAP-43), by their numbers.
     pub(super) same: Vec<[usize; 2]>,
+    /// Those that have wandered to another module (SWAP-71).
+    pub(super) kin: Kin,
 }
 
 /// What the hints of a new version say of its swap with an old one.
@@ -110,6 +113,7 @@ pub(crate) fn said(sides: [Side<'_>; 2]) -> Result<Said, &'static str> {
         tops.filter(move |&top| moved::is_one(tree, top))
     };
     let mut out = Said::default();
+    out.hints.kin = Kin::of(sides)?;
     if hints(NEW).next().is_none() {
         return Ok(out);
     }
@@ -134,7 +138,15 @@ pub(crate) fn said(sides: [Side<'_>; 2]) -> Result<Said, &'static str> {
 
 impl Hints {
     pub(crate) fn are_none(&self) -> bool {
-        self.moves.is_empty() && self.same.is_empty()
+        self.moves.is_empty() && self.same.is_empty() && self.kin.is_empty()
+    }
+
+    /// The operator of the new version by whose name this one goes, where that is another name than its own: what a hint
+    /// says of it comes first.
+    pub(super) fn goes_by(&self, side: usize, defop: usize) -> Option<usize> {
+        let said = self.same.iter().find(|of| of[side] == defop);
+        let kin = || self.kin.alike[side].get(&defop).copied();
+        said.map(|of| of[NEW]).or_else(kin)
     }
 
     /// Whether the hint at this node of the new version has an effect: then it is one of these.
@@ -315,7 +327,6 @@ impl<'v> Version<'v> {
             forms: &self.forms,
             cells: &HashSet::new(),
             steps: None,
-            by_module: true,
             branches: &mut self.branches,
             led: Led::default(),
         };
@@ -401,7 +412,7 @@ impl<'v> Version<'v> {
             let is_head = place.part == Part::Head;
             if is_head || !matches!(scoped.roles[place.node], Role::ForEach { .. }) {
                 let bound = self.forms.get(&place.node).into_iter().flatten();
-                let bound = bound.map(|&k| (self.side.local(scoped.bindings[k].name, true), k));
+                let bound = bound.map(|&k| (self.side.local(scoped.bindings[k].name), k));
                 let bound = bound.filter(|(name, _)| *name != "_");
                 out.bindings
                     .extend(bound.map(|(name, k)| (spotted(Some(name)), k)));

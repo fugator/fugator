@@ -45,6 +45,10 @@ struct Runs {
     /// What lies in its data folder.
     files: Vec<kept::File>,
     font: Option<Face>,
+    /// Another version, and with which tick of `main` it comes.
+    changes: Option<(u64, New)>,
+    /// After how many ticks of `main` it plays.
+    swapped: Option<u64>,
 }
 
 impl Host for Runs {
@@ -113,10 +117,18 @@ impl Host for Runs {
     }
 
     fn changes(&mut self) -> Option<New> {
-        None
+        // It comes with the first tick of `main` after it has been read.
+        let begun = self.begun;
+        let is_time = |of: &mut (u64, New)| begun == 2 * of.0;
+        self.changes.take_if(is_time).map(|(_, new)| new)
     }
 
-    fn changed(&mut self, _: Change<'_>, _: &[Finding]) {}
+    fn changed(&mut self, change: Change<'_>, _: &[Finding]) {
+        match change {
+            Change::Swapped { after } => self.swapped = Some(after),
+            _ => panic!("{change:?}"),
+        }
+    }
 }
 
 /// Runs a program for so many ticks of `main` after a run that has left this.
@@ -126,6 +138,7 @@ fn runs(text: &str, size: Size, ticks: u64, before: Runs) -> (Runs, Outcome) {
         files: before.files,
         confirms: before.confirms,
         font: before.font,
+        changes: before.changes,
         ends: ticks,
         ..Runs::default()
     };
@@ -383,6 +396,47 @@ fn a_changed_program_goes_on_or_the_one_before_does() {
             assert_eq!(ticks, rehearsed(&texts, 5, confirm), "{second}\n{confirm}");
         }
     }
+}
+
+/// SWAP-70, STORE-22, STORE-29: what has gone to another module while the program played goes on after the next start, and so
+/// it does where it has gone there only since.
+#[test]
+fn what_has_wandered_to_another_module_goes_on() {
+    let of = |module: &str| {
+        format!(
+            "(module haupt)\n(use {module})\n\
+             (defisland a :tick 60 :resume true :out [(o Int :init 0)]\n\
+             \u{20} (let [s (weiter (prev s (Stand :lage (Aus))) 1)]\n\
+             \u{20}   (send (match s.lage ((An n) n) ((Aus) 0)) -> o)))\n\
+             (port a o)\n;; ---\n(module {module})\n\
+             (defrecord Stand (lage Lage))\n(defenum Lage (Aus) (An Int))\n\
+             (defop weiter [(s Stand) (k Int)] -> Stand\n\
+             \u{20} (let [n (+ (prev n 0) k)] (Stand :lage (match s.lage ((An m) (An (+ m n))) ((Aus) (An n))))))"
+        )
+    };
+    let [first, second, third] = ["eins", "zwei", "drei"].map(of);
+    let new = New {
+        text: second.clone(),
+        confirm: false,
+    };
+    let mut before = Runs {
+        changes: Some((2, new)),
+        ..Runs::default()
+    };
+    let (mut ticks, mut swapped) = (Vec::new(), None);
+    for text in [&first, &second, &third, &third] {
+        let (mut run, outcome) = runs(text, SIZE, 5, before);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        assert!(run.stays.is_none(), "{:?}", run.stays);
+        ticks.append(&mut run.ticks);
+        swapped = swapped.or(run.swapped);
+        before = run;
+    }
+    let after = swapped.expect("the other version comes");
+    let changed = format!("{first}\n;; === swap {after}\n{second}");
+    let expected = rehearsed(&[&changed, &second, &third, &third], 5, "");
+    assert_eq!(ticks, expected);
+    assert_ne!(ticks.first(), ticks.last());
 }
 
 /// What the host is told of times counts from the begin of a run, also of the ticks before it that were still to compute.

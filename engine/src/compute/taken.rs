@@ -431,6 +431,7 @@ fn of_the_pools(how: How, pools: &Pools, other: Option<&Pools>, pairs: &Pairs<'_
         spans: pairs.all().map(|(k, _)| pools.spans[k]).collect(),
         places: Rc::clone(&pools.places),
         kinds: pairs.all().map(|(k, _)| pools.kinds[k]).collect(),
+        pasts: pairs.all().map(|(k, _)| pools.pasts[k].clone()).collect(),
     }
 }
 

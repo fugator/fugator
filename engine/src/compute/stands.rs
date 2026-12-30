@@ -30,7 +30,7 @@ use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::instances::{Lanes, TOP, lasts};
 use super::{Task, Walk, both, within};
-use crate::column::{Column, Data, Mask, Raster};
+use crate::column::{Column, Counts, Data, Mask, Raster};
 use crate::scope::{Role, Stay};
 use crate::time::Moment;
 
@@ -298,7 +298,8 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Notes that something has no value on which what the walk computes now hangs: that does not stand.
+    /// Notes that what the walk computes now hangs on something that has no value, or that moves and was computed ahead:
+    /// that does not stand.
     pub(super) fn hangs_on_what_lacks(&self) {
         self.hangs_on(self.opens.now(), None);
     }
@@ -663,9 +664,6 @@ impl Walk<'_, '_, '_> {
             self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
         }
-        for node in self.looks_back(id, active.len()) {
-            self.note_what_moves(node, false);
-        }
         let mut needs = Vec::new();
         self.needs(at, active, &mut needs);
         if let Role::If { condition, .. } = self.scoped.roles[id] {
@@ -726,10 +724,17 @@ impl Walk<'_, '_, '_> {
         self.read_from(read, &[true])
     }
 
+    /// The same where that decides whether the tick reads it once more: what stands counts as read, too.
+    fn found_again(&self, read: usize) -> Result<Option<Column>, &'static str> {
+        self.turn
+            .has_run(self.scoped, &self.scoped.outside.reads[read]);
+        self.found_at(read)
+    }
+
     fn is_as_then(&self, of: &OfTheTick) -> bool {
         match of {
             OfTheTick::Length(length) => *length == self.turn.tick_dt(),
-            OfTheTick::Port(read, then) => match (then, self.found_at(*read)) {
+            OfTheTick::Port(read, then) => match (then, self.found_again(*read)) {
                 (Found::Start(_), Ok(None)) => true,
                 (Found::Message(then), Ok(Some(now))) => {
                     unchanged(&then.data, &now.data, &[[0, 0]])[0]
@@ -1056,13 +1061,13 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
             let is_same = length == 0
                 || !unchanged(&a.of, &b.of, &ends).contains(&false) && {
                     let mut left = COMPARED;
-                    then.same(now, lanes, true, &mut left)[0] && left > 0
+                    then.same(now, lanes, Counts::BitsAndPast, &mut left)[0] && left > 0
                 };
             vec![is_same]
         }
         _ if is_told_by_its_bits(then) && is_told_by_its_bits(now) => {
             let mut left = COMPARED;
-            let same = then.same(now, lanes, true, &mut left);
+            let same = then.same(now, lanes, Counts::BitsAndPast, &mut left);
             match left {
                 0 => vec![false; lanes.len()],
                 _ => same,
