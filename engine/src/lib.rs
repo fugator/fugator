@@ -49,6 +49,7 @@ mod exact;
 mod fallback;
 pub mod files;
 mod finite;
+pub mod glance;
 pub mod graph;
 mod half;
 mod heard;
