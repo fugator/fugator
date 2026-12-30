@@ -61,6 +61,8 @@ enum Feed {
     Part(At, usize),
     /// The part of this number of what this reader of a port gets, which is the same for all samples up to the next message.
     Port(usize, usize),
+    /// What this reader of a microphone hears, on the left side or, with a 1, on the right one.
+    Hears(usize, usize),
     /// Whether the island enters this branch if it takes it.
     Enters(At),
     /// Whether a `pulse-every` beats: every so many times, and which of them.
@@ -168,10 +170,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let round = std::mem::take(&mut self.round);
         let shape = self.shape_of(there, Type::Unknown)?;
+        let of = &self.walk.scoped.outside.reads[read];
+        let is_heard = self.walk.turn.is_heard(self.walk.scoped, of);
         let mut part = 0;
         let held = self.read_by(&shape, &mut |builder, raster| {
             let fed = builder.fed.as_mut().expect("it is one of a sample");
-            fed.feeds.insert(raster, Feed::Port(read, part));
+            let feed = match is_heard {
+                true => Feed::Hears(read, part),
+                false => Feed::Port(read, part),
+            };
+            fed.feeds.insert(raster, feed);
             part += 1;
             builder.push(Step::Texel(raster))
         });
@@ -209,12 +217,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Role::Read(read) | Role::Fired(read) => {
                 let of = &scoped.outside.reads[*read];
                 let output = of.output.ok_or(NO_KERNEL)?;
-                let of_the_port = of;
                 let of = &scoped.outside.outputs[output];
                 let fed = self.fed.as_mut().expect("it is one of a sample");
                 fed.reads.insert(*read);
                 of.owner != self.walk.turn.owner
-                    && !self.walk.turn.is_heard(scoped, of_the_port, output)
             }
             Role::Moment(of) => !matches!(of, Moment::Now | Moment::WallClock),
             Role::EveryWhen { body, .. } | Role::ResetWhen { body, .. } => is_one(body),
@@ -1417,7 +1423,16 @@ impl Walk<'_, '_, '_> {
         if !is_long(end) {
             return Ok(None);
         }
-        let (sent, row) = way.go(row, self.turn.since, (end - k) as usize);
+        let heard = way.feeds.iter().filter_map(|&(feed, to, _)| match feed {
+            Feed::Hears(read, side) => {
+                let read = &self.scoped.outside.reads[read];
+                let samples = self.turn.hears_from_now_on(self.scoped, read);
+                (!samples.is_empty()).then_some((samples, side, to))
+            }
+            _ => None,
+        });
+        let heard: Vec<_> = heard.collect();
+        let (sent, row) = way.go(row, &heard, self.turn.since, (end - k) as usize);
         if sent.ends.is_empty() {
             return Ok(None);
         }
@@ -1520,7 +1535,8 @@ impl Walk<'_, '_, '_> {
                     let bits = place(at).and_then(|at| self.cells.branches.get(&at));
                     bits.is_none_or(|bits| !bits[0].was).into()
                 }
-                Feed::Port(read, part) => {
+                // Of a microphone that does not hear all samples up to the end read the same.
+                Feed::Port(read, part) | Feed::Hears(read, part) => {
                     let read = &self.scoped.outside.reads[read];
                     let there = self.turn.read(self.tree, self.scoped, read, &[true]);
                     let mut parts = Vec::new();
@@ -1639,8 +1655,15 @@ impl Walk<'_, '_, '_> {
 
 impl Way {
     /// Computes at most so many samples from this row on, up to one that brings a number which the walk has to look at;
-    /// what they have sent, and the row behind them. The first one is of this number since the start of the island.
-    fn go(&self, mut row: Row, since: u64, many: usize) -> (Sent, Row) {
+    /// what they have sent, and the row behind them. The first one is of this number since the start of the island. Of
+    /// what microphones hear come the samples from the first one on, each with the side and with where that goes.
+    fn go(
+        &self,
+        mut row: Row,
+        heard: &[(&[[f32; 2]], usize, u32)],
+        since: u64,
+        many: usize,
+    ) -> (Sent, Row) {
         let mut sent = Sent::default();
         let salts = self.feeds.iter().filter_map(|&(feed, to, _)| match feed {
             Feed::Salts(site) => Some((site, to)),
@@ -1652,6 +1675,9 @@ impl Way {
             for &(site, to) in &salts {
                 let hash = before_the_salts(site, since + t as u64);
                 row[to as usize] = hash.int().cast_unsigned();
+            }
+            for &(samples, side, to) in heard {
+                row[to as usize] = samples[t][side].to_bits();
             }
             go(&self.steps, &mut row);
             let is_so = |when: When| match when {
