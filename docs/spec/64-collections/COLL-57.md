@@ -83,6 +83,8 @@ Ein Operator mit Zustand im Körper ist Zustand dort ([[DEFOP-19]]). Außerhalb 
   (for-each [x (if (< t 2) [5] [5 6])] (* x t)))
 ```
 
+Ein `audio` im Körper zählt ebenso, denn seine Stimme hängt am Element ([[MEDIA-09]]).
+
 Ohne `:key` hängt der Zähler am Index (das Beispiel kam mit [[ADR-0080]] von [[EACH-25]]):
 
 ```fuga finding=W-ZUSTAND-02@2 value=[5],[10|7],[15|14]
@@ -98,10 +100,11 @@ Ohne `:key` hängt der Zähler am Index (das Beispiel kam mit [[ADR-0080]] von [
 def index_with_state(facts):
     for node in facts.notes.get('for-eachs', []):
         pairs, options, body = each_parts(node)
-        if ':key' in options or None not in [fixed_length(c, facts, unknown=math.inf) for name, c in pairs] or not has_state(node, facts):
+        if ':key' in options or None not in [fixed_length(c, facts, unknown=math.inf) for name, c in pairs] or not lasts_per_element(node, facts):
             continue
         with place(facts):
             kind, typ = known(node, kinds_in(node, facts), facts)[0], resolved(typing(facts).types.get(pairs[0][1].path, ANY))
             if typ != ANY and (kind in ('list', 'seq') or shows_events(pairs[0][1], facts)):      # beside a hole it may be a pool (FIND-17)
-                yield Finding('W-ZUSTAND-02', node.line, 'Zustand im Körper, und die Länge der Sammlung steht nicht fest; ohne :key hängt er am Index')
+                what = 'Zustand' if has_state(node, facts) else 'ein Klang'                            # MEDIA-09
+                yield Finding('W-ZUSTAND-02', node.line, f'{what} im Körper, und die Länge der Sammlung steht nicht fest; ohne :key hängt er am Index')
 ```

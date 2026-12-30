@@ -596,6 +596,8 @@ def since_heard(turn, device):
 
 ![[DEVICE-54]]
 
+![[PLUG-20]]
+
 ![[DEVICE-55]]
 
 ![[NR-242]]
@@ -619,6 +621,8 @@ def since_heard(turn, device):
 ![[PLUG-04]]
 
 ![[PLUG-03]]
+
+![[PLUG-18]]
 
 ### In mehreren Modulen
 
@@ -729,7 +733,7 @@ def gave(islands, name, k, effects):
         if target in islands.heads.sinks:
             sink, clock = islands.heads.sinks[target], islands.clock(name)
             begins = sink.node is not None and sink.node.items[0].text in AT_BEGIN
-            islands.given.setdefault(target, []).append((clock.begins(k) if begins else clock.time(k), value))
+            islands.given.setdefault(target, []).append((clock.begins(k) if begins else max(clock.leaves(k)[0], clock.time(k)), value))
 
 
 TOLD.append(gave)
@@ -775,6 +779,16 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 ... (send "an" -> arduino)''', 2)
 >>> islands.given
 {'licht.front': [(0, 0.5), (4233600000, 0.5)], 'arduino': [(0, 'an'), (4233600000, 'an')]}
+```
+
+Rechnet ein Tick eine Weile ([[LAG-34]]), ist an seinem Ende da, was er ausgibt ([[ISLAND-07]]). Tick 1 von `main` beginnt hier bei 17 Millisekunden und endet bei 37, also zwischen Tick 4 und 5 von `show`:
+
+```pycon
+>>> islands = run_until('''(DmxOut licht :universe 1 :in [(front Float :at 1)])
+... (let [n (+ (prev n 0) 1)] (when (= n 2) (output licht.front 0.5)))
+... ;; @ 2 main :takes 0.020''', 2)
+>>> [stands(islands, 'licht.front', SHOW.time(k)) for k in (2, 4, 5)]
+[None, None, 0.5]
 ```
 
 ![[DEVICE-62]]
@@ -842,7 +856,7 @@ HOLDS['Audio'] = lambda value, args, holds: isinstance(value, Audio)
 
 def clocks_at(node, facts):
     """How each island ticks whose ticks reach this place (sample_clocked)."""
-    return {sample_clocked(name, facts) for name, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
+    return {sample_clocked(head) for head, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
 
 
 def sound_where(node, t):
@@ -951,6 +965,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 
 ![[DEVICE-75]]
 
+![[PLUG-19]]
+
 ### Wenn nichts Neues mehr kommt
 
 Was ein Ausgang zeigt, wenn nichts Neues mehr kommt, sagt `:fallback` mit einer Kette aus Schritten. Welcher Schritt gilt, rechnet das Modell aus der Kette, den Sekunden seit dem letzten Bild oder Wert und dem Modus; das Blenden ist Sache des Hosts.
@@ -1026,3 +1042,5 @@ def scan_lamps(node, scope, owner, facts):
 ![[FALLBACK-13]]
 
 ![[FALLBACK-18]]
+
+![[FALLBACK-21]]

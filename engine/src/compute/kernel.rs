@@ -168,7 +168,7 @@ pub(super) struct Callee {
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
-    /// The call that calls it here, where that is no delegate and no function of an operation.
+    /// The call that calls it here, or the bare name of an operator, which stands for one there (RAND-11).
     pub(super) call: Option<Caller>,
 }
 
@@ -189,12 +189,14 @@ pub(super) struct Body {
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
-    /// The call of the operator that it is the body of; none for a `fn` and where none leads to it.
+    /// The call of the operator that it is the body of, or the bare name of that; none for a `fn`.
     pub(super) call: Option<Caller>,
     /// Where it has state for each element of a pool; none for any other body.
     pub(super) state: Option<State>,
     /// What its nodes give, as far as they are there.
     held: BTreeMap<usize, Held>,
+    /// Its parameters that the call leaves out: the body computes their defaults (DEFOP-33).
+    owed: Vec<usize>,
     /// For each call in it the body that it calls.
     pub(super) called: BTreeMap<usize, usize>,
     /// For each `match` in it the branches that a texel can take, in their order.
@@ -227,6 +229,7 @@ impl Body {
             call: None,
             state: Some(state),
             held: BTreeMap::new(),
+            owed: Vec::new(),
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: 0,
@@ -326,7 +329,15 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
     /// before.
     pub(super) fn kernel(&self, of: Function, directions: usize) -> Result<Built, &'static str> {
         let of = self.outside(of)?;
-        let places = vec![What::Place(directions).into(); self.params(of.base).len()];
+        let place = || Some(What::Place(directions).into());
+        let params = self.params(of.base);
+        let places = params
+            .iter()
+            .map(|&param| match self.scoped.default_of(param) {
+                None => place(),
+                Some(_) => None,
+            });
+        let places: Vec<Option<Held>> = places.collect();
         self.built(|builder| builder.one_value(of.clone(), places.clone()))
     }
 
@@ -352,7 +363,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         &self,
         at: Key,
         defop: usize,
-        args: &[Option<&Column>],
+        args: &[usize],
         lane: usize,
     ) -> Result<Built, &'static str> {
         let (base, types) = self.operator_at(at, defop)?;
@@ -367,10 +378,11 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             call: Some(Caller::Outside(at)),
         };
         self.built(|mut builder| {
-            let args = args.iter().map(|arg| match arg {
-                Some(arg) => builder.texel_at(arg, lane),
+            let args = args.iter().map(|&arg| match self.column((at.0, arg)) {
+                _ if self.scoped.is_default(arg) => Ok(None),
+                Some(arg) => builder.texel_at(arg, lane).map(Some),
                 // That of a parameter `_` needs no value.
-                None => Ok(What::Unknown.into()),
+                None => Ok(Some(What::Unknown.into())),
             });
             let args = args.collect::<Result<Vec<_>, _>>()?;
             builder.one_value(callee.clone(), args)
@@ -404,6 +416,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
                 call: None,
                 state: None,
                 held,
+                owed: Vec::new(),
                 called: BTreeMap::new(),
                 branches: BTreeMap::new(),
                 round: 0,
@@ -441,7 +454,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             around: Around::Outside(of.origin.instance, of.lane),
             entered: Entered::Outside(context.map(|of| of.map(|(key, lanes)| (key, lanes[0])))),
             slower: (callee.slower).map(|(key, lanes)| Slower::Outside(key, lanes[0])),
-            call: None,
+            call: (callee.name).map(|name| Caller::Outside((of.origin.instance, name))),
         })
     }
 }
@@ -511,8 +524,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// The kernel that gives the value of this function for these values of its parameters, or what must
     /// be computed before.
-    fn one_value(mut self, of: Callee, given: Vec<Held>) -> Result<Built, &'static str> {
-        let body = self.body(of, given)?;
+    fn one_value(mut self, of: Callee, given: Vec<Option<Held>>) -> Result<Built, &'static str> {
+        let body = self.body_of_a_call(of, given)?;
         let result = self.result_of(body);
         self.one_given_at(result, true)
     }
@@ -1008,7 +1021,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return Vec::new();
         }
         if let Some(&callee) = self.bodies[body].called.get(&node) {
-            return vec![self.result_of(callee)];
+            let owed = self.bodies[callee]
+                .owed
+                .iter()
+                .map(|&param| (callee, param));
+            return owed.chain([self.result_of(callee)]).collect();
         }
         // The expression that a name reads, where it stands in the delegate.
         let read = |used: usize| {
@@ -1051,7 +1068,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 nodes.extend(handed_on(self.walk.arguments(node)));
                 nodes
             }
-            Role::Call { args, .. } => handed_on(args),
+            Role::Call { args, .. } => handed_on(&self.written(args)),
+            Role::Param => {
+                let default = self.walk.scoped.default_of(node).expect("it has one");
+                handed_on(&[default])
+            }
             Role::Case { parts, .. } | Role::Generic { args: parts, .. } => handed_on(parts),
             Role::Vector { parts, .. } | Role::Merge(parts) => here(parts),
             Role::Record { values, .. } => handed_on(&values_of(values)),
@@ -1257,6 +1278,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Named { op, args, .. } => self.operator_at(at, *op, args)?,
             Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
             Role::Name(used) => self.read(body, *used, walk.tree.fields(node))?,
+            Role::Param => {
+                let default = walk.scoped.default_of(node).expect("it has one");
+                self.given((body, default))
+            }
             Role::Body { bound, body: last } => {
                 let (&last, others) = last.split_last().expect("a body has an expression");
                 let mut eager = self.steps_of(body, &self.eager(bound));
@@ -1526,8 +1551,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let code = self.code_of_an_operator(body, node, *defop)?;
                 let callee = self.inside(at, code, (*branch, *reader));
                 if walk.typed.lifted.contains(&node) {
-                    let given: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
-                    no_raster(&given)?;
+                    let written = self.written(args).into_iter();
+                    no_raster(&written.map(|k| self.given((body, k))).collect::<Vec<_>>())?;
                 }
                 return self.called(at, callee, None, args);
             }
@@ -1731,7 +1756,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Some(Role::Operator(_)) => self.walk.arguments(node).to_vec(),
             Some(Role::Named { args, .. }) => args.clone(),
             Some(Role::Select(args)) => args.to_vec(),
-            Some(Role::Call { args, .. }) => args.clone(),
+            Some(Role::Call { args, .. }) => self.written(args),
             Some(Role::Texel { raster, place, .. }) => vec![*raster, *place],
             _ => return Ok(held),
         };
@@ -1798,13 +1823,21 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     ) -> Result<Option<Held>, &'static str> {
         if let Some(&callee) = self.bodies[body].called.get(&node) {
             let result = self.given(self.result_of(callee));
-            let mut also = self.steps_of(body, args);
+            let mut also = self.steps_of(body, &self.written(args));
+            let owed = self.bodies[callee].owed.iter();
+            let defaults = owed.filter_map(|&param| self.walk.scoped.default_of(param));
+            also.extend(self.steps_of(callee, &defaults.collect::<Vec<_>>()));
             also.extend(function);
             return self.with(result, also).map(Some);
         }
-        let given = args.iter().map(|&k| self.given((body, k))).collect();
-        let call = Some(Caller::Body((body, node)));
-        let callee = self.body(Callee { call, ..of }, given)?;
+        let is_default = |k| self.walk.scoped.is_default(k);
+        let given = args
+            .iter()
+            .map(|&k| (!is_default(k)).then(|| self.given((body, k))));
+        let given = given.collect();
+        // The bare name of an operator is the call of it, wherever its value is called (RAND-11).
+        let call = of.call.or(Some(Caller::Body((body, node))));
+        let callee = self.body_of_a_call(Callee { call, ..of }, given)?;
         // The value of a `fn` has no state (FN-02).
         if let Role::Call { .. } = self.walk.scoped.roles[node] {
             self.bodies[callee].state = self.state_of_a_call((body, node));
@@ -1851,14 +1884,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         (base, types): (usize, Types),
         (branch, reader): (Option<usize>, Option<usize>),
     ) -> Callee {
-        let (body, _) = at;
+        let (body, node) = at;
+        let is_a_name = matches!(self.walk.scoped.roles[node], Role::Bare { .. });
         Callee {
             base,
             types: Rc::new(types),
             around: Around::Body(body),
             entered: self.context(body, branch, reader),
             slower: self.slower(at),
-            call: None,
+            call: is_a_name.then_some(Caller::Body(at)),
         }
     }
 
@@ -1891,12 +1925,33 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
+    /// Of the arguments of a call those that it names: a default stands in the body of the operator.
+    fn written(&self, args: &[usize]) -> Vec<usize> {
+        let args = args.iter().copied();
+        args.filter(|&k| !self.walk.scoped.is_default(k)).collect()
+    }
+
     /// The body of a function with these values of its parameters, and its number.
     pub(super) fn body(&mut self, of: Callee, given: Vec<Held>) -> Result<usize, &'static str> {
+        self.body_of_a_call(of, given.into_iter().map(Some).collect())
+    }
+
+    /// The same where a call leaves some of them out.
+    fn body_of_a_call(
+        &mut self,
+        of: Callee,
+        given: Vec<Option<Held>>,
+    ) -> Result<usize, &'static str> {
         if self.bodies.len() >= MOST {
             return Err(self.too_large());
         }
-        let params = self.walk.params(of.base).into_owned().into_iter();
+        let params = self.walk.params(of.base);
+        let held = params.iter().copied().zip(given);
+        let held: BTreeMap<usize, Held> = held.filter_map(|(k, of)| Some((k, of?))).collect();
+        let is_owed = |param: &usize| {
+            !held.contains_key(param) && self.walk.scoped.default_of(*param).is_some()
+        };
+        let owed = params.iter().copied().filter(is_owed).collect();
         let is_an_operator = matches!(self.walk.scoped.roles[of.base], Role::Defop(_));
         self.bodies.push(Body {
             code: of.base..self.walk.scoped.ends[of.base],
@@ -1906,7 +1961,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             slower: of.slower,
             call: of.call.filter(|_| is_an_operator),
             state: None,
-            held: params.zip(given).collect(),
+            held,
+            owed,
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: self.round,

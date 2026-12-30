@@ -35,7 +35,11 @@ Exakt sendet sie 5.0:
 MAX_DT = SECOND // 10     # 100 ms
 
 
-def tick_dt_of(clock, k, head):
-    """tick-dt in tick k of an island: its period, outside :exact at most :max-dt; main has no head."""
-    return period(clock, k) if head and is_exact(head) else min(period(clock, k), limit_of(head))
+def lapse_of(clock, k, head, last=None):
+    """The time from the tick the island computed before, which lay at `last`, to its tick k; in its first tick a period
+    (ISLAND-29). tick-dt is at most :max-dt, in :exact only after a gap, and there at least a period (LAG-09); main has no head."""
+    beat = period(clock, k)
+    whole = beat if last is None else clock.time(k) - last
+    beat, dt = min(beat, whole), min(whole, limit_of(head))
+    return Lapse(max(dt, beat) if head and is_exact(head) else dt, whole, beat)
 ```

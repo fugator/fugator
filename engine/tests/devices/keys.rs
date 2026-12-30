@@ -113,7 +113,7 @@ fn a_key_is_let_go_as_it_was_pressed() {
     );
 }
 
-/// Whoever leaves the window lets every key go (#823), each as DEVICE-30 says.
+/// Whoever leaves the window lets every key go (PLUG-12), each as DEVICE-30 says.
 #[test]
 fn whoever_leaves_lets_go() {
     let text = format!("(Keyboard t)\n{COUNTS}");
@@ -166,13 +166,19 @@ fn a_text_is_in_its_normal_form() {
     assert_eq!(one, two);
 }
 
-/// DEVICE-52, DEVICE-60: without a window there is no keyboard, and one of several cannot be named.
+/// DEVICE-52, DEVICE-60: without a window there is no keyboard, and there is only one.
 #[test]
 fn a_keyboard_needs_a_window() {
     let told = performed("(Keyboard t)\n1", 3, Vec::new(), |_| {});
     assert!(matches!(states(&told)[..], [State::Gone(_)]), "{told:?}");
     assert_eq!(heard(&told), ["t :gone"]);
-    for (options, is_there) in [(":device :default", true), (":device \"Pult\"", false)] {
+    for (options, is_there) in [
+        (":device :default", true),
+        // PLUG-04: the first of its kind.
+        (":device 0", true),
+        (":device 1", false),
+        (":device \"Pult\"", false),
+    ] {
         let of = project(&format!("(Keyboard t {options})\n1"));
         let of = of.with_keyboard(Some(Keyboard::default()));
         let told = performed_as(&of, 3, Vec::new(), |_| {});

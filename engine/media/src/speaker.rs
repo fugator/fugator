@@ -9,7 +9,7 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{Device, FromSample, I24, SampleFormat, SizedSample, Stream, SupportedStreamConfig};
 use fugator::media::{Output, Played, Samples, Sounding, Speaker};
 
-use crate::device::{Held, OPENS, Way, config, device, fails, says, with_at_once};
+use crate::device::{Held, OPENS, Way, config, fails, opened, says, with_at_once};
 use crate::film::Film;
 use crate::mixer::{self, Mixer, Source, Tick};
 use crate::resample::Kernel;
@@ -42,15 +42,13 @@ pub(crate) struct Loud {
 
 /// Opens an output.
 pub(crate) fn speaks(of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
-    let (ticks, coming) = channel();
-    let (samples, computed) = sync_channel(WAIT);
-    let problem = Arc::new(Mutex::new(None));
     let begun = Instant::now();
-    let (named, channels, rate) = (of.device.map(str::to_string), of.channels, of.rate);
-    let told = Arc::clone(&problem);
-    let (stream, (says, rate)) = Held::opens(ENDS, move || {
-        let device = device(Way::Out, named.as_deref())?;
-        let config = config(Way::Out, &device, channels, rate)?;
+    let (named, channels, rate) = (of.device.cloned(), of.channels, of.rate);
+    let opens = move |device: &Device| {
+        let (ticks, coming) = channel();
+        let (samples, computed) = sync_channel(WAIT);
+        let problem = Arc::new(Mutex::new(None));
+        let config = config(Way::Out, device, channels, rate)?;
         let of = Playing {
             mixer: Mixer::new(config.sample_rate()),
             coming,
@@ -59,9 +57,12 @@ pub(crate) fn speaks(of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
             is_mono: channels == 1 || config.channels() == 1,
             mixed: Vec::new(),
         };
-        let stream = begins(&device, &config, of, &told)?;
-        Ok((stream, (says(&device, &config), config.sample_rate())))
-    })?;
+        let stream = begins(device, &config, of, &problem)?;
+        let (says, rate) = (says(device, &config), config.sample_rate());
+        Ok((stream, (says, rate, ticks, samples, problem)))
+    };
+    let opens = move || opened(Way::Out, named.as_ref(), opens);
+    let (stream, (says, rate, ticks, samples, problem)) = Held::opens(ENDS, opens)?;
     Ok(Box::new(Loud {
         says,
         begun,
