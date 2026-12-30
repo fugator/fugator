@@ -750,6 +750,10 @@ impl<'t> Walk<'t, '_, '_> {
             let mut column = self.compute(at, Rc::clone(&active))?;
             if let Some(late) = self.is_late.take() {
                 if !self.shows_a_cell(at) {
+                    let late = match self.has_a_format(at) {
+                        true => self.late.in_format(late),
+                        false => late,
+                    };
                     self.gives_late(at, late, may_stand);
                     if !self.reaches_the_limit {
                         todo.pop();
@@ -775,7 +779,7 @@ impl<'t> Walk<'t, '_, '_> {
                     ..column
                 },
             };
-            let column = self.in_its_format(at, column)?;
+            let column = self.in_its_format(at, column);
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
             self.weigh(at, &column)?;
@@ -829,7 +833,11 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The same, where the value of the other node comes late.
     fn late_of_another(&self, at: Key, active: &[bool]) -> Option<Rc<Late>> {
-        if active != [true] || self.shows_a_cell(at) || self.is_an_unfinished_kernel(at.1) {
+        if self.late.is_empty()
+            || active != [true]
+            || self.shows_a_cell(at)
+            || self.is_an_unfinished_kernel(at.1)
+        {
             return None;
         }
         let (owner, node) = self.other_node(at)?;
@@ -1225,8 +1233,12 @@ impl<'t> Walk<'t, '_, '_> {
         match self.scoped.roles[id] {
             Role::Operator(Op::Equal | Op::Library(Head::NotEqual)) => size(self.arguments(id)[0]),
             Role::Operator(Op::Less | Op::Library(_)) => {
-                // A number and a vector have few parts, whatever the program says.
-                let first = &self.computed((instance, self.arguments(id)[0])).data;
+                // A number and a vector have few parts, whatever the program says, and nothing else comes late.
+                let first = self.arguments(id)[0];
+                if self.frames[&instance].late(first).is_some() {
+                    return 0;
+                }
+                let first = &self.computed((instance, first)).data;
                 match first.size() > 1 && first.vector().is_none() {
                     true => first.size(),
                     false => 0,
@@ -1315,7 +1327,10 @@ impl<'t> Walk<'t, '_, '_> {
                 self.compute_generate(at, active)
             }
             Role::Call { .. } => self.compute_call(at, active),
-            Role::Apply(_) => self.applied(at, &active),
+            Role::Apply(_) => match self.late_of_the_applied(at) {
+                Some(late) => self.comes_late(late),
+                None => self.applied(at, &active),
+            },
             Role::List(items) => self.compute_list(instance, items, active)?,
             Role::Map(items) => self.compute_map(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
@@ -1414,20 +1429,21 @@ impl<'t> Walk<'t, '_, '_> {
         })
     }
 
-    /// The column of a node as a value on the GPU holds it: colours in fewer digits (RASTER-50), which only what
-    /// computes on the GPU has all.
-    fn in_its_format(&self, at: Key, column: Column) -> Result<Column, &'static str> {
-        let of = self.typed.gpu_values.get(&at.1);
-        let Some(of) = of.filter(|_| !self.is_on_the_gpu(at)) else {
-            return Ok(column);
-        };
-        match self.stands_for(at.0, of) {
-            Declared::Raster(Dimensions::Zero, _) => {
-                let data = in_format(column.data, &column.active);
-                Ok(Column::new(data, column.active))
-            }
-            _ => Ok(column),
+    /// The column of a node as a value on the GPU holds it.
+    fn in_its_format(&self, at: Key, column: Column) -> Column {
+        match self.has_a_format(at) {
+            true => Column::new(in_format(column.data, &column.active), column.active),
+            false => column,
         }
+    }
+
+    /// Whether this node gives a value on the GPU outside of what computes there: that holds colours in fewer digits
+    /// (RASTER-50).
+    fn has_a_format(&self, at: Key) -> bool {
+        let of = self.typed.gpu_values.get(&at.1);
+        let of = of.filter(|_| !self.is_on_the_gpu(at));
+        let of = of.map(|of| self.stands_for(at.0, of));
+        matches!(of, Some(Declared::Raster(Dimensions::Zero, _)))
     }
 
     /// Writes down what a cell takes once the tick has ended.

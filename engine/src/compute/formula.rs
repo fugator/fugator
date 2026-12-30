@@ -249,6 +249,11 @@ impl Walk<'_, '_, '_> {
         formula: &Formula,
         active: &Mask,
     ) -> Result<Option<Column>, &'static str> {
+        if active[..] == [true] && self.reads_what_comes_late(at.0, formula) {
+            // Each of its operators passes it on.
+            self.cells.known[at.1] = Known::Apart;
+            return Ok(None);
+        }
         let mut numbers = std::mem::take(&mut self.numbers);
         let given = self.all_of_a_formula(at.0, formula, active, &mut numbers);
         numbers.clear();
@@ -277,6 +282,18 @@ impl Walk<'_, '_, '_> {
             data,
             active: Rc::clone(active),
         }))
+    }
+
+    fn reads_what_comes_late(&self, instance: usize, formula: &Formula) -> bool {
+        let comes_late = |read: &Read| match *read {
+            Read::Name(used) => {
+                let expression = self.expression(used);
+                let (owner, _) = self.owner(instance, expression);
+                self.frames[&owner].late(expression).is_some()
+            }
+            Read::Held(node, _) | Read::Node(node) => self.frames[&instance].late(node).is_some(),
+        };
+        !self.late.is_empty() && formula.reads.iter().any(comes_late)
     }
 
     /// The value in each lane, which has no meaning in one that does not compute.

@@ -25,7 +25,7 @@ use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
 use super::function::Applied;
 use super::lacking::Lacks;
-use super::late::Late;
+use super::late::{Arg, Late};
 use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
@@ -630,16 +630,20 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The values of these arguments of a call, in its lanes.
-    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Rc<Column>> {
+    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Arg> {
+        let frame = &self.frames[&instance];
         let given = args.iter().map(|&arg| match self.default(arg, active) {
             Some(default) => default.into(),
-            None => match self.frames[&instance].shared(arg) {
-                Some(column) => Column::in_lanes(column, active),
-                // That of a parameter `_` needs no value.
-                None => {
-                    let nothing = Data::Unit(vec![(); active.len()]);
-                    Column::new(nothing, Rc::clone(active)).into()
-                }
+            None => match (frame.late(arg), &active[..]) {
+                (Some(late), [true]) => Arg::Late(Rc::clone(late)),
+                _ => match frame.shared(arg) {
+                    Some(column) => Column::in_lanes(column, active).into(),
+                    // That of a parameter `_` needs no value.
+                    None => {
+                        let nothing = Data::Unit(vec![(); active.len()]);
+                        Column::new(nothing, Rc::clone(active)).into()
+                    }
+                },
             },
         });
         given.collect()
@@ -651,7 +655,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Callee,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arg>>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
         let callee = match self.called(at) {
@@ -694,7 +698,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn give(
         &mut self,
         callee: usize,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arg>>,
     ) -> Result<(), &'static str> {
         let params = self.params(self.frames[&callee].base).into_owned();
         let is_stateless = self.frames[&callee].stateless;
@@ -703,10 +707,25 @@ impl<'t> Walk<'t, '_, '_> {
             if self.lacks_any && !self.is_named(param) {
                 continue;
             }
-            let mut column: Rc<Column> = column.into();
+            let cell = self.scoped.cell_of(param).filter(|_| !is_stateless);
+            let mut column = match column.into() {
+                Arg::Now(column) => column,
+                // It shows what its cell holds after the tick, and that hangs on the numbers.
+                Arg::Late(late) if !is_stateless && self.shows_a_cell((callee, param)) => {
+                    Rc::clone(late.column())
+                }
+                Arg::Late(late) => {
+                    if let Some(name) = cell {
+                        self.written_late.push(((callee, name), Rc::clone(&late)));
+                    }
+                    let frame = self.frames.get_mut(&callee).expect("it computes");
+                    frame.comes_late(param, late);
+                    continue;
+                }
+            };
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
-            if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
+            if let Some(name) = cell {
                 column = self.shows((callee, param), column);
                 self.write((callee, name), Rc::clone(&column));
             }

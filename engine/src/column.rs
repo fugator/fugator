@@ -108,7 +108,8 @@ pub(crate) struct Away {
     asked: Cell<usize>,
 }
 
-/// So often the CPU asks a device for some texels of a raster alone, as each time it waits; then it takes all, which stay.
+/// So often the CPU asks a device for some texels of a raster alone, as each time costs a pass and often it waits; then it
+/// takes all, which stay.
 const ASKED: usize = 8;
 
 impl Away {

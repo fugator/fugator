@@ -30,7 +30,7 @@ struct Keeps {
 struct Counts {
     /// How many rasters it has kept.
     kept: Cell<usize>,
-    /// How many of them someone has read, and how often someone has asked for some.
+    /// How many of them someone has read, and how often someone has asked for some, or for what is computed anew.
     read: Cell<usize>,
     asked: Cell<usize>,
     /// How many texels that were.
@@ -94,9 +94,9 @@ impl There for Mine {
     }
 }
 
-impl Device for Keeps {
-    fn texels(
-        &mut self,
+impl Keeps {
+    fn computes(
+        &self,
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
@@ -123,6 +123,18 @@ impl Device for Keeps {
         let all = sides.iter().map(|&side| side as usize).product();
         Ok(kernel.trace(sides, outside, 0..all).given)
     }
+}
+
+impl Device for Keeps {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.counts.asked.update(|asked| asked + 1);
+        self.computes(kernel, sides, outside)
+    }
 
     fn keep(
         &mut self,
@@ -130,7 +142,7 @@ impl Device for Keeps {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
-        let Given { texels, needed } = self.texels(kernel, sides, outside)?;
+        let Given { texels, needed } = self.computes(kernel, sides, outside)?;
         self.counts.kept.update(|kept| kept + texels.len());
         let texels = texels.into_iter().map(|texels| {
             let counts = Rc::clone(&self.counts);
@@ -446,10 +458,14 @@ fn what_the_cpu_needs_of_many_texels_is_computed_there() {
     }
 }
 
-/// GPU-53, GPU-09: each time the CPU asks a device it waits for it. So what only a `readback` holds comes when the CPU asks anyway,
+/// GPU-53: each time the CPU asks a device it waits for it. So what only a `readback` holds comes when the CPU asks anyway,
 /// for the value of `main` or as the tick ends, and what several expressions need comes in one go.
 #[test]
 fn a_readback_lets_nobody_wait() {
+    let nine: String = (0..9)
+        .map(|k| format!(" (readback (texel r (ivec2 {k} 3)) 0.5)"))
+        .collect();
+    let nine = format!("(* r (+{nine}))");
     // How often the CPU asks in a tick.
     let bodies = [
         ("(readback (mean r :else 0.0) 0.5)", 1),
@@ -475,6 +491,40 @@ fn a_readback_lets_nobody_wait() {
         ("(* r (if (readback (any (> w 3.0)) false) 0.5 2.0))", 1),
         ("(* r (bright c))", 1),
         ("(* r (readback (let [q (mean r :else 0.0)] q) 0.5))", 1),
+        ("(* r (held (mean r :else 0.0)))", 1),
+        // So does what is computed of such a value in one lane.
+        ("(* r (readback (* 2.0 (mean r :else 0.0)) 0.5))", 1),
+        (
+            "(* r (readback (if (> t 1) (max 0.1 (mean r :else 0.0)) (sum r)) 0.5))",
+            1,
+        ),
+        (
+            "(let [q (sum c) z (readback (vec2 (mean r :else 0.0) (+ q.g 1.0)) (vec2 0.5 0.25))] (* r z.y))",
+            1,
+        ),
+        (
+            "(* r (readback (let [y (sum r) x (* y y)] (- x y)) 0.5))",
+            1,
+        ),
+        (
+            "(let [f (fn [a b] (- a b))] (* r (readback (f (sum r) (mean r :else 0.0)) 0.5)))",
+            1,
+        ),
+        (
+            "(* r (readback (mix (sum r) (mean r :else 0.0) 0.5) 0.5))",
+            1,
+        ),
+        // Of a small raster all texels come, also late, and so of one from which a program reads many of them.
+        ("(* s (readback (mean s :else 0.0) 0.5))", 1),
+        (
+            "(* s (readback (+ (texel s (ivec2 t 3)) (sample s (vec2 0.3 0.4))) 0.5))",
+            1,
+        ),
+        (
+            "(* r (sum (for-each [x [1.0]] (* x (readback (mean r :else 0.0) 0.5)))))",
+            1,
+        ),
+        (&nine, 1),
         // A cell with a guard asks for what it takes when the tick ends (FINITE-08).
         ("(* r (readback (mean w :else 0.0) 0.5))", 1),
         // They come together, as soon as one of them is needed.
@@ -494,11 +544,13 @@ fn a_readback_lets_nobody_wait() {
     for (of, most) in bodies {
         let text = format!(
             "(defop bright [(of (Texture Color))] -> Float (let [z (readback (mean of :else (rgba 0.0 0.0 0.0 0.0)) (rgba 0.1 0.2 0.3 0.4))] z.r))
+             (defop held [(of (GpuValue Float))] -> Float (readback of 0.5))
              (let [t (+ (prev t 0) 1) h (* 0.3 (float t))
                    i (generate (pixels 300 220) (fn [p] (- (mod (* 7919 (+ t p.px.x (* 300 p.px.y))) 10007) 5000)))
                    n (generate (pixels 300 220) (fn [p] (* p.uv.x p.uv.y)))
                    r (generate (pixels 300 220) (fn [p] (* h p.uv.x (float (texel i p.px)))))
                    w (generate (pixels 300 220) (fn [p] (/ (float (texel i p.px)) (if (< t 2) (float (- p.px.x p.px.y)) 7.0))))
+                   s (generate (pixels 100 90) (fn [p] (* h p.uv.x p.uv.y)))
                    c (generate (pixels 300 220) (fn [p] (rgba (* 0.01 (texel r p.px)) 0.3 (texel r p.px) 1.0)))] {of})"
         );
         let program = Program::new(&text);
@@ -554,6 +606,50 @@ fn what_a_step_asks_for_comes_when_the_tick_ends() {
             assert_eq!(shown(&with), shown(&without), "{text}");
         }
     }
+}
+
+/// Where another version follows, which may ask what ran, nothing stands over a step that a `repeat` begins anew. That
+/// holds, too, for a step that is over before its numbers come.
+#[test]
+fn what_stood_in_a_step_ends_with_it() {
+    let asked = |raster: &str| {
+        let text = format!(
+            "(let [t (+ (prev t 0) 1) h (* 0.3 (float t))
+                   r (generate (pixels 300 220) (fn [p] {raster}))
+                   _ (sequence (repeat (send (readback (sum r) 0.5) -> q) (wait 0.02)))] h)"
+        );
+        let text = format!("{text}\n;; === swap 19\n{text}");
+        let program = Program::new(&text);
+        let recording = Recording::ticks(20);
+        let mut device = Keeps::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+        device.counts.asked.get()
+    };
+    let begun = asked("(* h p.uv.x)");
+    assert!(begun > 5, "{begun}");
+    assert_eq!(asked("(* p.uv.x p.uv.y)"), begun);
+}
+
+/// GPU-53: what comes late is held by what is computed of it, but never by so many in a row that the stack ends with them.
+#[test]
+fn a_long_chain_of_what_comes_late_ends() {
+    let many = 5000;
+    let chain: String = (1..many)
+        .map(|k| format!("\n n{k} (+ (* 0.5 n{}) 0.25)", k - 1))
+        .collect();
+    let text = format!(
+        "(let [t (+ (prev t 0) 1) r (generate (pixels 30 22) (fn [p] (* (float t) p.uv.x)))
+               n0 (sum r){chain}]
+           (* r (readback n{} 0.5)))",
+        many - 1
+    );
+    let program = Program::new(&text);
+    let recording = Recording::ticks(2);
+    let without = run(&program, &recording);
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+    let with = run_on(&program, &recording, &mut Keeps::default());
+    assert_eq!(shown(&with), shown(&without));
 }
 
 /// GPU-09: what the CPU has already it reads itself.

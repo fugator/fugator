@@ -229,6 +229,13 @@ fn a_readback_gives_the_same_later() {
         ),
         ("Color", "(sum c)", COLOR),
         ("Color", "(sample c (vec2 (* 0.1 h) 0.3))", COLOR),
+        // What the CPU computes of them once they have come: a colour stays in its format there (GPU-61).
+        ("Color", "(* (sum c) 0.3)", COLOR),
+        (
+            "Float",
+            "(if (> t 3) (max 0.1 (mean w :else 0.0)) (* 2.0 (sum f)))",
+            "0.5",
+        ),
     ];
     for mut gpu in gpus().into_iter().filter(Gpu::is_software) {
         for (sort, of, start) in held {
@@ -239,11 +246,14 @@ fn a_readback_gives_the_same_later() {
                 format!("(H :now {of} :before (readback {of} {start}))"),
             ] {
                 let head = format!("(defrecord H (now (GpuValue {sort})) (before {sort}))");
-                let program = program_of("(pixels 300 220)", 300 * 220, &gives);
-                let text = format!("{head}\n{program}");
-                let anew = text.replace("4096.0", "1024.0");
-                let text = format!("{text}\n;; === swap 3\n{anew}\n;; === restart 5\n{text}");
-                is_the_same(&mut gpu, &text, 7);
+                // Of a small raster all texels come.
+                for (size, many) in [("(pixels 300 220)", 300 * 220), ("(pixels 40 30)", 40 * 30)] {
+                    let program = program_of(size, many, &gives);
+                    let text = format!("{head}\n{program}");
+                    let anew = text.replace("4096.0", "1024.0");
+                    let text = format!("{text}\n;; === swap 3\n{anew}\n;; === restart 5\n{text}");
+                    is_the_same(&mut gpu, &text, 7);
+                }
             }
         }
     }
@@ -268,6 +278,7 @@ fn a_readback_waits_for_nothing() {
         for of in [
             "(readback (mean r :else 0.0) 0.5)",
             "(+ (readback (sum r) 0.5) (readback (max-of r :else 0.0) 0.5 :delay 2) (readback (texel r (ivec2 t 3)) 0.5))",
+            "(readback (* 2.0 (max 0.1 (mean r :else 0.0))) 0.5)",
         ] {
             assert_eq!(in_a_tick(of), without, "{of}");
         }

@@ -37,15 +37,22 @@ impl Walk<'_, '_, '_> {
 
     /// The value of a name, or for a field path that of the field at its end (LET-07, REC-04).
     pub(super) fn compute_name(
-        &self,
+        &mut self,
         (instance, id): Key,
         used: usize,
         active: Mask,
     ) -> Result<Column, &'static str> {
         let expression = self.expression(used);
         let (owner, lanes) = self.owner(instance, expression);
-        let of = &self.computed((owner, expression)).data;
         let path = self.tree.fields(id);
+        if lanes.is_none() && active.len() == 1 && !path.is_empty() {
+            let path = path.to_string();
+            let gives = move |of: &[&Column]| of_a_path(&of[0].data, &path).into_owned();
+            if let Some(late) = self.of_late_ones([(owner, expression)].into_iter(), gives) {
+                return Ok(late);
+            }
+        }
+        let of = &self.computed((owner, expression)).data;
         if path.is_empty() {
             if lanes.is_some() {
                 has_room(of, active.len())?;

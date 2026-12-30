@@ -98,7 +98,9 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(false);
         }
         let raster = |k: usize| {
-            let column = self.column((instance, k));
+            // What comes late is a number or a vector.
+            let is_late = self.frames[&instance].late(k).is_some();
+            let column = (!is_late).then(|| self.column((instance, k))).flatten();
             column.is_some_and(|column| matches!(column.data, Data::Raster(_)))
         };
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
@@ -127,10 +129,11 @@ impl<'t> Walk<'t, '_, '_> {
         let on_the_gpu: Vec<usize> = on_the_gpu.copied().collect();
         if self.typed.lifted.contains(&id) && !on_the_gpu.is_empty() {
             // Where a parameter `_` gets the only one and that lacks, the model takes the call for one on the CPU.
-            let there: Vec<&Column> = (on_the_gpu.iter())
-                .filter_map(|&k| self.column((instance, k)))
+            let frame = &self.frames[&instance];
+            let there: Vec<&[bool]> = (on_the_gpu.iter())
+                .filter_map(|&k| frame.computed(k))
                 .collect();
-            let is_there = |lane: usize| there.iter().any(|column| column.active[lane]);
+            let is_there = |lane: usize| there.iter().any(|active| active[lane]);
             if (0..active.len()).any(|lane| active[lane] && !is_there(lane)) {
                 return Err(FAULT);
             }
