@@ -170,6 +170,35 @@ Ebenso ein `fn` und was die Bibliothek mit einer Instanz mischt:
   (generate (rel 1.0) (fn [p] (+ w.x (let [u (lerp (W :x p.uv.x) (W :x 2.0) 0.5)] u.x)))))
 ```
 
+Gibt ein Name den Delegate, rechnet auch, was er nennt, auf der GPU:
+
+```fuga clean size=2x1 value=2x1[0.0;0.0]
+(let [kette (fn [p] (iterate p.uv.x 3 (fn [y i] (* y (seconds now)))))]
+  (generate (rel 1.0) kette))
+```
+
+Dasselbe sagt der Bericht: Von einem Operator, einem `fn` und einer Instanz, die auf beiden Seiten rechnen, steht nur, was auf der CPU rechnet:
+
+```pycon
+>>> report('''(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y 0.5))))
+... (let [ps (pool Float :capacity 2 :init (fn [i] 1.5)) a (kette 1.0)]
+...   (for-each [q ps] (+ a (kette q))))''', ticks=2)
+L S  (iterate x 3 (fn [y i] (* y 0.5)))  (im Aufruf (kette 1.0))
+L S  (pool Float :capacity 2 :init (fn [i] 1.5))
+L S  (kette 1.0)
+>>> report('''(let [f (fn [x] (iterate x 3 (fn [y i] (* y 0.5)))) ps (pool Float :capacity 2 :init (fn [i] 1.5)) a (f 1.0)]
+...   (for-each [q ps] (+ a (f q))))''', ticks=2)
+L S  (iterate x 3 (fn [y i] (* y 0.5)))  (im Aufruf (f 1.0))
+L S  (pool Float :capacity 2 :init (fn [i] 1.5))
+>>> report('''(defrecord W (x Float))
+... (instance Lerp W (lerp [a b t] (W :x (iterate a.x 3 (fn [y i] (* y 0.5))))))
+... (let [ps (pool Float :capacity 2 :init (fn [i] 1.5)) w (lerp (W :x 1.0) (W :x 2.0) 0.5)]
+...   (for-each [q ps] (+ w.x (let [u (lerp (W :x q) (W :x 2.0) 0.5)] u.x))))''', ticks=2)
+L S  (iterate a.x 3 (fn [y i] (* y 0.5)))  (im Aufruf (lerp (W :x 1.0) (W :x 2.0) 0.5))
+L S  (pool Float :capacity 2 :init (fn [i] 1.5))
+L S  (lerp (W :x 1.0) (W :x 2.0) 0.5)
+```
+
 Eine Schleife in einem GPU-Körper, die Schritte zählt oder über eine Liste läuft, ist ebenso feste Arbeit, auch wenn der Text nur ihre Obergrenze nennt ([[INCR-43]]). Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Code nur mit `:small` ([[NATIVE-30]]), `delay` also nicht ([[89-native]]). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
@@ -187,7 +216,8 @@ def fixed_work(node, facts, gpu, seen=()):
     if any(a.path in t.types and final_type(a, t) == ANY and a.path not in faulty for a in (*node.items, *over)):
         return True                                       # what gets its value from a hole never runs (FAIL-03)
     if head == 'generate' and len(node.items) > 2 or head == 'filter' and len(node.items) > 2 and over_gpu_pool(node, facts):
-        computed = delegate_body(node.items[2], facts, gpu or head == 'generate')
+        gpu = gpu or head == 'generate'
+        computed = delegate_body(node.items[2], facts, gpu)
     elif head == 'for-each' and over_gpu_pool(node, facts) and not has_state(node, facts):
         computed = each_parts(node)[2]
     elif gpu and loops(node, facts):
@@ -197,7 +227,7 @@ def fixed_work(node, facts, gpu, seen=()):
         not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
     else:
         return False
-    return not any(computes_not_small(computing(e), facts, gpu or head == 'generate', seen) for e in computed)
+    return not any(computes_not_small(computing(e), facts, gpu, seen) for e in computed)
 
 
 def over_gpu_pool(call, facts):

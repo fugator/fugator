@@ -298,6 +298,14 @@ Ein Aufruf, der über ein Raster geliftet ist, rechnet je Texel:
   (+ a (kette r)))
 ```
 
+Was auf beiden Seiten in jedem Tick läuft und auf keiner klein ist, wird einmal genannt, hier die Liste in Zeile 1:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@2,E-GPU-04@3,W-KOSTEN-02@3 open=rates size=2x1
+(defop summe [(x Float)] -> Float (sum [x (seconds now)]))
+(let [a (summe 1.0)]
+  (generate (rel 1.0) (fn [p] (+ a (summe p.uv.x)))))
+```
+
 Ein Zweig eines `match` ist kein Aufruf, womit er auch beginnt. Hier bindet das Muster `count` den Wert ([[MATCH-02]]); die Hinweise stehen am `match`-Wert, an seinem `range` und an der Liste:
 
 ```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@2 ticks=1

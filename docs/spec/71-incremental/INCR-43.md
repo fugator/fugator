@@ -224,12 +224,13 @@ def on_the_gpu(path, facts):
 
 def runs_at(facts):
     """For each defop, method and fn, by its place, the places where the program runs it: the calls that call it, also through a
-    parameter (functions_from in 66-gpu), where a form over a collection gets it, and what the library mixes with it; or 'GPU'
+    parameter (functions_from in 66-gpu), where a form gets it that is no way to give it on, and what the library mixes with it; or 'GPU'
     where it mixes texel by texel (FADE-52)."""
     if 'runs-at' not in facts.notes:                      # once: every loop asks for it
         runs = facts.notes['runs-at'] = {}
         calls = [(call.path, head.path) for call, head in facts.notes.get('calls', [])]
-        calls += [(e.path, e.path) for n in calls_of(facts, lambda head: head in OVER_COLLECTION) for e in n.items[1:]]
+        calls += [(e.path, e.path) for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let', 'do', '|>'))
+                  for e in n.items[1:] if is_function(final_type(e, typing(facts)))]
         for place, worth in bodies_computed(facts):
             begun = [(at, function[0]) for at, named in calls if lies_in(at, place) for function in functions_from(named, worth, facts)]
             begun += [('GPU' if texels else use.path[:-1], form.path) for use in mixes(facts) if lies_in(use.path, place)

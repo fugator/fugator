@@ -63,7 +63,8 @@ def costly_for_each(facts):
             if word not in NATIVE_CALLS[node.items[0].text] or value.path not in typing(facts).types or seen(typing(facts).types[value.path], typing(facts)).name != 'Fn':
                 continue
             try:
-                costly = any(computes_not_small(computing(body), facts, False) for body in delegate_body(value, facts, False))
+                gpu = on_the_gpu(value.path, facts)
+                costly = any(computes_not_small(computing(body), facts, gpu) for body in delegate_body(value, facts, gpu))
             except Unspecified as stop:
                 facts.undetermined.append(str(stop))
                 continue
