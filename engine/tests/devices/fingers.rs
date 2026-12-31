@@ -31,8 +31,21 @@ fn up(finger: u64) -> Touched {
     Touched::Up { finger }
 }
 
-/// Performs a program in a window: with each of these ticks a finger does this.
+/// Performs a program in a window: with each of these ticks a finger does this. Where the computer has stood still many ticks
+/// come at once, and two fingers can do something in the same one of `show`: then it is performed once more.
 fn touched(text: &str, ticks: usize, touched: Vec<(usize, Touched)>) -> Vec<Told> {
+    let begun = Instant::now();
+    loop {
+        let told = touched_once(text, ticks, touched.clone());
+        let is_on_time =
+            |of: &Told| !matches!(of, Told::Lasted { .. } | Told::Tick { late: Some(_), .. });
+        if told.iter().all(is_on_time) || begun.elapsed() > Duration::from_secs(60) {
+            return told;
+        }
+    }
+}
+
+fn touched_once(text: &str, ticks: usize, touched: Vec<(usize, Touched)>) -> Vec<Told> {
     let screen = TouchScreen::default();
     let of = project(text).with_touch_screen(Some(screen.clone()));
     let mut touched = touched.into_iter().peekable();

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
@@ -25,6 +25,9 @@ const CONNECTIONS: usize = 128;
 
 /// How many lines of the followers wait for the next tick.
 const LINES: usize = 1000;
+
+/// For how long a leader that goes waits for its followers to end the show.
+const FAREWELL: Duration = Duration::from_secs(1);
 
 /// How long the listener rests between two looks.
 const REST: Duration = Duration::from_millis(20);
@@ -57,11 +60,17 @@ impl Eq for Leader {}
 impl Drop for Listens {
     fn drop(&mut self) {
         self.is_over.store(true, Ordering::Relaxed);
-        if let Some(log) = held(&self.now).take() {
+        let log = held(&self.now).take();
+        if let Some(log) = &log {
             log.is_over();
         }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+        // With the whole program the connections end, too: whoever follows is to have the end of the show before.
+        let begun = Instant::now();
+        while log.as_ref().is_some_and(|log| log.followers() > 0) && begun.elapsed() < FAREWELL {
+            std::thread::sleep(REST);
         }
     }
 }
@@ -291,9 +300,15 @@ fn serves(
                     ends.store(true, Ordering::Relaxed);
                 });
                 let sent = sends(&mut stream, at, &log, &ends);
-                ends.store(true, Ordering::Relaxed);
-                let _ = stream.shutdown(std::net::Shutdown::Both);
-                sent
+                // Who has the whole show ends it and goes then, and until then all is read that comes from there: Windows
+                // takes away from the other side what it has not read yet of a connection that ends with something unread.
+                let ends_there = matches!(sent, Ok(true));
+                ends.store(!ends_there, Ordering::Relaxed);
+                let _ = stream.shutdown(match ends_there {
+                    true => Shutdown::Write,
+                    false => Shutdown::Both,
+                });
+                sent.map(|_| ())
             })
         }
         TO_KNOW_THE_TIME => {
@@ -314,8 +329,13 @@ fn refuses(stream: &mut TcpStream, why: &str) -> std::io::Result<()> {
     stream.write_all(why.as_bytes())
 }
 
-/// Sends the row from this byte on, until the show is over.
-fn sends(stream: &mut TcpStream, mut at: u64, log: &Log, ends: &AtomicBool) -> std::io::Result<()> {
+/// Sends the row from this byte on, until the show is over, and says whether that was all of it.
+fn sends(
+    stream: &mut TcpStream,
+    mut at: u64,
+    log: &Log,
+    ends: &AtomicBool,
+) -> std::io::Result<bool> {
     let mut bytes = Vec::new();
     while !ends.load(Ordering::Relaxed) {
         bytes.clear();
@@ -328,16 +348,16 @@ fn sends(stream: &mut TcpStream, mut at: u64, log: &Log, ends: &AtomicBool) -> s
             match row.from(at) {
                 Some(more) => bytes.extend_from_slice(more),
                 // It has fallen so far behind that what it needs is gone.
-                None => return Ok(()),
+                None => return Ok(false),
             }
             if bytes.is_empty() && row.is_over {
-                return Ok(());
+                return Ok(true);
             }
         }
         stream.write_all(&bytes)?;
         at += bytes.len() as u64;
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Takes what a follower says, as long as it says anything: from one whose cable is pulled out nothing else would tell.
@@ -404,4 +424,73 @@ fn a_row_gives_each_byte_once_and_forgets_the_oldest() {
     }
     assert_eq!((row.pieces.len(), row.gone), (MOST, 2 * PIECE as u64));
     assert!(row.from(row.gone - 1).is_none() && row.from(row.gone).is_some());
+}
+
+/// Someone who follows this leader from the beginning of its show.
+#[cfg(test)]
+fn follows(leader: &Leader) -> TcpStream {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, leader.port())).unwrap();
+    let hello = [&GREETING[..], ENGINE.as_bytes(), &[TO_FOLLOW], &[0; 16]].concat();
+    stream.write_all(&hello).unwrap();
+    let mut welcome = [0; 9];
+    stream.read_exact(&mut welcome).unwrap();
+    assert_eq!(welcome[0], 1);
+    waits_until(|| leader.followers() == 1);
+    stream
+}
+
+#[cfg(test)]
+fn waits_until(is_so: impl Fn() -> bool) {
+    let begun = Instant::now();
+    while !is_so() {
+        assert!(begun.elapsed() < 5 * PATIENCE);
+        std::thread::sleep(REST);
+    }
+}
+
+/// The leader reads what a follower says until that goes, also where it has the end of the show already.
+#[test]
+fn a_connection_ends_with_the_follower() {
+    let leader = Leader::at(0).unwrap();
+    let log = leader.begins();
+    let mut follower = follows(&leader);
+    log.tells(&Item::Ends(7)).unwrap();
+    log.is_over();
+    let mut all = Vec::new();
+    follower.read_to_end(&mut all).unwrap();
+    assert_eq!(all, Item::Ends(7).bytes().unwrap());
+    let is_there = [&[IS_THERE][..], &[0; 8]].concat();
+    for _ in 0..3 {
+        // Nobody who had gone would take a second one.
+        follower.write_all(&is_there).unwrap();
+        std::thread::sleep(REST);
+    }
+    assert_eq!(log.followers(), 1);
+    drop(follower);
+    waits_until(|| log.followers() == 0);
+}
+
+/// A leader goes only once its followers have had the end of the show, but it does not wait for ever for one that stays.
+#[test]
+fn a_leader_goes_behind_its_followers() {
+    for stays in [false, true] {
+        let leader = Leader::at(0).unwrap();
+        let log = leader.begins();
+        let mut follower = follows(&leader);
+        log.tells(&Item::Ends(7)).unwrap();
+        let (says, hears) = std::sync::mpsc::channel::<()>();
+        let there = std::thread::spawn(move || {
+            follower.read_to_end(&mut Vec::new()).unwrap();
+            std::thread::sleep(2 * REST);
+            if stays {
+                let _ = hears.recv();
+            }
+        });
+        let begun = Instant::now();
+        drop(leader);
+        assert_eq!(log.followers(), usize::from(stays));
+        assert!(stays || begun.elapsed() >= 2 * REST);
+        drop(says);
+        there.join().unwrap();
+    }
 }

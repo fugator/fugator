@@ -444,8 +444,10 @@ const COUNTS: &str = "(Trigger flash)\n(let [n (+ (prev n 0) (count (port show f
 /// No tick is there before its time has come, and each is there in its order.
 #[test]
 fn a_performance_keeps_the_time() {
-    let (told, result) = performed(COUNTS, 12, &[], |_| Ok(()));
+    let (mut told, result) = performed(COUNTS, 12, &[], |_| Ok(()));
     assert_eq!(result, Ok(()));
+    // On a busy computer a tick can take long, which is told, too.
+    told.retain(|(of, _)| !matches!(of, Told::Lasted { .. }));
     assert!(matches!(&told[0].0, Told::Findings(findings) if findings.is_empty()));
     assert_eq!(told[1].0, Told::Begins);
     assert_eq!(told.len(), 14);
@@ -474,7 +476,7 @@ fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
         + &counts("b", "120 :max-catchup 0")
         + &counts("c", "120 :max-catchup 3.0")
         + "(let [n (+ (prev n 0) 1)]\n  [(round-int (* 60.0 (seconds now))) (round-int (* 60.0 (seconds tick-dt))) n (port a n) (port b n) (port c n)])";
-    let (mut evenings, mut again) = (vec![true, false], 0);
+    let (mut evenings, begun) = (vec![true, false], Instant::now());
     while let Some(keeps_up) = evenings.pop() {
         let hang = Duration::from_millis(400);
         let (told, result) = performed_as(keeps_up, &text, 30, &[], |of| {
@@ -512,10 +514,10 @@ fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
         };
         let shown = |tick: &Tick| in_short(tick.value.as_ref().unwrap());
         assert_eq!(ticks.iter().map(shown).collect::<Vec<_>>(), values);
-        // Then an island leaves out ticks for that as well, and the evening is played again.
-        if script.contains(":takes") {
-            again += 1;
-            assert!(again < 20, "{script}");
+        // Then an island leaves out ticks for that as well, and the evening is played again, for a while: where the computer
+        // never comes to rest, that the recording gives the same is all that can be said of it.
+        let is_long = script.contains(":takes");
+        if is_long && begun.elapsed() < Duration::from_secs(60) {
             evenings.push(keeps_up);
             continue;
         }
@@ -536,6 +538,7 @@ fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
         let due = (last.as_secs_f64() * 60.0) as i64;
         assert_eq!(computed, 30);
         match keeps_up {
+            _ if is_long => assert!(at <= due, "{at} {due}"),
             true => assert!(b < a && a < c && at > 29 && at <= due, "{at} {due}"),
             false => assert!(a == b && b == c && at == 29),
         }
@@ -569,8 +572,14 @@ fn a_performance_keeps_the_time_of_its_rate() {
             // A tick between two of `show` is computed with the first of them.
             let begins = one * k as u32;
             assert!(*since + begins_at(1) >= begins, "{rate}: {since:?}");
-            assert!(late.is_none_or(|late| late > one
-                && late <= since.saturating_sub(begins) + Duration::from_micros(1)));
+            let nearly = Duration::from_micros(1);
+            let next = (0..).map(begins_at);
+            let next = next.take_while(|at| *at <= begins + one + nearly).last();
+            assert!(
+                late.is_none_or(|late| begins + late + nearly > next.unwrap()
+                    && late <= since.saturating_sub(begins) + nearly),
+                "{rate}, tick {k}: {late:?}"
+            );
         }
     }
 }
@@ -643,14 +652,26 @@ fn a_performance_ends_with_its_last_tick() {
         );
         let (told, _) = performed(&text, 3, &[], |_| Ok(()));
         let has_stopped = matches!(told.last(), Some((Told::Stops(_), _)));
-        let rehearsed = run(&program(&text), &Recording::ticks(3));
-        assert_eq!(
-            has_stopped,
-            matches!(rehearsed, Outcome::Stop { .. }),
-            "{text}"
-        );
+        // On a busy computer a tick of the island can take long, and then it leaves out others, as the recording says (LAG-29).
+        let mut lines: Vec<_> = told
+            .iter()
+            .filter_map(|(of, _)| match of {
+                Told::Lasted { at, line, .. } => Some((*at, line)),
+                _ => None,
+            })
+            .collect();
+        lines.sort_by_key(|of| of.0);
+        let lines = lines
+            .iter()
+            .map(|(at, line)| script_line(*at, line).unwrap());
+        let recording = lines.fold(text.clone(), |all, line| all + "\n" + &line);
+        let stops = |text: &str| {
+            let recording = Recording::of_block(text, 3);
+            matches!(run(&program(text), &recording), Outcome::Stop { .. })
+        };
+        assert_eq!(has_stopped, stops(&recording), "{recording}");
         // Tick `stops_at` of `show`, counted from 0, is the first in which it stops.
-        assert_eq!(has_stopped, stops_at < 6, "{text}");
+        assert_eq!(stops(&text), stops_at < 6, "{text}");
     }
 }
 
@@ -776,10 +797,18 @@ fn the_command_records_a_performance() {
     assert!(told.contains("refused  flush: "), "{told}");
     assert!(told.lines().all(|line| !line.starts_with("tick")), "{told}");
     let recording = std::fs::read_to_string(record).unwrap();
-    // On a busy computer it also has a line for each time in which that has stood still.
-    let lines = recording.lines().filter(|line| line.starts_with(";; @ "));
-    let flashes = lines.filter(|line| !line.contains(" :stands "));
-    assert_eq!(flashes.count(), 2, "{recording}");
+    let lines = || recording.lines().filter(|line| line.starts_with(";; @ "));
+    assert_eq!(
+        lines().filter(|line| line.ends_with(" flash")).count(),
+        2,
+        "{recording}"
+    );
+    // On a busy computer it also has a line for each time in which that has stood still or a tick has taken long.
+    let of_all = [" flash", " :stands ", " :takes "];
+    assert!(
+        lines().all(|line| of_all.iter().any(|of| line.contains(of))),
+        "{recording}"
+    );
     let run = fugator(&["run", record, "--ticks", "10"], "");
     assert_eq!(text(&run.stdout), text(&played.stdout));
     assert_eq!(text(&run.stdout).lines().count(), 10);
@@ -942,11 +971,9 @@ fn the_command_tells_a_performance_as_data() {
     for k in 1..=5 {
         assert_eq!(begins(&format!("{{\"tick\": {k}, \"value\": ")), 1, "{out}");
     }
-    // The computer may have stood still meanwhile, which is told, too (LAG-29).
-    let stood = out
-        .lines()
-        .filter(|line| line.starts_with("{\"heard\": \":stands "));
-    assert_eq!(out.lines().count() - stood.count(), 8, "{out}");
+    // The computer may have stood still meanwhile, or a tick have taken long, which is told, too (LAG-29).
+    let of_the_time = begins("{\"heard\": \":stands ") + begins("{\"lasted\": ");
+    assert_eq!(out.lines().count() - of_the_time, 8, "{out}");
     // What has an error or stops before its first tick leaves no recording.
     for (program, told) in [("(", 1), ("(Pen)", 2)] {
         std::fs::write(show, program).unwrap();

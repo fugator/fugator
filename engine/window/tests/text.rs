@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::slice::from_ref;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use egui::epaint::TextShape;
@@ -24,12 +25,16 @@ use fugator_window::text::{
 };
 use fugator_window::texts::{in_a_line, of_a_finding, of_a_node, plain};
 
+/// How many folders there were. The tests run at the same time, so none may have the folder of another one.
+static FOLDERS: AtomicUsize = AtomicUsize::new(0);
+
 /// A folder with these files, that is gone again behind the test.
 struct Folder(PathBuf);
 
 impl Folder {
     fn of(name: &str, files: &[(&str, &str)]) -> Folder {
-        let name = format!("text-{name}-{}", std::process::id());
+        let count = FOLDERS.fetch_add(1, Ordering::Relaxed);
+        let name = format!("text-{name}-{}-{count}", std::process::id());
         let folder = Folder(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name));
         std::fs::create_dir_all(&folder.0).unwrap();
         for (name, text) in files {

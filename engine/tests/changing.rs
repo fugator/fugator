@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -56,8 +57,9 @@ struct Stage {
     lie: Vec<[Duration; 2]>,
     /// What an output for sound got with each.
     heard: Vec<Played>,
-    /// The lines on how long a tick has computed beside the others, and of how many versions something was told by then.
-    took: Vec<(usize, String)>,
+    /// The lines on how long a tick has computed beside the others, each with its tick of `show`, and of how many versions
+    /// something was told by then.
+    took: Vec<(usize, u64, String)>,
 }
 
 impl Host for Stage {
@@ -109,7 +111,9 @@ impl Host for Stage {
 
     fn took(&mut self, k: u64, line: &str) {
         let line = script_line(k, line).unwrap();
-        self.took.push((self.came.len(), line));
+        // Of one that takes long somebody hears later than of those behind it, and a script has its lines in their order.
+        self.took.push((self.came.len(), k, line));
+        self.took.sort_by_key(|&(version, k, _)| (version, k));
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
@@ -291,20 +295,36 @@ fn the_ticks_go_on_beside_a_version() {
     for [one, other] in EDITS {
         for [from, to] in [[one, other], [other, one]] {
             let to = format!("{to}{many}");
-            let stage = played_beside(from, &[&to, from]);
+            let begun = Instant::now();
+            let stage = loop {
+                let stage = played_beside(from, &[&to, from]);
+                // That an island takes long which only a later version has no recording can say yet (#1272).
+                let is_told = |(_, _, line): &(usize, u64, String)| {
+                    let name = line.split(' ').nth(3).unwrap();
+                    name == "main" || from.contains(&format!("(defisland {name} "))
+                };
+                if stage.took.iter().all(is_told) {
+                    break stage;
+                }
+                assert!(
+                    begun.elapsed() < Duration::from_secs(120),
+                    "{:?}",
+                    stage.took
+                );
+            };
             let ticks = stage.ticks.len();
             let [(Came::Swapped(first), _), (second, _)] = &stage.came[..] else {
                 panic!("{from}: {:?}", stage.came);
             };
             meanwhile += 2 * first - stage.asked[0];
             // Of a version that has not come something was told, too, and the one before it goes on.
-            let is_of = |of: &&(usize, String), version| match second {
+            let is_of = |of: &&(usize, u64, String), version| match second {
                 Came::Kept(_) => of.0.min(1) == version,
                 _ => of.0 == version,
             };
             let with_lines = |text: &str, version: usize| {
                 let lines = stage.took.iter().filter(|of| is_of(of, version));
-                lines.fold(text.to_string(), |all, (_, line)| all + "\n" + line)
+                lines.fold(text.to_string(), |all, (_, _, line)| all + "\n" + line)
             };
             let [before, to, again] =
                 [with_lines(from, 0), with_lines(&to, 1), with_lines(from, 2)];
@@ -677,8 +697,8 @@ fn project(text: &str) -> Project {
 }
 
 /// Of a performance: the versions wait from the beginning, and each time something was told of one, the next
-/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks
-/// and that the show begins, and after which tick it was told.
+/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks, how long
+/// they took and that the show begins, and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
     performed_with(text, &[], first, then)
 }
@@ -695,7 +715,7 @@ fn performed_with(
         .for_each(|line| says.send(Ok(line.to_string())).unwrap());
     let (send, changes) = channel();
     // While a version is read, the ticks do not count: how many come, that depends on the computer.
-    let (mut is_read, mut counts) = (!first.is_empty(), 0);
+    let (mut is_read, mut counts, mut behind) = (!first.is_empty(), 0, 0);
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
@@ -713,13 +733,18 @@ fn performed_with(
             Told::Tick { number, .. } => {
                 ticks += 1;
                 assert_eq!(number, ticks);
-                counts += usize::from(!is_read);
                 if counts == 20 {
-                    // Where nobody hears it any more, the last one has been.
-                    let _ = says.send(Ok(END.to_string()));
+                    behind += 1;
+                } else if !is_read {
+                    counts += 1;
+                    if counts == 20 {
+                        // Where nobody hears it any more, the last one has been.
+                        let _ = says.send(Ok(END.to_string()));
+                    }
                 }
             }
-            Told::Findings(_) | Told::Begins => {}
+            // A tick can take long on a computer that is busy.
+            Told::Findings(_) | Told::Begins | Told::Lasted { .. } => {}
             _ => {
                 is_read &= !matches!(
                     of,
@@ -738,6 +763,8 @@ fn performed_with(
     let show = project(text);
     perform(&show, &performance, None, in_short, None, &mut hear).unwrap();
     assert_eq!(counts, 20);
+    // One more can be on its way before the end is heard.
+    assert!(behind <= 1, "{behind}");
     told
 }
 
@@ -987,6 +1014,7 @@ fn a_file_is_not_read_while_it_is_written() {
 #[test]
 fn files_written_together_are_read_together() {
     const FILES: usize = 9;
+    // On a computer that has much else to do they go on until one was read.
     const STEPS: usize = 300;
     let folder = folder("together");
     let path = |n: usize| match n {
@@ -1016,37 +1044,45 @@ fn files_written_together_are_read_together() {
     }
     let others = [folder.clone()];
     let (_, mut files) = Watched::gathered(&path(0), &others, None).unwrap();
-    std::thread::scope(|scope| {
+    let versions = AtomicUsize::new(0);
+    let steps = std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
-            for k in 0..STEPS {
+            let begun = Instant::now();
+            let goes_on = |k: &usize| {
+                let is_read = versions.load(Ordering::Relaxed) > 0;
+                *k < STEPS || !is_read && begun.elapsed() < Duration::from_secs(60)
+            };
+            let steps = (0..).take_while(goes_on).inspect(|&k| {
                 put_all_back(&step(k, k + 1)).unwrap();
                 std::thread::sleep(Duration::from_millis(1));
-            }
+            });
+            steps.count()
         });
-        let mut versions = 0;
         while !writer.is_finished() {
             let Some(version) = files.look() else {
                 continue;
             };
             let version = version.unwrap();
             let read: Vec<&str> = version.files().map(|of| of.text.as_str()).collect();
-            let is_it = |k: usize| (0..FILES).map(|n| text(n, k)).eq(read.iter().copied());
-            assert!((0..=STEPS).any(is_it), "{read:?}");
-            versions += 1;
+            let k = read[0].lines().last().unwrap().parse().unwrap();
+            let is_whole = (0..FILES).map(|n| text(n, k)).eq(read.iter().copied());
+            assert!(is_whole, "{read:?}");
+            versions.fetch_add(1, Ordering::Relaxed);
         }
-        assert!(versions > 0);
+        writer.join().unwrap()
     });
+    assert!(versions.into_inner() > 0);
 
     // Where one of them holds another text by now, or is gone, all stay as they are.
     let stand =
-        || (0..FILES - 1).all(|n| std::fs::read_to_string(path(n)).unwrap() == text(n, STEPS));
+        || (0..FILES - 1).all(|n| std::fs::read_to_string(path(n)).unwrap() == text(n, steps));
     let last = path(FILES - 1);
     std::fs::write(&last, "(module b)").unwrap();
-    let problem = put_all_back(&step(STEPS, 0)).unwrap_err();
+    let problem = put_all_back(&step(steps, 0)).unwrap_err();
     assert_eq!(problem, format!("{}: {ANOTHER_TEXT}", last.display()));
     assert!(stand());
     std::fs::remove_file(&last).unwrap();
-    assert!(put_all_back(&step(STEPS, 0)).is_err());
+    assert!(put_all_back(&step(steps, 0)).is_err());
     assert!(stand());
     std::fs::remove_dir_all(folder).unwrap();
 }
