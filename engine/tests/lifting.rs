@@ -179,20 +179,32 @@ fn what_is_lifted_comes_to_some_elements_later() {
         "[i (range 3)] (let [x (bright (if (= i 0) (+ s wide) s) (float i))] (if (= i 0) x (+ 1.0 x)))",
         "[i (range 3)] (let [x (bright (if (= i 1) (+ s wide) s) (float i))] (if (= i 0) x (+ 1.0 x)))",
         "[i (range t)] (+ s (bright (if (= i 1) (+ s wide) s) (float t)))",
+        "[i (range 3)] (let [x (both s (if (= i 1) wide s))] (if (= i 0) x (+ 1.0 x)))",
+        "[i (range 3)] (let [x (both wide (if (= i 1) s wide))] (if (= i 0) x (+ 1.0 x)))",
+        "[i (range t)] (both s (if (= i 1) wide m))",
+        "[i (range t)] (+ s (more (bright s (float i))))",
+        "[i (range 3)] (let [x (more large :by (float i))] (mean (if (= i 0) x (more x)) :else 0.0))",
     ];
     for of in elements {
         let over = |bright: &str| {
             format!(
                 "{bright}
 (let [t (+ (prev t 0) 1) s (generate (pixels 3 2) (fn [p] p.uv.x)) m (generate (pixels 3 2) (fn [p] (float t)))
-      wide (generate (pixels (if (> t 0) 4 3) 2) (fn [p] p.uv.y))]
+      wide (generate (pixels (if (> t 0) 4 3) 2) (fn [p] p.uv.y)) large (generate (pixels 40 30) (fn [p] (* 0.25 (float t))))]
   (for-each {of}))"
             )
         };
-        let lifted = over("(defop bright [(x Float) (k Float)] -> Float (+ x k))");
+        let lifted = over(
+            "(defop bright [(x Float) (k Float)] -> Float (+ x k))
+(defop both [(x Float) (y Float)] -> Float (+ x (* 2.0 y)))
+(defop more [(x Float) :by (by Float :default 2.0)] -> Float (+ x by))",
+        );
         let one_by_one = over(
             "(defop bright [(x (Texture Float)) (k Float)] -> (Texture Float)
-  (generate (size-of x) (fn [p] (+ (texel x p.px) k))))",
+  (generate (size-of x) (fn [p] (+ (texel x p.px) k))))
+(defop both [(x (Texture Float)) (y (Texture Float))] -> (Texture Float) (+ x (* 2.0 y)))
+(defop more [(x (Texture Float)) :by (by Float :default 2.0)] -> (Texture Float)
+  (generate (size-of x) (fn [p] (+ (texel x p.px) by))))",
         );
         assert_eq!(values(&lifted), values(&one_by_one), "{lifted}");
         assert_eq!(on_a_device(&lifted), answer(&lifted), "{lifted}");

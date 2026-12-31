@@ -180,19 +180,17 @@ impl<'t> Walk<'t, '_, '_> {
         args: &'t [usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        let mut generated = match self.generated.remove(&at) {
-            Some(generated) => generated,
-            None => {
-                let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-                // The one of a parameter `_` needs no value.
-                let given = written.filter_map(|&k| self.column((at.0, k)).cloned());
-                let given: Vec<Column> = given.collect();
-                if self.of_one_size(&given.iter().collect::<Vec<_>>(), active) != active {
-                    return Ok(false);
-                }
-                Generated::default()
+        // Lanes that come later have not been asked for their sizes yet.
+        if !self.computes_a_raster(at) {
+            let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+            // The one of a parameter `_` needs no value.
+            let given = written.filter_map(|&k| self.column((at.0, k)).cloned());
+            let given: Vec<Column> = given.collect();
+            if self.of_one_size(&given.iter().collect::<Vec<_>>(), active) != active {
+                return Ok(false);
             }
-        };
+        }
+        let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
         let of = Texelwise::Lifted { defop, args };
         let done = self.all_of(at, of, active, &mut generated)?;
