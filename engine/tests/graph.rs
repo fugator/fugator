@@ -1134,6 +1134,38 @@ fn the_same_text_gives_the_same() {
     });
 }
 
+/// The script of the page finds each node where it stands in the text, counted as a browser counts, with its wires and
+/// what is said of it.
+#[test]
+fn the_script_of_a_page_finds_each_node() {
+    with_each(|text, graph| {
+        let shown = page("a.fuga", text, graph, &Layout::of(graph));
+        let (_, places) = shown.split_once("id=\"places\">").expect("the places");
+        let (places, _) = places.split_once("</script>").expect("their end");
+        let places = Json::read(places).expect("JSON");
+        let places = places.items().expect("a list");
+        assert_eq!(places.len(), graph.nodes.len());
+        let units: Vec<u16> = text.encode_utf16().collect();
+        for (k, (place, node)) in places.iter().zip(&graph.nodes).enumerate() {
+            let at = |name| usize::try_from(place.get(name)?.int()?).ok();
+            let (from, to) = (at("from").expect("a place"), at("to").expect("a place"));
+            let there = String::from_utf16(&units[from..to]).expect("whole characters");
+            assert_eq!(there, text[node.range.clone()], "{node:?} in\n{text}");
+            let wires = place.get("wires").and_then(Json::items).expect("a list");
+            let wires: Vec<i64> = wires.iter().filter_map(Json::int).collect();
+            for (number, wire) in graph.wires.iter().enumerate() {
+                let is_at_it = matches!(wire.to, End::Input(node, _) if node == k)
+                    || wire.from == End::Output(k);
+                assert!(!is_at_it || wires.contains(&(number as i64)), "{text}");
+            }
+            let says = place.get("says").and_then(Json::text).expect("a text");
+            for line in graph.says(k) {
+                assert!(says.contains(&line), "{says} lacks {line} in\n{text}");
+            }
+        }
+    });
+}
+
 /// What the picture holds stands in marks that close, and the page holds the text, character for character.
 #[test]
 fn the_page_holds_the_text_and_the_picture() {

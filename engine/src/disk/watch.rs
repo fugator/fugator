@@ -419,4 +419,50 @@ mod tests {
             assert_eq!(of.is_as_before(read), is_as_before, "{read:?}");
         }
     }
+
+    /// Nobody looks at a file any more once nobody asks what stands there.
+    #[test]
+    fn who_is_not_asked_stops_looking() {
+        /// A file in which nothing ever changes.
+        struct Still(#[expect(dead_code, reason = "it goes with the thread that looks")] Arc<()>);
+
+        impl Reads for Still {
+            type Of = ();
+
+            fn look(&self) -> Look {
+                None
+            }
+
+            fn reads(&self) -> Option<Result<(), String>> {
+                None
+            }
+
+            fn every(&self) -> Duration {
+                Duration::from_millis(1)
+            }
+
+            fn again(&self, _: Option<bool>) -> Option<Duration> {
+                None
+            }
+
+            fn is_as_before(&mut self, _: Option<&()>) -> bool {
+                true
+            }
+        }
+
+        let one = Arc::new(());
+        let watch = Watch::begins(Still(Arc::clone(&one)), None);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            Arc::strong_count(&one),
+            2,
+            "it looks as long as someone asks"
+        );
+        drop(watch);
+        let begun = Instant::now();
+        while Arc::strong_count(&one) > 1 {
+            assert!(begun.elapsed() < Duration::from_secs(20), "it still looks");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
