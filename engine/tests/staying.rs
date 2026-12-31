@@ -45,6 +45,8 @@ struct Counts {
     refuses_rows: AtomicBool,
     /// From how many rasters on it computes nothing, where it does not.
     refuses_from: Mutex<Option<usize>>,
+    /// How often that was.
+    refused: AtomicUsize,
     /// How many it can give before it is gone, where it goes.
     goes_after: Mutex<Option<usize>>,
 }
@@ -115,6 +117,7 @@ impl Keeps {
         }
         let from = *self.counts.refuses_from.lock().unwrap();
         if from.is_some_and(|from| outside.rasters.len() >= from) {
+            self.counts.refused.fetch_add(1, Ordering::Relaxed);
             return Err(Refusal::TooLarge);
         }
         let rasters = outside.rasters.iter();
@@ -279,6 +282,30 @@ fn a_cell_keeps_the_same_where_its_raster_is_too_much_for_the_device() {
         let with_all = of_all.last().expect("there is one").1;
         let asks_more = |&(has_values, asked): &(bool, usize)| has_values && asked > with_all;
         assert!(of_all.iter().any(asks_more), "{text}: {of_all:?}");
+    }
+}
+
+/// What was too much for the device once is not tried again in each tick, where a kernel stays.
+#[test]
+fn what_was_too_much_once_is_not_tried_again() {
+    for of in FEEDBACKS
+        .iter()
+        .filter(|of| of.starts_with("(let [s (generate"))
+    {
+        let text = feedback(of);
+        let program = not_finite::program(&text);
+        let refused = |from: usize| {
+            [6, 9].map(|ticks| {
+                let mut device = Keeps::default();
+                *device.counts.refuses_from.lock().unwrap() = Some(from);
+                let with = run_on(&program, &Recording::ticks(ticks), &mut device);
+                let has_values = matches!(with, Outcome::Values { .. });
+                has_values.then(|| device.counts.refused.load(Ordering::Relaxed))
+            })
+        };
+        let of_all: Vec<_> = (1..40).map(refused).collect();
+        let is_once = |of: &[Option<usize>; 2]| of[0] == of[1] && of[0].is_some_and(|all| all > 0);
+        assert!(of_all.iter().any(is_once), "{text}: {of_all:?}");
     }
 }
 

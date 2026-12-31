@@ -29,10 +29,12 @@ pub(super) struct Settling(RefCell<BTreeMap<usize, Settles>>);
 
 #[derive(Clone, Debug)]
 struct Settles {
-    /// The one from which it comes. As long as that is there, no other one can lie in its place.
+    /// The one from which it comes. No other one can lie in its place as long as this stands here.
     from: Weak<Kernel>,
     kernel: Arc<Kernel>,
     origins: Arc<Origins>,
+    /// For so many texels it was too much for the device.
+    refused: Option<u128>,
 }
 
 impl Clone for Settling {
@@ -76,30 +78,45 @@ fn put_beside(
 }
 
 impl Settling {
-    /// The kernel that comes of this one with these parts beside it, and where its steps come from.
-    fn of(&self, of: &OfATexel, parts: &[Part]) -> (Arc<Kernel>, Arc<Origins>) {
+    /// The kernel that comes of this one with these parts beside it, and where its steps come from; none where that was too much
+    /// for the device for no more texels than these.
+    fn of(
+        &self,
+        of: &OfATexel,
+        parts: &[Part],
+        texels: u128,
+    ) -> Option<(Arc<Kernel>, Arc<Origins>)> {
         let from = &of.ready.kernel;
         let place = Arc::as_ptr(from).addr();
         let mut all = self.0.borrow_mut();
-        if let Some(known) = all.get(&place).filter(|of| of.from.strong_count() > 0) {
-            debug_assert_eq!(
-                *known.kernel,
-                from.or_else(parts),
-                "one kernel gives one value"
-            );
-            return (Arc::clone(&known.kernel), Arc::clone(&known.origins));
+        if !all.contains_key(&place) {
+            all.retain(|_, of| of.from.strong_count() > 0);
         }
-        all.retain(|_, of| of.from.strong_count() > 0);
-        let kernel = Arc::new(from.or_else(parts));
-        let origins = of.ready.origins.with_more_at_the_end(kernel.steps().len());
-        let settles = Settles {
-            from: Arc::downgrade(from),
-            kernel: Arc::clone(&kernel),
-            origins: Arc::new(origins),
-        };
-        let origins = Arc::clone(&settles.origins);
-        all.insert(place, settles);
-        (kernel, origins)
+        let settles = all.entry(place).or_insert_with(|| {
+            let kernel = from.or_else(parts);
+            let origins = of.ready.origins.with_more_at_the_end(kernel.steps().len());
+            Settles {
+                from: Arc::downgrade(from),
+                kernel: Arc::new(kernel),
+                origins: Arc::new(origins),
+                refused: None,
+            }
+        });
+        debug_assert_eq!(
+            *settles.kernel,
+            from.or_else(parts),
+            "one kernel gives one value"
+        );
+        let may_be = settles.refused.is_none_or(|refused| texels < refused);
+        may_be.then(|| (Arc::clone(&settles.kernel), Arc::clone(&settles.origins)))
+    }
+
+    /// The one that comes of this kernel is too much for the device for so many texels.
+    fn is_refused(&self, from: &Arc<Kernel>, texels: u128) {
+        let mut all = self.0.borrow_mut();
+        if let Some(settles) = all.get_mut(&Arc::as_ptr(from).addr()) {
+            settles.refused = Some(texels);
+        }
     }
 }
 
@@ -114,9 +131,6 @@ impl Walk<'_, '_, '_> {
         let Some(parts) = self.beside_what_is_held(of_the_cell, &of.value, size) else {
             return self.texels_of_the_device(&of, size);
         };
-        self.does_more_than_steps();
-        // They are counted already, and what the cell takes is no step of the program.
-        self.more_on_the_device(&of.ready, size.texels() as usize)?;
         let first = of.ready.rasters.len();
         let mut numbers = first..;
         let numbered = parts.iter().map(|part| {
@@ -124,7 +138,13 @@ impl Walk<'_, '_, '_> {
             numbered.map(|(&(k, _), raster)| (k, raster)).collect()
         });
         let numbered: Vec<Part> = numbered.collect();
-        let (kernel, origins) = self.cells.settling.of(&of, &numbered);
+        let texels = size.texels();
+        let Some((kernel, origins)) = self.cells.settling.of(&of, &numbered, texels) else {
+            return self.texels_of_the_device(&of, size);
+        };
+        self.does_more_than_steps();
+        // They are counted already, and what the cell keeps is no step of the program.
+        self.more_on_the_device(&of.ready, texels as usize)?;
         let alone = std::mem::replace(&mut of.ready.kernel, kernel);
         let origins = std::mem::replace(&mut of.ready.origins, origins);
         let held = parts.into_iter().flatten().map(|(_, held)| held);
@@ -132,21 +152,21 @@ impl Walk<'_, '_, '_> {
         let mut given = self.of_the_device(&of.ready, size, true);
         let is_settled = !matches!(given, Err(Refusal::TooLarge));
         if !is_settled {
-            // So much at once is too much for it.
+            self.cells.settling.is_refused(&alone, texels);
             (of.ready.kernel, of.ready.origins) = (alone, origins);
             of.ready.rasters.truncate(first);
             given = self.of_the_device(&of.ready, size, true);
         }
-        let texels = given_for_all(&of.ready, given)?.into_iter();
-        let mut leaves = texels.map(|of| match is_settled {
+        let given = given_for_all(&of.ready, given)?.into_iter();
+        let mut leaves = given.map(|of| match is_settled {
             true => Arc::new(Data::computed_as_finite(of)),
             false => Arc::new(Data::computed(of)),
         });
         if is_settled {
             self.settles.insert(of_the_cell.0);
         }
-        let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
-        Ok(Raster::new(size, Arc::new(texels)))
+        let data = self.data_of(&of.value, &mut leaves, texels as usize);
+        Ok(Raster::new(size, Arc::new(data)))
     }
 
     /// The parts of this value whose numbers can be other ones than finite, each beside what the cell holds of it whose content the

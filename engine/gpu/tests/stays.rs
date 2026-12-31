@@ -441,7 +441,7 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         ),
         (
             "(let [s (+ (prev s r) (/ r (- r r)))] (* 2.0 (- (* 2.0 (+ s r)) s)))",
-            2,
+            6,
         ),
         // Two cells take what light passes give that nobody else reads.
         (
