@@ -1441,6 +1441,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// All that the bodies write down, in the order in which the CPU does: first where state is taken
     /// away, then what ran, then the cells.
     pub(super) fn what_it_writes(&mut self) -> Result<Notes, &'static str> {
+        let mut last = None;
+        let notes = self.what_is_written(&mut last);
+        if let Some(at) = last.filter(|_| notes.is_err()) {
+            self.fails_in_a_tick(at);
+        }
+        notes
+    }
+
+    /// The same, and at which node it is.
+    fn what_is_written(&mut self, last: &mut Option<At>) -> Result<Notes, &'static str> {
         let mut notes = Notes::default();
         let elements = self.elements.as_ref().expect("it has some");
         let marks = elements.marks.clone();
@@ -1448,6 +1458,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (mut ran, mut cells) = (Vec::new(), Vec::new());
         // The first node of a body stands before all others in it.
         for (&at, &mark) in &marks {
+            *last = Some(at);
             let (body, node) = at;
             // The cells of parameters, or of binders, run with the body.
             let with_a_body = |callee: usize| {
@@ -1555,9 +1566,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         for (mark, at) in ran {
+            *last = Some(at);
             self.what_ran(mark, at, &mut notes)?;
         }
         for (mark, at, under, of) in cells {
+            *last = Some(of);
             let held = self.given(of);
             let held = self.with_times_in_words(&held)?;
             // What else counts there counts already: whoever needs the mark needs the value.
@@ -1577,17 +1590,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 notes.add(mark, at, None, Vec::new(), Wrote::Pulse);
                 return Ok(());
             }
-            Role::EveryWhen { branch, .. } => {
-                let context = match branch {
-                    Some(branch) => (self.owner_of(body, *branch)?, *branch),
-                    None => match self.bodies[body].entered {
-                        Entered::In(context, _) => context,
-                        Entered::Outside([None, _]) if self.fed.is_some() => OUTSIDE_ALL,
-                        _ => return Err(NO_KERNEL),
-                    },
-                };
-                let slower = self.slower(at);
-                self.sees_no_gap(at)?;
+            Role::EveryWhen { .. } => {
+                let (context, slower) = self.clock_of(at)?;
                 let elements = self.elements.as_ref().expect("it has some");
                 let [_, due] = elements.every[&at];
                 notes.add(mark, at, None, vec![due], Wrote::Every(context, slower));
@@ -1629,6 +1633,25 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The branch in which this `every-when` runs, and the one around it: where nobody can write them down, or what it
+    /// counts there hangs on a gap, there is no kernel.
+    pub(super) fn clock_of(&self, at: At) -> Result<(At, Option<Slower>), &'static str> {
+        let (body, node) = at;
+        let Role::EveryWhen { branch, .. } = &self.walk.scoped.roles[node] else {
+            unreachable!("an `every-when`")
+        };
+        let context = match branch {
+            Some(branch) => (self.owner_of(body, *branch)?, *branch),
+            None => match self.bodies[body].entered {
+                Entered::In(context, _) => context,
+                Entered::Outside([None, _]) if self.fed.is_some() => OUTSIDE_ALL,
+                _ => return Err(NO_KERNEL),
+            },
+        };
+        self.sees_no_gap(at)?;
+        Ok((context, self.slower(at)))
     }
 
     /// What an `xfade` with a `:time` keeps of each case.

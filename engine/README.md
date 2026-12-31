@@ -593,7 +593,11 @@ where computing it anew takes at most two thousand steps, for all of them togeth
 walk looks at. The row holds for as long as the lists have the same lengths and the ports give values of the same
 kind. Where something is different, the walk computes the tick, and after a few such ticks a new list is made, a long
 one later than a short one. A longer list takes longer to make, all of it in one tick: about ten times as long as a
-tick of the walk. So bodies of elements, which the walk goes through once for all of them, are part of it only as far
+tick of the walk. A program that is larger than one list has one all the same: it holds as many expressions as it has
+room for, or parts of a large one, and the walk computes the others. To find out which takes a few tries that together
+look at a bounded number of parts, some tenths of a second at most.
+
+So bodies of elements, which the walk goes through once for all of them, are part of the list only as far
 as all that is written out for them, with the operators that they call, stays in bounds of the size of the program, and
 as little is written out in vain; the elements of a list in the elements of another are mostly the walk's. Where a body
 has none, or a number that is not finite would go to a cell, the engine
