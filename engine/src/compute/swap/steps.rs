@@ -1,4 +1,4 @@
-//! Where a sequence goes on after a swap (STEP-34, STEP-35, STEP-42 to STEP-55): each step that it stands in has a
+//! Where a sequence goes on after a swap (STEP-34, STEP-35, STEP-42 to STEP-55, STEP-61): each step that it stands in has a
 //! partner in the new version, and there it stands on; or it begins anew.
 
 use std::collections::hash_map::Entry;
@@ -247,6 +247,10 @@ impl<'c, 'v> Both<'c, 'v> {
         {
             return None;
         }
+        let mut stands = steps[..standing].iter().zip(&running);
+        if stands.any(|(&(old, _), &new)| self.happens_twice(old, new)) {
+            return None;
+        }
         let names = running.iter().flat_map(|&step| self.names_behind(step));
         let names: Vec<(usize, bool)> = names.collect();
         let needed = names.iter().filter(|(_, is_needed)| *is_needed);
@@ -278,6 +282,52 @@ impl<'c, 'v> Both<'c, 'v> {
         };
         let stays = &side.checked.staying;
         side.scoped.may_end(side.tree, steps, running, stays)
+    }
+
+    /// Whether something that a sequence in this step of the old version has done would happen again in the new one, where it
+    /// goes on in this one (STEP-61): the partner lies in an action, which waits as a whole. What stands before that
+    /// action with the same text is counted first.
+    fn happens_twice(&self, old: usize, new: usize) -> bool {
+        let [before, now] = self.versions;
+        let mut actions = self.steps[NEW].iter();
+        let whole = actions.find(|&&(node, what)| {
+            matches!(what, What::Acts | What::Unknown) && is_in(now, new, node)
+        });
+        let Some(&(whole, _)) = whole else {
+            return false;
+        };
+        let mut done: HashMap<u32, usize> = HashMap::new();
+        for &leaf in self.leaves_before(OLD, old).into_iter().flatten() {
+            *done.entry(before.code.whole[leaf]).or_default() += 1;
+        }
+        for &leaf in self.leaves_before(NEW, whole).into_iter().flatten() {
+            if let Some(count) = done.get_mut(&now.code.whole[leaf]) {
+                *count = count.saturating_sub(1);
+            }
+        }
+        let nodes = whole..now.side.scoped.ends[whole];
+        let mut inside = self.leaves_in(NEW, nodes).iter();
+        inside.any(|&leaf| {
+            done.get(&now.code.whole[leaf])
+                .is_some_and(|&count| count > 0)
+        })
+    }
+
+    /// The leaves that a sequence in this step has behind it, in the order of the text: all that comes before, but in another
+    /// branch or part.
+    fn leaves_before(&self, side: usize, step: usize) -> Vec<&[usize]> {
+        let mut before = Vec::new();
+        for (form, inside) in self.around(side, step) {
+            let role = &self.versions[side].side.scoped.roles[form];
+            if !matches!(
+                role,
+                Role::If { .. } | Role::Match { .. } | Role::Together(_)
+            ) {
+                before.push(self.leaves_in(side, form..inside));
+            }
+        }
+        before.reverse();
+        before
     }
 
     /// Whether a sequence can stand in all these steps of the new version at once: any two of them lie in two parts of a
@@ -390,17 +440,7 @@ impl<'c, 'v> Both<'c, 'v> {
         }
         // It ended when this step began, or earlier: all that comes before, but in another branch or part.
         for by in behind {
-            let mut before = Vec::new();
-            for (form, inside) in self.around(OLD, steps[by].0) {
-                let role = &old.side.scoped.roles[form];
-                if !matches!(
-                    role,
-                    Role::If { .. } | Role::Match { .. } | Role::Together(_)
-                ) {
-                    before.push(self.leaves_in(OLD, form..inside));
-                }
-            }
-            for leaves in before.into_iter().rev() {
+            for leaves in self.leaves_before(OLD, steps[by].0) {
                 note(leaves, by);
             }
         }

@@ -136,7 +136,36 @@ pub(crate) fn said(sides: [Side<'_>; 2]) -> Result<Said, &'static str> {
     Ok(out)
 }
 
+impl Step {
+    /// Whether the way of a hint that goes this step goes this other one, too: that to each element goes to any (SWAP-49).
+    pub(super) fn goes(&self, other: &Step) -> bool {
+        let is_any = self.into == Into::EachElement && other.into != Into::Call;
+        self.node == other.node && (is_any || self.into == other.into)
+    }
+}
+
 impl Hints {
+    /// Through how many calls the way of one of these leads at most.
+    pub(super) fn longest(&self) -> usize {
+        let named = self.moves.iter().flat_map(|of| &of.named);
+        let calls = named.map(|of| of.way.iter().filter(|step| step.into == Into::Call).count());
+        calls.max().unwrap_or(0)
+    }
+
+    /// The keys of the elements that they name, each once.
+    pub(super) fn keys(&self) -> Vec<Key> {
+        let mut out = Vec::new();
+        let steps = (self.moves.iter()).flat_map(|of| of.named.iter().flat_map(|of| &of.way));
+        for step in steps {
+            if let Into::Element(key) = &step.into
+                && !out.contains(key)
+            {
+                out.push(key.clone());
+            }
+        }
+        out
+    }
+
     pub(crate) fn are_none(&self) -> bool {
         self.moves.is_empty() && self.same.is_empty() && self.kin.is_empty()
     }

@@ -8,7 +8,7 @@
 //! A loop is left there, and without state it begins anew for the lanes that go on.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::Loop;
@@ -25,7 +25,7 @@ impl Lack {
     /// What fails with this text (FAIL-14, FAIL-18).
     pub(super) fn of(text: &str) -> Lack {
         Lack {
-            text: Rc::from(text),
+            text: Arc::from(text),
             unfinished: false,
             is_too_deep: false,
         }
@@ -311,7 +311,7 @@ impl<'t> Walk<'t, '_, '_> {
                 };
                 let waits = (0..lanes.len()).map(|lane| lanes[lane] && !has_begun(lane));
                 let waits: Vec<bool> = waits.collect();
-                let around = self.length(instance, node);
+                let around = self.lapse(instance, node);
                 self.add_up(at, &around, &waits, &vec![false; waits.len()]);
             }
             _ => {}
@@ -438,6 +438,11 @@ impl<'t> Walk<'t, '_, '_> {
             Some(Loop::Mixing(_)) => self.lacks_in_the_mixing(at, active.len()),
             // It stands there and goes on later (STEP-30, STEP-31, STATES-31 to STATES-33).
             Some(Loop::Sequence(_) | Loop::States(_)) => return Ok(false),
+            Some(of @ Loop::Gathering { .. }) => {
+                let around = of.lanes_of_the_calls().expect("all lanes call at once");
+                let why = self.lacks_of_the_applied(at, &of.calls_in(active));
+                first_of_each(why, &around, active.len())
+            }
             Some(of) => match of.lanes_of_the_calls() {
                 None => return Ok(false),
                 Some(around) => {
@@ -461,8 +466,8 @@ impl<'t> Walk<'t, '_, '_> {
         let goes_on = self.missing(at, active).contains(&true);
         match self.loops.get(&at) {
             None => {}
-            // Its lanes go on side by side, and what the elements have computed stays.
-            Some(Loop::Steps(_) | Loop::Each(_)) if goes_on => {}
+            // Its lanes go on side by side, and what the elements or the other steps have computed stays.
+            Some(Loop::Steps(_) | Loop::Each(_) | Loop::Gathering { .. }) if goes_on => {}
             Some(Loop::Each(_)) => self.leaves_the_elements(at),
             Some(_) => self.begins_anew(at),
         }
@@ -471,6 +476,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Takes away what the loop at this node has computed. It begins again for the lanes that are not done.
     pub(super) fn begins_anew(&mut self, at: Key) {
+        self.is_at_the_end(at, 0, false);
         self.loops.remove(&at);
         self.leave(at);
         // An `xfade` has its branches, whose values are mixed anew.

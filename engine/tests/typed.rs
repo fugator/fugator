@@ -90,7 +90,7 @@ fn a_comment_is_no_value() {
 #[test]
 fn a_field_stands_where_its_text_does() {
     let mut found = [0; 3];
-    for text in programs().iter().step_by(12) {
+    for (_, text) in programs().iter().filter(|(k, _)| k % 12 == 0) {
         let Ok(graph) = of_text(text) else { continue };
         for field in fields(text, &graph) {
             let node = &graph.nodes[graph.node_of(&field).expect("it stands at one")];

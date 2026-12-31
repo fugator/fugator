@@ -19,7 +19,6 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::Key;
@@ -141,7 +140,7 @@ impl Ready {
         for raster in &mut self.rasters {
             raster.texels().bring()?;
             if let Some(cases) = raster.texels().here().cases() {
-                *raster = Raster::new(raster.size, Rc::new(numbers_of(cases)));
+                *raster = Raster::new(raster.size, Arc::new(numbers_of(cases)));
             }
         }
         Ok(())
@@ -162,7 +161,7 @@ enum Which<'h> {
     /// That of this image.
     Image(usize),
     /// One of these two.
-    One(&'h Rc<[Held; 2]>),
+    One(&'h Arc<[Held; 2]>),
 }
 
 /// What a kernel computes over a raster, and none where only each of the two that a choice has gives something.
@@ -203,7 +202,7 @@ pub(super) enum Slower {
 #[derive(Clone)]
 pub(super) struct Callee {
     pub(super) base: usize,
-    pub(super) types: Rc<Types>,
+    pub(super) types: Arc<Types>,
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
@@ -226,7 +225,7 @@ pub(super) struct Body {
     pub(super) code: Range<usize>,
     /// Whether it is that of `main`: then the first node is not that of the body, but one in it.
     pub(super) is_main: bool,
-    types: Rc<Types>,
+    types: Arc<Types>,
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
@@ -268,7 +267,7 @@ impl Body {
         Body {
             code,
             is_main: false,
-            types: Rc::default(),
+            types: Arc::default(),
             around: Around::Outside(TOP, 0),
             entered: Entered::Outside([None, None]),
             slower: None,
@@ -339,7 +338,7 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// The choices between several rasters ([`super::picked`]), the rasters that stand behind each other for them, by the
     /// numbers of their images, and which raster each of those stands for.
     pub(super) picks: Vec<Pick>,
-    pub(super) behind_each_other: BTreeMap<Rc<[usize]>, Option<Rc<Shape>>>,
+    pub(super) behind_each_other: BTreeMap<Arc<[usize]>, Option<Arc<Shape>>>,
     pub(super) copies: Vec<(usize, usize)>,
     /// The images of a folder from which each texel chooses, by the source and their place.
     pub(super) pictures: BTreeMap<(usize, usize), usize>,
@@ -446,7 +445,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let slower = self.slower(at.0, at.1);
         let callee = Callee {
             base,
-            types: Rc::new(types),
+            types: Arc::new(types),
             // It captures nothing, and without state it reads no other context (GPU-31).
             around: Around::Outside(TOP, 0),
             entered: Entered::Inside,
@@ -486,7 +485,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             builder.bodies.push(Body {
                 code: node..node,
                 is_main: false,
-                types: Rc::default(),
+                types: Arc::default(),
                 around: Around::Outside(instance, lane),
                 entered: Entered::Inside,
                 slower: None,
@@ -529,7 +528,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let context = [callee.branch, callee.reader];
         Ok(Callee {
             base: callee.base,
-            types: Rc::new(callee.types),
+            types: Arc::new(callee.types),
             around: Around::Outside(of.origin.instance, of.lane),
             entered: Entered::Outside(context.map(|of| of.map(|(key, lanes)| (key, lanes[0])))),
             slower: (callee.slower).map(|(key, lanes)| Slower::Outside(key, lanes[0])),
@@ -801,7 +800,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         match &column.data {
             Data::Raster(rasters) => {
                 let image = self.image(rasters[lane].clone())?;
-                let shape = Rc::clone(&self.images[image].shape);
+                let shape = Arc::clone(&self.images[image].shape);
                 self.at_the_place(&shape)
             }
             data => self.held_outside(data, lane, Type::Unknown),
@@ -960,7 +959,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         };
         let texel = self.over_a_raster(raster, &mut |builder, which| {
             let (shape, chosen) = match which {
-                Which::Image(image) => (Rc::clone(&builder.images[image].shape), None),
+                Which::Image(image) => (Arc::clone(&builder.images[image].shape), None),
                 Which::One(two) => match builder.picked(two)? {
                     Some(picked) => (picked.shape, Some(picked.chosen)),
                     None => return Ok(None),
@@ -1324,6 +1323,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     }
                     false => here(&lists),
                 }
+            }
+            // It has no value where a name from outside has none that it reads anywhere (FAIL-02), also where no call comes
+            // there. What a GPU body asks for it says before.
+            Role::Fn { .. } if self.fed.is_some() => {
+                let captured = self.walk.scoped.captures(node);
+                let there = captured.filter_map(|k| match self.owner(body, k) {
+                    Around::Body(owner) => Some((owner, k)),
+                    Around::Outside(..) => None,
+                });
+                there.collect()
             }
             Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
@@ -2051,7 +2060,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     ) -> Result<usize, &'static str> {
         let of = Callee {
             base: node,
-            types: Rc::default(),
+            types: Arc::default(),
             around: Around::Body(body),
             entered: self.bodies[body].entered,
             slower: self.slower((body, node)),
@@ -2162,7 +2171,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let is_a_name = matches!(self.walk.scoped.roles[node], Role::Bare { .. });
         Callee {
             base,
-            types: Rc::new(types),
+            types: Arc::new(types),
             around: Around::Body(body),
             entered: self.context(body, branch, reader),
             slower: self.slower(at),

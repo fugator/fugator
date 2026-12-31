@@ -19,10 +19,12 @@ impl Checker<'_, '_> {
             // Its first argument says over what it goes (LIB-45, FAIL-31, FAIL-32).
             Generic::OrElse | Generic::AndThen => {
                 let out = self.types.left(self.line(id), Left::Waits);
-                let given = args.iter().map(|&arg| self.typ(arg));
-                self.followers.push(given.chain([out]).collect());
+                let first = self.typ(args[0]);
+                let others = args[1..].iter().map(|&arg| self.typ(arg));
+                self.followers.push((first, others.chain([out]).collect()));
+                self.taken_apart.push(first);
                 self.soon(Later::OverEither {
-                    first: self.typ(args[0]),
+                    first,
                     of,
                     node: id,
                     out,

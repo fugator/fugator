@@ -272,8 +272,8 @@ impl Wall {
         (self.since, self.came, self.is_new) = (now, now, true);
     }
 
-    /// A tick says whether `Panic` is on. What comes meanwhile it keeps, so that behind it the wall shows what it would
-    /// show without.
+    /// `Panic` is on from now on, or off again, as `show` says it, not a picture. What comes meanwhile it keeps, so that
+    /// behind it the wall shows what it would show without.
     pub fn is_put_out(&mut self, is_dark: bool) {
         self.is_new |= self.is_dark != is_dark;
         self.is_dark = is_dark;

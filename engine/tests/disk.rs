@@ -82,6 +82,7 @@ fn performed(
     let (change, changes) = channel();
     let performance = Performance {
         size: Size::Of(4, 2),
+        keeps_up: false,
         ticks: Some(ticks),
         lines: &lines,
         writes,
@@ -165,11 +166,16 @@ fn hints(findings: &[Placed]) -> Vec<u32> {
 /// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
 fn is_as_recorded(text: &str, told: &[Told]) {
     let mut recording = text.to_string();
-    for of in told {
-        if let Told::Heard { at, line, .. } = of {
-            recording += "\n";
-            recording += &script_line(*at, line).unwrap();
-        }
+    let lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    let mut lines: Vec<_> = lines.collect();
+    // How long a tick has computed is told when it has ended (LAG-34).
+    lines.sort_by_key(|of| of.0);
+    for (at, line) in lines {
+        recording += "\n";
+        recording += &script_line(at, line).unwrap();
     }
     let played: Vec<&str> = told.iter().filter_map(value).collect();
     assert_eq!(rehearsed(&recording, played.len()), played);

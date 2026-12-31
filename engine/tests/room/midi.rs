@@ -126,6 +126,76 @@ fn what_is_gone_holds_no_note() {
     is_as_recorded(HELD, &told);
 }
 
+/// PLUG-20: a key that nobody held there before, or one of another instrument or another channel, ends no note when it goes
+/// up.
+#[test]
+fn a_note_that_is_not_held_does_not_end() {
+    let room = Room::default();
+    let told = room.performed(HELD, |ticks, _| {
+        match ticks {
+            3 => room.plays(0, [NOTE_OFF, 60, 90]),
+            5 => room.plays(1, [NOTE_ON, 60, 127]),
+            10 => {
+                room.plays(0, [NOTE_OFF, 60, 90]);
+                room.plays(1, [NOTE_ON | 1, 60, 0]);
+                room.plays(1, [NOTE_OFF, 61, 90]);
+            }
+            15 => {
+                room.plays(1, [NOTE_OFF, 60, 90]);
+                room.plays(1, [NOTE_OFF, 60, 90]);
+            }
+            20 => return Next::Ends,
+            _ => {}
+        }
+        Next::Plays
+    });
+    let is = ["tasten notes (NoteOn 60 1.0)", "tasten notes (NoteOff 60)"];
+    assert_eq!(heard(&told), is);
+    assert_eq!(values(&told).first(), values(&told).last());
+    is_as_recorded(HELD, &told);
+}
+
+/// PLUG-20: a note that began twice on one instrument, as in a sequencer whose notes overlap, ends twice, and no more often.
+#[test]
+fn a_note_that_began_twice_ends_twice() {
+    let room = Room::default();
+    let told = room.performed(HELD, |ticks, _| {
+        match ticks {
+            3 | 5 => room.plays(0, [NOTE_ON, 60, 127]),
+            8 | 11 | 14 => room.plays(0, [NOTE_OFF, 60, 90]),
+            20 => return Next::Ends,
+            _ => {}
+        }
+        Next::Plays
+    });
+    let [on, off] = ["tasten notes (NoteOn 60 1.0)", "tasten notes (NoteOff 60)"];
+    assert_eq!(heard(&told), [on, on, off, off]);
+    assert_eq!(values(&told).first(), values(&told).last());
+    is_as_recorded(HELD, &told);
+}
+
+/// DEVICE-42: an instrument that disappears lets go of a note once, however often it began, and not of one that ended last.
+#[test]
+fn a_note_that_began_twice_is_let_go_of_once() {
+    let [on, off] = ["tasten notes (NoteOn 60 1.0)", "tasten notes (NoteOff 60)"];
+    for ends in [false, true] {
+        let room = Room::default();
+        let told = room.performed(HELD, |ticks, _| {
+            match ticks {
+                3 | 5 => room.plays(0, [NOTE_ON, 60, 127]),
+                8 if ends => room.plays(0, [NOTE_OFF, 60, 90]),
+                11 => room.played.lock().unwrap().push(Midi::Gone { from: 0 }),
+                14 => room.plays(0, [NOTE_OFF, 60, 90]),
+                20 => return Next::Ends,
+                _ => {}
+            }
+            Next::Plays
+        });
+        assert_eq!(heard(&told), [on, on, off]);
+        is_as_recorded(HELD, &told);
+    }
+}
+
 /// DEVICE-26: a `MidiIn` without a name stands for all of them, so a person hears when they are others, and the program
 /// hears nothing of it.
 #[test]
@@ -269,6 +339,58 @@ fn a_note_ends_where_its_turn_is_not_known() {
     });
 }
 
+/// FALLBACK-21: so it does where the sequence waits at a step that only something without a value could end, and only of what
+/// comes behind that step: not where the step has something else that can end it, or where nothing is broken.
+#[test]
+fn a_note_ends_where_nothing_can_end_a_step() {
+    let begins = "(send (NoteOn 60 0.5) -> synth)";
+    let (ends, broken) = ("(send (NoteOff 60) -> synth)", "(raise \"kaputt\")");
+    let lasts = |show: &str| {
+        let text = format!(
+            "(MidiOut synth :device \"K3\")\n\
+             (MidiOut bass :device \"Moog\")\n\
+             (defop wartet [] -> Unit (sequence (wait-for (< {broken} 1))))\n{show}"
+        );
+        let room = Room::default();
+        room.performed(&text, |ticks, _| match ticks {
+            100 => Next::Ends,
+            _ => Next::Plays,
+        });
+        lasted(&room).unwrap()
+    };
+    let hang = [
+        format!("(sequence {begins} (wait {broken}) {ends})"),
+        format!(
+            "(sequence {begins} (stay 1 :until (< {broken} 1) :for {broken}) (do {ends} (stay 2)))"
+        ),
+        format!("(sequence {begins} (let [weg (wait-for (< {broken} 1))] {ends}))"),
+        format!("(sequence {begins} (wartet) {ends})"),
+        format!("(sequence {begins} (together (wartet) (wait 0.1)) {ends})"),
+        format!("(sequence (repeat {begins} (wait-for (< {broken} 1))))"),
+        format!("(sequence (repeat :times 2 {begins} (wartet)))"),
+    ];
+    let hold = [
+        format!("(sequence {begins} (let [weg (wait-for (< {broken} 1) :timeout 9.0)] {ends}))"),
+        format!("(sequence {begins} (let [weg (wait-for (< 2 1) :timeout {broken})] {ends}))"),
+        format!("(sequence {begins} (stay 1) {ends})"),
+        format!("(sequence {begins} (wartet) (send (NoteOff 60) -> bass))"),
+        format!("(sequence {begins} (if (< 1 2) (wartet) {ends}))"),
+        format!("(sequence {begins} (together (wartet) (sequence (wait 9.0) {ends})))"),
+        format!("(sequence (repeat :times 1 {begins} (wartet)))"),
+    ];
+    std::thread::scope(|scope| {
+        let all = hang.iter().chain(&hold);
+        let all: Vec<_> = all.map(|show| scope.spawn(|| lasts(show))).collect();
+        for (k, lasted) in all.into_iter().enumerate() {
+            let lasted = lasted.join().unwrap();
+            match hang.get(k) {
+                Some(show) => assert!(is_a_second(lasted), "{show} {lasted:?}"),
+                None => assert!(lasted > Duration::from_millis(1500), "{k} {lasted:?}"),
+            }
+        }
+    });
+}
+
 /// STEP-57: a step that ends by its time in any case says when what comes behind it has its turn, whatever else it waits
 /// for.
 #[test]
@@ -366,6 +488,83 @@ fn one_that_is_not_there_gets_nothing() {
     assert!(values(&told).len() > 30);
     // The first one that went out is from a tick after those that were lost.
     assert!(room.sent()[0][2] > 30, "{:?}", room.sent());
+}
+
+/// PLUG-19: once an instrument is back, first each note ends there whose end was lost, once. One that the program still holds
+/// sounds on, and one that began meanwhile has none to end.
+#[test]
+fn a_note_ends_late_whose_end_was_lost() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (let [n (+ (prev n 0) 1)]\n\
+          (when (= n 1) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOn 64 1.0) -> synth) (send (NoteOn 67 1.0) -> synth)))\n\
+          (when (or (= n 25) (= n 27)) (send (NoteOff 67) -> synth))\n\
+          (when (= n 26) (do (send (NoteOff 60) -> synth) (send (NoteOn 72 1.0) -> synth)))\n\
+          (when (= n 28) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOff 72) -> synth)))\n\
+          n)";
+    let room = Room::default();
+    let mut back = None;
+    room.performed(text, |ticks, told| {
+        match ticks {
+            10 => {
+                room.is_empty.store(true, Ordering::Relaxed);
+                *room.problem.lock().unwrap() = Some("pulled out".to_string());
+            }
+            // Until then nothing has ended there.
+            35 => {
+                assert_eq!(room.sent().len(), 3);
+                room.is_empty.store(false, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        let states = states(told, "synth");
+        if ticks > 35 && matches!(states.last(), Some(State::Open(_))) {
+            let since = *back.get_or_insert(ticks);
+            if ticks > since + 10 {
+                return Next::Ends;
+            }
+        }
+        Next::Plays
+    });
+    let notes = [60, 64, 67].map(|note| [NOTE_ON, note, 127]);
+    let ends = [67, 60, 64].map(|note| [NOTE_OFF, note, 0]);
+    // The last one ends with the program.
+    assert_eq!(room.sent(), [notes, ends].concat());
+}
+
+/// PLUG-19: that it is gone is known a little late, so the end of a note may be lost that went out just before. One that
+/// ended long before gets nothing more, nor does one that began anew.
+#[test]
+fn a_note_ends_again_whose_end_may_be_lost() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (let [n (+ (prev n 0) 1)]\n\
+          (when (= n 1) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOn 62 1.0) -> synth) (send (NoteOn 64 1.0) -> synth)))\n\
+          (when (= n 2) (send (NoteOff 60) -> synth))\n\
+          (when (= n 58) (send (NoteOff 62) -> synth))\n\
+          (when (= n 59) (do (send (NoteOn 62 1.0) -> synth) (send (NoteOff 64) -> synth)))\n\
+          n)";
+    let room = Room::default();
+    let mut back = None;
+    room.performed(text, |ticks, told| {
+        if ticks == 60 {
+            room.is_empty.store(true, Ordering::Relaxed);
+            *room.problem.lock().unwrap() = Some("pulled out".to_string());
+        }
+        let states = states(told, "synth");
+        if matches!(states.last(), Some(State::Gone(_))) {
+            room.is_empty.store(false, Ordering::Relaxed);
+        } else if ticks > 60 && states.len() > 1 {
+            let since = *back.get_or_insert(ticks);
+            if ticks > since + 10 {
+                return Next::Ends;
+            }
+        }
+        Next::Plays
+    });
+    let [on, off] =
+        [(NOTE_ON, 127), (NOTE_OFF, 0)].map(|(kind, last)| move |note| [kind, note, last]);
+    let before = [on(60), on(62), on(64), off(60), off(62), on(62), off(64)];
+    // The last one ends with the program.
+    assert_eq!(room.sent(), [&before[..], &[off(64), off(62)]].concat());
 }
 
 /// A desk with two controls, the second in a declaration of its own.

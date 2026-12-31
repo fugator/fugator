@@ -10,6 +10,7 @@ mod rasters;
 
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, run_in_blocks};
+use std::time::Duration;
 
 /// Every raster in blocks, also one of a single texel.
 fn on(threads: usize) -> Blocks {
@@ -21,6 +22,8 @@ fn on(threads: usize) -> Blocks {
         stands: true,
         samples: true,
         ahead: true,
+        beside: Duration::ZERO,
+        apart: Duration::ZERO,
     }
 }
 

@@ -24,7 +24,7 @@ mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
@@ -88,7 +88,7 @@ pub(super) struct Stood {
     /// The lanes in which it stands.
     lanes: Vec<bool>,
     /// What it gives there. In other lanes that says nothing.
-    value: Rc<Column>,
+    value: Arc<Column>,
     /// In the order in which each lane comes to them.
     read: Vec<Read>,
     /// What it has read of the tick.
@@ -118,10 +118,10 @@ struct Read {
     /// In which of its own lanes it did.
     lanes: Vec<bool>,
     /// The lanes there in which it did.
-    there: Rc<[bool]>,
+    there: Mask,
     /// For each of its lanes the one there that it sees; none in its own instance.
     sees: Option<Lanes>,
-    value: Rc<Column>,
+    value: Arc<Column>,
     /// Whether it needed the value, once it comes to it in all of these lanes: a kernel looks at some that no texel
     /// needs.
     needed: bool,
@@ -132,13 +132,13 @@ struct Read {
 enum Found {
     Message(Column),
     /// Its start value, and that of the port, where that is the one.
-    Start(Option<Rc<Column>>),
+    Start(Option<Arc<Column>>),
 }
 
 /// What the walk reads at a place for an expression that may stand.
 struct Noted {
     at: Key,
-    there: Rc<[bool]>,
+    there: Mask,
     needed: bool,
 }
 
@@ -186,7 +186,7 @@ pub(super) enum Next {
     /// It has its value.
     Stood,
     /// It is computed in these lanes, and has this number. Whether that begins now.
-    IsComputed(Rc<[bool]>, usize, bool),
+    IsComputed(Mask, usize, bool),
 }
 
 /// The expressions that may stand and are begun.
@@ -203,7 +203,7 @@ pub(super) struct Opens {
 }
 
 /// Two values that were compared. As long as they are held here, no other one can lie where they do.
-type Compared = [Rc<Column>; 2];
+type Compared = [Arc<Column>; 2];
 
 impl Opens {
     /// From here on the walk computes a part of the one with this number.
@@ -225,15 +225,15 @@ impl Opens {
     }
 
     /// Whether these two are the same in all lanes, if someone has found out in this tick.
-    fn are_the_same(&self, then: &Rc<Column>, now: &Rc<Column>) -> Option<bool> {
+    fn are_the_same(&self, then: &Arc<Column>, now: &Arc<Column>) -> Option<bool> {
         let compared = self.compared.borrow();
-        let found = compared.get(&[Rc::as_ptr(then), Rc::as_ptr(now)]);
+        let found = compared.get(&[Arc::as_ptr(then), Arc::as_ptr(now)]);
         found.map(|&(_, is_same)| is_same)
     }
 
-    fn were_compared(&self, then: &Rc<Column>, now: &Rc<Column>, is_same: bool) {
-        let at = [Rc::as_ptr(then), Rc::as_ptr(now)];
-        let held = [Rc::clone(then), Rc::clone(now)];
+    fn were_compared(&self, then: &Arc<Column>, now: &Arc<Column>, is_same: bool) {
+        let at = [Arc::as_ptr(then), Arc::as_ptr(now)];
+        let held = [Arc::clone(then), Arc::clone(now)];
         self.compared.borrow_mut().insert(at, (held, is_same));
     }
 
@@ -346,7 +346,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         around: usize,
-        active: &Rc<[bool]>,
+        active: &Mask,
     ) -> Result<Next, &'static str> {
         if !self.opens.is_last(at) {
             self.open(at, around, active);
@@ -358,7 +358,7 @@ impl Walk<'_, '_, '_> {
                 match &mut open.stage {
                     Stage::IsComputed(has_begun) => {
                         let begins = !std::mem::replace(has_begun, true);
-                        let lanes = Rc::clone(active);
+                        let lanes = active.clone();
                         #[cfg(test)]
                         if begins {
                             tests::is_computed(self.tree, at, &lanes);
@@ -505,7 +505,7 @@ impl Walk<'_, '_, '_> {
             self.note_for(around, Some(at.0), &task, read.needed && is_sure);
         }
         let stay_there = is_there && pairs.iter().all(|&[then, now]| then == now);
-        if stay_there && Rc::ptr_eq(value, &read.value) {
+        if stay_there && Arc::ptr_eq(value, &read.value) {
             return (stands, None);
         }
         for (&lane, &[then, now]) in lanes.iter().zip(&pairs) {
@@ -561,11 +561,11 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         stands: &[bool],
-        active: &Rc<[bool]>,
+        active: &Mask,
     ) -> Result<Next, &'static str> {
         let (instance, id) = at;
         let stood = &self.cells.stood[&at];
-        let (value, own) = (Rc::clone(&stood.value), stood.own);
+        let (value, own) = (Arc::clone(&stood.value), stood.own);
         let all_stand = stands == &active[..] && value.active == *active;
         if stands.contains(&true) {
             self.weigh(at, &value)?;
@@ -643,7 +643,7 @@ impl Walk<'_, '_, '_> {
             if let Some(stood) = stood {
                 // The same value once more: the one before stays, as those that have read it know that one.
                 let frame = self.frames.get_mut(&at.0).expect("it computes");
-                frame.share(at.1, Rc::clone(&stood.value));
+                frame.share(at.1, Arc::clone(&stood.value));
                 self.cells.stood.insert(at, stood);
                 return;
             }
@@ -683,7 +683,7 @@ impl Walk<'_, '_, '_> {
         before: Option<Stood>,
     ) -> Option<Stood> {
         let (instance, id) = at;
-        let value = Rc::clone(self.frames[&instance].shared(id)?);
+        let value = Arc::clone(self.frames[&instance].shared(id)?);
         if open.moves || !can_stand(&value.data) || self.strays.contains(&at) {
             return None;
         }
@@ -706,7 +706,7 @@ impl Walk<'_, '_, '_> {
                 },
                 there: noted.there,
                 sees,
-                value: Rc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
+                value: Arc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
                 needed: noted.needed,
             });
         }
@@ -776,7 +776,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn note_what_moves(&self, node: usize, is_slower: bool) {
         let of = match self.scoped.roles[node] {
             Role::Moment(Moment::TickDt | Moment::TickRate) if !is_slower => {
-                Some(OfTheTick::Length(self.turn.tick_dt()))
+                Some(OfTheTick::Length(self.turn.lapse().dt))
             }
             Role::Read(read) | Role::Fired(read) => {
                 let found = self.found_at(read).map(|found| match found {
@@ -820,7 +820,7 @@ impl Walk<'_, '_, '_> {
 
     fn is_as_then(&self, of: &OfTheTick) -> bool {
         match of {
-            OfTheTick::Length(length) => *length == self.turn.tick_dt(),
+            OfTheTick::Length(length) => *length == self.turn.lapse().dt,
             OfTheTick::Port(read, then) => match (then, self.found_again(*read)) {
                 (Found::Start(_), Ok(None)) => true,
                 (Found::Message(then), Ok(Some(now))) => {
@@ -890,9 +890,9 @@ impl Open {
             return;
         }
         // Each lane comes to it once.
-        let there: Rc<[bool]> = match known.as_deref() {
+        let there: Mask = match known.as_deref() {
             Some(known) => without(&task.active, known).into(),
-            None => Rc::clone(&task.active),
+            None => task.active.clone(),
         };
         let is_there = |noted: &Noted| noted.at == task.at && within(&there, &noted.there);
         match needed {
@@ -943,7 +943,7 @@ impl Stood {
         let mut value = Column::clone(&self.value);
         let most = from.iter().max().map_or(0, |&lane| lane + 1);
         value.grow(most.max(value.active.len()));
-        self.value = Rc::new(value.over(from));
+        self.value = Arc::new(value.over(from));
         self.lanes = lanes;
         let stay = from.iter().enumerate().all(|(lane, &from)| lane == from);
         for read in &mut self.read {
@@ -1020,7 +1020,7 @@ impl Stood {
                 // Where it stood before and has no value now, that is what stood.
                 now.active = of_both(&now.active, &stands).into();
                 Column::keep(&mut value, now);
-                Rc::new(value.expect("it holds what was put there"))
+                Arc::new(value.expect("it holds what was put there"))
             }
         };
         before.read.extend(self.read);
@@ -1135,7 +1135,7 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
             }
             same
         }
-        (Data::List(a), Data::List(b)) if Rc::ptr_eq(&a.of, &b.of) => {
+        (Data::List(a), Data::List(b)) if Arc::ptr_eq(&a.of, &b.of) => {
             let same = |&[i, j]: &[usize; 2]| a.spans[i] == b.spans[j];
             lanes.iter().map(same).collect()
         }

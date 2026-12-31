@@ -29,6 +29,12 @@ Der Wert hat den Typ des `Stored`; eine Zahl ohne Punkt ist ein `Float`, wo er e
 ;; @ 0 hell :stored 2
 ```
 
+```fuga clean value=2.5
+(Stored hell :type Float :else 0.5)
+(stored hell)
+;; @ 0 hell :stored 2.5
+```
+
 ```fuga clean value=[2|3]
 (defrecord Lauf (nr Int))
 (defop lauf [(n Int)] -> Lauf (Lauf :nr n))

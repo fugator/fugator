@@ -20,8 +20,10 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod asleep;
 mod audio;
 mod bare;
+pub mod behind;
 mod beside;
 mod block;
 pub mod blocks;
@@ -49,11 +51,13 @@ pub mod edit;
 mod effect;
 mod exact;
 mod fallback;
+pub mod figure;
 pub mod files;
 mod finite;
 pub mod glance;
 pub mod graph;
 mod half;
+mod healed;
 mod heard;
 mod hints;
 mod identity;
@@ -76,6 +80,7 @@ mod light;
 pub mod lighting;
 pub mod line;
 pub mod mapping;
+mod mask;
 pub mod mcp;
 mod meaning;
 mod meant;
@@ -94,6 +99,7 @@ mod nodes;
 mod noise;
 mod op;
 pub mod osc;
+mod pace;
 mod pan;
 mod part;
 pub mod picture;
@@ -102,6 +108,7 @@ mod port;
 pub mod project;
 pub mod read;
 pub mod reading;
+pub mod refresh;
 mod row;
 mod sampled;
 mod scope;
@@ -138,13 +145,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::iter;
 use std::ops::{ControlFlow, Range};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use block::Versions;
 use check::TypeAt;
 use civil::Setting;
 use column::Names;
+use healed::Said;
 use kernel::{Blocks, By};
 use lettering::Layout;
 use medium::Medium;
@@ -222,9 +229,9 @@ pub enum Input {
     Script {
         /// The line as it is written.
         line: String,
-        /// The module in whose text it stands, by its number in the block, counted from 0: that one reads
-        /// the names in its value (`72-sources`). A line that comes in while a program plays stands behind the
-        /// text, where the recording of the run holds it, and so in the last module.
+        /// The module in whose text it stands, by its number in the block, counted from 0: that one reads the names in its
+        /// value, and those that it does not see the module of what the line names (ADR-0186). A line that comes in while a
+        /// program plays stands behind the text, where the recording of the run holds it, and so in the last module.
         module: usize,
     },
 }
@@ -393,7 +400,8 @@ pub struct Voice {
     pub factor: f32,
     /// Where each `pan` has put it, from -1.0 on the left to 1.0 on the right, the inner one first (STEREO-47, STEREO-51).
     pub places: Vec<f32>,
-    /// Which `audio` gives it (FILE-12): the way there from outside. Voices of one tick with the same way are the
+    /// Which `audio` gives it (FILE-12): the way there from outside, and before it that to the element for which a function
+    /// from outside of that gives it. Voices of one tick with the same way are the
     /// same `audio` several times, in this order (FILE-96). It holds for one version of the program: in the next one
     /// the nodes have other numbers.
     pub call: Vec<Step>,
@@ -403,7 +411,7 @@ pub struct Voice {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     /// The node of the `audio` itself, or before it that of a call of an operator or of a `for-each` in which it stands.
-    /// The call of a `fn` is none: all its calls give the `audio` in it (FILE-96).
+    /// The call of a `fn` is none: all its calls in an element give the `audio` in it (FILE-96).
     At(usize),
     /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
     /// goes with its element where that moves in its list.
@@ -522,7 +530,7 @@ pub struct Effect {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lack {
     /// The text of its `Error` (FAIL-17), `_` at a hole (FAIL-18).
-    pub text: Rc<str>,
+    pub text: Arc<str>,
     /// Whether that began at a hole.
     pub unfinished: bool,
     /// Whether the limit of the depth lies in what it stands in (PURE-26): nothing there holds state or has an effect, so
@@ -540,7 +548,7 @@ pub struct Tick {
     pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
-    /// Whether `Panic` is on in this tick: what an output for a picture shows is black, whatever the program gives it
+    /// Whether `Panic` is on when this tick ends: what an output for a picture shows is black, whatever the program gives it
     /// (CUE-49, CUE-50).
     pub is_dark: bool,
 }
@@ -610,6 +618,10 @@ impl<'a> Given<'a> {
 struct Stopped {
     reason: &'static str,
     at: Option<Place>,
+    /// What is found all the same, where it does not know the rest.
+    sure: Vec<Finding>,
+    /// How many versions had come, in a run over several ones.
+    came: Option<usize>,
 }
 
 impl Stopped {
@@ -624,7 +636,12 @@ impl Stopped {
 
 impl From<&'static str> for Stopped {
     fn from(reason: &'static str) -> Stopped {
-        Stopped { reason, at: None }
+        Stopped {
+            reason,
+            at: None,
+            sure: Vec::new(),
+            came: None,
+        }
     }
 }
 
@@ -687,16 +704,20 @@ fn run_by(
 ) -> Outcome {
     let each = &mut |tick| each(as_written(tick));
     let program = given.program;
+    // Beside other versions a line stands for what lay there before the first one.
+    let happens = |version: &Version<'_>, script: &Script<'_>| {
+        let last = block::last_module(version.text);
+        let happens = script.happens(version, None, |value, clock| {
+            value_beside(version, program.size, &value.up_to(last), None, clock)
+        });
+        happens.map(|happens| (happens, script.computer.clone()))
+    };
     let result = match block::versions(program.text) {
         Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], &[], given, recording, |block, script, _| {
-                let version = &block.versions[0];
-                let script = script.happens(version, None, |value, clock| {
-                    value_beside(version, program.size, value, None, clock)
-                });
-                let ran = script.and_then(|script| {
+                let ran = happens(&block.versions[0], script).and_then(|script| {
                     let (inputs, came) = (&mut recording.inputs().iter(), &mut Vec::new());
                     session::run(block, inputs, script, by, came, each)
                 });
@@ -704,28 +725,19 @@ fn run_by(
             })
         }
         Ok(Some(Versions { texts, stages })) => {
-            let mut inputs = recording.inputs().iter();
-            match inputs.any(|input| matches!(input, Input::Script { .. })) {
-                // A script stands in no such block (ADR-0091).
-                true => {
-                    let halt = Halt {
-                        reason: source::NO_LINE,
-                        line: Some(0),
-                    };
-                    let halt = in_a_script(program.text, recording, halt);
-                    Err(stop(halt, Vec::new()))
-                }
-                false => {
-                    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, &stages, given, recording, |block, _, _| {
-                        let versions = block.versions;
-                        let (inputs, script) = (&mut recording.inputs().iter(), Vec::new());
-                        let mut came = Vec::new();
-                        let ran = session::run(block, inputs, script, by, &mut came, each);
-                        ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
-                    })
-                }
-            }
+            let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+            of_versions(&texts, &stages, given, recording, |block, script, _| {
+                let versions = block.versions;
+                let mut came = Vec::new();
+                let ran = happens(&versions[0], script).and_then(|script| {
+                    let inputs = &mut recording.inputs().iter();
+                    session::run(block, inputs, script, by, &mut came, each)
+                });
+                ran.map_err(|halt| match halt.line {
+                    Some(_) => in_a_script(program.text, recording, halt),
+                    None => at_a_stage(versions, &stages, came.len(), halt.reason),
+                })
+            })
         }
     };
     result.unwrap_or_else(|outcome| outcome)
@@ -781,10 +793,17 @@ fn of_versions(
         let names = (texts.len() > 1).then_some(&mut names);
         let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
-        if texts.len() == 1 {
-            match Script::of(&version.tree, &version.scoped, recording) {
+        if *k == 0 {
+            // Beside other versions a script stands only for what it says of the computer and of what was stored.
+            let read = match stages {
+                [] => Ok(()),
+                _ => source::fits_several_versions(recording),
+            };
+            let program = (&version.tree, version.modules);
+            let lines = read.and_then(|()| Script::of(program, &version.scoped, recording));
+            match lines {
                 Ok(lines) => script = lines,
-                Err(of) => unread = Some(in_a_script(texts[*k], recording, of)),
+                Err(of) => unread = Some(in_a_script(given.program.text, recording, of)),
             }
         }
         findings.extend(version.checked.findings.iter().cloned());
@@ -807,9 +826,10 @@ fn of_versions(
     }
     let are_readable = trees.iter().zip(0..).take_while(|((k, _), at)| k == at);
     let readable = &versions[..are_readable.count()];
-    let of_hints = hinted(readable, stages, &mut anew).map_err(|of| stop(of, Vec::new()))?;
-    findings.extend(of_hints);
-    let findings = passed(&versions, findings)?;
+    let of_hints =
+        hinted(readable, stages, &mut anew, &script.computer).map_err(|of| stop(of, Vec::new()))?;
+    findings.extend(of_hints.iter().map(|(_, of)| of.clone()));
+    let mut findings = passed(&versions, findings)?;
     if let Some(of) = versions.iter().find(|of| of.scoped.leaves_a_lamp_open) {
         return Err(stop(of.stopped(part::HOLES), findings));
     }
@@ -821,7 +841,15 @@ fn of_versions(
         stages,
         anew: &mut anew,
     };
-    match computed(block, &script, &findings) {
+    let computed = computed(block, &script, &findings);
+    if let Err(Stopped {
+        came: Some(came), ..
+    }) = &computed
+    {
+        // What a run finds at the hints of a version it finds when that comes.
+        findings.retain(|of| !of_hints.iter().any(|(k, later)| k >= came && later == of));
+    }
+    match computed {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
@@ -844,9 +872,13 @@ fn at_a_stage(
     came: usize,
     reason: &'static str,
 ) -> Stopped {
-    match stages[..came].last() {
+    let of = match stages[..came].last() {
         Some(stage) if reason == part::HINTS => versions[stage.version].stopped(reason),
         _ => reason.into(),
+    };
+    Stopped {
+        came: Some(came),
+        ..of
     }
 }
 
@@ -876,8 +908,8 @@ fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
     let word = text.split('\n').nth(line as usize - 1);
     let word = word.map(|word| word.trim_matches(read::is_space).to_string());
     Stopped {
-        reason,
         at: Some(Place { word, line }),
+        ..reason.into()
     }
 }
 
@@ -1041,18 +1073,70 @@ fn version<'b>(
     let text = given.program.text;
     let written = program.tree(read);
     let are_many = names.is_some();
-    let of_the_program = program.tree(read);
-    let (tree, mut scoped, mut found) = checked(of_the_program, &program.modules, given, are_many)?;
-    if let Some(node) = found.misread.filter(|_| found.unstated.is_none()) {
-        // It matters only where the model finds something else.
-        let as_the_model = program.tree(read).misread();
-        let (.., misread) = checked(as_the_model, &program.modules, given, are_many)?;
-        let differs = misread.unstated.is_some() || misread.findings != found.findings;
-        if differs || misread.typed != found.typed {
-            scoped.stops_at(node, part::FAULT);
-            match differs {
-                true => found.unstated = Some(part::FAULT),
-                false => _ = found.open.get_or_insert(part::FAULT),
+    let (tree, mut scoped, mut found) =
+        looked_at(program.tree(read), &program.modules, given, are_many)?;
+    let mut sure = Vec::new();
+    if found.unstated.is_none() && !scoped.doubled.is_empty() {
+        let said = |tree: &read::Tree<'_>, found: &check::Checked| {
+            let at = |&(reason, node): &(&'static str, usize)| {
+                let mut text = tree
+                    .leaf(node)
+                    .or_else(|| tree.head(node))
+                    .unwrap_or_default()
+                    .to_string();
+                // One at a definition is that of its name, but the size of an island has none.
+                if text.starts_with("def")
+                    && reason != part::ISLAND_RASTERS
+                    && let Some(name) = tree.children(node).get(1)
+                {
+                    text.extend(tree.leaf(*name));
+                }
+                (reason, tree.nodes()[node].line, text)
+            };
+            let mut stops: HashSet<(&str, u32, String)> =
+                found.unknown.stops.iter().map(at).collect();
+            let anywhere = found.open.filter(|_| stops.is_empty());
+            let anywhere = found.unknown.placeless.or(anywhere);
+            stops.extend(anywhere.map(|reason| (reason, 0, String::new())));
+            let findings = found.findings.iter();
+            Said {
+                found: findings.map(|of| (of.code.clone(), of.line)).collect(),
+                stops,
+                unstated: found.unstated,
+            }
+        };
+        // What the rewrites wrote out stands no more where a name was given.
+        let places = written.nodes().iter().enumerate();
+        let places: HashMap<Range<usize>, usize> =
+            places.map(|(node, of)| (of.range(), node)).collect();
+        let doubled = scoped.doubled.iter().map(|places_of| {
+            let of = places_of.iter().filter_map(|of| {
+                let there = |node: usize| places.get(&tree.nodes()[node].range()).copied();
+                Some(healed::Named {
+                    name: there(of.name)?,
+                    form: of.form.and_then(there),
+                })
+            });
+            of.collect()
+        });
+        let doubled: Vec<Vec<healed::Named>> = doubled.collect();
+        let healed = healed::healed(&written, &doubled, &said(&tree, &found), &mut |repaired| {
+            let (tree, _, found) = looked_at(repaired, &program.modules, given, are_many)?;
+            Ok(said(&tree, &found))
+        });
+        match healed {
+            Ok(healed) => {
+                let findings = &mut found.findings;
+                findings.retain(|of| !healed.contains(&(of.code.clone(), of.line)));
+            }
+            Err(reason) => {
+                found.unstated = Some(reason);
+                // No repair takes away what is found on a name.
+                let of_names = found
+                    .findings
+                    .iter()
+                    .filter(|of| healed::is_of_a_name(&of.code));
+                sure.extend(of_names.cloned());
             }
         }
     }
@@ -1061,7 +1145,10 @@ fn version<'b>(
         scoped.name_as(names);
     }
     match checked.unstated {
-        Some(reason) => Err(at_its_place(&tree, &scoped, &checked, reason)),
+        Some(reason) => Err(Stopped {
+            sure,
+            ..at_its_place(&tree, &scoped, &checked, reason)
+        }),
         None => Ok(Version {
             text,
             size: given.program.size,
@@ -1074,6 +1161,30 @@ fn version<'b>(
     }
 }
 
+/// The same as [`checked`], but it stops where the model reads a `cond` in another way than the rules say and that matters.
+fn looked_at<'a>(
+    of_the_program: read::Tree<'a>,
+    modules: &'a module::Modules,
+    given: Given<'_>,
+    are_many: bool,
+) -> Result<(read::Tree<'a>, scope::Scoped, check::Checked), &'static str> {
+    let (tree, mut scoped, mut found) = checked(of_the_program.clone(), modules, given, are_many)?;
+    if let Some(node) = found.misread.filter(|_| found.unstated.is_none()) {
+        // It matters only where the model finds something else.
+        let as_the_model = of_the_program.misread();
+        let (.., misread) = checked(as_the_model, modules, given, are_many)?;
+        let differs = misread.unstated.is_some() || misread.findings != found.findings;
+        if differs || misread.typed != found.typed {
+            scoped.stops_at(node, part::FAULT);
+            match differs {
+                true => found.unstated = Some(part::FAULT),
+                false => _ = found.open.get_or_insert(part::FAULT),
+            }
+        }
+    }
+    Ok((tree, scoped, found))
+}
+
 /// What is found between a version and the next one (STORE-19).
 fn renamed(versions: [&Version<'_>; 2]) -> Vec<Finding> {
     stored::renamed(versions.map(|of| (&of.written, of.modules)))
@@ -1081,12 +1192,14 @@ fn renamed(versions: [&Version<'_>; 2]) -> Vec<Finding> {
 
 /// What is found at the hints of each version that a stage brings, seen from the version that runs when it comes: where a
 /// swap was refused that is the one before (SWAP-48). Behind a version that does not run nothing is found, and nothing
-/// where the engine does not know what a hint names, as the swap itself stops there.
+/// where the engine does not know what a hint names, as the swap itself stops there. Each stands with the number of its
+/// stage.
 fn hinted<'v>(
     versions: &[Version<'v>],
     stages: &[block::Stage],
     anew: Anew<'_, 'v>,
-) -> Result<Vec<Finding>, Stopped> {
+    says: &[pace::Host],
+) -> Result<Vec<(usize, Finding)>, Stopped> {
     let runs = |of: &Version<'_>| {
         let is_open = of.checked.open.is_some() || of.scoped.leaves_a_lamp_open;
         !is_open && !of.checked.findings.iter().any(Finding::is_error)
@@ -1130,9 +1243,10 @@ fn hinted<'v>(
             stages,
             anew,
         };
-        ran = session::run(block, inputs, Vec::new(), by, &mut running, go_on);
+        let script = (Vec::new(), says.to_vec());
+        ran = session::run(block, inputs, script, by, &mut running, go_on);
     }
-    let mut out = Vec::new();
+    let mut out: Vec<(usize, Finding)> = Vec::new();
     for (k, is_open) in with_hints {
         let running = match (is_open, running.get(k)) {
             (true, Some(&running)) => running,
@@ -1145,8 +1259,11 @@ fn hinted<'v>(
         let Some(found) = of(running, k) else {
             break;
         };
-        let new: Vec<Finding> = found.into_iter().filter(|of| !out.contains(of)).collect();
-        out.extend(new);
+        for of in found {
+            if !out.iter().any(|(_, known)| *known == of) {
+                out.push((k, of));
+            }
+        }
     }
     Ok(out)
 }
@@ -1225,7 +1342,16 @@ fn at_its_place(
     };
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
     let node = node.or_else(of_a_hint);
-    let at = node.map(|node| Place {
+    let at = node.map(|node| place_of(tree, node));
+    Stopped {
+        at,
+        ..reason.into()
+    }
+}
+
+/// Where this stands.
+fn place_of(tree: &read::Tree<'_>, node: usize) -> Place {
+    Place {
         // A text in quotes is no word, and it can hold more than one line.
         word: tree
             .leaf(node)
@@ -1233,8 +1359,7 @@ fn at_its_place(
             .filter(|word| !word.starts_with('"'))
             .map(|word| module::without_a_mark(word).into_owned()),
         line: tree.nodes()[node].line,
-    });
-    Stopped { reason, at }
+    }
 }
 
 /// Resolves a program, or names the reason to stop: a part of it that the engine lacks. Which names a program binds says
@@ -1282,7 +1407,7 @@ fn resolved<'a>(
 
 /// The value of an expression that a script writes, or one of this type that stands in a definition, while the wall clock
 /// stands like this. It is checked and computed with the definitions of the program, which has this text and no error, as
-/// one more expression behind it, whose names its module reads (MOD-01).
+/// one more expression behind it, whose names these modules read (MOD-01, ADR-0186).
 fn value_beside(
     version: &Version<'_>,
     size: Size,
@@ -1290,23 +1415,20 @@ fn value_beside(
     of: Option<&Declared>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
-    let source::Written {
-        text: value,
-        module,
-    } = *value;
+    let (value, by) = (value.text.as_ref(), value.by);
     // To read a large program again can take longer than a tick.
-    let hides = (module == block::last_module(version.text)).then_some(&version.modules.hides);
+    let hides = (by.line == block::last_module(version.text)).then_some(&version.modules.hides);
     let needs_a_definition = of.is_some_and(Declared::names_a_definition);
-    let (text, forms, module) = match !needs_a_definition && is_the_same_anywhere(value, hides) {
-        true => ("", 0, 0),
-        false => (version.text, version.tree.tops().len(), module),
+    let (text, forms, by) = match !needs_a_definition && is_the_same_anywhere(value, hides) {
+        true => ("", 0, module::Readers::alone(0)),
+        false => (version.text, version.tree.tops().len(), by),
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
-    let read = module::written_out(&behind, read, Some(module))?;
+    let read = module::written_out(&behind, read, Some(by))?;
     let pairs = apart::Names::of(&read);
     let read = read.with_pairs_apart(&pairs);
-    let mut program = module::read(&behind, &read, Some(module))?;
+    let mut program = module::read(&behind, &read, Some(by))?;
     program.call(&read, version.modules.called.clone());
     let tree = program.tree(&read);
     let tree = tree.with_values_behind(forms);
@@ -1364,8 +1486,11 @@ fn unreadable(line: u32) -> Finding {
     }
 }
 
-fn stop(of: impl Into<Stopped>, findings: Vec<Finding>) -> Outcome {
-    let Stopped { reason, at } = of.into();
+fn stop(of: impl Into<Stopped>, mut findings: Vec<Finding>) -> Outcome {
+    let Stopped {
+        reason, at, sure, ..
+    } = of.into();
+    findings.extend(sure);
     Outcome::Stop {
         reason: reason.to_string(),
         findings,

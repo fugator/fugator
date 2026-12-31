@@ -79,6 +79,44 @@ Die Rate geht durch einen Operator hindurch. Der Aufruf mit `now` ist nicht klei
    (summe (round-int (seconds now))))
 ```
 
+Ein Schlüsselwort nennt den Parameter, zu dem sein Argument gehört ([[DEFOP-25]]). Hier hat `by` die Rate und `n` nicht; der `fold` und `(range n)` laufen nicht in jedem Tick, nur der Aufruf:
+
+```fuga finding=W-KOSTEN-02@4 value=0.0,0.06666667014360428
+(defop total [(n Int) :by (by Float :default 1.0)] -> Float
+  (let [s (fold 0.0 (range n) (fn [a i] (+ a 1.0)))]
+    (* by s)))
+(total 4 :by (seconds now))
+```
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2,W-KOSTEN-02@4 value=0.0
+(defop total [(n Int) :by (by Float :default 1.0)] -> Float
+  (let [s (fold 0.0 (range n) (fn [a i] (+ a 1.0)))]
+    (* by s)))
+(total (round-int (seconds now)) :by 2.0)
+```
+
+In welcher Reihenfolge die Schlüsselwörter stehen, ändert daran nichts; ein Parameter ohne Argument hat die Rate seines Vorgabewerts, und der liest nichts ([[DEFOP-38]]):
+
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@3,W-KOSTEN-02@4
+(defop f [(x Int) :a (a Int :default 1) :b (b Int :default 1)] -> Int (+
+  (count [x a])
+  (count [b])))
+(f 4 :b (round-int (seconds now)) :a 2)
+```
+
+```fuga finding=W-KOSTEN-02@2 value=1
+(defop f [(y Float) (x Int) :k (k Int :default 1)] -> Int (count [(+ x k)]))
+(f (seconds now) 1)
+```
+
+Einem `fn` gibt der Aufruf seine Argumente nach dem Platz; `b` hat hier die Rate, `a` nicht:
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2 value=2
+(let [f (fn [a b] (+ (count [a])
+  (count [b])))]
+  (f 2 (round-int (seconds now))))
+```
+
 Wie jeden Befund gibt `check` den Hinweis auch dort, wo nichts den Operator aufruft ([[ADR-0019]]); sein Körper zählt dann, wie er dasteht:
 
 ```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1 value=1
@@ -149,6 +187,37 @@ Liegt `now` in der Sammlung, haben beide die Rate. Liest die Funktion selbst `no
   (sum [a])))))
 ```
 
+`iterate`, `iterate-all` und `iterate-until` rufen ihre Funktion mit dem Wert bis dahin und der Nummer des Schritts auf. Der Wert kommt aus dem Startwert und aus dem, was die Funktion vorher gerechnet hat, die Nummer aus nichts mit einer Rate. Hier haben `x` und mit ihm `[x]` und `(sum [x])` die Rate, `i` nicht:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@2
+(iterate (seconds now) 3 (fn [x i] (+
+  (sum [x])
+  (float (count [i])))))
+```
+
+Ebenso, wenn die Funktion selbst `now` liest, und bei allen drei Formen; bei `iterate-until` auch in der Funktion, die sagt, wann Schluss ist. Eine 1 ist die Form selbst, eine 2 `(sum [x])` oder `[x]`, eine 3 wäre `[i]`:
+
+```pycon
+>>> def lines(text):
+...     return [f.line for f in every_tick(gather(read(text)))]
+>>> for start, own in ('(seconds now)', '1.0'), ('1.0', '(seconds now)'):
+...     step = f'(fn [x i] (+ {own} (+\n (sum [x])\n (float (count [i])))))'
+...     print(lines(f'(iterate {start} 3 {step})'), lines(f'(iterate-all {start} 3 {step})'),
+...           lines(f'(iterate-until {start} (fn [x i] (+ x {own})) (fn [x] (< 9.0\n (sum [x]))) :max 3)'))
+[1, 2, 2] [1, 2, 2] [1, 2, 2]
+[1, 2, 2] [1, 2, 2] [1, 2, 2]
+```
+
+Wie viele Schritte es sind, sagt nur, wie oft die Funktion läuft, und das gibt keine Rate, so wenig wie die Bedingung eines `if` seinen Zweigen:
+
+```fuga finding=W-KOSTEN-02@1
+(iterate 1.0 (round-int (seconds now)) (fn [x i] (+ (sum [x]) (float (count [i])))) :max 9)
+```
+
+```fuga clean
+(if (< (seconds now) 1.0) (count [1]) 0)
+```
+
 In der Funktion von `filter`, `find`, `find-last`, `remove-where` und `update-where` hat das Element die Rate der Sammlung. Liest die Sammlung `now`, stehen Hinweise in Zeile 1 an der Form und an der Liste, in Zeile 2 an `(sum [x])` und `[x]`; liest es nur die Funktion, steht einer an der Form:
 
 ```pycon
@@ -209,6 +278,58 @@ Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek h
 ```
 
 Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). `tick-dt` und `tick-rate` geben keine Rate ([[INCR-35]]). Durch einen Port, ein `Stored`, `(entered?)` und einen Reset geht die Rate hindurch ([[INCR-36]] bis [[INCR-39]]). Wo das Modell die Rate je Ausprägung bräuchte, hält es am Kasten `rates` in [[71-incremental]] an.
+
+Ruft ein Programm einen Operator auf der CPU und in einem GPU-Körper auf, zählt für die Schleife in ihm auf jeder Seite nur, was dort steht: welche Argumente er bekommt, in welchem Kontext er läuft, und ob ein `every-when` um ihn liegt. Auf der GPU ist die Schleife klein ([[INCR-43]]), und auf der CPU läuft sie hier nur im `every-when`:
+
+```fuga clean size=2x1 value=2x1[0.15625;0.21875]
+(defop kette [(x Float) (t Float)] -> Float
+  (iterate x 3 (fn [y i] (* y (+ t 0.5)))))
+(let [a (every-when true (kette 1.0 (seconds now)))]
+  (generate (rel 1.0) (fn [p] (+ a (kette p.uv.x (seconds now))))))
+```
+
+Ein Aufruf, der über ein Raster geliftet ist, rechnet je Texel:
+
+```fuga clean size=2x1 value=2x1[0.0;0.0]
+(defop kette [(x Float)] -> Float
+  (iterate (seconds now) 2 (fn [y i] (* y x))))
+(let [r (generate (rel 1.0) (fn [p] p.uv.x))
+      a (every-when true (kette 1.0))]
+  (+ a (kette r)))
+```
+
+Ein Operator, den nur er selbst aufruft, rechnet so, wie er dasteht, also außerhalb jedes `every-when`:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@1 value=1
+(defop g [(n Int)] -> Int (if (< n 1) (count [(floor-int (seconds now))]) (g (- n 1))))
+1
+```
+
+Auch was er aufruft, rechnet dann dort, hier `kette` auf beiden Seiten:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@2 size=2x1 value=2x1[0.0;0.0]
+(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y (seconds now)))))
+(defop g [(n Int)] -> Float (if (< n 1) (kette 1.0) (g (- n 1))))
+(generate (rel 1.0) (fn [p] (kette p.uv.x)))
+```
+
+Liest die GPU, was nur die CPU schreibt, gelten die Raten, die der Operator dort bekommt:
+
+```fuga finding=E-GPU-06@5,W-KOSTEN-02@5,W-KOSTEN-02@5
+(Stored a :type Float :else 0.0)
+(defop merke [(x Float)] -> Unit (Save a x))
+(defop tief [(x Float)] -> Float (if (> x 1.0) x (tief 2.0)))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (do (merke (seconds now)) (for-each [q ps] (+ q (tief (stored a))))))
+```
+
+Was auf beiden Seiten nicht klein ist und auf der CPU in jedem Tick läuft, wird einmal genannt, hier in Zeile 1 die Liste und ihre Summe; auf der GPU ist die Liste ohnehin ein Fehler ([[GPU-29]]):
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,E-GPU-04@3,W-KOSTEN-02@3 size=2x1
+(let [k (fn [x] (sum [x (seconds now)]))
+      a (k 1.0)]
+  (generate (rel 1.0) (fn [p] (+ a (k p.uv.x)))))
+```
 
 Ein Zweig eines `match` ist kein Aufruf, womit er auch beginnt. Hier bindet das Muster `count` den Wert ([[MATCH-02]]); die Hinweise stehen am `match`-Wert, an seinem `range` und an der Liste:
 
@@ -274,13 +395,35 @@ Welche Rate ein Name hat, den zwei Definitionen definieren, zeigt erst die Repar
 (count [(port a n)])
 ```
 
+Ein Name mit zwei Definitionen ist wie ein Loch ([[TYPE-33]]): Welche gilt, sagt nichts, also auch nicht, ob ein Aufruf liest. Er gibt keine Rate, gleich welche der beiden vorn steht:
+
+```fuga finding=E-NAME-02@2
+(defop takt [] -> Int (floor-int (seconds now)))
+(defop takt [(x Float)] -> Float x)
+(count [(takt)])
+```
+
+```fuga finding=E-NAME-02@2
+(defop takt [(x Float)] -> Float x)
+(defop takt [] -> Int (floor-int (seconds now)))
+(count [(takt)])
+```
+
+Was sonst dort steht, hat seine:
+
+```fuga finding=E-NAME-02@2,W-KOSTEN-02@3,W-KOSTEN-02@3
+(defop takt [] -> Int (floor-int (seconds now)))
+(defop takt [(x Float)] -> Float x)
+(count [(takt) (floor-int (seconds now))])
+```
+
 ## Modell
 
 ```python
 RATED = ('random', 'random2', 'random3', 'new-id')      # forms whose value changes in every tick (INCR-13, RAND-07)
 TICKING = ('now',) + RATED                               # the rate "in jedem Tick" (INCR-13)
 HANDED = {'fold': ((0, 1, 2), (1,)), 'filter': ((0,),), 'find': ((0,),), 'find-last': ((0,),), 'remove-where': ((0,),),
-          'update-where': ((0,),)}      # for each parameter of the delegate, the arguments of the call it gets its value from
+          'update-where': ((0,),), 'iterate': ((0, 2), ()), 'iterate-all': ((0, 2), ()), 'iterate-until': ((0, 1), ())}      # for each parameter of the delegate, the arguments of the call it gets its value from
 
 
 @rule('INCR-28')
@@ -290,15 +433,15 @@ def every_tick(facts):
     instance, where all run outside. A program that reads nothing with a rate of its own has no rate."""
     if not parts_of(facts.top, facts)[0]:
         return
-    joined, alone = rates_of(facts, True), rates_of(facts, False)
-    for node in costly(facts):
-        rate = rate_now(rate_parts(node, facts), joined)
-        runs = runs_where(node.path, facts)
-        if not rate or runs == {'in'}:
+    alone, joined, found = rates_of(facts, None), {side: rates_of(facts, side) for side in ('CPU', 'GPU')}, []
+    for node, side in [(node, side) for node in costly(facts) for side in sorted(computes_on(node.path, facts))]:
+        rate = rate_now(rate_parts(node, facts), joined[side]) if node.path not in found else ()
+        runs = runs_where(node.path, facts, side)
+        if not rate or runs == {'in'} or any(read(node, facts) for read in READ_ELSEWHERE):
             continue
         what = f'{text_of(node)} in Zeile {node.line}'
         try:
-            if not not_small(node, facts):
+            if not not_small(node, facts, side == 'GPU'):
                 continue
         except Unspecified as stop:
             facts.undetermined.append(str(stop))
@@ -307,6 +450,7 @@ def every_tick(facts):
         alone_rate = rate_now(rate_parts(node, facts), alone)
         sure = [r for r in TICKING if r in alone_rate and 'out' in runs or r in rate and exact]
         if sure:
+            found.append(node.path)
             yield Finding('W-KOSTEN-02', node.line, f'{text_of(node)} läuft nach den Raten in jedem Tick, wegen '
                           + ', '.join(sure))
         else:
@@ -381,11 +525,11 @@ def forms_around(path, facts):
 
 def forms_through(path, facts, joined, seen=()):
     """The forms around this place, also around the fn it stands in; joined, in a defop also those around each place
-    that names it (ENTER-02)."""
+    on that side that names it (ENTER-02)."""
     yield from forms_around(path, facts)
     operator = defop_around(path, facts)
     if joined and operator and operator not in seen:
-        for place in named_at(node_at(facts.top, operator), facts):
+        for place in named_on(node_at(facts.top, operator), facts, joined):
             yield from forms_through(place, facts, joined, seen + (operator,))
 
 
@@ -429,8 +573,9 @@ def rate_now(parts, rates):
 
 def rates_of(facts, joined):
     """The rate of each name, each port, each Stored, the bit of each context and all state: the least rates the
-    equations allow, so that the rate of a cell does not count its own previous value (INCR-29). Joined, a parameter
-    has the rates its arguments have in any instance; alone, none. Each comes from groups of expressions; beside one
+    equations allow, so that the rate of a cell does not count its own previous value (INCR-29). joined: the side on
+    which something computes ('CPU' or 'GPU'); then a parameter has the rates its arguments have in any instance there;
+    or None, and it has none. Each comes from groups of expressions; beside one
     where the model joins more than it must stands the word 'over', and it goes into the rate."""
     equations = {name_key(u.binding): name_parts(u.binding, facts, joined) for u in facts.uses if u.binding is not None}
     for n in (n for tree in facts.top for n in nodes_in(tree) if is_call(n)):
@@ -497,6 +642,8 @@ def name_parts(b, facts, joined):
         return [([c for i, (n, c) in enumerate(pairs) if b.index in (i, len(pairs))], None)]
     if is_call(around) and around.items[0].text in ('match', 'xfade'):
         return [([around.items[1]], None)]
+    if says_nothing(b, facts):                           # like a hole (TYPE-33)
+        return []
     if head == 'defop' and b.index is None:
         return [([form], None)]
     if head in ('defrecord', 'defenum', 'definterface'):
@@ -509,7 +656,7 @@ def name_parts(b, facts, joined):
     if head in ('fn', 'defop') and not joined:
         return []
     if head in ('fn', 'defop'):
-        return [arguments_at(p, form, b.index, facts) for p in named_at(form, facts)]
+        return [arguments_at(p, form, b.index, facts) for p in named_on(form, facts, joined)]
     holding = next((f for f, k in forms_around(b.place, facts) if f.items[0].text == 'states' and len(b.place) - len(f.path) in (1, 2)), None)
     if holding is not None:                              # a name of a group or behind :on (STATES-09): all of the states gives it
         return [([holding], None)]
@@ -520,13 +667,13 @@ def calling(place, facts):
     """The call that runs the function named at this place: a call with it at its head, or a form over a collection
     that gets it; None where it goes on as a value."""
     holder = node_at(facts.top, place[:-1]) if len(place) > 1 else None
-    return holder if is_call(holder) and (place[-1] == 0 or built_in(holder, facts) in OVER_COLLECTION) else None
+    return holder if is_call(holder) and (place[-1] == 0 or built_in(holder, facts) in OVER_COLLECTION + ONCE) else None
 
 
 def arguments_at(place, function, index, facts):
-    """What the call that runs the function named at this place gives its parameter with this number: the argument
-    at its place; where a form over a collection calls it, what HANDED names; where neither says it, or the call or the
-    parameters have a keyword, all arguments and defaults, more than it must."""
+    """What the call that runs the function named at this place gives its parameter with this number: its argument or
+    its default; where a form over a collection calls it, what HANDED names, and where that does not say it, all
+    arguments, more than it must."""
     holder = calling(place, facts)
     if holder is None:
         return ['instance'], None
@@ -534,21 +681,22 @@ def arguments_at(place, function, index, facts):
     given = HANDED.get(built_in(holder, facts), ())
     if index < len(given):
         return [arguments[i] for i in given[index] if i < len(arguments)], None
-    params = defop_parts(function)[1] if function.items[0].text == 'defop' else ()     # a fn has no keywords
-    if place[-1] != 0 or any(is_keyword(a) for a in (*arguments, *params)):
-        return arguments + list(params), 'over'
-    return arguments[index:index + 1], None
+    if place[-1] != 0:
+        return arguments, 'over'
+    if function.items[0].text == 'fn':
+        return arguments[index:index + 1], None
+    return [e for b, e in params_given(holder, function, facts) if b.index == index], None
 
 
-def runs_where(path, facts):
-    """Where the part at this path computes: in the body of an every-when or a start value ('in'), outside ('out'), or
+def runs_where(path, facts, side):
+    """Where the part at this path computes on this side: in the body of an every-when or a start value ('in'), outside ('out'), or
     in a function that goes on as a value ('value'), as a method of an interface does. A function computes where it is
     called (INCR-20), also by a form over a collection; one that nothing calls, as it is written, but as in an every-when
     where a hole may still call it there (FIND-17)."""
-    return called_where(path, facts, ()) or {'in' if any(calling_holes(form, facts) for form in functions_around(path, facts)) else 'out'}
+    return called_where(path, facts, side, ()) or {'in' if any(calling_holes(form, facts) for form in functions_around(path, facts)) else 'out'}
 
 
-def called_where(path, facts, seen):
+def called_where(path, facts, side, seen):
     for form, k in forms_around(path, facts):
         head = form.items[0].text
         if built_in(form, facts) in ('every-when', 'every') and k >= 2 or form.items[k].path in start_values(facts):
@@ -558,8 +706,8 @@ def called_where(path, facts, seen):
         if head in ('fn', 'defop'):
             if form.path in seen:
                 return set()
-            places = named_at(form, facts)
-            return set().union(*(called_where(calling(p, facts).path, facts, seen + (form.path,))
+            places = named_on(form, facts, side)
+            return set().union(*(called_where(calling(p, facts).path, facts, side, seen + (form.path,))
                                  if calling(p, facts) is not None else {'value'} for p in places)) if places or calling_holes(form, facts, seen) else {'out'}
     return {'out'}
 ```

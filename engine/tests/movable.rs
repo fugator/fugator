@@ -257,7 +257,7 @@ fn performing(files: &[&str]) -> Project {
 /// whichever module has the enum and whatever else is called like one of its cases.
 #[test]
 fn the_cases_of_an_enum_are_choices() {
-    let programs: [&[&str]; 4] = [
+    let programs: [&[&str]; 6] = [
         &["(defenum Sky (Night) (Storm) (Dawn))\n(Control sky :default (Storm))\n(control sky)"],
         &["(defenum Mood (Point) (Mesh) (Low))\n(Control sky :default (Mesh))\n(control sky)"],
         &[
@@ -268,6 +268,16 @@ fn the_cases_of_an_enum_are_choices() {
             "(module show)\n(use a :as a)\n(use b)\n(Control sky :default (a/On))\n(control sky)",
             "(module a)\n(defenum Light (On) (Off))",
             "(module b)\n(defenum Sound (Off) (On) (Low))",
+        ],
+        // The module that reads the lines does not see it, but that of the Control does (ADR-0186).
+        &[
+            "(use other)\n(defenum Sky (Night) (Storm))\n(Control sky :default (Night))\n(control sky)",
+            "(module other)",
+        ],
+        &[
+            "(module show)\n(use a)\n(told)",
+            "(module a :private [Sky])\n(defenum Sky (Night) (Storm))\n(Control sky :default (Night))\n\
+             (defop told [] -> Sky (control sky))",
         ],
     ];
     for files in programs {
@@ -328,10 +338,10 @@ fn what_no_line_can_say_is_no_choice() {
         &["(Control sky :default (vec2 0.0 1.0))\n(control sky)"],
         &["(Control sky :default (Some 1.0))\n(control sky)"],
         &["(Control sky :default 1.0)\n(control sky)"],
-        // A root without a name cannot be named from the module that reads the lines.
+        // Neither the module that reads the lines sees it nor that of the Control.
         &[
-            "(use other)\n(defenum Sky (Night) (Storm))\n(Control sky :default (Night))\n(half (match (control sky) ((Night) 0.0) ((Storm) 1.0)))",
-            "(module other)\n(defop half [(x Float)] -> Float (* 0.5 x))",
+            "(module show)\n(use other)\n(Control sky :default (night))\n(control sky)",
+            "(module other :private [Sky])\n(defenum Sky (Night) (Storm))\n(defop night [] -> Sky (Night))",
         ],
     ];
     for files in programs {

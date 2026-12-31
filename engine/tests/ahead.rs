@@ -1,6 +1,8 @@
 //! Ticks of `main` and of islands in a slow clock that are computed ahead of the walk as a list of small steps
 //! (`Blocks::ahead`): a program gives what it gives without that. What that is, is not stated here (AGENTS.md rule 30).
 
+use std::time::Duration;
+
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, run_in_blocks};
 
@@ -13,6 +15,8 @@ const WALKED: Blocks = Blocks {
     stands: true,
     samples: true,
     ahead: false,
+    beside: Duration::ZERO,
+    apart: Duration::MAX,
 };
 
 const AHEAD: Blocks = Blocks {
@@ -184,6 +188,39 @@ fn a_case_without_a_branch_has_no_value() {
             matches!(outcome, Outcome::Values { .. }),
             "{body}: {outcome:?}"
         );
+    }
+}
+
+/// HOLE-01, FAIL-02, FAIL-14: a key counts though no state hangs on it, and so does what a function reads from outside though no
+/// call comes there. Where one of them has no value, the ticks after the first have none either.
+#[test]
+fn what_nothing_computes_with_counts_where_it_lacks_a_value() {
+    for lack in [
+        "_",
+        "(if (> n 2) (raise \"none\") 1)",
+        "(if (> n 5) _ 1)",
+        "(at! [1 2 3] (- n 4))",
+        "(let [z _] z)",
+    ] {
+        for body in [
+            "(for-each [k [1 2] :key LACK] k)",
+            "(for-each [k [1 2] :key (+ k LACK)] (+ k n))",
+            "(let [m LACK] (for-each [k [1 2] :key (+ k m)] k))",
+            "(+ (count-up) (sum (for-each [k [1 2] :key (+ k LACK)] (count-by k))))",
+            "[(sum (for-each [j (range 100)] (sum (for-each [k [1 2] :key (+ k LACK)] (+ j k))))) (count-up)]",
+            "(let [m LACK f (fn [k] (+ k (prev m 0)))] (f 0))",
+            "(let [m LACK f (fn [k] (if (= 1 2) m k))] (+ (f n) (count-up)))",
+            "(let [m LACK] (reset-when true (let [f (fn [k] (+ k (prev m 0)))] (f 0))))",
+            "(let [m LACK] (fold 0 [1 2] (fn [a k] (+ a (prev m 0)))))",
+            "(let [m LACK f (fn [k] m)] (count-up))",
+        ] {
+            let body = body.replace("LACK", lack);
+            let outcome = all_ways(&main_of(&body), 12);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{body}: {outcome:?}"
+            );
+        }
     }
 }
 

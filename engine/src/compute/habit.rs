@@ -76,7 +76,7 @@ impl Walk<'_, '_, '_> {
         if self.at_any_price() {
             return true;
         }
-        let has_state = self.scoped.state_of_elements[id] || self.cells.keeps;
+        let has_state = self.scoped.elements_hold(id) || self.cells.keeps;
         if elements / kernels < ELEMENTS.saturating_mul(blocks.from)
             || has_state && kernels > MOST_KERNELS
         {

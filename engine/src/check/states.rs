@@ -253,17 +253,6 @@ impl Checker<'_, '_> {
                     holding.push(case);
                 }
             }
-            // Of a case that an enum before it has, too, the model reads what that one holds.
-            let elsewhere = scoped.types[of].meant_elsewhere.iter();
-            let elsewhere: Vec<_> = elsewhere
-                .filter_map(|&case| Some((case, scoped.first_of_a_case(of, case)?)))
-                .collect();
-            for (case, (of_first, first)) in elsewhere {
-                let first = self.brings_events(typ, of_first, first);
-                if first != holding.contains(&case) {
-                    self.unstated.get_or_insert(part::FAULT);
-                }
-            }
             if holding.is_empty() {
                 continue;
             }

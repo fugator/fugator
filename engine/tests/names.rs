@@ -1,7 +1,7 @@
 //! Relations between the answers to programs with `let`, `do` and names (AGENTS.md rule 30).
 //! What such a program gives is not stated here; the comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, Value, run};
+use fugator::{Finding, Outcome, Program, Recording, Value, run};
 
 /// Expressions without a name, of several types; some have no value.
 const EXPRESSIONS: &[&str] = &[
@@ -204,25 +204,27 @@ fn no_depth_of_let_aborts() {
     }
 }
 
+/// Definitions that give the name `N`.
+const DEFINITIONS: &[&str] = &[
+    "(defop N [(x Int)] -> Int x)",
+    "(defop N [] -> Bool true)",
+    "(defnative N [(x Int)] -> Int :crate \"a\" :symbol \"n\")",
+    "(defrecord N (x Int))",
+    "(defrecord N (x (List Int)))",
+    "(defenum N (Qa) (Qb))",
+    "(defenum N (Qa (List Int)))",
+    "(defenum E (N) (Qc))",
+    "(defenum E (N Int))",
+    "(definterface N [t] (qd [(x t)] -> Int))",
+    "(definterface I [t] (N [(x t)] -> Int))",
+    "(defisland N :tick 60 :out [(n Int :init 0)] (send 1 -> n))",
+];
+
 /// TYPE-33, TYPE-36: which of two definitions with one name stands first makes no difference to what is found, wherever the
 /// name is used. Where the model says otherwise, the engine stops, or follows it in a pattern and at a
 /// case of such an enum (#1066).
 #[test]
 fn two_definitions_of_a_name_have_no_order() {
-    let definitions = [
-        "(defop N [(x Int)] -> Int x)",
-        "(defop N [] -> Bool true)",
-        "(defnative N [(x Int)] -> Int :crate \"a\" :symbol \"n\")",
-        "(defrecord N (x Int))",
-        "(defrecord N (x (List Int)))",
-        "(defenum N (Qa) (Qb))",
-        "(defenum N (Qa (List Int)))",
-        "(defenum E (N) (Qc))",
-        "(defenum E (N Int))",
-        "(definterface N [t] (qd [(x t)] -> Int))",
-        "(definterface I [t] (N [(x t)] -> Int))",
-        "(defisland N :tick 60 :out [(n Int :init 0)] (send 1 -> n))",
-    ];
     let uses = [
         "N",
         "(N 1)",
@@ -246,8 +248,8 @@ fn two_definitions_of_a_name_have_no_order() {
         Outcome::Stop { .. } => None,
         other => Some(other),
     };
-    for (k, one) in definitions.iter().enumerate() {
-        for other in &definitions[k + 1..] {
+    for (k, one) in DEFINITIONS.iter().enumerate() {
+        for other in &DEFINITIONS[k + 1..] {
             for used in uses {
                 let first = found(&format!("{one} {other}\n{used}"));
                 let second = found(&format!("{other} {one}\n{used}"));
@@ -257,4 +259,127 @@ fn two_definitions_of_a_name_have_no_order() {
             }
         }
     }
+}
+
+/// TYPE-36: what is found beside two definitions with one name, but at a name, is found, too, where one of them has another
+/// name; else it came from the name.
+#[test]
+fn a_name_with_two_definitions_brings_no_second_finding() {
+    let uses = [
+        "(+ (N 1) true)",
+        "(+ 1 (N 1))",
+        "(if (N 1) 1 2.0)",
+        "[(N 1) \"a\"]",
+        "(let [n (N 1)] (if (not n) (+ n 1) 2))",
+        "(let [n (N 1)] (+ (and n true) (N 2)))",
+        "(match (N 1) ((N x) x))",
+        "(count (N 1))",
+        "(map (N 1) N)",
+        "(+ (port N n) true)",
+        "(for-each [i (N 1)] (+ i (prev i 0)))",
+        "(Control c :default (N 1) :range [0 1])",
+        "(defop g [(x N)] -> Int (+ x true))",
+        "(send (N 1) -> p)",
+    ];
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => Some(findings),
+        Outcome::Values { findings, .. } => Some(findings),
+        Outcome::Stop { .. } => None,
+    };
+    let mut gone = 0;
+    for (k, one) in DEFINITIONS.iter().enumerate() {
+        for other in &DEFINITIONS[k + 1..] {
+            for used in uses {
+                let [as_one, as_other] = [
+                    format!("{one} {}\n{used}", other.replace('N', "Nn")),
+                    format!("{} {other}\n{used}", one.replace('N', "Nn")),
+                ]
+                .map(|text| found(&text));
+                let both = found(&format!("{one} {other}\n{used}"));
+                let (Some(both), Some(as_one), Some(as_other)) = (both, as_one, as_other) else {
+                    continue;
+                };
+                for of in both.iter().filter(|of| !of.code.starts_with("E-NAME")) {
+                    let is_there = as_one.contains(of) || as_other.contains(of);
+                    assert!(is_there, "{one} {other} {used}: {of:?}");
+                }
+                let is_new = |of: &&Finding| of.line == 2 && !both.contains(of);
+                gone += as_one.iter().filter(is_new).count();
+            }
+        }
+    }
+    assert!(gone > 100);
+}
+
+/// TYPE-33, TYPE-36: a definition that stands there twice, as right after someone has copied it, brings only the finding on its
+/// name: what uses it is found as before, and so each time.
+#[test]
+fn a_copy_brings_only_the_finding_on_its_name() {
+    let sound = |body: &str| format!("(defisland klang :tick {body})");
+    let programs = [
+        (
+            "(AudioOut boxen)",
+            sound("(block 1 :of 48000) (output boxen 0.5)"),
+            "1",
+        ),
+        (
+            "(AudioOut boxen)",
+            sound("(block 256 :of 48000) (output boxen 0.5)"),
+            "1",
+        ),
+        (
+            "(AudioOut boxen)",
+            sound("48000 :block 256 :out [(l Float :to boxen)] (send 0.5 -> l)"),
+            "1",
+        ),
+        (
+            "(AudioOut b) (AudioOut c) (defisland x :tick (block 1 :of 48000) (output b 0.5))",
+            sound("(block 1 :of 48000) (output c 0.5)"),
+            "1",
+        ),
+        (
+            "(Control tempo :default 1.0 :range [0 4])",
+            "(defop takt [] -> Float (* 2.0 (control tempo)))".to_string(),
+            "(* (takt) (seconds now))",
+        ),
+        (
+            "(Control tempo :default 1.0 :range [0 4])",
+            "(defop takt [] -> Float (* 2.0 (control tempo)))".to_string(),
+            "(let [a (takt)] (* a (seconds now)))",
+        ),
+    ];
+    let found = |text: String| match answer(&text) {
+        Outcome::Error { findings } | Outcome::Values { findings, .. } => findings,
+        Outcome::Stop { findings, .. } => findings,
+    };
+    for (head, definition, used) in programs {
+        let once = found(format!("{head}\n{definition}\n\n{used}"));
+        for _ in 0..12 {
+            let twice = found(format!("{head}\n{definition}\n{definition}\n{used}"));
+            let (names, others): (Vec<Finding>, Vec<Finding>) =
+                (twice.into_iter()).partition(|of| of.code.starts_with("E-NAME"));
+            assert_eq!(names.len(), 1, "{definition}");
+            assert_eq!(others, once, "{definition}");
+        }
+    }
+}
+
+/// TYPE-36: no repair takes away what is found on a name, so a large file that stands there twice says it on each name also
+/// where the engine does not look for what came from them.
+#[test]
+fn a_large_copy_tells_its_names() {
+    let definitions = |count: usize| {
+        let of = (0..count).map(|k| format!("(defop f{k} [(a Int)] -> Int (+ a {k}))\n"));
+        of.collect::<String>()
+    };
+    let of = |used: &str| answer(&format!("{}{}{used}", definitions(250), definitions(90)));
+    let Outcome::Error { findings: names } = of("1") else {
+        panic!("a name with two definitions is an error");
+    };
+    assert_eq!(names.len(), 90);
+    // Not one of the copied ones: what is found there does not come from a name.
+    let Outcome::Stop { findings, .. } = of("(f200 true)") else {
+        panic!("so many are not looked at one by one");
+    };
+    assert_eq!(findings, names);
 }

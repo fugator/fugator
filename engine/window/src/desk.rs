@@ -12,6 +12,7 @@ use egui::{
     Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, PopupCloseBehavior,
     Pos2, Rect, RichText, Sense, Ui, Vec2,
 };
+use fugator::behind::Behind;
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::mapping::Beam;
 use fugator::mode::Mode;
@@ -186,6 +187,8 @@ pub struct Desk {
     refused: Option<String>,
     /// The islands that go on where they were when the program stopped.
     resumed: Vec<String>,
+    /// The islands that leave out ticks, and what there is to say of each.
+    behind: BTreeMap<String, Behind<At>>,
     /// The devices of the program that performs, and how it is with each.
     devices: Vec<(String, State)>,
     has_ended: bool,
@@ -403,6 +406,7 @@ impl Desk {
             kept: None,
             refused: None,
             resumed: Vec::new(),
+            behind: BTreeMap::new(),
             devices: Vec::new(),
             has_ended: false,
             follows: false,
@@ -683,6 +687,7 @@ impl Desk {
                 self.findings.clear();
                 self.devices.clear();
                 self.resumed.clear();
+                self.behind.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
                 self.log.begins(&self.name);
@@ -691,7 +696,8 @@ impl Desk {
                 self.mapper.begins();
                 self.has(&project);
             }
-            News::Follows(size) => {
+            News::Follows(size, mode) => {
+                self.is_in(mode);
                 self.size = size;
                 self.sheet.judges(size);
             }
@@ -768,6 +774,12 @@ impl Desk {
                     fader.is_taken(&line);
                 }
             }
+            // Each tick that comes later says it, too.
+            Told::PutOut { is_dark } => {
+                if let Some(latest) = &mut self.latest {
+                    latest.shown.is_dark = is_dark;
+                }
+            }
             Told::Refused { line, reason } => {
                 self.is_judged(&line);
                 self.cues.refused(&line);
@@ -794,6 +806,8 @@ impl Desk {
                 self.problem = Some(says);
             }
             Told::Resumed { island } => self.resumed.push(island),
+            Told::Behind(of) => drop(self.behind.insert(of.island.clone(), of)),
+            Told::KeepsUp { island } => drop(self.behind.remove(&island)),
             Told::Device { name, state } => {
                 self.devices.retain(|(of, _)| *of != name);
                 if state != State::Closed {
@@ -818,6 +832,7 @@ impl Desk {
             | Told::Found { .. }
             | Told::Left { .. }
             | Told::Tick { .. }
+            | Told::Lasted { .. }
             | Told::Heard { .. } => {}
         }
     }
@@ -1162,6 +1177,17 @@ impl Desk {
                 let is_new = before.insert(&of.code);
                 if let Some(words) = words.filter(|of| is_new && !of.more.is_empty()) {
                     explains(&words.more, ui);
+                }
+            }
+            for of in self.behind.values() {
+                ui.colored_label(yellow, format!("behind  {}", of.says()));
+                if let Some((at, time)) = &of.dearest {
+                    let word = at.word.as_deref().unwrap_or("what stands");
+                    let time = time.as_secs_f64() * 1000.0;
+                    let says = format!("{word} in line {} takes longest: {time:.1} ms", at.line);
+                    if leads(says, yellow, &at.file, ui) {
+                        goes = Some((&at.file, at.line));
+                    }
                 }
             }
             if !self.resumed.is_empty() && !self.is_locked {

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
+use crate::behind::in_ms;
 use crate::command::{
     Answer, At, CONFIRM, Changed, END, Gap, Keep, LOSS, Opens, Performance, Placed, Reason,
     Rehearsal, Shown, State, Taken, Told, as_text, computes, in_short, perform, rehearse,
@@ -415,6 +416,7 @@ impl Call {
         let (send, changes) = channel();
         let mut performance = Performance {
             size: self.size,
+            keeps_up: true,
             ticks: self.ticks,
             lines: &incoming(send.clone()),
             writes: true,
@@ -565,8 +567,8 @@ impl<W: Write> Teller<W> {
     /// What is told of it beside the ticks.
     fn beside(&self, of: &Told) -> String {
         match of {
-            Told::Found { stored, file } => {
-                let missing = match self.records {
+            Told::Found { stored, file, line } => {
+                let missing = match self.records && line.is_none() {
                     true => "; the recording does not have it",
                     false => "",
                 };
@@ -587,6 +589,21 @@ impl<W: Write> Teller<W> {
                 State::Gone(reason) => format!("gone     {name}: {reason}\n"),
                 State::Closed => format!("closed   {name}\n"),
             },
+            Told::Behind(of) => {
+                let mut says = format!("behind   {}\n", of.says());
+                if let Some((At { word, file, line }, time)) = &of.dearest {
+                    let word = word.as_deref().unwrap_or("what stands");
+                    let file = match self.many {
+                        true => format!("{file} "),
+                        false => String::new(),
+                    };
+                    let time = in_ms(*time);
+                    says +=
+                        &format!("         {word} in {file}line {line} takes longest: {time} ms\n");
+                }
+                says
+            }
+            Told::KeepsUp { island } => format!("again    {island} keeps up\n"),
             Told::Missed {
                 device,
                 message,
@@ -626,7 +643,9 @@ impl<W: Write> Teller<W> {
             Told::Begins
             | Told::Took { .. }
             | Told::Heard { .. }
+            | Told::Lasted { .. }
             | Told::Moved { .. }
+            | Told::PutOut { .. }
             | Told::Tick { .. }
             | Told::Findings(_)
             | Told::Stops(_) => String::new(),
