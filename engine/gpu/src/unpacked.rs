@@ -82,6 +82,10 @@ fn made(card: &Arc<Card>, placed: &Arc<Placed>) -> Result<Arc<Words>, Error> {
         given: own,
         curve,
     } = told.ok_or(Error::TooLarge)?;
+    // A compiler can take seconds, in which no tick may stand still: until then the CPU does it, too.
+    if !card.is_ready(&shader, true) {
+        return Err(Error::TooLarge);
+    }
     let mut given = vec![0, 0, width, height, 0, 0];
     debug_assert_eq!(given.len(), OF_ALL);
     given.extend(own);

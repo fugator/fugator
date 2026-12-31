@@ -8,6 +8,7 @@ mod gpus;
 
 use std::ops::ControlFlow;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use device::StepByStep;
 use fugator::blocks::{InBlocks, Kind, Texture};
@@ -650,8 +651,13 @@ fn a_gpu_draws_onto_what_came() {
 #[derive(Clone, Copy, Debug)]
 enum Holds {
     Blocks(&'static [Kind]),
-    /// A brightness and two differences, whose colours go through a matrix or not.
-    Planes(Lie, bool),
+    /// A brightness and two differences, whose colours go through a matrix or not, and whose numbers take all the range that
+    /// their bits have or not.
+    Planes {
+        lie: Lie,
+        has_matrix: bool,
+        is_full: bool,
+    },
 }
 
 /// Pictures as they come out of a film, in which everything stands by chance, and what became of them.
@@ -695,7 +701,11 @@ impl Came {
                 let blocks = InBlocks::new(self.size, textures, curve);
                 blocks.expect("no block is missing").into()
             }
-            Holds::Planes(lie, has_matrix) => {
+            Holds::Planes {
+                lie,
+                has_matrix,
+                is_full,
+            } => {
                 let [width, height] = self.size.map(|side| side as usize);
                 let rows = if lie.shares_rows { height / 2 } else { height };
                 let of_differences = width / 2 * rows;
@@ -715,9 +725,14 @@ impl Came {
                     [-0.1246, 1.1329, -0.0083],
                     [-0.0182, -0.1006, 1.1187],
                 ];
+                let most = 256.0 * step - 1.0;
+                let (brightness, difference) = match is_full {
+                    true => ([0.0, 1.0 / most], 1.0 / most),
+                    false => ([16.0 * step, 1.0 / (219.0 * step)], 1.0 / (224.0 * step)),
+                };
                 let of = Differences {
-                    brightness: [16.0 * step, 1.0 / (219.0 * step)],
-                    difference: [128.0 * step, 1.0 / (224.0 * step)],
+                    brightness,
+                    difference: [128.0 * step, difference],
                     parts: [1.5748, -0.187_324, -0.468_124, 1.8556],
                     curve: Arc::clone(&CURVE_OF_FILMS),
                     matrix: has_matrix.then_some(matrix),
@@ -748,12 +763,17 @@ impl Inside for Came {
 
 /// Every way in which a film of H.264 holds them.
 fn planes() -> impl Iterator<Item = Holds> + Clone {
-    (0..8).map(|k| {
+    (0..8u32).map(|k| {
         let lie = Lie {
             shares_rows: k & 1 == 0,
             is_wide: k & 2 != 0,
         };
-        Holds::Planes(lie, k & 4 != 0)
+        Holds::Planes {
+            lie,
+            has_matrix: k & 4 != 0,
+            // So each of the two comes with each of the others.
+            is_full: k.count_ones() % 2 != 0,
+        }
     })
 }
 
@@ -782,7 +802,8 @@ fn unpacks(films: impl Iterator<Item = Holds> + Clone) {
     const FITS: [&str; 3] = [":contain", ":cover", ":stretch"];
     // As large as the raster, larger and smaller ones, and one that is far from it.
     let sizes = [SIZE, [600, 333], [61, 130], [3, 40]];
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
         for (k, holds) in films.clone().enumerate() {
             for (n, size) in sizes.into_iter().enumerate() {
                 let (came, film) = Came::film(size, holds);
@@ -809,10 +830,37 @@ fn unpacks(films: impl Iterator<Item = Holds> + Clone) {
                 let bytes = came.picture(0).bytes() + 12;
                 let curve = match holds {
                     Holds::Blocks(_) => 0,
-                    Holds::Planes(..) => 4 * CURVE,
+                    Holds::Planes { .. } => 4 * CURVE,
                 };
                 let most = with.len() * (bytes + 24_000) + curve;
                 assert!(up <= most as u64, "{up} bytes go up: {text}");
+            }
+        }
+    }
+}
+
+/// Until a thread has compiled the shader for that the CPU makes the texels, the same ones, and no tick waits for the compiler.
+#[test]
+fn the_cpu_unpacks_a_picture_until_its_shader_is_there() {
+    let text = "(Video x :file \"a.mov\")\n(let [c (texture x)] (generate (rel 1.0) (fn [p] (texel c p.px))))";
+    for holds in [Holds::Blocks(TEXTURES[0]), planes().next().unwrap()] {
+        for mut gpu in gpus() {
+            let (came, film) = Came::film(SIZE, holds);
+            let without = played(text, film.clone(), None);
+            let mut are_read = || {
+                came.placed.lock().unwrap().clear();
+                assert!(
+                    played(text, film.clone(), Some(&mut gpu)) == without,
+                    "{holds:?}"
+                );
+                let placed = came.placed.lock().unwrap();
+                let are_read: Vec<bool> = placed.iter().map(|placed| placed.is_read()).collect();
+                are_read
+            };
+            assert!(are_read()[0], "{holds:?}");
+            let begun = Instant::now();
+            while are_read().contains(&true) {
+                assert!(begun.elapsed() < Duration::from_secs(60), "{holds:?}");
             }
         }
     }
@@ -831,7 +879,8 @@ fn a_gpu_lays_pictures_in_planes_over_each_other() {
 }
 
 fn lays_over_each_other(films: impl Iterator<Item = Holds> + Clone) {
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
         for holds in films.clone() {
             let [(below, x), (above, y)] = [SIZE, [61, 130]].map(|size| Came::film(size, holds));
             let text = "(Video x :file \"a.mov\")\n(Video y :file \"b.mov\" :fit :cover)\n\

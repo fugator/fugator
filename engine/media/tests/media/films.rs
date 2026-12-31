@@ -73,8 +73,13 @@ fn a_device_gets_a_picture_as_its_film_holds_it() {
         ("blocks.mov", Some("blocks")),
         ("turned.mp4", None),
     ] {
-        let inside = inside(&film(name));
-        let placed = inside.placed(0, ONTO).expect("the first one is there");
+        let film = film(name);
+        let onto = Onto {
+            size: film.medium.size(),
+            ..ONTO
+        };
+        let placed = inside(&film).placed(0, onto);
+        let placed = placed.expect("the first one is there");
         let packed = placed.packed().map(|packed| match packed.picture {
             AsItCame::InBlocks(_) => "blocks",
             AsItCame::InPlanes(_) => "planes",
