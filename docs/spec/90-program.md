@@ -72,7 +72,7 @@ def repairs(facts):
     for name, atom in ([(b.name, node.items[1]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
                        + [(m.items[0].text, m.items[0]) for m in methods_of(facts)] + [(text_of(d.items[1]), d.items[1]) for d in definitions(facts.top, 'defisland')]):
         named.setdefault(name, {})[atom.path] = atom
-    fresh = 'q' + 'q' * max(len(a.text) for tree in facts.top for a in atoms(tree))      # longer than any name, so nothing has it, nor does a name with it
+    fresh = 'q' + 'q' * sum(len(a.text) for tree in facts.top for a in atoms(tree))      # longer than any name, so nothing has it, nor does a name with it
     for one, places in [(one, places) for name, places in named.items() if name in twice for one in places]:
         others = {fresh + 'q' * k: atom for k, atom in enumerate(atom for path, atom in places.items() if path != one)}      # each a name of its own
         forms = [facts.top[atom.path[0]] for atom in others.values()]
@@ -167,6 +167,20 @@ Ein Loch, das nur das erste `h` erreicht, kann `main` noch eine Größe geben ([
 ['E-NAME-02']
 >>> [f.code for f in check_text(h + '(let [a (generate (rel 1.0) (fn [p] 1.0))] 1)')[0]]
 ['E-NAME-02', 'E-GROESSE-02']
+```
+
+Ein Programm braucht kein einziges Wort; auch dann fragt er, ob zwei Definitionen einen Namen haben:
+
+```fuga finding=E-TYP-01@1
+[]
+```
+
+```fuga finding=E-TYP-01@1
+{}
+```
+
+```fuga finding=E-TYP-01@1
+[[]]
 ```
 
 Eine Regel kann in derselben Zeile mehr als einen Befund geben, hier für einen Startwert in einem Startwert: Die Zelle von `c` liegt in zwei Startwerten, und jeder bekommt seinen Befund ([[PREV-06]], [[PURE-09]], [[ADR-0069]]):
