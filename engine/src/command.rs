@@ -509,8 +509,12 @@ pub enum Told {
     /// The show begins now, as all that it needs is there.
     Begins,
     /// This `Stored` begins with what a run before has left in this file, which the path names from the folder of the
-    /// program on. No line of a recording says so.
-    Found { stored: String, file: String },
+    /// program on. In a recording a line in the text of the module with this number says so, where one can (STORE-34).
+    Found {
+        stored: String,
+        file: String,
+        line: Option<(usize, String)>,
+    },
     /// This island goes on where it was when the program stopped the last time (STORE-23). No line of a recording says so.
     Resumed { island: String },
     /// In this file lies something for a `Stored` of this name, and none of the program reads it.
@@ -1030,10 +1034,11 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.disk.what_is_stored()
     }
 
-    fn finds(&mut self, stored: &str, file: &str) {
+    fn finds(&mut self, stored: &str, file: &str, line: Option<(usize, &str)>) {
         let _ = self.tell(Told::Found {
             stored: stored.to_string(),
             file: self.disk.path_of_stored(file),
+            line: line.map(|(module, line)| (module, line.to_string())),
         });
     }
 
@@ -1653,11 +1658,15 @@ impl Told {
         match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
             Told::Begins => Vec::new(),
-            Told::Found { stored, file } => {
-                vec![
+            Told::Found { stored, file, line } => {
+                let mut entries = vec![
                     ("found", stored.as_str().into()),
                     ("file", file.as_str().into()),
-                ]
+                ];
+                if line.is_none() {
+                    entries.push(("not_recorded", Json::Bool(true)));
+                }
+                entries
             }
             Told::Resumed { island } => vec![("resumed", island.as_str().into())],
             Told::Left { stored, file } => {

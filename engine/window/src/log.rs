@@ -215,7 +215,7 @@ impl Log {
                 let says = explained(says, texts::of_a_reason(reason));
                 Said::of(Kind::Error, program, says).at(place(reason))
             }
-            Told::Found { stored, file } => Said::of(
+            Told::Found { stored, file, .. } => Said::of(
                 Kind::Program,
                 stored,
                 format!("begins with what {file} holds"),

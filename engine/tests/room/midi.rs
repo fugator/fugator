@@ -490,6 +490,83 @@ fn one_that_is_not_there_gets_nothing() {
     assert!(room.sent()[0][2] > 30, "{:?}", room.sent());
 }
 
+/// PLUG-19: once an instrument is back, first each note ends there whose end was lost, once. One that the program still holds
+/// sounds on, and one that began meanwhile has none to end.
+#[test]
+fn a_note_ends_late_whose_end_was_lost() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (let [n (+ (prev n 0) 1)]\n\
+          (when (= n 1) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOn 64 1.0) -> synth) (send (NoteOn 67 1.0) -> synth)))\n\
+          (when (or (= n 25) (= n 27)) (send (NoteOff 67) -> synth))\n\
+          (when (= n 26) (do (send (NoteOff 60) -> synth) (send (NoteOn 72 1.0) -> synth)))\n\
+          (when (= n 28) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOff 72) -> synth)))\n\
+          n)";
+    let room = Room::default();
+    let mut back = None;
+    room.performed(text, |ticks, told| {
+        match ticks {
+            10 => {
+                room.is_empty.store(true, Ordering::Relaxed);
+                *room.problem.lock().unwrap() = Some("pulled out".to_string());
+            }
+            // Until then nothing has ended there.
+            35 => {
+                assert_eq!(room.sent().len(), 3);
+                room.is_empty.store(false, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        let states = states(told, "synth");
+        if ticks > 35 && matches!(states.last(), Some(State::Open(_))) {
+            let since = *back.get_or_insert(ticks);
+            if ticks > since + 10 {
+                return Next::Ends;
+            }
+        }
+        Next::Plays
+    });
+    let notes = [60, 64, 67].map(|note| [NOTE_ON, note, 127]);
+    let ends = [67, 60, 64].map(|note| [NOTE_OFF, note, 0]);
+    // The last one ends with the program.
+    assert_eq!(room.sent(), [notes, ends].concat());
+}
+
+/// PLUG-19: that it is gone is known a little late, so the end of a note may be lost that went out just before. One that
+/// ended long before gets nothing more, nor does one that began anew.
+#[test]
+fn a_note_ends_again_whose_end_may_be_lost() {
+    let text = "(MidiOut synth :device \"K3\")\n\
+        (let [n (+ (prev n 0) 1)]\n\
+          (when (= n 1) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOn 62 1.0) -> synth) (send (NoteOn 64 1.0) -> synth)))\n\
+          (when (= n 2) (send (NoteOff 60) -> synth))\n\
+          (when (= n 58) (send (NoteOff 62) -> synth))\n\
+          (when (= n 59) (do (send (NoteOn 62 1.0) -> synth) (send (NoteOff 64) -> synth)))\n\
+          n)";
+    let room = Room::default();
+    let mut back = None;
+    room.performed(text, |ticks, told| {
+        if ticks == 60 {
+            room.is_empty.store(true, Ordering::Relaxed);
+            *room.problem.lock().unwrap() = Some("pulled out".to_string());
+        }
+        let states = states(told, "synth");
+        if matches!(states.last(), Some(State::Gone(_))) {
+            room.is_empty.store(false, Ordering::Relaxed);
+        } else if ticks > 60 && states.len() > 1 {
+            let since = *back.get_or_insert(ticks);
+            if ticks > since + 10 {
+                return Next::Ends;
+            }
+        }
+        Next::Plays
+    });
+    let [on, off] =
+        [(NOTE_ON, 127), (NOTE_OFF, 0)].map(|(kind, last)| move |note| [kind, note, last]);
+    let before = [on(60), on(62), on(64), off(60), off(62), on(62), off(64)];
+    // The last one ends with the program.
+    assert_eq!(room.sent(), [&before[..], &[off(64), off(62)]].concat());
+}
+
 /// A desk with two controls, the second in a declaration of its own.
 const DESK: &str = "(Control w :default 0.25 :range [0 1])\n\
     (Control h :default 2.0 :range [2 4])\n\

@@ -312,7 +312,7 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
     is_told_the_stage!();
 
     goes_to_the_stage! {
-        finds(stored: &str, file: &str);
+        finds(stored: &str, file: &str, line: Option<(usize, &str)>);
         leaves(stored: &str, file: &str);
         cannot_take(file: &str, why: &str);
         goes_on(islands: &[String], at: Duration);

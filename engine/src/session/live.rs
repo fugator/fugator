@@ -11,7 +11,7 @@ use super::apart::Apart;
 use super::beside::Beside;
 use super::hands::Hands;
 use super::leaves::Leaves;
-use super::left::{GoesOn, NOT_TOGETHER, UNKEPT};
+use super::left::{GoesOn, UNKEPT};
 use super::together::{Lent, Together};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use super::{again, swap};
@@ -27,6 +27,7 @@ use crate::kept::{File, Kept, Unfit};
 use crate::kernel::By;
 use crate::media::{Played, Samples, Stretch};
 use crate::medium::Look;
+use crate::message;
 use crate::mode::Mode;
 use crate::module::{Called, as_written, without_a_mark};
 use crate::pace::{Computer, Rate, SHOWS, rate_of_a_screen};
@@ -35,7 +36,8 @@ use crate::play::{
     Unreadable, lasts,
 };
 use crate::scope::{Declared, Parts, Role, declared_name};
-use crate::source::Show;
+use crate::source::{LAY, Show};
+use crate::stored::{Store, Stored};
 use crate::{Civil, Finding, Outcome, Place, Stopped, Tick};
 
 /// The units of show time in a microsecond.
@@ -210,10 +212,29 @@ impl GoesOut {
     }
 }
 
-/// Tells the host which `Stored` have found something of a run before, each with the file.
-fn tells_of_stored(found: Vec<(String, String)>, host: &mut dyn Host) {
-    for (stored, file) in found {
-        host.finds(&stored, &file);
+/// A `Stored` in which a run before has left something, the file where that lies, and the line of a script that says so in
+/// the text of the module with this number, where one can.
+type Lies = (String, String, Option<(usize, String)>);
+
+/// What lies there for each `Stored` of the program that begins; to be asked before its first tick, which can save something.
+fn what_lies(kept: &Kept, store: &Store, version: &Version<'_>) -> Vec<Lies> {
+    let lies = |of: &Stored| {
+        let names = &mut [&of.name].into_iter().chain(&of.was);
+        let (name, held) = names.find_map(|name| Some((name, store.held(name)?)))?;
+        let line = message::stored(&held.value, of, version).map(|value| {
+            let module = version.modules.in_the_block(&version.tree, of.node);
+            (module, format!("{name} {LAY} {value}"))
+        });
+        Some((of.name.clone(), kept.file_of(name, of), line))
+    };
+    let all = &version.scoped.outside.stored.all;
+    all.iter().filter_map(lies).collect()
+}
+
+fn finds(lies: &[Lies], host: &mut dyn Host) {
+    for (stored, file, line) in lies {
+        let line = line.as_ref().map(|(module, line)| (*module, line.as_str()));
+        host.finds(stored, file, line);
     }
 }
 
@@ -225,8 +246,6 @@ struct Again<'v> {
     /// Those that go on, and those that should and were not kept.
     islands: Vec<String>,
     unkept: Vec<String>,
-    /// Which `Stored` of the version that has left it have found something, each with the file.
-    found: Vec<(String, String)>,
     /// What they had still to compute before the others can begin: what goes out then, and what was saved.
     ahead: GoesOut,
     files: Vec<File>,
@@ -300,7 +319,7 @@ fn begins_again<'v>(
         unkept,
     } = after;
     let found = kept.fills(&mut session.post.store, of);
-    let found = found.map_err(|unfit| format!("{}: {}", unfit.reason, unfit.why))?;
+    found.map_err(|unfit| format!("{}: {}", unfit.reason, unfit.why))?;
     let (from, now) = (session.show.is_due(), session.now());
     let mut early = (from < now).then(|| {
         host.loads(&of.sources(None));
@@ -344,7 +363,6 @@ fn begins_again<'v>(
         session,
         islands,
         unkept,
-        found,
         ahead,
         files,
         early,
@@ -423,14 +441,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         };
         match left.and_then(|left| goes_on(&left)) {
             Ok(goes_on) => break Some(goes_on),
-            Err(problem) => {
-                // That is no fault of this start, and no reason to go on with what is older.
-                let is_the_last = problem == NOT_TOGETHER;
-                why = why.or(Some(problem));
-                if is_the_last {
-                    break None;
-                }
-            }
+            Err(problem) => why = why.or(Some(problem)),
         }
     };
     if let Some(again) = &mut again {
@@ -438,7 +449,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         crate::in_order(findings);
     }
     host.begins(findings);
-    let (mut found, mut ahead, mut early, mut stays) = (Vec::new(), None, None, None);
+    let (mut ahead, mut early, mut stays) = (None, None, None);
     let mut session = match again {
         Some(again) => {
             host.goes_on(&again.islands, lasts(again.session.now()));
@@ -454,7 +465,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             if let Some((before, refused)) = again.stays {
                 stays = Some((std::mem::replace(&mut version, Box::new(before)), refused));
             }
-            (found, ahead, early) = (again.found, Some(again.ahead), again.early);
+            (ahead, early) = (Some(again.ahead), again.early);
             again.session
         }
         None => {
@@ -465,8 +476,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             session.map_err(|reason| version.stopped(reason))?
         }
     };
-    let more = begins_with(&kept, &mut session, &mut version, host);
-    found.extend(more.map_err(|reason| version.stopped(reason))?);
+    let found = begins_with(&kept, &mut session, &mut version, host);
+    found.map_err(|reason| version.stopped(reason))?;
     let falls = session.lights.fall_as(&mut version);
     falls.map_err(|reason| version.stopped(reason))?;
     match &early {
@@ -487,7 +498,6 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     for (stored, file) in kept.unread(&version) {
         host.leaves(&stored, &file);
     }
-    tells_of_stored(found, host);
     if let Some((new, refused)) = stays {
         let at = match refused {
             Refused::Loses => None,
@@ -502,6 +512,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         };
         host.stays_with(version.text, change, findings);
     }
+    finds(&what_lies(&kept, &session.post.store, &version), host);
     if let Some(early) = &mut early {
         let judged = std::mem::take(&mut early.judged);
         for (of, judged) in early.come.iter().zip(judged) {
@@ -698,6 +709,14 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                     return Err(CAMERA_FILL);
                 }
                 let found = begins_with(&kept, &mut after, &mut new.version, host)?;
+                let found = match session.ticks_of_main() == first {
+                    // As if the show had begun with it.
+                    true => what_lies(&kept, &after.post.store, &new.version),
+                    false => found
+                        .into_iter()
+                        .map(|(stored, file)| (stored, file, None))
+                        .collect(),
+                };
                 let judged = come
                     .into_iter()
                     .map(|(tick, come)| {
@@ -725,7 +744,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                     line.into_iter().for_each(|line| host.runs_like(k, &line));
                     host.opens(&new.version.peripherals());
                     host.shows_at(&new.version.picture_outputs());
-                    tells_of_stored(found, host);
+                    finds(&found, host);
                     for (k, come, judged) in judged {
                         tells_of_what_came(k, &come, judged, host);
                     }

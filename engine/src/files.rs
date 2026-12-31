@@ -11,7 +11,7 @@ use crate::block;
 use crate::command::{Changed, Told};
 use crate::edit::Splice;
 use crate::module;
-use crate::play::{recorded, script_line, swap_line};
+use crate::play::{recorded, recorded_with, script_line, swap_line};
 use crate::project::{File, Project, Shelved, replaced};
 
 /// The folders beside Fugator whose modules every show finds, the first before the second: one's own, and those that come
@@ -613,6 +613,13 @@ impl Record {
         {
             // The program does not begin: this one does.
             self.program = as_recorded(project)?;
+            return Ok(None);
+        }
+        if let Told::Found { line, .. } = of {
+            // It is there before the program gives something.
+            if let Some((module, line)) = line {
+                self.program = recorded_with(&self.program, *module, line);
+            }
             return Ok(None);
         }
         let after = match of {
