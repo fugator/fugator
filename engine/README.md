@@ -918,6 +918,7 @@ src/content/          what stands in the file of a program: text, JSON, tables, 
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
 src/came.rs           a picture of a file or a camera as it came, for a GPU
+src/blocks.rs         a picture in blocks of four by four texels, which a GPU can unpack
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/sampled.rs        the samples that islands in the clock of samples give to them, from tick to tick
@@ -1536,8 +1537,9 @@ cameras. What the engine does with them is the same for whoever reads them:
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.
-- A picture of a file, a film or a camera is held in binary16, as it was unpacked, and becomes rows of `Float` only where
-  the CPU computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads, measured beside other work. A GPU
+- A picture of a file, a film or a camera is held in binary16, as it was unpacked, or in the blocks of a film in HAP until
+  someone reads it here ([media/](media/README.md), "How long things stay"). It becomes rows of `Float` only where the CPU
+  computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads, measured beside other work. A GPU
   takes it as it came ([gpu/](gpu/README.md), "What goes up and what comes back").
 - What an island in the clock of samples gives to an `AudioOut` is heard sample by sample (DEVICE-76): `play` hands on
   what it has computed for the time from one tick of `show` to the next as soon as the tick has it, and says when each
