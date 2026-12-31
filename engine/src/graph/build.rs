@@ -1423,6 +1423,10 @@ impl<'t, 'a> Builder<'t, 'a> {
             takes = Takes::ByNumber;
             let gives = self.expression(head, region);
             self.give(out, None, head, gives);
+            // No gesture draws or cuts a wire there, as none writes anything at the head of a call.
+            if let Some(function) = self.graph.nodes[out].inputs.last_mut() {
+                function.fixed = function.of == Entry::Wire;
+            }
         }
         let mut given = 0;
         if let Some(Stage { of, gives, .. }) = before.take() {
