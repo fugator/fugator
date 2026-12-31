@@ -87,6 +87,7 @@ impl Card {
                 lanes,
                 results: &vec![Kind::Float; parts.of.len()],
                 together: 1,
+                asks: false,
                 stay: true,
             });
             passed.map_err(refused)
