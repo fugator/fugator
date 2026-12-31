@@ -262,9 +262,11 @@ texels weigh the same.
 happens at the desk comes in as a line, `(Go l)`, `(Go l :cue k)`, `(Panic)`, `Desk (key :t)` for a key of the
 declaration `(Bindings Desk …)` and `Desk (midi-cc 7) 0.5` for one of its controls, so a recording holds it (ZS-10).
 Before each tick of `show` the faders on their way go on, then the lines take effect in their order, and last what
-waits behind a `:then` (CUE-35, CUE-58). A Control of an enum has, beside its value, the weight of each case while
-a cue takes it from one to another; an `xfade` without `:time` straight over the Control reads them (CUE-27 to
-CUE-30). The values in cues and presets are computed outside a tick (CUE-12), each one once. Where one of them, or the
+waits behind a `:then` (CUE-35, CUE-58). A fader for which the `lerp` that the program writes gives no value in a tick,
+or none that is finite, stays there where it stands, and its fade goes on (CUE-66). A Control of an enum has,
+beside its value, the weight of each case while a cue takes it from one to another; an
+`xfade` without `:time` straight over the Control reads them (CUE-27 to CUE-30). The values
+in cues and presets are computed outside a tick (CUE-12), each one once. Where one of them, or the
 bound that a control would turn to, has no value or one that is not finite, nothing happens at that fader (CUE-62); a
 time behind `:fade` or `:update-fade` counts as not written then (CUE-63), and a `Send` sends nothing (CUE-64). Each time
 one is asked for, the host is told which it is, with its line (`Host::drops`, CUE-65). `Panic` changes nothing of what is
@@ -876,10 +878,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     the pool is wrong itself and stands behind a `do` or another form (TYPE-36), a `fn` gives the pool that it gets and that
     is not known in time (GPU-05, GPU-79), or nobody knows yet what comes there or on which side it lies, also where the
     model takes it for a list because of a hole, and where the program makes pools on both sides (FIND-17); where such a body
-    sends something and a hole of the program keeps the model from finding that (GPU-36); where something calls from outside
-    a circle that goes through a form on the GPU, or one that an operator closes only through the default of a parameter
-    and that is called by the name of a value, as the model takes both for small (INCR-15, INCR-18); and where the fade of
-    a cue gives no value (CUE-24; all #1332);
+    sends something and a hole of the program keeps the model from finding that (GPU-36); and where something calls from
+    outside a circle that goes through a form on the GPU, or one that an operator closes only through the default of a
+    parameter and that is called by the name of a value, as the model takes both for small (INCR-15, INCR-18; all #1332);
   - where beside an error a call that is not known to fit hands on a function that holds itself, and the model takes more
     functions for some that a body on the GPU calls (GPU-41, #1332);
   - where a type holds itself through one of two cases that have one name (TYPE-11), a word names an island and a definition
