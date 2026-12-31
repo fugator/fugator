@@ -77,6 +77,12 @@ impl Builder<'_, '_, '_, '_> {
 
     fn order(&mut self, a: &Held, b: &Held) -> Result<Order, &'static str> {
         self.more_parts(1)?;
+        if let Some([a, b]) = self.both_in_words(a, b)? {
+            return self.order(&a, &b);
+        }
+        if let (Some(less), Some(greater)) = (self.is_before(a, b)?, self.is_before(b, a)?) {
+            return Ok(Order { less, greater });
+        }
         match (&a.what, &b.what) {
             // As for `=`, nothing reads what comes of it.
             (What::Unknown, _) | (_, What::Unknown) => Ok(Order {

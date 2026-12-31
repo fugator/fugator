@@ -443,10 +443,11 @@ hold comes in at the first sample and goes back to them behind the last, so each
 the one before. A number that a port gives comes in anew where a message arrives, and what a microphone or a file gives
 for each sample; where a port gives something else, or another file comes in, a kernel is made for it. The walk computes
 the first tick of such an island, a sample that reads an event, one in which a number that is not finite would go to a
-cell that takes none or out of the island, and all samples of a body that has no kernel: one with the time in it, one whose loops make more than four million steps, one that plays a file at a time which it computes (`(audio q t)`), one that reads an output of its own, one with a
-`smooth` or an `(audio q :on e)` or the like in an `every-when`, one with a list of more than 64 elements or of
-something else than numbers, records and lists of these, or one beside voices. Where no kernel can be made, the engine
-tries again after 2 blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
+cell that takes none or out of the island, and all samples of a body that has no kernel: one with the `wall-clock` in it,
+one whose loops make more than four million steps, one that reads an output of its own, one with a `smooth` or an
+`(audio q :on e)` or the like in an `every-when`, one with a list of more than 64 elements or of something else than
+numbers, times, records and lists of these, or one beside voices. Where no kernel can be made, the engine tries again
+after 2 blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
 
 In such a kernel a list is written out, each element by itself, and so is each body of a `for-each`: each voice has its
 state in the same row (`src/compute/unrolled.rs`). How many elements there are, which of them a `filter` keeps and which
@@ -455,6 +456,11 @@ one in which a voice comes, goes or changes its place, computes the walk, and th
 there are now. To make a kernel takes about as long as the walk needs for 16 samples and more, by how large it is. Where
 a kernel ends before that many samples, the walk computes as many before the next one, then twice as many and so on, up
 to eight times as many; so a cloud of grains in which one comes every few samples takes little longer than by the walk.
+
+To the kernel of a texel a time is the same in all of them; here it is another one in each sample. A number of a kernel
+has 32 bits, so such a `ShowTime` is four of them and a `Duration` two, and `+`, `-`, `<`, `seconds`, `cycle` and the rest
+are steps over these words (`src/compute/in_words.rs`). An `(audio q t)`, such as a grain reads it, stands between
+two steps: once the words of `t` are there, the source is read at that time.
 
 **A tick at once.** What a tick of `main` or of any other island computes of numbers, `Bool`, records of them and
 lists of at most 64 of these becomes such a list of small steps, too, with the calls, the short loops and the cells in
@@ -848,8 +854,8 @@ src/column.rs         columns of values with their masks
 src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
-                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples and in
-                      unrolled.rs the lists there
+                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples, in
+                      unrolled.rs the lists there and in in_words.rs the times
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve; in sheet.rs the same for a device that draws
