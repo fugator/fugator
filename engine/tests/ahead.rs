@@ -297,7 +297,6 @@ fn a_swap_finds_what_an_every_when_has_added_up() {
             false => in_a_venue("", &asks.replace("EVERY", &every)),
         }
     };
-    let counts = "(let [c (+ (prev c 0) 1)] (float c))";
     for asks in [
         "EVERY",
         "(if (> x 0.0) EVERY 0.0)",
@@ -308,24 +307,26 @@ fn a_swap_finds_what_an_every_when_has_added_up() {
         "(sum (for-each [k [1 2 3]] (if (= 0 (mod n (+ k 1))) EVERY 0.0)))",
         "(reset-when (= 0 (mod n 4)) (if (> (mod n 4) 1) EVERY 0.0))",
     ] {
-        for (first, then) in [
-            (counts, "(seconds tick-dt)"),
-            (counts, "(seconds (time-true true))"),
-            (counts, "(smooth (float n) 0.3)"),
-        ] {
-            for comes in COMES {
+        for comes in COMES {
+            // Without a state, for which the second version would have no place: the swap would wait for a word.
+            let first = format!("{}\n{comes}\n", version(asks, "(float n)"));
+            let stays = all_ways(&first, 30);
+            for then in [
+                "(seconds tick-dt)",
+                "(seconds (time-true true))",
+                "(cycle tick-dt (seconds 0.001))",
+            ] {
+                let mut is_seen = false;
                 for swap in [9, 10, 11, 14, 15] {
-                    let text = format!(
-                        "{}\n{comes}\n;; === swap {swap}\n{}\n",
-                        version(asks, first),
-                        version(asks, then)
-                    );
+                    let text = format!("{first};; === swap {swap}\n{}\n", version(asks, then));
                     let outcome = all_ways(&text, 30);
                     assert!(
                         matches!(outcome, Outcome::Values { .. }),
                         "{text}: {outcome:?}"
                     );
+                    is_seen |= outcome != stays;
                 }
+                assert!(is_seen, "{asks}, {then}, {comes}: no swap shows");
             }
         }
     }

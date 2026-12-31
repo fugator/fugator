@@ -2451,6 +2451,7 @@ impl Cells {
         for of in way.sinces.iter().filter(|of| holds(of.written)) {
             let (at, lanes, lane) = place(self, of.at);
             let goes_on = holds(of.goes_on);
+            // Only samples have one of these, and all of a row are equally long.
             let sum = match self.since_an_event((at, lane)) {
                 Some(before) if goes_on => before + lasted.length.times(number(of.counted)).whole,
                 _ => 0,
