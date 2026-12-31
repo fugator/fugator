@@ -79,6 +79,40 @@ Auch das Drehbuch kann einen schicken; ist es keiner oder trägt er etwas andere
 ;; @ 1 a e (Insert (clip 1.0 (seconds 0)))
 ```
 
+Ein `Remove` sagt nicht, was die Clips der Partitur tragen; am Eingang sagt es dessen Typ:
+
+```fuga clean value=0,0,5
+(defisland a :tick 60 :in [(e (Edit Float) :init (Remove 0))] :out [(n Int :init 0)]
+  (send (match e ((Remove n) n) (_ 9)) -> n))
+(port a n)
+;; @ 1 a e (Remove 5)
+```
+
+Ein Pool auf der CPU trägt Griffe und Clips, wenn darin nur Werte fester Größe stehen ([[COLL-73]]), auch wo erst ein Aufruf sagt, was darin steht:
+
+```fuga clean value=0
+(count (pool (Edit Int) :capacity 2 :domain :cpu))
+```
+
+```fuga finding=E-TYP-09@1
+(count (pool (Edit (List Int)) :capacity 2 :domain :cpu))
+```
+
+```fuga clean value=0
+(let [f (fn [x] (for-each [p (pool Int :capacity 1 :domain :cpu)] (Insert (clip x (seconds 0)))))]
+  (count (f 1)))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (for-each [p (pool Int :capacity 1 :domain :cpu)] (Insert (clip x (seconds 0)))))]
+  (count (f [1])))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (for-each [p (pool Int :capacity 1 :domain :cpu)] (clip x (seconds 0))))]
+  (count (f [1])))
+```
+
 `is` fragt nach einem seiner Fälle ([[LIB-56]]):
 
 ```fuga clean value=[true|false|false|false|true]
