@@ -2,6 +2,7 @@
 //! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
 
 mod chosen;
+mod copied;
 mod looks;
 mod nodes;
 mod score;
@@ -51,6 +52,8 @@ struct Table {
     /// How long it waits for the next frame where nothing asks for one before.
     waits: Duration,
     cursor: CursorIcon,
+    /// What was copied last.
+    clipboard: String,
 }
 
 impl Table {
@@ -71,6 +74,7 @@ impl Table {
             wrong: 0,
             shapes: 0,
             waits: Duration::MAX,
+            clipboard: String::new(),
             cursor: CursorIcon::Default,
         };
         table.has(program);
@@ -132,6 +136,11 @@ impl Table {
         self.shapes = output.shapes.len();
         self.waits = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.cursor = output.platform_output.cursor_icon;
+        for command in &output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.clipboard.clone_from(text);
+            }
+        }
         for of in &output.shapes {
             words(&of.shape, &mut self.words);
         }

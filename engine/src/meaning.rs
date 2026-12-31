@@ -725,6 +725,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
         alone.into_iter().chain(parts.iter().copied())
     }
 
+    /// Whether every module of a program can read the name that is bound here, as that of a definition.
+    pub(crate) fn gives_to_all(&self, binder: usize) -> bool {
+        self.definitions.values().any(|&of| of == binder)
+    }
+
     /// The number among the binders of a `let` and their values of the one that gives this name.
     fn number_beside(&self, form: usize, name: usize) -> usize {
         let vector = self.tree.children(form)[1];

@@ -30,7 +30,7 @@ impl Desk {
         Desk::of(file, &[])
     }
 
-    fn of(file: PathBuf, others: &[PathBuf]) -> Desk {
+    pub fn of(file: PathBuf, others: &[PathBuf]) -> Desk {
         let mut table = Table::new("");
         table.sheet.judges(Size::read("640x360").unwrap());
         table.sheet.keeps_in(file.with_extension("layout.json"));

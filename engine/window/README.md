@@ -161,6 +161,18 @@ where nothing in the program needs it any more, else the line below says what is
 have. A branch of a `match` and a method are parts of their form and go only with it. In an open `states` or `Timeline`
 the keys take away only the part that is chosen there, and the node itself once one has chosen it by its head.
 
+Ctrl+C copies what is chosen, or the button "copy", and Ctrl+X takes it out besides. Ctrl+V puts it in where the pointer
+is, into the region that lies there, and the button "paste" in the middle of what one sees; Ctrl+D puts a copy beside at
+once. Copies lie to each other as the nodes did, a little farther off where something lies already, and they are chosen,
+so that one can move them on. They are joined to each other like the nodes. A wire from elsewhere comes along by its
+name: it comes from what is called so where the copy lies, which can be another node, and leaves a hole `_` where
+nothing is. A copy of a definition gets a name of its own. Calls that were copied with it call the copy, all others go
+on calling the first one. By Ctrl+D it goes into the file of the one it was copied from, of several into that of the
+first, and by Ctrl+V into that of the definition nearest to the pointer. The line below says why something does not go
+in, as a step of a `sequence` by itself, what a program can hold only once, or a call of a definition that this program
+does not have. The clipboard of the computer gets the same words, for the text area or another program. Once that holds
+something else, Ctrl+V over the graph says so and puts nothing in.
+
 Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which
 one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one
 presses something else, and Escape leaves it as it was; a field that one leaves empty gives a hole. What is no
