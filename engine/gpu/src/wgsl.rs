@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use fugator::drawing::{Are, Drawing, Mixes, TILE, Takes};
+use fugator::drawing::{Are, Drawing, Mixes, OF_A_TRIANGLE, TILE, Takes};
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
 use crate::kernel::{self, Gives, Kernel, What};
 use crate::lanes::Kind;
 use crate::near;
+use crate::pass::OF_A_STAGE;
 use crate::watch::Watch;
 
 /// How many lanes one workgroup computes; the largest number every device allows by default.
@@ -371,7 +372,8 @@ pub(crate) fn drawing(
     drawing: &Drawing<'_>,
     fragment: Option<(&Kernel, &[Option<Takes>])>,
 ) -> String {
-    let [exact, shader] = [include_str!("exact.wgsl"), include_str!("draw.wgsl")];
+    let exact = [include_str!("steps.wgsl"), include_str!("exact.wgsl")].concat();
+    let shader = include_str!("draw.wgsl");
     let fields = &drawing.fields[..];
     // What it does not need its compiler does not have to read, which takes some of them seconds.
     let has_depths = drawing.has_depths();
@@ -411,6 +413,32 @@ const NUMBERS = {numbers}u;
 const SOME_NUMBERS = {some_numbers}u;
 const SOME_LASTS = {some_lasts}u;
 {HALF}{exact}{shader}{of_the_target}{value}"
+    )
+}
+
+/// One of the shaders that make the parts of triangles and the lists of the tiles from the corners of these ([`crate::corners`]):
+/// that function of `corners.wgsl` or `order.wgsl`, which gets the number of its lane.
+pub(crate) fn stage(name: &str) -> String {
+    let text = match name {
+        "look" | "spread" => [include_str!("steps.wgsl"), include_str!("corners.wgsl")].concat(),
+        _ => include_str!("order.wgsl").to_string(),
+    };
+    format!(
+        "{BUFFERS}
+const TILE = {TILE}u;
+const OF_A_PART = {OF_A_TRIANGLE}u;
+{text}
+@compute @workgroup_size({OF_A_STAGE})
+fn compute(
+  @builtin(workgroup_id) group: vec3u,
+  @builtin(num_workgroups) groups: vec3u,
+  @builtin(local_invocation_index) local: u32,
+) {{
+  nothing = given[0];
+  zero = given[1];
+  {name}((group.x + group.y * groups.x) * {OF_A_STAGE}u + local);
+}}
+"
     )
 }
 
@@ -764,6 +792,7 @@ mod tests {
         let texts = [
             BUFFERS,
             HALF,
+            include_str!("steps.wgsl"),
             include_str!("exact.wgsl"),
             include_str!("draw.wgsl"),
             OPERATORS,

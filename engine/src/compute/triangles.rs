@@ -1,9 +1,10 @@
 //! What `draw` draws (`77-draw`): the triangles of a mesh, once for each instance (DRAW-26, DRAW-29).
 
 use super::fragment::{Hits, Learns};
-use super::vertex::{between, numbers, places};
+use super::vertex::{between, components_of, numbers, places};
 use crate::column::Data;
 use crate::draw::{self, Band, Hit, Rays, Shape, Triangle};
+use crate::drawing::Corners;
 use crate::scope::Says;
 
 /// The slots, in the order in which one needs what the others give; last that of a pixel.
@@ -12,6 +13,7 @@ pub(super) const SLOTS: [Says; 3] = [Says::Order, Says::Vertex, Says::Fragment];
 /// So many triangles are worth a thread.
 const FOR_A_THREAD: usize = 256;
 
+#[derive(Clone)]
 pub(super) struct Triangles {
     /// The instances in the order in which they are drawn, and how many they are.
     instances: Data,
@@ -19,6 +21,8 @@ pub(super) struct Triangles {
     /// The vertices of the mesh, and after `:vertex` those of one instance after the other.
     vertices: Data,
     of_each: usize,
+    /// Whether the instances lie on a device, and after `:vertex` the vertices, too: then these triangles have no shapes.
+    are_there: bool,
 }
 
 impl Triangles {
@@ -28,6 +32,65 @@ impl Triangles {
             count,
             vertices,
             of_each,
+            are_there: false,
+        }
+    }
+
+    /// The same for instances that lie on a device.
+    pub(super) fn there(instances: Data, vertices: Data) -> Triangles {
+        let (count, of_each) = (instances.len(), vertices.len());
+        Triangles {
+            are_there: true,
+            ..Triangles::new(instances, count, vertices, of_each)
+        }
+    }
+
+    pub(super) fn are_there(&self) -> bool {
+        self.are_there
+    }
+
+    /// The vertices of the mesh and the instances before `:vertex`.
+    pub(super) fn given(&self) -> [&Data; 2] {
+        [&self.vertices, &self.instances]
+    }
+
+    /// How many plain values there are of what lies on a device, and how many the shapes take beside them.
+    pub(super) fn values_there(&self) -> [usize; 2] {
+        // The vertices of the mesh itself lie here.
+        let of = [&self.instances, &self.vertices].map(|of| match of.lies_there() {
+            true => of.len().saturating_mul(of.size()),
+            false => 0,
+        });
+        let shapes = (self.vertices() / 3).saturating_mul(draw::TRIANGLE);
+        [of[0].saturating_add(of[1]), shapes]
+    }
+
+    /// Brings what lies on a device to the CPU.
+    pub(super) fn come_here(&mut self) -> Result<(), &'static str> {
+        for of in [&mut self.instances, &mut self.vertices] {
+            if of.lies_there() {
+                of.bring()?;
+                *of = of.part(0..of.len());
+            }
+        }
+        self.are_there = false;
+        Ok(())
+    }
+
+    /// The corners for the device on which they lie, with their colours where no `:fragment` says what is in a texel.
+    pub(super) fn corners(&self, has_a_slot: bool, rays: &Rays) -> Corners<'_> {
+        let numbers = |of| components_of(of).iter().map(Data::slice).collect();
+        let place = self.vertices.field("pos").unwrap_or(&self.vertices);
+        let color = self.vertices.field("color").filter(|_| !has_a_slot);
+        let mut view = vec![rays.aspect().to_bits()];
+        view.extend(rays.bits_of_the_view());
+        Corners {
+            places: numbers(place),
+            colors: color.map(numbers).unwrap_or_default(),
+            of_each: self.of_each,
+            count: self.count,
+            view,
+            can_come: false,
         }
     }
 
@@ -38,6 +101,9 @@ impl Triangles {
 
     /// How many plain values arise before this slot computes and of what it gives, beside that itself.
     pub(super) fn makes(&self, says: Says) -> usize {
+        if self.are_there {
+            return 0;
+        }
         let of_an_instance = self.instances.size();
         let (many, size) = match says {
             Says::Vertex => (self.vertices(), self.vertices.size() + of_an_instance),
@@ -94,7 +160,7 @@ impl Triangles {
     /// The triangles of each instance, one instance after the other: a vertex or two that are left belong to
     /// none (DRAW-20).
     pub(super) fn shapes(&self, rays: &Rays, threads: usize) -> Vec<Shape> {
-        if self.vertices() == 0 {
+        if self.vertices() == 0 || self.are_there {
             return Vec::new();
         }
         let places = places(&self.vertices);
