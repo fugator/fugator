@@ -113,11 +113,20 @@ pub(super) struct Beside {
     fails_at: Option<At>,
 }
 
-/// The largest expressions that read nothing but the time.
+/// The expressions that read nothing but the time.
 #[derive(Default)]
 struct OfTheTime {
-    /// Of each the first one that says the same, and whether that hangs on the length of the tick.
-    as_in: BTreeMap<usize, (usize, bool)>,
+    /// All of them: a number that hangs on the time is another one in the next tick.
+    all: BTreeSet<usize>,
+    /// Of the smallest ones that give a number one that says the same, and whether that hangs on the length of the tick.
+    numbers: BTreeMap<usize, (usize, bool)>,
+}
+
+impl OfTheTime {
+    /// Those that the walk computes ahead of the steps.
+    fn computed(&self) -> BTreeSet<usize> {
+        self.numbers.values().map(|of| of.0).collect()
+    }
 }
 
 /// What the tries at one kernel leave to the next one: how many nodes they have written out for nothing, and which
@@ -270,7 +279,7 @@ impl Builder<'_, '_, '_, '_> {
     /// `every-when` the length of the tick is another one.
     pub(super) fn is_of_the_time_alone(&self, at: At) -> Option<usize> {
         let of = &self.what_is_beside()?.of_the_time;
-        let &(node, has_the_length) = of.as_in.get(&at.1)?;
+        let &(node, has_the_length) = of.numbers.get(&at.1)?;
         (!has_the_length || self.slower(at).is_none()).then_some(node)
     }
 
@@ -309,7 +318,7 @@ impl Builder<'_, '_, '_, '_> {
 
     /// Notes that the steps of this node begin, in the kernel of a tick.
     pub(super) fn begins_in_a_tick(&mut self, at: At) {
-        let stay = self.walk.typed.stays.of.get(at.1);
+        let stay = self.stay_in_a_tick(at);
         let steps = self.made;
         let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
         if let Some(beside) = beside
@@ -319,10 +328,20 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
+    /// Whether this node may stand. What reads the length of the tick does so for the walk, but no two ticks need to have
+    /// the same.
+    fn stay_in_a_tick(&self, (_, node): At) -> Option<Stay> {
+        let beside = self.what_is_beside();
+        match beside.is_some_and(|of| of.of_the_time.all.contains(&node)) {
+            true => Some(Stay::Moves),
+            false => self.walk.typed.stays.of.get(node).copied(),
+        }
+    }
+
     /// Whether the tick computes all of it anew, though the walk would do so only where something has changed: if that
     /// takes few steps, but for those that every tick computes.
     pub(super) fn ends_in_a_tick(&mut self, at: At) -> Result<(), &'static str> {
-        let stay = self.walk.typed.stays.of.get(at.1);
+        let stay = self.stay_in_a_tick(at);
         let steps = self.made;
         let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
         let Some(beside) = beside else {
@@ -331,7 +350,7 @@ impl Builder<'_, '_, '_, '_> {
         let Some((from, moved)) = beside.begun.remove(&at) else {
             return Ok(());
         };
-        if stay == Some(&Stay::Moves) {
+        if stay == Some(Stay::Moves) {
             beside.moves = moved.saturating_add(steps.saturating_sub(from));
             return Ok(());
         }
@@ -356,7 +375,8 @@ impl Builder<'_, '_, '_, '_> {
         };
         beside.looked_at = steps;
         // The steps of what moves count as such only once that has ended.
-        let moves = |at: &At| stays.get(at.1) == Some(&Stay::Moves);
+        let of_the_time = &beside.of_the_time.all;
+        let moves = |at: &At| stays.get(at.1) == Some(&Stay::Moves) || of_the_time.contains(&at.1);
         let moving = beside.begun.iter().filter(|(at, _)| moves(at));
         let last = moving.map(|(_, &(from, _))| from).max();
         let has_too_many = |at: &At| {
@@ -681,9 +701,8 @@ impl Walk<'_, '_, '_> {
     ) -> Result<OfATick, &'static str> {
         let of_the_time = Arc::new(self.what_reads_the_time_alone(&code)?);
         let way = self.way_beside(&code, roots, &of_the_time, looked);
-        let nodes = of_the_time.as_in.iter();
-        let nodes = nodes.filter(|(node, of)| **node == of.0);
-        nodes.for_each(|(&node, _)| self.forget(node));
+        let nodes = of_the_time.computed().into_iter();
+        nodes.for_each(|node| self.forget(node));
         way
     }
 
@@ -1013,77 +1032,75 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// The largest expressions that read nothing but the time and give a number: the walk computes them ahead of the
-    /// steps, for a time is none, each once that stands there several times.
+    /// The expressions that read nothing but the time. For a time is none, the walk computes the smallest ones that give a
+    /// number ahead of the steps, each once that stands there several times, and the steps the rest.
     fn what_reads_the_time_alone(
         &mut self,
         code: &Range<usize>,
     ) -> Result<OfTheTime, &'static str> {
-        // Of each node whether it reads nothing else, whether it reads the time, and whether it reads the length of the
-        // tick.
-        let mut reads = vec![(false, false, false); self.tree.nodes().len()];
+        let islands = &self.scoped.outside.islands;
+        let islands = islands.iter().map(|of| of.node..self.scoped.ends[of.node]);
+        let others: Vec<_> = islands.filter(|of| of.start != code.start).collect();
+        let mut found = OfTheTime::default();
+        // Of each node whether it reads nothing else, whether it reads the time, whether it reads the length of the tick, and
+        // whether steps can compute it of numbers.
+        let mut reads = vec![(false, false, false, false); self.tree.nodes().len()];
+        let mut said: HashMap<Vec<_>, Option<usize>> = HashMap::new();
         for node in (0..reads.len()).rev() {
             let args = match &self.scoped.roles[node] {
                 Role::Literal | Role::Constant(_) => {
-                    reads[node] = (true, false, false);
+                    reads[node] = (true, false, false, true);
                     continue;
                 }
-                Role::Moment(Moment::Now | Moment::WallClock) => {
-                    reads[node] = (true, true, false);
-                    continue;
-                }
-                Role::Moment(Moment::TickDt | Moment::TickRate) => {
-                    let is_slower = self.scoped.slower.get(node).copied().flatten().is_some();
-                    reads[node] = (!is_slower, true, true);
-                    continue;
+                Role::Moment(of) => {
+                    let has_the_length = matches!(of, Moment::TickDt | Moment::TickRate);
+                    let slower = self.scoped.slower.get(node).copied().flatten();
+                    let is_one = !has_the_length || slower.is_none();
+                    reads[node] = (is_one, true, has_the_length, false);
+                    &[][..]
                 }
                 Role::Operator(_) | Role::Timed(_) => self.arguments(node),
                 Role::Named { args, .. } => &args[..],
                 _ => continue,
             };
-            let all = args.iter().all(|&k| reads[k].0);
-            let any = |of: fn(&(bool, bool, bool)) -> bool| args.iter().any(|&k| of(&reads[k]));
-            reads[node] = (all, all && any(|of| of.1), all && any(|of| of.2));
-        }
-        let islands = &self.scoped.outside.islands;
-        let islands = islands.iter().map(|of| of.node..self.scoped.ends[of.node]);
-        let others: Vec<_> = islands.filter(|of| of.start != code.start).collect();
-        let mut found = OfTheTime::default();
-        let mut said: HashMap<Vec<_>, Option<usize>> = HashMap::new();
-        let mut node = 0;
-        while node < reads.len() {
-            if let Some(island) = others.iter().find(|of| of.start == node) {
-                node = island.end;
+            if !args.is_empty() {
+                let args = args.iter().map(|&k| reads[k]);
+                reads[node] = args.fold((true, false, false, true), |all, of| {
+                    (all.0 && of.0, all.1 || of.1, all.2 || of.2, all.3 && of.3)
+                });
+            }
+            let (true, true, has_the_length, has_steps) = reads[node] else {
+                continue;
+            };
+            if others.iter().any(|of| of.contains(&node)) {
                 continue;
             }
-            if let (true, true, has_the_length) = reads[node] {
-                let ends = &self.scoped.ends;
-                let words = (node..ends[node])
-                    .map(|k| (self.tree.leaf(k), ends[k] - k, self.typed.floats[k]));
-                let first = match said.entry(words.collect()) {
-                    Entry::Occupied(of) => *of.get(),
-                    Entry::Vacant(place) => {
-                        self.compute_these(vec![of_the_top(node)])?;
-                        let of = self.column((TOP, node));
-                        let is_a_number = of.is_some_and(|of| {
-                            let data =
-                                matches!(of.data, Data::Int(_) | Data::Float(_) | Data::Bool(_));
-                            data && of.active[..] == [true]
-                        });
-                        if !is_a_number {
-                            self.forget(node);
-                        }
-                        *place.insert(is_a_number.then_some(node))
-                    }
-                };
-                if let Some(first) = first {
-                    found.as_in.insert(node, (first, has_the_length));
-                    node = self.scoped.ends[node];
-                    continue;
-                }
+            found.all.insert(node);
+            if has_steps {
+                continue;
             }
-            node += 1;
+            let ends = &self.scoped.ends;
+            let words = node..ends[node];
+            let words = words.map(|k| (self.tree.leaf(k), ends[k] - k, self.typed.floats[k]));
+            let same = match said.entry(words.collect()) {
+                Entry::Occupied(of) => *of.get(),
+                Entry::Vacant(place) => {
+                    self.compute_these(vec![of_the_top(node)])?;
+                    let is_a_number = self.column((TOP, node)).is_some_and(|of| {
+                        let data = matches!(of.data, Data::Int(_) | Data::Float(_) | Data::Bool(_));
+                        data && of.active[..] == [true]
+                    });
+                    self.forget(node);
+                    *place.insert(is_a_number.then_some(node))
+                }
+            };
+            if let Some(same) = same {
+                found.numbers.insert(node, (same, has_the_length));
+                reads[node].3 = true;
+            }
         }
+        let nodes = found.computed().into_iter();
+        self.compute_these(nodes.map(of_the_top).collect())?;
         Ok(found)
     }
 }
@@ -1418,10 +1435,14 @@ mod tests {
                      (output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
                      {COUNT}(let [n (+ (prev n 0) 1)] {body}){comes}"
                 );
-                TRIED.set([0; 2]);
-                let [ticks, asked] = ahead(&text, 40);
-                assert!(ticks == 39 && asked >= ticks, "{text}: {ticks}, {asked}");
-                assert_eq!(TRIED.get()[0], 1, "{text}");
+                let tries = |text: &str| {
+                    TRIED.set([0; 2]);
+                    let [ticks, asked] = ahead(text, 40);
+                    assert!(ticks == 39 && asked >= ticks, "{text}: {ticks}, {asked}");
+                    TRIED.get()[0]
+                };
+                let with_even_ticks = text.replace(comes, "");
+                assert_eq!(tries(&text), tries(&with_even_ticks), "{text}");
             }
         }
     }
@@ -1629,13 +1650,13 @@ mod tests {
         }
     }
 
-    /// One that is made in a tick behind a gap would fit no later one.
+    /// One that is made in a tick behind a gap fits all the others.
     #[test]
     fn a_gap_takes_the_kernel_from_no_later_tick() {
         for body in ["(every-when (> n 2) (count-by n))", "(count-by n)"] {
             let text = format!("{COUNT}(let [n (+ (prev n 0) 1)] {body})\n;; @ 1 :stands 0.3");
             let [ticks, _] = ahead(&text, 40);
-            assert!(ticks >= 36, "{body}: {ticks}");
+            assert!(ticks == 39, "{body}: {ticks}");
         }
     }
 
