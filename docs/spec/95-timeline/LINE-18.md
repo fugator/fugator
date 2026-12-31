@@ -104,9 +104,11 @@ def eval_audio_of(node, env, run):
     if ('Timeline', named_in(node)[0]) not in run.types:
         return eval_sound(node, env, run)
     k = evaluate(node.items[2], env, run).units
-    if reads_samples(run.island):
-        return SILENT                                                                         # FILE-19
-    voices = [(source, t, shares, in_element(node.path, run) + (n,)) for n, source, t, shares in clips_at(track_read(node, run), k)]
-    return Audio(tuple(Voice(source, t, blended(1.0, shares), call) for source, t, shares, call in voices
-                       if content_of(run.island, source) is not None))
+    sound = SILENT if reads_samples(run.island) else Audio(())                                # FILE-19
+    for n, source, t, shares in clips_at(track_read(node, run), k):
+        if source is None:                                                                    # LINE-52
+            sound = apply_operator('+', [sound, blended(from_a_clip(node, n, t, env, run), shares)])
+        elif isinstance(sound, Audio) and content_of(run.island, source) is not None:
+            sound = Audio(sound.voices + (Voice(source, t, blended(1.0, shares), in_element(node.path, run) + (n,)),))
+    return sound
 ```

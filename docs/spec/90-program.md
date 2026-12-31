@@ -30,6 +30,9 @@ Haben zwei Definitionen einen Namen ([[TYPE-33]]), fragt er die Regeln auch zu j
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
 ```python
+COUNTED = []              # functions(trees, findings, says) -> the findings: what counts once although the reader copied its place (chapter 95)
+
+
 def check(trees, size=None):
     facts, findings = judged(trees, size)
     healed = healed_by_a_name(facts, {(f.code, f.line) for f in findings}, size)
@@ -57,7 +60,14 @@ def said_there(facts, new, size):
 
 
 def judged(trees, size):
-    """What is gathered of the program, and the findings of its rules."""
+    """What is gathered of the program, and the findings of its rules, each as often as it counts (COUNTED)."""
+    facts, findings = said_of_program(trees, size)
+    for counted in COUNTED:
+        findings = counted(trees, findings, lambda other: said_of_program(other, size)[1])
+    return facts, findings
+
+
+def said_of_program(trees, size):
     facts, findings = said_by_rules(trees, size)
     if 'other-types' in facts.notes:
         findings = said_with_types(facts, findings, said_by_rules(trees, size, {'given-types': facts.notes['other-types']}))

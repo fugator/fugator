@@ -437,7 +437,7 @@ def every_tick(facts):
     for node, side in [(node, side) for node in costly(facts) for side in sorted(computes_on(node.path, facts))]:
         rate = rate_now(rate_parts(node, facts), joined[side]) if node.path not in found else ()
         runs = runs_where(node.path, facts, side)
-        if not rate or runs == {'in'}:
+        if not rate or runs == {'in'} or any(read(node, facts) for read in READ_ELSEWHERE):
             continue
         what = f'{text_of(node)} in Zeile {node.line}'
         try:
@@ -667,7 +667,7 @@ def calling(place, facts):
     """The call that runs the function named at this place: a call with it at its head, or a form over a collection
     that gets it; None where it goes on as a value."""
     holder = node_at(facts.top, place[:-1]) if len(place) > 1 else None
-    return holder if is_call(holder) and (place[-1] == 0 or built_in(holder, facts) in OVER_COLLECTION) else None
+    return holder if is_call(holder) and (place[-1] == 0 or built_in(holder, facts) in OVER_COLLECTION + ONCE) else None
 
 
 def arguments_at(place, function, index, facts):

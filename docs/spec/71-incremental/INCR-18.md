@@ -39,6 +39,17 @@ L S S S  (range k)  (im Aufruf (summe (* 0 n)))
 L S S S  (summe (* 0 n))
 ```
 
+Wer eine Spur liest, deren `Clip` rechnet, rechnet dessen `fn` ([[LINE-40]]); ist etwas darin nicht klein, ist es der Aufruf auch nicht:
+
+```pycon
+>>> report('''(Timeline stueck (Track wert (Clip (fn [t] (count (range (round-int (seconds t))))) 0:00)))
+... (defop wert [(k Duration)] -> Int (track stueck.wert k :else 0))
+... (wert (seconds 3.0))''')
+L S S S  (count (range (round-int (seconds t))))  (im Aufruf (wert (seconds 3.0)), im Aufruf (track stueck.wert k :else 0))
+L S S S  (range (round-int (seconds t)))  (im Aufruf (wert (seconds 3.0)), im Aufruf (track stueck.wert k :else 0))
+L S S S  (wert (seconds 3.0))
+```
+
 Ein Operator, dessen Körper klein ist, steht nicht im Bericht:
 
 ```pycon
@@ -617,6 +628,7 @@ def computing(node):
     elif is_call(node) and node.items[0].text == 'xfade' and xfade_parts(node) is not None:
         weights, options, branches = xfade_parts(node)
         kids = [weights, *options.values()] + [b.items[1] for b in branches]
+    kids = [*kids] + [e for word, fn in zip(kids, kids[1:]) if isinstance(word, Beside) for e in fn_parts(fn)[1]]      # the form that reads a Track runs the fn of its Clip (chapter 95)
     for kid in kids:
         yield from computing(kid)
 
@@ -689,8 +701,8 @@ def calls_stand(places, facts, seen):
     answers = set()
     for p in places:
         holder = node_at(facts.top, p[:-1]) if len(p) > 1 else None
-        there = stands_where(p, facts, seen) if p[-1] == 0 else {False}
-        if not is_call(holder) or p[-1] != 0 and built_in(holder, facts) not in OVER_COLLECTION:
+        there = stands_where(p, facts, seen) if p[-1] == 0 or built_in(holder, facts) in ONCE else {False}
+        if not is_call(holder) or p[-1] != 0 and built_in(holder, facts) not in OVER_COLLECTION + ONCE:
             there = {f'wo die Funktion in Zeile {node_at(facts.top, p).line} läuft'}
         elif len(there) > 1:
             there = {f'welche Instanz {u.name} in Zeile {u.line} nimmt' for u in facts.uses + mixes(facts) if u.path == p and len(all_ways(u, facts)) > 1} or there
