@@ -97,3 +97,27 @@ Heißt daneben ein Operator so, gilt dasselbe, gleich welche Definition oben ste
 (defrecord OscMessage (x Int))
 (count (port sens m))
 ```
+
+Auch für ein Interface: `misch` ist das des eigenen `Lerp`, und dieses hat keine Instanz für `Float` ([[IFACE-11]]):
+
+```fuga finding=E-NAME-04@2,E-TYP-12@3
+(definterface Lerp [t] (misch [(a t) (b t) (w Float)] -> t))
+(defop Lerp [(k Int)] -> Int k)
+(misch 1.0 2.0 0.5)
+```
+
+```fuga finding=E-NAME-04@1,E-TYP-12@3
+(defop Lerp [(k Int)] -> Int k)
+(definterface Lerp [t] (misch [(a t) (b t) (w Float)] -> t))
+(misch 1.0 2.0 0.5)
+```
+
+Mit Vorsatz meint `TouchPoint` den Record der Bibliothek ([[MOD-21]]), auch neben zwei eigenen Definitionen:
+
+```fuga finding=E-NAME-04@3
+(use input :as in)
+(defrecord TouchPoint (n Int))
+(defop TouchPoint [] -> Int 1)
+(let [f (in/TouchPoint :id 1 :pos (vec2 0.5 0.5))]
+  f.id)
+```

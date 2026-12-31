@@ -74,11 +74,11 @@ def repairs(facts):
         named.setdefault(name, {})[atom.path] = atom
     fresh = 'q' + 'q' * max(len(a.text) for tree in facts.top for a in atoms(tree))      # longer than any name, so nothing has it, nor does a name with it
     for one, places in [(one, places) for name, places in named.items() if name in twice for one in places]:
-        others = [atom for path, atom in places.items() if path != one]
-        forms = [facts.top[atom.path[0]] for atom in others]
-        yield {atom.path: replace(atom, text=atom.text + fresh) for atom in others}, (
-            {form.path: placed(read(f'(defop {fresh} [] -> Int 1)')[0], form.path) for form in forms},
-            {line for form in forms for line in range(form.line, max(a.line for a in atoms(form)) + 1)}) if all(len(atom.path) == 2 for atom in others) else None
+        others = {fresh + 'q' * k: atom for k, atom in enumerate(atom for path, atom in places.items() if path != one)}      # each a name of its own
+        forms = [facts.top[atom.path[0]] for atom in others.values()]
+        yield {atom.path: replace(atom, text=atom.text + new) for new, atom in others.items()}, (
+            {form.path: placed(read(f'(defop {new} [] -> Int 1)')[0], form.path) for new, form in zip(others, forms)},
+            {line for form in forms for line in range(form.line, max(a.line for a in atoms(form)) + 1)}) if all(len(atom.path) == 2 for atom in others.values()) else None
 
 
 def with_these(facts, new):
