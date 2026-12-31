@@ -10,7 +10,7 @@ decisions:
 
 > Solange Panic an ist, zeigt jeder Ausgang für Bild ohne `:role :performer` Schwarz und jeder für Ton Stille.
 
-Satz N49 zu F5 ([[ADR-0170]]). Was das Publikum sieht und hört, ist weg; Julia sieht auf ihrem Display weiter, was sie malt. Eine Sitzung, in der Panic von `k` = 2 bis `k` = 6 und wieder ab `k` = 10 an ist und das Programm die ganze Zeit dasselbe ausgibt:
+Satz N49 zu F5 ([[ADR-0170]]). Was das Publikum sieht und hört, ist weg; Julia sieht auf ihrem Display weiter, was sie malt. Ein `NdiOut` schickt dann ein durchsichtiges Bild ([[NDI-17]]). Eine Sitzung, in der Panic von `k` = 2 bis `k` = 6 und wieder ab `k` = 10 an ist und das Programm die ganze Zeit dasselbe ausgibt:
 
 ```pycon
 >>> text = '''(Venue saal (Output wand :size [1 1]))

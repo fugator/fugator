@@ -114,7 +114,7 @@ Ohne `Venue` ist es der Ausgang `main`:
 ;; @ 0 main :shows 50
 ```
 
-Schreibt `main` an keinen Ausgang für Bilder, zählt sie auch keine; sie rechnet dann wie ohne Bildschirm mit 60 ([[ISLAND-23]]):
+Schreibt `main` an keinen Ausgang für Bilder oder nur an einen `NdiOut`, der keinen Bildschirm hat ([[NDI-18]]), zählt sie auch keine; sie rechnet dann wie ohne Bildschirm mit 60 ([[ISLAND-23]]):
 
 ```fuga clean value=0,1,2
 (Venue Foyer (Output wand :display 1))
@@ -134,7 +134,7 @@ def computed_by_main(nodes, facts):
 def first_output(facts):
     """The output for pictures to which main writes first in the text, itself or in an operator it calls; None where it
     writes to none."""
-    shown = {name for name, sink in island_heads(facts.top).sinks.items() if sink.what == 'image'}
+    shown = {name for name, sink in island_heads(facts.top).sinks.items() if sink.what == 'image' and not is_device(sink.node)}
     written = [n for n in computed_by_main(facts.notes.get('outputs', []), facts) if text_of(n.items[1]) in shown]
     return min(written, key=lambda n: n.path).items[1].text if written else None
 ```
