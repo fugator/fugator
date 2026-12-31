@@ -536,6 +536,13 @@ pub trait Host {
         self.goes_on_beside()
     }
 
+    /// For how long at most the run goes on at its end with ticks of islands that were busy until then, though they are due
+    /// before that. What is left then is not computed, and only a rehearsal has it: who ends a show does not wait for an
+    /// island that has much to catch up with.
+    fn waits_at_the_end(&self) -> Duration {
+        Duration::from_millis(100)
+    }
+
     /// Whether that version, of which everything is read, takes its place before tick `k` of `show`, which begins with one
     /// of `main`. If not, this is asked again with the next such tick. A show on several computers waits here until all
     /// of them have it.
