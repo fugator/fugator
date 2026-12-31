@@ -1,0 +1,19 @@
+; Zeigt sim.fluid: Tinte, die durch das Bild zieht. weg-x und weg-y führen die Quelle, von allein kreist sie weiter, wenn kreis über 0 steht.
+(use sim.fluid)
+(Control weg-x  :default 0.5  :range [0.0 1.0] :slew 0.2)
+(Control weg-y  :default 0.5  :range [0.0 1.0] :slew 0.2)
+(Control kreis  :default 0.3  :range [0.0 0.45] :slew 0.5)
+(Control wirbel :default 0.2  :range [0.0 0.5])
+(Control dauer  :default 4.0  :range [0.5 12.0])
+(Control breite :default 0.06 :range [0.02 0.2])
+(Control farbe  :default 0.0  :range [0.0 1.0] :slew 0.3)
+
+(let [dt   (seconds tick-dt)
+      ; Umdrehungen, die von 0 bis 1 laufen: So bleibt die Bahn auch nach Tagen glatt
+      quer (fract (+ (prev quer 0.0) (* 0.2 dt)))
+      hoch (fract (+ (prev hoch 0.0) (* 0.3 dt)))
+      ton  (fract (+ (prev ton 0.0) (* 0.05 dt)))
+      wo   (vec2 (+ (control weg-x) (* (control kreis) (sin (* tau quer)))) (+ (control weg-y) (* (control kreis) (cos (* tau hoch)))))
+      alt  (prev wo (vec2 0.5 0.5))
+      hin  (limit-length (* (/ 1.5 dt) (* (- wo alt) (vec2 1.7778 1.0))) 3.0)]
+  (ink wo hin (shift-hue (rgb 1.0 0.25 0.05) (+ (control farbe) ton)) (control breite) (control wirbel) (control dauer) 0.25))
