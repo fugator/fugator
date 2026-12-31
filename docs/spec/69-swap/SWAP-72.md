@@ -36,6 +36,20 @@ In welcher Folge die beiden dastehen, ändert daran nichts:
   [(prev v 0) (prev e 0)])
 ```
 
+Ebenso, wo die andere Zelle ohne den zweiten Hinweis selbst an den Platz ginge. `c` heißt jetzt `e`, und beide enthalten ein `q`; der zweite Hinweis sagt aber, dieses `q` sei das alte `r`. Beim Swap hält `r` die 4 und das alte `q` die 10. Die 4 geht über, auch an `e`, das ihren Wert hat ([[SWAP-51]]), und `e` zählt von ihr weiter:
+
+```fuga clean value=[5|2],[10|4],[5|4],[6|5]
+(let [t (+ (prev t 0) 1)
+      d (let [r (* 2 t) o (prev r 0)] r)
+      c (let [q (* 5 t) o (prev q 0)] q)]
+  [c d])
+;; === swap 2 confirm
+(Moved [main c] [main e])
+(Moved [main d r] [main e q])
+(let [e (let [q (+ (prev q 0) 1)] q)]
+  [e (prev e 0)])
+```
+
 Nennen beide Hinweise nur etwas mit demselben Wert, geht der Wert über, der in der alten Fassung weiter hinten steht, hier erst die 20 und dann die 4:
 
 ```fuga clean value=[0|0],[2|10],20,6
