@@ -164,6 +164,55 @@ fn a_tick_that_is_computed_ahead_gives_what_the_walk_gives() {
     }
 }
 
+/// Many of them in one program that is longer than a kernel on a device may be, and beside so much that one kernel of a tick
+/// has no room for all.
+#[test]
+fn so_does_a_program_of_many_expressions() {
+    // One that has no text is no part of it, nor one with a branch that calls what other places call as well (box
+    // `instances` of `52-defop`).
+    let is_one = |body: &str| {
+        let beside = format!("(let [v {body} w (count-up)] [(str v) (str w)])");
+        let outcome = all_ways(&main_of(&beside), 1);
+        matches!(outcome, Outcome::Values { .. })
+    };
+    let bodies: Vec<&str> = BODIES.iter().copied().filter(|of| is_one(of)).collect();
+    assert!(bodies.len() > BODIES.len() / 2);
+    // Functions do not go beside a reset and a slower clock (box `fn-flow` of `63-transitions`).
+    let [(without_resets, shown), (without_functions, others)] = ["reset-when", "(fn "].map(|of| {
+        let bodies = bodies.iter().filter(|body| !body.contains(of));
+        let names = bodies.enumerate();
+        let names: Vec<_> = names.map(|(k, body)| format!(" v{k} {body}")).collect();
+        let shown: String = (0..names.len()).map(|k| format!(" (str v{k})")).collect();
+        (names.concat(), shown)
+    });
+    let many: String = (0..700).map(|k| format!(" (count-by {k})")).collect();
+    let long = format!("(let [many (+ 0{many}){without_resets}] [(str many){shown}])");
+    let parts: String = (0..40).map(|k| format!(" (* 0.{k}1 y)")).collect();
+    let calls = |of: &str| -> String { (0..8).map(|k| format!(" ({of} (+ y {k}.5))")).collect() };
+    let large = format!(
+        "(defop part [(y Float)] -> Float (+{parts}))
+         (defop some [(y Float)] -> Float (+{}))
+         (defop more [(y Float)] -> Float (+ (low y 0.5){}))\n",
+        calls("part"),
+        calls("some")
+    );
+    // Each of them holds the next one, so that what has no room stands deep in the last expression.
+    let nested = |deep: String, k: usize| format!("(+ w{k} (* 0.5 {deep}))");
+    let nested = (0..50).fold("0.0".to_string(), nested);
+    let wide: String = (0..50)
+        .map(|k| format!(" w{k} (more (+ x {k}.0))"))
+        .collect();
+    let too_long = format!(
+        "(let [early (+ x (prev deep 0.0) (float (prev late 0))){wide} deep {nested}{without_functions}
+               late (count-up)]
+           [(str early) (str deep) (str late){others}])"
+    );
+    for (text, ticks) in [(main_of(&long), 40), (large + &main_of(&too_long), 5)] {
+        let outcome = all_ways(&text, ticks);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    }
+}
+
 /// MATCH-06, FADE-12: a case without a branch gives no value in the ticks in which it comes, and all else goes on.
 #[test]
 fn a_case_without_a_branch_has_no_value() {
