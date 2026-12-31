@@ -391,7 +391,7 @@ impl<'t> Walk<'t, '_, '_> {
         if !self.gives_up_at(at)
             || self.loops.contains_key(&at)
             || self.drawn.contains_key(&at)
-            || self.generated.contains_key(&at)
+            || self.computes_a_raster(at)
         {
             return false;
         }
@@ -450,7 +450,7 @@ impl<'t> Walk<'t, '_, '_> {
                     first_of_each(why, &around, active.len())
                 }
             },
-            None if self.generated.contains_key(&at) => return self.passes_on_in_a_raster(at),
+            None if self.computes_a_raster(at) => return self.passes_on_in_a_raster(at),
             None => self.lacks_of_the_needs(at, active),
         };
         if why.iter().all(Option::is_none) {

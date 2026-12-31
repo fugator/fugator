@@ -462,11 +462,13 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             call: Some(Caller::Outside(at)),
         };
         self.built(|mut builder| {
-            let args = args.iter().map(|&arg| match self.column((at.0, arg)) {
-                _ if self.scoped.is_default(arg) => Ok(None),
-                Some(arg) => builder.texel_at(arg, lane).map(Some),
+            // A default stands in the operator, not where the call does.
+            let column = |arg| (!self.scoped.is_default(arg)).then(|| self.column((at.0, arg)));
+            let args = args.iter().map(|&arg| match column(arg) {
+                None => Ok(None),
+                Some(Some(arg)) => builder.texel_at(arg, lane).map(Some),
                 // That of a parameter `_` needs no value.
-                None => Ok(Some(What::Unknown.into())),
+                Some(None) => Ok(Some(What::Unknown.into())),
             });
             let args = args.collect::<Result<Vec<_>, _>>()?;
             builder.one_value(callee.clone(), args)
