@@ -56,8 +56,9 @@ struct Stage {
     lie: Vec<[Duration; 2]>,
     /// What an output for sound got with each.
     heard: Vec<Played>,
-    /// The lines on how long a tick has computed beside the others, and of how many versions something was told by then.
-    took: Vec<(usize, String)>,
+    /// The lines on how long a tick has computed beside the others, each with its tick of `show`, and of how many versions
+    /// something was told by then.
+    took: Vec<(usize, u64, String)>,
 }
 
 impl Host for Stage {
@@ -109,7 +110,9 @@ impl Host for Stage {
 
     fn took(&mut self, k: u64, line: &str) {
         let line = script_line(k, line).unwrap();
-        self.took.push((self.came.len(), line));
+        // Of one that takes long somebody hears later than of those behind it, and a script has its lines in their order.
+        self.took.push((self.came.len(), k, line));
+        self.took.sort_by_key(|&(version, k, _)| (version, k));
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
@@ -298,13 +301,13 @@ fn the_ticks_go_on_beside_a_version() {
             };
             meanwhile += 2 * first - stage.asked[0];
             // Of a version that has not come something was told, too, and the one before it goes on.
-            let is_of = |of: &&(usize, String), version| match second {
+            let is_of = |of: &&(usize, u64, String), version| match second {
                 Came::Kept(_) => of.0.min(1) == version,
                 _ => of.0 == version,
             };
             let with_lines = |text: &str, version: usize| {
                 let lines = stage.took.iter().filter(|of| is_of(of, version));
-                lines.fold(text.to_string(), |all, (_, line)| all + "\n" + line)
+                lines.fold(text.to_string(), |all, (_, _, line)| all + "\n" + line)
             };
             let [before, to, again] =
                 [with_lines(from, 0), with_lines(&to, 1), with_lines(from, 2)];
@@ -677,8 +680,8 @@ fn project(text: &str) -> Project {
 }
 
 /// Of a performance: the versions wait from the beginning, and each time something was told of one, the next
-/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks
-/// and that the show begins, and after which tick it was told.
+/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks, how long
+/// they took and that the show begins, and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
     performed_with(text, &[], first, then)
 }
@@ -713,13 +716,17 @@ fn performed_with(
             Told::Tick { number, .. } => {
                 ticks += 1;
                 assert_eq!(number, ticks);
-                counts += usize::from(!is_read);
-                if counts == 20 {
-                    // Where nobody hears it any more, the last one has been.
-                    let _ = says.send(Ok(END.to_string()));
+                // One more can be on its way before the end is heard.
+                if !is_read && counts < 20 {
+                    counts += 1;
+                    if counts == 20 {
+                        // Where nobody hears it any more, the last one has been.
+                        let _ = says.send(Ok(END.to_string()));
+                    }
                 }
             }
-            Told::Findings(_) | Told::Begins => {}
+            // A tick can take long on a computer that is busy.
+            Told::Findings(_) | Told::Begins | Told::Lasted { .. } => {}
             _ => {
                 is_read &= !matches!(
                     of,

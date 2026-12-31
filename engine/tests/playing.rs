@@ -643,14 +643,26 @@ fn a_performance_ends_with_its_last_tick() {
         );
         let (told, _) = performed(&text, 3, &[], |_| Ok(()));
         let has_stopped = matches!(told.last(), Some((Told::Stops(_), _)));
-        let rehearsed = run(&program(&text), &Recording::ticks(3));
-        assert_eq!(
-            has_stopped,
-            matches!(rehearsed, Outcome::Stop { .. }),
-            "{text}"
-        );
+        // On a busy computer a tick of the island can take long, and then it leaves out others, as the recording says (LAG-29).
+        let mut lines: Vec<_> = told
+            .iter()
+            .filter_map(|(of, _)| match of {
+                Told::Lasted { at, line, .. } => Some((*at, line)),
+                _ => None,
+            })
+            .collect();
+        lines.sort_by_key(|of| of.0);
+        let lines = lines
+            .iter()
+            .map(|(at, line)| script_line(*at, line).unwrap());
+        let recording = lines.fold(text.clone(), |all, line| all + "\n" + &line);
+        let stops = |text: &str| {
+            let recording = Recording::of_block(text, 3);
+            matches!(run(&program(text), &recording), Outcome::Stop { .. })
+        };
+        assert_eq!(has_stopped, stops(&recording), "{recording}");
         // Tick `stops_at` of `show`, counted from 0, is the first in which it stops.
-        assert_eq!(has_stopped, stops_at < 6, "{text}");
+        assert_eq!(stops(&text), stops_at < 6, "{text}");
     }
 }
 

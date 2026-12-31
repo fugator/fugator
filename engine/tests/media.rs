@@ -30,7 +30,7 @@ use fugator::media::{
 };
 use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
-use fugator::play::script_line;
+use fugator::play::{begins_at, script_line};
 use fugator::project::{File, Project};
 
 /// Reads files of one line, such as `Image 4 2`, `Video 4 2 25 100` with the pictures in a second and their count, and
@@ -1215,7 +1215,7 @@ fn a_film_counts_the_ticks_in_which_it_can_be_read() {
     for text in ["(Video x :file \"a.mp4\")\n[(texture x)]", &on_use] {
         folder.media.waited.lock().unwrap().clear();
         let mut done = 0;
-        folder.performed_with(text, LONG, |told, lines, _| {
+        let told = folder.performed_with(text, LONG, |told, lines, _| {
             let count = folder.media.waited.lock().unwrap().len();
             if let (Some(Told::Tick { .. }), true) = (told.last(), count > done) {
                 done = count;
@@ -1227,7 +1227,20 @@ fn a_film_counts_the_ticks_in_which_it_can_be_read() {
         });
         let waited = folder.media.waited.lock().unwrap();
         assert_eq!(done, FILMS);
-        assert!(waited.iter().all(|of| (1..=2).contains(of)), "{waited:?}");
+        // Where a tick of `main` takes long on a busy computer, `show` goes on meanwhile, and the next one reads it later
+        // (LAG-29).
+        let later = told.iter().map(|of| match of {
+            Told::Lasted { line, .. } => {
+                let seconds: f64 = line.rsplit(' ').next().unwrap().parse().unwrap();
+                (seconds / begins_at(1).as_secs_f64()).ceil() as u64
+            }
+            _ => 0,
+        });
+        let most = 2 + later.max().unwrap();
+        assert!(
+            waited.iter().all(|of| (1..=most).contains(of)),
+            "{waited:?}, at most {most}"
+        );
     }
 }
 

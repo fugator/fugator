@@ -32,11 +32,16 @@ fn next(seed: &mut u64, below: usize) -> usize {
     (*seed >> 33) as usize % below
 }
 
+/// How many ticks go on beside others depends on the computer and on what else it does: on Windows it can be one of twenty.
+/// So a test that wants many plays more evenings, or a longer one, until there are enough, up to so many times as many.
+const MORE: u64 = 20;
+
 /// Someone who plays, and whose computer is sometimes slow.
 struct Evening {
     seed: u64,
-    /// So many ticks of `show`.
+    /// So many ticks of `show`, and more until so many ticks have gone on beside others ([`MORE`]).
     until: u64,
+    until_took: usize,
     /// The versions to come, each with the tick of `show` behind which it does, and whether someone has said yes to it.
     versions: Vec<(u64, String, bool)>,
     coming: Option<(String, bool)>,
@@ -99,6 +104,7 @@ impl Evening {
         Evening {
             seed,
             until,
+            until_took: 0,
             versions: Vec::new(),
             coming: None,
             tells_time: false,
@@ -275,7 +281,8 @@ impl Host for Evening {
         let time = std::mem::take(&mut self.tells_time)
             .then(|| Incoming::Clock("wall-clock 2026-12-24T18:29:59+01:00".to_string()));
         let come = time.into_iter().chain(come.map(Incoming::Line));
-        (k < self.until).then(|| come.collect())
+        let goes_on = k < self.until || self.took < self.until_took && k < MORE * self.until;
+        goes_on.then(|| come.collect())
     }
 
     fn judged(&mut self, k: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
@@ -494,7 +501,10 @@ fn on_clocks(seed: &mut u64, mut clocks: u64) -> String {
 #[test]
 fn a_recording_says_how_long_ticks_have_computed() {
     let (mut seed, mut took) = (1177, 0);
-    for k in 0..60 {
+    for k in 0..MORE * 60 {
+        if k >= 60 && took > 1000 {
+            break;
+        }
         let text = program(&mut seed);
         took += Evening::of(&text, k, 60).plays(&text).took;
     }
@@ -532,7 +542,10 @@ fn that_tells(text: &str, seed: &mut u64) -> String {
 #[test]
 fn also_where_others_see_what_main_sends() {
     let (mut seed, mut took, mut swapped) = (1287, 0, 0);
-    for k in 0..90 {
+    for k in 0..MORE * 90 {
+        if k >= 90 && took > 500 {
+            break;
+        }
         // Of a few of them the engine does not know what `main` sends (box `signatures`).
         let text = loop {
             let text = program(&mut seed);
@@ -562,7 +575,10 @@ fn also_where_others_see_what_main_sends() {
 #[test]
 fn also_on_a_quicker_screen() {
     let (mut seed, mut took, mut swapped) = (144, 0, 0);
-    for k in 0..60 {
+    for k in 0..MORE * 60 {
+        if k >= 60 && took > 1000 {
+            break;
+        }
         let text = program(&mut seed);
         let rate = ["144", "240", "121"][k as usize % 3];
         let (islands, reads) = text.rsplit_once("\n[").unwrap();
@@ -592,7 +608,10 @@ fn also_on_a_quicker_screen() {
 #[test]
 fn also_where_a_device_takes_long() {
     let (mut seed, mut took, mut drew, mut swapped, mut put_out) = (128, 0, 0, 0, 0);
-    for k in 0..12 {
+    for k in 0..MORE * 12 {
+        if k >= 12 && took > 20 && drew > 100 && put_out > 3 {
+            break;
+        }
         let text = program(&mut seed);
         let (islands, _) = text.rsplit_once("\n[").unwrap();
         let count = 1 + next(&mut seed, 3);
@@ -637,7 +656,10 @@ fn also_where_a_device_takes_long() {
 #[test]
 fn also_where_a_picture_takes_long_now_and_then() {
     let (mut seed, mut took, mut waited) = (694, 0, 0);
-    for k in 0..24 {
+    for k in 0..MORE * 24 {
+        if k >= 24 && took > 100 {
+            break;
+        }
         let text = program(&mut seed);
         let rate = ["144", "100", "240", "60"][k as usize % 4];
         let (islands, _) = text.rsplit_once("\n[").unwrap();
@@ -678,7 +700,10 @@ fn also_where_a_picture_takes_long_now_and_then() {
 #[test]
 fn also_where_there_is_time_for_a_picture() {
     let (mut seed, mut took, mut swapped) = (128_700, 0, 0);
-    for k in 0..90 {
+    for k in 0..MORE * 90 {
+        if k >= 90 && took > 1000 {
+            break;
+        }
         let text = program(&mut seed);
         let versions = match k % 3 {
             2 => vec![(20, text.replacen("* 1000.0", "* 10.0", 2), true)],
@@ -700,7 +725,10 @@ fn also_where_there_is_time_for_a_picture() {
 #[test]
 fn also_where_the_computer_stands_still() {
     let (mut seed, mut took, mut stood) = (34, 0, 0);
-    for k in 0..60 {
+    for k in 0..MORE * 60 {
+        if k >= 60 && took > 1000 {
+            break;
+        }
         let text = program(&mut seed);
         let evening = Evening {
             hangs: 5,
@@ -716,7 +744,10 @@ fn also_where_the_computer_stands_still() {
 #[test]
 fn also_where_the_engine_stops() {
     let (mut seed, mut took) = (1269, 0);
-    for k in 0..60 {
+    for k in 0..MORE * 60 {
+        if k >= 60 && took > 1000 {
+            break;
+        }
         let text = program(&mut seed);
         // It holds more than the engine counts.
         let stops = "(let [t (+ (prev t 0) 1)] (count (range (if (> t 40) 1000000000 t))))]";
@@ -737,7 +768,10 @@ fn also_where_the_engine_stops() {
 #[test]
 fn also_where_an_island_stops_the_engine() {
     let (mut seed, mut took) = (12_870, 0);
-    for k in 0..60 {
+    for k in 0..MORE * 60 {
+        if k >= 60 && took > 100 {
+            break;
+        }
         let text = program(&mut seed);
         // Each with the tick of `show` in which its tick begins that stops the engine.
         let clocks = [
@@ -762,6 +796,47 @@ fn also_where_an_island_stops_the_engine() {
         took += evening.plays(&text).of_main;
     }
     assert!(took > 100, "{took}");
+}
+
+/// ZS-10, LAG-29: an evening that ends while an island is busy has what this has yet to begin before the end, too. Here that
+/// stops the engine, in the evening as in the rehearsal of its recording.
+#[test]
+fn an_evening_ends_with_all_that_is_due_before() {
+    let (mut took, mut seed) = (0, 0);
+    while seed < 40 || took < 10 {
+        assert!(seed < 40 * MORE, "{took}");
+        // `main` has a tick in two of `show`, and the island one in each.
+        let ends = 2 + 2 * (seed % 4);
+        // With the last tick of the island before the end, and with the one behind that.
+        for stops_at in [ends, ends + 1] {
+            let text = format!(
+                "(Control regler :default 0)\n\
+                 (defisland a :tick 120 :out [(n Float :init 0.0)]\n  \
+                 (let [t (+ (prev t 0) 1) s (fold 0.0 (range 400) (fn [a k] (+ (* a 0.5) (sin (float k)))))]\n    \
+                 (send (+ s (float (count (range (if (< t {stops_at}) t 2000000000))))) -> n)))\n(port a n)"
+            );
+            let mut evening = Evening::of(&text, seed, ends);
+            let blocks = Blocks {
+                threads: 3,
+                apart: Duration::from_micros(20),
+                ..Blocks::NONE
+            };
+            let played = play_in_blocks(&Program::new(&text), blocks, &mut evening);
+            evening.writes();
+            // Where a tick of `main` has taken long the next one is due behind the end, and a rehearsal goes on until then.
+            if evening.of_main > 0 {
+                continue;
+            }
+            let record = &evening.record;
+            let recording = Recording::of_block(record, ends as usize / 2);
+            let rehearsed = run(&Program::new(record), &recording);
+            let [played, rehearsed] =
+                [played, rehearsed].map(|of| matches!(of, Outcome::Stop { .. }));
+            assert_eq!(played, rehearsed, "{record}");
+            took += evening.took;
+        }
+        seed += 1;
+    }
 }
 
 /// Someone who presses Panic and brings another version, both for the same tick of `show`.
@@ -856,7 +931,10 @@ fn panic_counts_where_a_version_comes_in_the_same_tick() {
 #[test]
 fn also_over_a_swap() {
     let (mut seed, mut took, mut swapped) = (12, 0, 0);
-    for k in 0..60 {
+    for k in 0..MORE * 60 {
+        if k >= 60 && took > 1000 {
+            break;
+        }
         let old = program(&mut seed);
         let new = old.replacen("* 1000.0", "* 10.0", 2);
         let evening = Evening {
@@ -964,7 +1042,10 @@ fn a_version_that_needs_the_time_of_day_comes() {
 #[test]
 fn a_version_that_stops_does_not_come() {
     let (mut seed, mut took, mut kept) = (1292, 0, 0);
-    for k in 0..20 {
+    for k in 0..MORE * 20 {
+        if k >= 20 && took > 300 {
+            break;
+        }
         let text = program(&mut seed);
         // It holds more than the engine counts.
         let stops = "(count (range (if (> (count (range 3)) 2) 1000000000 1)))]";
@@ -986,7 +1067,10 @@ fn a_version_that_stops_does_not_come() {
 #[test]
 fn also_where_a_version_stops_behind_its_trial() {
     let (mut seed, mut swapped, mut kept) = (12_920, 0, 0);
-    for k in 0..200 {
+    for k in 0..MORE * 200 {
+        if k >= 200 && swapped > 20 && kept > 20 {
+            break;
+        }
         let text = program(&mut seed);
         let from = 21 + next(&mut seed, 60);
         // It holds more than the engine counts.
@@ -1031,6 +1115,7 @@ fn what_a_slow_island_holds_decides_whether_a_version_comes() {
             versions: vec![(300, slow(stops), true)],
             stops_later: true,
             waits: k > 1,
+            until_took: 4,
             ..Evening::of(&text, k, 400)
         };
         let evening = evening.plays(&text);
@@ -1191,7 +1276,11 @@ fn an_island_is_seen_while_it_computes() {
         "(defenum Ort (Hier) (Dort))\n(Control regler :default 0)\n{}(+ (port a n) (port b n) (port c n))",
         ["a", "b", "c"].map(island).concat()
     );
-    let evening = Evening::of(&text, 3, 600).plays(&text);
+    let evening = Evening {
+        until_took: 101,
+        ..Evening::of(&text, 3, 600)
+    };
+    let evening = evening.plays(&text);
     assert!(evening.took > 100, "{}", evening.took);
     let places: Vec<usize> = text.match_indices("(states").map(|of| of.0).collect();
     assert!(
@@ -1219,8 +1308,11 @@ fn what_was_seen_once_is_seen_from_then_on() {
             .collect::<String>()
     );
     let (mut took, mut looked) = (0, 0);
-    for seed in 0..60 {
-        let mut evening = Evening::of(&text, seed, 40 + seed);
+    for seed in 0..MORE * 60 {
+        if seed >= 60 && took > 500 && looked > 500 {
+            break;
+        }
+        let mut evening = Evening::of(&text, seed, 40 + seed % 60);
         evening.watches = true;
         evening.waits = seed % 2 == 0;
         let evening = evening.plays(&text);

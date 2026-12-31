@@ -292,15 +292,19 @@ struct Sums {
     waiting: VecDeque<Waiting>,
 }
 
-/// How long it takes to read the clock.
+/// How long it takes to read the clock. That is found out only once, so what else the computer does meanwhile must not count:
+/// of several times the shortest does.
 fn a_look_at_the_clock() -> Duration {
     static KNOWN: OnceLock<Duration> = OnceLock::new();
     *KNOWN.get_or_init(|| {
-        let since = Instant::now();
-        for _ in 0..1000 {
-            std::hint::black_box(Instant::now());
-        }
-        since.elapsed() / 1000
+        let times = (0..20).map(|_| {
+            let since = Instant::now();
+            for _ in 0..100 {
+                std::hint::black_box(Instant::now());
+            }
+            since.elapsed()
+        });
+        times.min().unwrap_or_default() / 100
     })
 }
 

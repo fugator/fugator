@@ -1097,6 +1097,25 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     let whom = (&mut *host, &mut kept, &mut watch, &mut held);
     let times = [begins, Clock::SHOW.time(done)];
     let _ = session.takes_all_back(&version, (&mut apart, &mut by), (from, times), whom)?;
+    // An island that was busy until now has not begun yet what is due before the end behind that; a rehearsal has it.
+    let end = Clock::SHOW.due(done).min(session.main().moment().begins);
+    if session.next_before(None).is_some_and(|of| of.begins < end) {
+        session.listens(&version, [begins, end], &HashSet::new(), host);
+        let together = Around {
+            version: &version,
+            hands: &mut hands,
+            apart: None,
+            tries: None,
+        };
+        let computed = session.computed(&version, Until::Begins(end), &mut by, Some(together));
+        let given = computed.map_err(|of| {
+            held.leaves(false, host);
+            let whom = (from, begins, &mut *host);
+            session.stops(&version, (&mut apart, &mut by), of, whom)
+        })?;
+        let whom = (&mut *host, &mut kept, &mut watch, &mut held);
+        let _ = session.tells_between(&version, given, (from, times), whom);
+    }
     held.leaves(false, host);
     if host.keeps_snapshots() && done > from {
         leaves.ends(host, (&mut session, &version), &kept, done);
