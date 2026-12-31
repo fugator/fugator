@@ -37,7 +37,7 @@ use super::unrolled::Unrolled;
 use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Function, Names, Raster};
+use crate::column::{Column, Data, Function, Names, Of, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
@@ -65,6 +65,8 @@ fn no_raster(args: &[Held]) -> Result<(), &'static str> {
 /// The compiler of a shader takes far longer for twice the steps than twice as long: that of Mesa
 /// needs some ten seconds for this many additions, and minutes for as many divisions of an `Int`.
 const MOST: usize = 1 << 12;
+/// The same for all that a tick of `main` computes ahead ([`super::ahead`]): no compiler sees it.
+pub(super) const MOST_OF_A_TICK: usize = 1 << 17;
 /// The same for a sample, which no shader computes: enough for some fifty voices of a small synthesizer.
 pub(super) const MOST_IN_A_SAMPLE: usize = 1 << 14;
 /// How many parts the builder of a kernel looks at in all: expressions, and what a value is made of.
@@ -188,6 +190,8 @@ pub(super) enum Caller {
 pub(super) struct Body {
     /// The nodes of its code.
     pub(super) code: Range<usize>,
+    /// Whether it is that of `main`: then the first node is not that of the body, but one in it.
+    pub(super) is_main: bool,
     types: Rc<Types>,
     pub(super) around: Around,
     pub(super) entered: Entered,
@@ -206,6 +210,8 @@ pub(super) struct Body {
     branches: BTreeMap<usize, Vec<Branch>>,
     /// The round of a loop that computes it.
     pub(super) round: usize,
+    /// For how many elements one like it is written out.
+    pub(super) times: usize,
 }
 
 /// A branch of a `match` that a texel can take.
@@ -225,6 +231,7 @@ impl Body {
     pub(super) fn of_an_island(code: Range<usize>, state: State) -> Body {
         Body {
             code,
+            is_main: false,
             types: Rc::default(),
             around: Around::Outside(TOP, 0),
             entered: Entered::Outside([None, None]),
@@ -236,7 +243,13 @@ impl Body {
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: 0,
+            times: 1,
         }
+    }
+
+    /// Whether the node, which lies before the end of its code, is one in it, and not the body itself or one around it.
+    pub(super) fn holds(&self, node: usize) -> bool {
+        node > self.code.start || self.is_main
     }
 
     /// The branches of this `match` that a texel can take.
@@ -258,6 +271,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) rounds: Vec<Round>,
     /// Which of them gets the next step.
     pub(super) round: usize,
+    /// For how many elements the next body is written out.
+    pub(super) times: usize,
     /// The loops that are being written, by their node.
     pub(super) making: BTreeMap<At, Making>,
     /// In the kernel of a sample what waits for the bodies of elements, by its node.
@@ -416,6 +431,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             // Nothing stands in this body but the loop.
             builder.bodies.push(Body {
                 code: node..node,
+                is_main: false,
                 types: Rc::default(),
                 around: Around::Outside(instance, lane),
                 entered: Entered::Inside,
@@ -427,6 +443,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
                 called: BTreeMap::new(),
                 branches: BTreeMap::new(),
                 round: 0,
+                times: 1,
             });
             builder.one_given_at((0, node), false)
         })
@@ -479,6 +496,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 depth: 0,
             }],
             round: 0,
+            times: 1,
             making: BTreeMap::new(),
             unrolled: BTreeMap::new(),
             first: BTreeMap::new(),
@@ -710,6 +728,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             What::Record(of) => Some(Arc::clone(&of.names)),
             _ => None,
         });
+        let is_a_sign = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
+        let is_of_the_program = |names: &Arc<Names>| names.of != Of::Vector;
+        if is_a_sign && vector.as_ref().is_some_and(is_of_the_program) {
+            // A hole leaves open which sign of the program it means (SIGN-09).
+            return Err(NO_KERNEL);
+        }
         if let Some(names) = vector {
             // Per component, a number beside a vector with each (LIB-33, LIB-34).
             let components = (0..names.parts.len()).map(|k| {
@@ -979,12 +1003,24 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// program makes it recurse (ADR-0053 sentence 5).
     pub(super) fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
         let mut todo = vec![last];
+        let walked = self.goes_through(&mut todo);
+        if walked.is_err()
+            && let Some(&at) = todo.last()
+        {
+            self.fails_in_a_tick(at);
+        }
+        walked
+    }
+
+    fn goes_through(&mut self, todo: &mut Vec<At>) -> Result<(), &'static str> {
         while let Some(&at) = todo.last() {
             if self.held(at).is_some() {
                 todo.pop();
                 continue;
             }
             self.round = self.bodies[at.0].round;
+            self.times = self.bodies[at.0].times;
+            self.begins_in_a_tick(at);
             let mut before = self.before(at);
             self.more_parts(1 + before.len())?;
             before.retain(|&at| self.held(at).is_none());
@@ -994,13 +1030,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let held = self.marked(at, held)?;
                 let held = self.in_its_format(at, held)?;
                 self.bodies[at.0].held.insert(at.1, held);
+                self.ends_in_a_tick(at)?;
                 todo.pop();
             }
         }
         Ok(())
     }
 
-    fn held(&self, (body, node): At) -> Option<Held> {
+    pub(super) fn held(&self, (body, node): At) -> Option<Held> {
         self.bodies[body].held.get(&node).cloned()
     }
 
@@ -1013,6 +1050,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// it calls.
     fn before(&self, at: At) -> Vec<At> {
         let (body, node) = at;
+        if self.is_of_the_time_alone(node) {
+            return Vec::new();
+        }
         let here = |nodes: &[usize]| -> Vec<At> { nodes.iter().map(|&k| (body, k)).collect() };
         if let Some(making) = self.making.get(&at) {
             return making.waits.clone();
@@ -1126,6 +1166,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     }
                     false => here(&lists),
                 }
+            }
+            // It has no value where a name from outside has none that it reads anywhere (FAIL-02), also where no call comes
+            // there. What a GPU body asks for it says before.
+            Role::Fn { .. } if self.fed.is_some() => {
+                let captured = self.walk.scoped.captures(node);
+                let there = captured.filter_map(|k| match self.owner(body, k) {
+                    Around::Body(owner) => Some((owner, k)),
+                    Around::Outside(..) => None,
+                });
+                there.collect()
             }
             Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
@@ -1276,6 +1326,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         if walk.typed.stays.of[node] == Stay::Moves {
             walk.note_what_moves(node, self.slower(at).is_some());
+        }
+        if self.is_of_the_time_alone(node) {
+            return self.of_the_time(node).map(Some);
+        }
+        if walk.typed.uncovered.contains(&node) {
+            // It has no value where no branch fits, and no step says that.
+            return Err(NO_KERNEL);
         }
         if self.fed.is_some() {
             self.can_be_in_a_sample(at)?;
@@ -1457,7 +1514,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::List(items) if self.fed.is_some() => {
                 let items = items.iter().map(|&item| self.given((body, item)));
-                self.items(items.collect())?
+                self.written_items(items.collect())?
             }
             Role::Empty(_) if self.fed.is_some() => self.items(Vec::new())?,
             Role::Is { value, case } => {
@@ -2004,6 +2061,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if self.bodies.len() >= self.most {
             return Err(self.too_large());
         }
+        self.is_written_out(of.base)?;
         let params = self.walk.params(of.base);
         let held = params.iter().copied().zip(given);
         let held: BTreeMap<usize, Held> = held.filter_map(|(k, of)| Some((k, of?))).collect();
@@ -2014,6 +2072,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let is_an_operator = matches!(self.walk.scoped.roles[of.base], Role::Defop(_));
         self.bodies.push(Body {
             code: of.base..self.walk.scoped.ends[of.base],
+            is_main: false,
             types: of.types,
             around: of.around,
             entered: of.entered,
@@ -2025,6 +2084,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             called: BTreeMap::new(),
             branches: BTreeMap::new(),
             round: self.round,
+            times: self.times,
         });
         Ok(self.bodies.len() - 1)
     }
@@ -2052,8 +2112,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     pub(super) fn owner(&self, mut body: usize, node: usize) -> Around {
         loop {
             // The function itself stands around its code.
-            let code = &self.bodies[body].code;
-            if code.start < node && node < code.end {
+            if self.bodies[body].holds(node) && node < self.bodies[body].code.end {
                 return Around::Body(body);
             }
             match self.bodies[body].around {
