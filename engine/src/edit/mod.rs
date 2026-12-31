@@ -31,12 +31,11 @@ mod turned;
 mod ways;
 mod without;
 
-use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
 
 use crate::block;
-use crate::module::brought_to;
+use crate::module::{Brings, brought_to};
 
 pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
@@ -428,8 +427,7 @@ pub fn change(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
 /// One module of a text, as it stands by itself.
 pub(crate) struct Own<'t> {
     pub(crate) text: &'t str,
-    /// The words that a `use` brings into it from other modules of the program: they mean nothing of the library (MOD-11).
-    pub(crate) brought: HashSet<String>,
+    pub(crate) brought: Brings,
 }
 
 impl<'t> Own<'t> {

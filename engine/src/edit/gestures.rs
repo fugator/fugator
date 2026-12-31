@@ -8,6 +8,7 @@ use super::{Change, Gesture, Input, Own, Place, Refusal};
 use crate::block;
 use crate::leaf::{self, Initial, Kind};
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point, defines_an_operator};
+use crate::module;
 use crate::read::{self, Tree};
 use crate::scope::CORE_FORMS;
 
@@ -211,7 +212,7 @@ pub(crate) fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str
 
 /// Whether a form with this head on the top level declares something, as a control or a device (MOD-15).
 pub(super) fn declares(head: &str) -> bool {
-    leaf::initial(head) == Initial::Capital && !matches!(head, "Save" | "Keep" | "Moved")
+    module::declares(head) && !matches!(head, "Save" | "Keep" | "Moved")
 }
 
 impl Draft<'_, '_> {

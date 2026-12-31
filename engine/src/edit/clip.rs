@@ -3,7 +3,7 @@
 //! What was copied stands by itself: it holds the words of each node, and says of each name in them whether it is one of
 //! another node that was copied, too, or comes from outside. So the text can become another one before one puts it in.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::draft::{Draft, Key, Piece, does_something, words};
@@ -14,6 +14,7 @@ use super::{Change, Own, Place, Refusal, in_its_module};
 use crate::leaf::{self, Kind};
 use crate::links::links;
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
+use crate::module::Brings;
 use crate::op::Op;
 use crate::part::HOLES;
 use crate::read::{self, Item};
@@ -175,7 +176,7 @@ impl Clip {
         // Of this draft only the names count that are there already.
         let own = Own {
             text,
-            brought: HashSet::new(),
+            brought: Brings::default(),
         };
         let mut draft = Draft::new(&own, &meanings);
         let mut names: Vec<Vec<String>> = self.copied.iter().map(|of| of.names.clone()).collect();

@@ -2312,6 +2312,37 @@ fn a_prefix_changes_no_graph() {
     }
 }
 
+/// MOD-22: what stands behind the prefix of a type or a declaration says what it is. What only looks like one, as a text, is none.
+#[test]
+fn what_a_prefix_stands_before_on_the_top_level_is_a_card() {
+    let kinds = |text: &str| -> Vec<Kind> {
+        let graph = of_text(text).expect("a text");
+        graph.nodes.iter().map(|node| node.kind).collect()
+    };
+    let used = "(use core :as m) (use licht :as f)";
+    for form in [
+        "(P/Ball :x (+ 1.0 2.0))",
+        "(P/Blau (+ 1 2))",
+        "(P/Knob knopf)",
+        "(P/Some 1)",
+    ] {
+        let bare = kinds(&format!("{used} {}", form.replace("P/", "")));
+        assert_eq!(bare, [Kind::Card; 3], "{form}");
+        for prefix in ["m/", "f/"] {
+            let text = format!("{used} {}", form.replace("P/", prefix));
+            assert_eq!(kinds(&text), bare, "{text}");
+        }
+    }
+    // MOD-30: also where the program has a case of that name.
+    let case = "(defenum Art (Video) (Ton)) (m/Video film :file \"a.mp4\")";
+    for used in ["(use media :as m)", "(use media :as n)"] {
+        assert_eq!(kinds(&format!("{used} {case}")), [Kind::Card; 3], "{used}");
+    }
+    for form in ["(\"a/B\" (+ 1 2))", "(:a/B (+ 1 2))", "(2/X (+ 1 2))"] {
+        assert!(kinds(form).contains(&Kind::Main), "{form}");
+    }
+}
+
 /// A word with a prefix means the one of the module that a `use` calls so, whatever has the name alone in the program
 /// (MOD-21). Where a module of the program is called as that of the library the graph says as little of the word as behind a
 /// prefix that no `use` gives.
@@ -2336,7 +2367,6 @@ fn a_prefix_stands_for_no_other_word_of_the_same_name() {
         &format!("{used} (let [texture 1] (list texture {film}))"),
         &format!("{used} (for-each [texture [1 2]] {film})"),
         &format!("{used} (defop texture [x] x) {film}"),
-        &format!("{used} (defenum Art (Video) (Ton)) (m/Video film :file \"a.mp4\")"),
         &format!("(definterface Weich [t] (smooth [(x t)] -> Float)) {tone}"),
         &format!("(use fx) {tone}\n;; ---\n(module fx) (defop smooth [x] x)"),
     ] {

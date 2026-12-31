@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use crate::block::is_stage;
 use crate::meaning::{Meaning, Meanings};
-use crate::module::{Brought, Marks, brought_in};
+use crate::module::{Brought, Marks, behind_a_prefix, brought_in};
 use crate::read::{self, Tree};
 
 /// Where in a block a word means what a `use` brings, in each version for itself.
@@ -47,8 +47,7 @@ pub(super) fn without<'t>(tree: &Tree<'t>, places: &mut HashSet<usize>) -> Tree<
     let bare = |node: usize| {
         let word = tree.leaf(node)?;
         let is_one = places.contains(&tree.nodes()[node].range().start);
-        let (_, name) = word.split_once('/').filter(|_| is_one)?;
-        Some(name)
+        behind_a_prefix(word).filter(|_| is_one)
     };
     tree.of_these(tree.tops(), |node| (bare(node), Marks::default()))
 }
