@@ -80,12 +80,19 @@ pub(super) struct Places<'t, 'a> {
     pub(super) written: Written,
     /// For each node whether it lies in a GPU body itself.
     there: Vec<bool>,
+    /// The places at which a call gets something that it may compute there ([`super::unchosen`]).
+    undecided: Rc<HashSet<usize>>,
     runs: Option<Runs<'t, 'a>>,
 }
 
 impl Places<'_, '_> {
     pub(super) fn is_there(&self, node: usize) -> bool {
         self.there.get(node) == Some(&true)
+    }
+
+    /// Whether a hole may make a GPU body of the function that stands here (FIND-17).
+    pub(super) fn may_compute_there(&self, function: usize) -> bool {
+        self.undecided.contains(&function)
     }
 
     /// Whether what stands here computes outside every GPU body, also where it stands in a function that is
@@ -138,11 +145,13 @@ impl Checker<'_, '_> {
         let own: Vec<usize> = own.map(|body| body.node).collect();
         let lifted = written.lifted.iter().copied().collect();
         let inside = scoped.inside(&written.bodies);
+        let undecided = Rc::new(self.places_that_may_compute_there(&inside));
         self.places = Places {
             bodies,
             computed,
             written,
             there: scoped.inside(&own),
+            undecided: Rc::clone(&undecided),
             runs: match Runs::new(
                 self.tree,
                 scoped,
@@ -150,6 +159,7 @@ impl Checker<'_, '_> {
                 self.ways.clone(),
                 lifted,
                 inside,
+                undecided,
             ) {
                 Ok(runs) => Some(runs),
                 Err(reason) => {
@@ -411,9 +421,6 @@ impl Checker<'_, '_> {
                 self.report(code, line);
             } else if is_used_on_top {
                 // The use is wrong (GPU-82), but the model asks only where the place is that fixed its type (#1016).
-                self.unstated.get_or_insert(FAULT);
-            } else if scoped.is_one_followed_by_the_model() && scoped.defop_around(node).is_some() {
-                // The model may find a way there through a name with two definitions (TYPE-33).
                 self.unstated.get_or_insert(FAULT);
             }
         }

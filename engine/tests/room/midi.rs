@@ -126,6 +126,76 @@ fn what_is_gone_holds_no_note() {
     is_as_recorded(HELD, &told);
 }
 
+/// PLUG-20: a key that nobody held there before, or one of another instrument or another channel, ends no note when it goes
+/// up.
+#[test]
+fn a_note_that_is_not_held_does_not_end() {
+    let room = Room::default();
+    let told = room.performed(HELD, |ticks, _| {
+        match ticks {
+            3 => room.plays(0, [NOTE_OFF, 60, 90]),
+            5 => room.plays(1, [NOTE_ON, 60, 127]),
+            10 => {
+                room.plays(0, [NOTE_OFF, 60, 90]);
+                room.plays(1, [NOTE_ON | 1, 60, 0]);
+                room.plays(1, [NOTE_OFF, 61, 90]);
+            }
+            15 => {
+                room.plays(1, [NOTE_OFF, 60, 90]);
+                room.plays(1, [NOTE_OFF, 60, 90]);
+            }
+            20 => return Next::Ends,
+            _ => {}
+        }
+        Next::Plays
+    });
+    let is = ["tasten notes (NoteOn 60 1.0)", "tasten notes (NoteOff 60)"];
+    assert_eq!(heard(&told), is);
+    assert_eq!(values(&told).first(), values(&told).last());
+    is_as_recorded(HELD, &told);
+}
+
+/// PLUG-20: a note that began twice on one instrument, as in a sequencer whose notes overlap, ends twice, and no more often.
+#[test]
+fn a_note_that_began_twice_ends_twice() {
+    let room = Room::default();
+    let told = room.performed(HELD, |ticks, _| {
+        match ticks {
+            3 | 5 => room.plays(0, [NOTE_ON, 60, 127]),
+            8 | 11 | 14 => room.plays(0, [NOTE_OFF, 60, 90]),
+            20 => return Next::Ends,
+            _ => {}
+        }
+        Next::Plays
+    });
+    let [on, off] = ["tasten notes (NoteOn 60 1.0)", "tasten notes (NoteOff 60)"];
+    assert_eq!(heard(&told), [on, on, off, off]);
+    assert_eq!(values(&told).first(), values(&told).last());
+    is_as_recorded(HELD, &told);
+}
+
+/// DEVICE-42: an instrument that disappears lets go of a note once, however often it began, and not of one that ended last.
+#[test]
+fn a_note_that_began_twice_is_let_go_of_once() {
+    let [on, off] = ["tasten notes (NoteOn 60 1.0)", "tasten notes (NoteOff 60)"];
+    for ends in [false, true] {
+        let room = Room::default();
+        let told = room.performed(HELD, |ticks, _| {
+            match ticks {
+                3 | 5 => room.plays(0, [NOTE_ON, 60, 127]),
+                8 if ends => room.plays(0, [NOTE_OFF, 60, 90]),
+                11 => room.played.lock().unwrap().push(Midi::Gone { from: 0 }),
+                14 => room.plays(0, [NOTE_OFF, 60, 90]),
+                20 => return Next::Ends,
+                _ => {}
+            }
+            Next::Plays
+        });
+        assert_eq!(heard(&told), [on, on, off]);
+        is_as_recorded(HELD, &told);
+    }
+}
+
 /// DEVICE-26: a `MidiIn` without a name stands for all of them, so a person hears when they are others, and the program
 /// hears nothing of it.
 #[test]

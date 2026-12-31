@@ -35,7 +35,7 @@ use super::{Task, Walk};
 use crate::check::{Typed, Unfinished};
 use crate::column::{Column, Data, Lists, Names, named_as};
 use crate::effect::Goal;
-use crate::island::SECOND;
+use crate::island::{Lapse, SECOND};
 use crate::kernel::{Kind, Need, Scalar, Step, Words};
 use crate::library::{Generic, Head, Vector};
 use crate::medium::{Look, Medium};
@@ -2203,7 +2203,7 @@ impl Walk<'_, '_, '_> {
 
     /// Brings to the cells what so many samples have left.
     fn bring_back(&mut self, way: &Way, row: &[u32], many: u64) {
-        let begins = (self.cells.ticks, self.turn.tick_dt());
+        let begins = (self.cells.ticks, self.turn.lapse());
         let adds_up = !self.scoped.slower.is_empty();
         self.cells.take_over(way, row, begins, adds_up);
         self.tells_others(way, row);
@@ -2281,7 +2281,7 @@ impl Cells {
         &mut self,
         way: &Way,
         row: &[u32],
-        (before, length): (u64, i128),
+        (before, length): (u64, Lapse),
         adds_up: bool,
     ) {
         let holds = |place: u32| row[place as usize] != 0;
@@ -2338,7 +2338,7 @@ impl Cells {
             let (at, lanes, lane) = place(self, of.at);
             let goes_on = holds(of.goes_on);
             let sum = match self.since_an_event((at, lane)) {
-                Some(before) if goes_on => before + i128::from(number(of.counted)) * length,
+                Some(before) if goes_on => before + length.times(number(of.counted)).whole,
                 _ => 0,
             };
             let tick = before + number(of.written);
@@ -2359,13 +2359,8 @@ impl Cells {
             if adds_up {
                 let sums = self.sums.entry(at).or_default();
                 sums.resize(sums.len().max(lanes.len()), None);
-                let since = i128::from(number(of.since)) * length;
-                let so_far = if holds(of.fell) {
-                    0
-                } else {
-                    sums[lane].unwrap_or(0)
-                };
-                sums[lane] = Some(so_far + since);
+                let so_far = sums[lane].filter(|_| !holds(of.fell));
+                sums[lane] = Some(so_far.unwrap_or_default() + length.times(number(of.since)));
             }
         }
     }
@@ -2554,11 +2549,7 @@ impl Way {
                 rate,
                 begins,
                 counts: since.map(|of| [of.goes_on, of.counted]),
-                // Since an event `tick-dt` counts, which may be shorter than from one sample to the next (ISLAND-28).
-                length: match on {
-                    None => clock.time(1),
-                    Some(_) => walk.turn.tick_dt(),
-                },
+                length: clock.time(1),
                 to,
             });
         }

@@ -28,7 +28,7 @@ use crate::compute::{self, Cells, Costs, Glances, Ways};
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
-use crate::island::{Clock, MAX_DT};
+use crate::island::{Clock, Limit};
 use crate::kernel::By;
 use crate::light::Lights;
 use crate::media::Played;
@@ -88,12 +88,14 @@ struct Running {
     clock: Clock,
     samples: bool,
     exact: bool,
-    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
-    longest: Option<i128>,
+    /// How long its `tick-dt` can be (ISLAND-28).
+    limit: Limit,
     /// What a tick computes: the inputs, then the expressions.
     roots: Vec<usize>,
     /// How many ticks have begun.
     begun: u64,
+    /// The time of the tick that it computed last (ISLAND-27).
+    last: Option<i128>,
     /// How many ticks it has computed in this run, over every swap (RAND-03).
     ticks: u64,
     /// It has gone on over a restart (STORE-23).
@@ -285,9 +287,10 @@ impl Session {
             clock: Clock::DISPLAY,
             samples: false,
             exact: false,
-            longest: Some(MAX_DT),
+            limit: Limit::USUAL,
             roots: scoped.main(tree),
             begun: Clock::DISPLAY.first_from(now),
+            last: None,
             ticks: 0,
             resumed: false,
             before: Before::Nothing,
@@ -308,9 +311,10 @@ impl Session {
                 clock: island.clock,
                 samples: island.samples,
                 exact: island.exact,
-                longest: island.longest(),
+                limit: island.limit(),
                 roots: inputs.chain(island.body.iter().copied()).collect(),
                 begun: island.clock.first_from(now),
+                last: None,
                 ticks: 0,
                 resumed: false,
                 before: Before::Nothing,
@@ -482,6 +486,10 @@ fn samples<'o>(
         return Ok(((post, lights, out), false));
     }
     let (k, clock) = (island.begun, island.clock);
+    // Behind a gap one sample counts more than the others.
+    if clock.lapse(k, island.last, island.limit).gap() > 0 {
+        return Ok(((post, lights, out), false));
+    }
     let mut turn = Turn {
         owner: island.owner,
         name: &island.name,
@@ -491,7 +499,8 @@ fn samples<'o>(
         clock,
         samples: true,
         before: &island.before,
-        longest: island.longest,
+        last: island.last,
+        limit: island.limit,
         elements: &checked.elements,
         post,
         by,
@@ -522,6 +531,7 @@ fn samples<'o>(
         )?;
     }
     (island.begun, island.ticks) = (island.begun + many, island.ticks + many);
+    island.last = Some(clock.time(island.begun - 1));
     Ok(((post, lights, out), true))
 }
 
@@ -542,6 +552,7 @@ fn turn(
     } = version;
     let k = island.begun;
     island.begun += 1;
+    let last = island.last.replace(island.clock.time(k));
     post.book.begins(island.owner);
     // A tick is looked at or measured. Of an island whose ticks are all due for a look they take turns.
     let is_measured = island.costs.as_ref().is_some_and(Costs::is_on)
@@ -557,9 +568,10 @@ fn turn(
         since: island.ticks,
         run,
         clock: island.clock,
+        last,
         samples: island.samples,
         before: &island.before,
-        longest: island.longest,
+        limit: island.limit,
         elements: &checked.elements,
         post,
         by,

@@ -11,7 +11,6 @@ use super::{Checker, MISFIT, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
 use crate::library::{Spatial, Vector};
-use crate::part::FAULT;
 use crate::scope::{
     Declared, Dimensions, Drawing, Draws, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
@@ -602,7 +601,8 @@ impl<'t> Checker<'t, '_> {
                 unreachable!("something is drawn")
             };
             let value = self.types.off_the_gpu(drawn.value);
-            self.what_is_wrong_with_a_target(drawn.node, drawing, value);
+            self.fields_of_a_target(drawn.node, drawing, value);
+            self.value_of_a_target(drawn.node, drawing, value);
             match drawn.over {
                 Over::Mesh => {}
                 Over::Strokes(element, vertex) => {
@@ -613,39 +613,6 @@ impl<'t> Checker<'t, '_> {
                 }
             }
         }
-    }
-
-    /// What is wrong with the target of a drawing. What hangs on a type with two definitions has no finding of its own
-    /// (TYPE-36), but the model takes one of them for it: so the engine says nothing where neither has one.
-    fn what_is_wrong_with_a_target(&mut self, node: usize, drawing: &Drawing, value: Type) {
-        let values = self.with_this_name(value);
-        let has_two = !values.is_empty();
-        let mut is_wrong = false;
-        for of in values.into_iter().chain((!has_two).then_some(value)) {
-            let before = self.there.len();
-            self.fields_of_a_target(node, drawing, of);
-            self.value_of_a_target(node, drawing, of);
-            if has_two {
-                is_wrong |= self.there.len() > before;
-                self.there.truncate(before);
-            }
-        }
-        if is_wrong {
-            self.unstated.get_or_insert(FAULT);
-        }
-    }
-
-    /// The types with the name of this one, where two definitions have it, else none.
-    fn with_this_name(&mut self, of: Type) -> Vec<Type> {
-        let scoped = self.scoped;
-        let Some(Name::Defined(number)) = self.types.name(of) else {
-            return Vec::new();
-        };
-        let one = &scoped.types[number];
-        let all = scoped.types.iter().enumerate();
-        let all = all.filter(|(_, of)| one.has_two && of.names.name == one.names.name);
-        all.map(|(number, _)| self.types.atom(Name::Defined(number)))
-            .collect()
     }
 
     /// DRAW-45, DRAW-90, LETTER-39: nothing is drawn in a GPU body.

@@ -272,8 +272,11 @@ impl Walk<'_, '_> {
     /// binds this name to one (FIND-12, FIND-17).
     fn may_become_states(&self, leaf: usize) -> bool {
         let bound = |used: usize| self.out.bindings[self.out.uses[used].binding].expression;
-        let is_a_hole =
-            |node: usize| self.is_a_hole(node) || self.out.is_unfinished(self.tree, node);
+        // A call that lacks only its operator gives something else.
+        let is_headless = |node: usize| matches!(self.out.roles[node], Role::Hole { .. });
+        let is_like_one =
+            |node: usize| !is_headless(node) && self.out.is_unfinished(self.tree, node);
+        let is_a_hole = |node: usize| self.is_a_hole(node) || is_like_one(node);
         is_a_hole(leaf)
             || match self.out.roles[leaf] {
                 Role::Name(used) if self.tree.name(leaf).is_some() => {

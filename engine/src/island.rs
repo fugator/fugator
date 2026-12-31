@@ -1,6 +1,9 @@
 //! Islands (`60-islands`): what is written of one, and when its ticks begin. How they run beside
 //! each other, `session/` says.
 
+use std::ops::Add;
+
+use crate::leaf::{self, Kind};
 use crate::port::Entry;
 use crate::read::Tree;
 
@@ -87,12 +90,84 @@ impl Clock {
         self.after(sent).max(self.begun(leaves))
     }
 
-    /// `tick-dt` in tick `k`: the time since the tick before, in the first tick the time to the
-    /// second (ISLAND-27, ISLAND-29), at most the longest, where there is one (ISLAND-28).
-    pub(crate) fn tick_dt(&self, k: u64, longest: Option<i128>) -> i128 {
-        let k = k.max(1);
-        let period = self.time(k) - self.time(k - 1);
-        longest.map_or(period, |longest| period.min(longest))
+    /// The time that ends with tick `k`: since the tick that the island computed last, which lay at this time, in the first
+    /// one a period (ISLAND-27, ISLAND-29).
+    pub(crate) fn lapse(&self, k: u64, last: Option<i128>, limit: Limit) -> Lapse {
+        let period = match k.checked_sub(1) {
+            Some(before) => self.time(k) - self.time(before),
+            None => self.step * SECOND / self.rate,
+        };
+        let whole = last.map_or(period, |last| self.time(k) - last);
+        let beat = period.min(whole);
+        let dt = whole.min(limit.longest);
+        Lapse {
+            dt: if limit.exact { dt.max(beat) } else { dt },
+            whole,
+            beat,
+        }
+    }
+}
+
+/// How long the `tick-dt` of an island can be (ISLAND-28): at most this, and in `:exact` at least a period (LAG-09).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limit {
+    pub(crate) longest: i128,
+    pub(crate) exact: bool,
+}
+
+impl Limit {
+    /// That of `main`, and of an island whose head names no other.
+    pub(crate) const USUAL: Limit = Limit {
+        longest: MAX_DT,
+        exact: false,
+    };
+}
+
+/// The time from one tick that an island computes to the next, in units of show time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Lapse {
+    /// `tick-dt`, as a program reads it.
+    pub(crate) dt: i128,
+    /// All of it, also what goes beyond the longest `tick-dt`: so much counts the language itself (LAG-14).
+    pub(crate) whole: i128,
+    /// The part of that which is no gap (LAG-15).
+    pub(crate) beat: i128,
+}
+
+impl Lapse {
+    /// How much of it is a gap, in which ticks were left out.
+    pub(crate) fn gap(&self) -> i128 {
+        self.whole - self.beat
+    }
+
+    /// That of so many such ticks.
+    pub(crate) fn times(self, many: u64) -> Lapse {
+        let many = i128::from(many);
+        Lapse {
+            dt: many * self.dt,
+            whole: many * self.whole,
+            beat: many * self.beat,
+        }
+    }
+
+    /// The same for what begins to compute only in this tick: that has seen no gap (LAG-15).
+    pub(crate) fn of_what_begins(self) -> Lapse {
+        Lapse {
+            whole: self.beat,
+            ..self
+        }
+    }
+}
+
+impl Add for Lapse {
+    type Output = Lapse;
+
+    fn add(self, more: Lapse) -> Lapse {
+        Lapse {
+            dt: self.dt + more.dt,
+            whole: self.whole + more.whole,
+            beat: self.beat + more.beat,
+        }
     }
 }
 
@@ -103,6 +178,8 @@ pub(crate) struct Island {
     pub(crate) node: usize,
     pub(crate) name: String,
     pub(crate) clock: Clock,
+    /// It computes on the clock of the display (ISLAND-23).
+    pub(crate) display: bool,
     /// It computes on the sample clock (ISLAND-22).
     pub(crate) samples: bool,
     /// It computes a block of samples at once (ISLAND-10).
@@ -117,6 +194,9 @@ pub(crate) struct Island {
     pub(crate) resume: Option<usize>,
     /// What stands behind its `:nan-guard`.
     pub(crate) guard: Option<usize>,
+    /// What stands behind its `:max-catchup`, and behind its `:on-overrun`.
+    pub(crate) catchup: Option<usize>,
+    pub(crate) overrun: Option<usize>,
     /// What stands behind its `:size`.
     pub(crate) size: Option<usize>,
     pub(crate) inputs: Vec<Entry>,
@@ -131,15 +211,39 @@ impl Island {
         entries.filter_map(|entry| entry.init)
     }
 
-    /// The longest `tick-dt` it can have, none where it is exact (ISLAND-28).
-    pub(crate) fn longest(&self) -> Option<i128> {
-        (!self.exact).then_some(self.longest)
+    /// How long its `tick-dt` can be (ISLAND-28).
+    pub(crate) fn limit(&self) -> Limit {
+        Limit {
+            longest: self.longest,
+            exact: self.exact,
+        }
     }
 
     /// Whether its cells take each number as it is, also one that is not finite: with `:nan-guard false` (ISLAND-43).
     pub(crate) fn takes_everything(&self, tree: &Tree<'_>) -> bool {
         self.guard
             .is_some_and(|node| tree.leaf(node) == Some("false"))
+    }
+
+    /// Whether its head says as it must how far it catches up (LAG-04): how many seconds, from 0 on, or whether it does so
+    /// at all; neither on the clock of the display, and no seconds where it does not. Beside a hole that is open.
+    pub(crate) fn says_how_it_catches_up(&self, tree: &Tree<'_>) -> bool {
+        let said = [self.catchup, self.overrun].map(|node| node.map(|node| tree.text(node)));
+        let is_a_number = |text: &String| {
+            let number = (leaf::kind(text) == Kind::Number).then(|| text.parse::<f32>());
+            number.is_some_and(|number| number.is_ok_and(|number| number >= 0.0))
+        };
+        match &said {
+            [None, None] => true,
+            said if said.iter().flatten().any(|text| text == "_") => true,
+            _ if self.display => false,
+            [seconds, None] => seconds.iter().all(is_a_number),
+            [seconds, Some(how)] => match how.as_str() {
+                ":catch-up" => seconds.iter().all(is_a_number),
+                ":skip" => seconds.is_none(),
+                _ => false,
+            },
+        }
     }
 
     /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it

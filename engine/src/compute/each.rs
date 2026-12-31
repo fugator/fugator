@@ -285,7 +285,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Whether its elements hold nothing that a later tick or a swap asks for, but what stands.
     fn has_no_state(&self, id: usize) -> bool {
-        !self.scoped.state_of_elements[id] && !self.cells.keeps
+        !self.scoped.elements_hold(id) && !self.cells.keeps
     }
 
     fn each(&self, id: usize) -> Parts<'t> {

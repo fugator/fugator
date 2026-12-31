@@ -417,6 +417,10 @@ impl Checker<'_, '_> {
     /// The type of this output of `main`, the same for whoever sends to it or reads it (PORT-34): the one that comes first
     /// in the round says it.
     fn type_of_an_output(&mut self, output: usize, got: Type) -> Type {
+        // Who reads it in a hole may still fix it.
+        if self.may_be_read {
+            self.at_end.push(Later::BesideAHole(got));
+        }
         if let Some(&of) = self.sent.get(&output) {
             return of;
         }
@@ -617,13 +621,22 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The type that a `Stored` names; any where a value of it would hold events or lie on the GPU, for neither is kept
-    /// (STORE-07).
+    /// The type that a `Stored` names; any where a value of it would hold events, lie on the GPU, or be nothing without its
+    /// file, its font or its picture: none of these is kept (STORE-07).
     fn type_of_a_stored(&mut self, stored: usize) -> Type {
         let scoped = self.scoped;
         let of = self.declared(&scoped.outside.stored.all[stored].of);
         let is_not_kept = |types: &Types, of: Type| {
-            matches!(types.name(of), Some(Name::Raster(_) | Name::Events))
+            matches!(
+                types.name(of),
+                Some(
+                    Name::Raster(_)
+                        | Name::Events
+                        | Name::Audio
+                        | Name::Layout
+                        | Name::ToWrite { is_a_picture: true }
+                )
+            )
         };
         match self.carries(of, is_not_kept) {
             true => ANY,

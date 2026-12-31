@@ -23,7 +23,7 @@ use crate::island::Clock;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::module::without_a_mark;
+use crate::module::{Modules, Readers, without_a_mark};
 use crate::part::FAULT;
 use crate::play::OnCue;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
@@ -37,6 +37,16 @@ use crate::{Input, Lack, Place, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+
+/// The reason to stop at a line that says when the computer stands still, or how many pictures a screen shows
+/// (LAG-27, LAG-28).
+const ON_THE_COMPUTER: &str = "a line of a script on the computer";
+
+/// The reason to stop at a line that says how long an island computes (LAG-34).
+const HOW_LONG: &str = "a line of a script on how long an island computes";
+
+/// The reason to stop at a line that says what a `Stored` held before the run (STORE-34).
+const WHAT_WAS_STORED: &str = "a line of a script on what was stored";
 
 /// The reason to refuse a script in which a value is not finite (SRC-33).
 const ENDLESS: &str = "a number in a script that is not finite";
@@ -182,14 +192,14 @@ struct Line<'r> {
 #[derive(Clone, Debug)]
 pub(crate) struct Written<'r> {
     pub(crate) text: Cow<'r, str>,
-    /// The number of the module that reads it ([`Input::Script`]).
-    pub(crate) module: usize,
+    /// The modules that read it.
+    pub(crate) by: Readers,
 }
 
 impl<'r> Script<'r> {
     /// The script in a recording, as ADR-0091 says it is written; or the first line that is none.
     pub(crate) fn of(
-        tree: &Tree<'_>,
+        (tree, modules): (&Tree<'_>, &Modules),
         scoped: &Scoped,
         recording: &'r Recording,
     ) -> Result<Self, Halt> {
@@ -202,7 +212,11 @@ impl<'r> Script<'r> {
                 reason,
                 line: Some(lines.len()),
             };
-            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(NO_LINE))?;
+            if let Some(reason) = of_the_computer(line) {
+                return Err(halt(reason));
+            }
+            let line = line_of((tree, modules), scoped, line, *module);
+            let line = line.ok_or_else(|| halt(NO_LINE))?;
             if lines.last().is_some_and(|before| before.k > line.k) {
                 return Err(halt(NO_LINE));
             }
@@ -227,7 +241,7 @@ impl<'r> Script<'r> {
             // Where the program means something of its own by a name of the library, so does the line.
             let means_another = |written: &Written<'_>| {
                 let hides = &version.modules.hides;
-                written.module != block::last_module(version.text)
+                written.by.line != block::last_module(version.text)
                     || figure::IN_A_LINE.iter().any(|&name| hides.contains(name))
             };
             let is_read_otherwise = of.value.as_ref().is_some_and(means_another);
@@ -311,8 +325,13 @@ impl From<&'static str> for Halt {
     }
 }
 
-/// One line `;; @ k word…`: what it says about the program. The module of this number reads its value.
-fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -> Option<Line<'r>> {
+/// One line `;; @ k word…` in the text of the module of this number: what it says about the program.
+fn line_of<'r>(
+    (tree, modules): (&Tree<'_>, &Modules),
+    scoped: &Scoped,
+    line: &'r str,
+    module: usize,
+) -> Option<Line<'r>> {
     // `;;`, `@`, the tick, and the rest of the line.
     let (_, rest) = word_of(line);
     let (_, rest) = word_of(rest);
@@ -459,8 +478,12 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         None if rest.is_empty() => {}
         _ => return None,
     }
+    let by = Readers {
+        line: module,
+        named: modules.in_the_block(tree, top),
+    };
     let value = value.map(Cow::Borrowed).or(out.map(Cow::Owned));
-    let value = value.map(|text| Written { text, module });
+    let value = value.map(|text| Written { text, by });
     Some(Line {
         k,
         moves,
@@ -530,6 +553,23 @@ fn word_of(text: &str) -> (&str, &str) {
     text.split_once(is_space).unwrap_or((text, ""))
 }
 
+/// The reason to stop at a line that says something of the computer, and not of the program (LAG-27, LAG-28, LAG-34,
+/// STORE-34).
+pub(crate) fn of_the_computer(line: &str) -> Option<&'static str> {
+    let mut words = line.split(is_space).filter(|word| !word.is_empty()).skip(3);
+    let [first, second] = [words.next(), words.next()];
+    let lacks = |word: &str| match word {
+        ":stands" | ":shows" => Some(ON_THE_COMPUTER),
+        ":takes" => Some(HOW_LONG),
+        _ => None,
+    };
+    let of_a_name = second.and_then(|word| match word {
+        ":stored" => Some(WHAT_WAS_STORED),
+        word => lacks(word),
+    });
+    first.and_then(lacks).or(of_a_name)
+}
+
 /// The island `show` in a run (PORT-24): what it sends in each of its ticks.
 #[derive(Clone)]
 pub(crate) struct Show {
@@ -583,6 +623,9 @@ struct Delivering {
     /// What it lets go when it goes (DEVICE-42): what it delivered last at [`HELD`], or a list of what ends each of its
     /// notes.
     held: Option<Value>,
+    /// How often each note of an instrument was pressed that has not ended as often: a `NoteOff` for another one does not
+    /// arrive (PLUG-20).
+    down: HashMap<i32, u32>,
     /// The file of the source is not read anew (FILE-66).
     is_read_once: bool,
     /// What it delivers last when it goes (DEVICE-43): each output that its kind brings (GONE-01) with its start value.
@@ -639,6 +682,7 @@ impl Show {
                 has_delivered: false,
                 is_unpacked: false,
                 held: None,
+                down: HashMap::new(),
                 is_read_once: of.says(tree, ":watch", "false"),
                 last: last.collect::<Result<_, _>>()?,
             });
@@ -835,13 +879,19 @@ impl Show {
             // What is not there delivers nothing.
             Says::Delivers(_) if !device.is_there => return Err(NO_LINE),
             Says::Delivers(output) => {
+                let mut arrives = true;
                 if declared.brings(HELD) == Some(output) {
                     device.held = Some(value.clone());
                 } else if declared.brings(NOTES) == Some(output) {
-                    sounds_on(&mut device.held, &value);
+                    arrives = goes_down_or_up(&mut device.down, &value);
+                    if arrives {
+                        sounds_on(&mut device.held, &value);
+                    }
                 }
                 let is_an_event = Value::Bool(outside.outputs[output].events);
-                send(Sends::To(output, value));
+                if arrives {
+                    send(Sends::To(output, value));
+                }
                 send(Sends::To(declared.heard, is_an_event));
                 device.has_delivered = true;
                 return Ok(());
@@ -863,6 +913,7 @@ impl Show {
                 send(Sends::To(output, start));
             }
         }
+        device.down.clear();
         device.is_there = is_back;
         send(match k {
             0 => Sends::Begins(of, is_back),
@@ -1012,6 +1063,7 @@ impl Show {
             device.has_delivered = before.devices[last].has_delivered;
             device.is_unpacked = before.devices[last].is_unpacked;
             device.held.clone_from(&before.devices[last].held);
+            device.down.clone_from(&before.devices[last].down);
             let declared = &new.outside.sources.devices[of];
             if declared.is_opened_again(&to.tree, (&old.sources.devices[last], &from.tree)) {
                 self.hears(self.begun, (of, Says::Gone), Value::Unit, new)?;
@@ -1324,6 +1376,24 @@ impl Fader {
         };
         Ok(Some(within))
     }
+}
+
+/// Counts how often each note of an instrument is down after this one, and says whether it arrives: the end of one that is
+/// not down does not (PLUG-20).
+fn goes_down_or_up(down: &mut HashMap<i32, u32>, note: &Value) -> bool {
+    let Value::Case { name, payload } = note else {
+        unreachable!("a note is a case")
+    };
+    let Value::Int(number) = payload[0] else {
+        unreachable!("a note has a number")
+    };
+    let count = down.entry(number).or_default();
+    let arrives = name == "NoteOn" || *count > 0;
+    *count = match name == "NoteOn" {
+        true => count.saturating_add(1),
+        false => count.saturating_sub(1),
+    };
+    arrives
 }
 
 /// Notes which notes of an instrument sound after this one, each by what ends it: it sounds or not, however often its key

@@ -28,6 +28,7 @@ use super::lacking::Lacks;
 use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
+use crate::island::Lapse;
 use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
@@ -107,6 +108,8 @@ pub(super) struct Frame {
     /// The call of an operator that computes it; none for the top level, a `fn` and the elements of
     /// a `for-each`.
     call: Option<Key>,
+    /// The call of a function that computes it.
+    from: Option<Key>,
     /// The bare name of an operator that it computes, which stands in the instance around.
     name: Option<usize>,
     /// Its parameters that its call gives no value and whose defaults it computes itself, before its body.
@@ -115,6 +118,24 @@ pub(super) struct Frame {
     step: Option<(usize, usize)>,
     /// For the elements of a `for-each` without state which one each lane is, where a `new-id` asks for it.
     pub(super) for_ids: Vec<Element>,
+}
+
+impl Frame {
+    /// Whether this node belongs to its code. The node of its code itself stands around it, but a step is that node.
+    pub(super) fn holds(&self, node: usize) -> bool {
+        let first = self.base + usize::from(self.step.is_none());
+        node >= first && node - self.base < self.columns.len()
+    }
+
+    /// Where its code or its call stands, as a place of another instance with the lane there for each lane here: that of a
+    /// `fn`, the elements of a `for-each` and a step in the code around it, that of an operator in the branch around its
+    /// call, and none where no branch is there.
+    pub(super) fn stands_at(&self) -> Option<(Key, &Lanes)> {
+        match &self.around {
+            Some((around, lanes)) => Some(((*around, self.name.unwrap_or(self.base)), lanes)),
+            None => self.branch.as_ref().map(|(branch, lanes)| (*branch, lanes)),
+        }
+    }
 }
 
 /// Something at some of the nodes of an instance, in their order.
@@ -180,6 +201,7 @@ impl Frame {
             reader: None,
             slower: None,
             call: None,
+            from: None,
             name: None,
             owed: Vec::new(),
             step: None,
@@ -255,6 +277,11 @@ impl Frame {
     /// instance around it.
     pub(super) fn step(&self) -> Option<(usize, usize)> {
         self.step
+    }
+
+    /// Where the function is called that it computes, if it computes one.
+    pub(super) fn from(&self) -> Option<Key> {
+        self.from
     }
 
     pub(super) fn base(&self) -> usize {
@@ -625,9 +652,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut seen: Option<Lanes> = None;
         loop {
             let frame = &self.frames[&instance];
-            // The node of its code itself stands around it, but a step is that node.
-            let first = frame.base + usize::from(frame.step.is_none());
-            let inside = node >= first && node - frame.base < frame.columns.len();
+            let inside = frame.holds(node);
             match &frame.around {
                 Some((around, _)) if !inside && frame.step.is_some() => instance = *around,
                 Some((around, lanes)) if !inside => {
@@ -840,7 +865,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.lost, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
-            clear(&mut self.lengths, instance);
+            clear(&mut self.lapses, instance);
             clear(&mut self.drawn, instance);
         }
         elements
@@ -885,8 +910,8 @@ impl<'t> Walk<'t, '_, '_> {
             for mask in self.taken.range_mut(range.clone()).flat_map(|(_, t)| t) {
                 mask.1.resize(lanes, false);
             }
-            for lengths in self.lengths.range_mut(range.clone()) {
-                lengths.1.resize(lanes, 0);
+            for lapses in self.lapses.range_mut(range.clone()) {
+                lapses.1.resize(lanes, Lapse::default());
             }
             for part in self.applied.range_mut(range.clone()).flat_map(|(_, p)| p) {
                 part.lanes.resize(lanes, false);
@@ -940,6 +965,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.reaches_the_limit = true;
         }
         let is_called = of.name.is_none() && matches!(scoped.roles[base], Role::Defop(_));
+        let is_function = of.name.is_some() || matches!(scoped.roles[base], Role::Fn { .. });
         let callee = if stateless {
             self.stateless += 1;
             STATELESS + self.stateless
@@ -960,6 +986,7 @@ impl<'t> Walk<'t, '_, '_> {
             reader: of.reader,
             slower: of.slower,
             call: is_called.then_some(at),
+            from: is_function.then_some(at),
             name: of.name,
             owed: of.owed,
             ..Frame::top()

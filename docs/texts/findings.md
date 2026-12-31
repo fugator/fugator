@@ -690,7 +690,7 @@ Ein Bild kommt aus `Image` oder `Video`, ein Ton aus `Sound`, eine Schrift aus `
 
 Das lässt sich nicht speichern.
 
-Speichere Zahlen, Texte, Listen oder Records. Bilder auf der Grafikkarte und Ereignisse gehen nicht.
+Speichere Zahlen, Texte, Listen oder Records. Bilder auf der Grafikkarte, Ton und Ereignisse gehen nicht.
 
 ### E-SPEICHER-02
 
@@ -1007,6 +1007,12 @@ Nimm `(cycle now (seconds 4.0))`: Das läuft alle 4 Sekunden von 0 bis 1 und ble
 Wenn sich das Tempo ändert, springt das Bild.
 
 Nimm `time-scaled`: Es zählt die Zeit im gewählten Tempo weiter.
+
+### W-HINWEIS-39
+
+Das verklingt mit jedem Bild ein Stück, auf einem schnelleren Bildschirm also früher.
+
+Rechne mit der Zeit, dann dauert es überall gleich lang: Statt `0.9` schreib `(pow 0.9 (* 60.0 (seconds tick-dt)))`.
 
 ### W-KOSTEN-01
 

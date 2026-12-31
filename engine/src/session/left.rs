@@ -57,6 +57,8 @@ pub(super) struct Rest {
     /// How many of its ticks have begun, and how many it has computed.
     begun: u64,
     ticks: u64,
+    /// The time of the last one of them.
+    last: Option<i128>,
     /// What went out last at each of its outputs for values (PORT-53).
     went: Vec<(usize, Value)>,
     cells: Cells,
@@ -85,6 +87,7 @@ impl Running {
         self.name.puts(out)?;
         self.begun.puts(out)?;
         self.ticks.puts(out)?;
+        self.last.puts(out)?;
         let went: Vec<_> = post.went_out(outside, self.owner).collect();
         went.len().puts(out)?;
         for (output, value) in went {
@@ -120,6 +123,7 @@ impl Rest {
             name: InBytes::takes(from)?,
             begun: InBytes::takes(from)?,
             ticks: InBytes::takes(from)?,
+            last: InBytes::takes(from)?,
             went: InBytes::takes(from)?,
             cells: InBytes::takes(from)?,
         })
@@ -140,6 +144,7 @@ impl Rest {
                     name: island.name.clone(),
                     begun: island.begun,
                     ticks: island.ticks,
+                    last: island.last,
                     went: went
                         .map(|(output, value)| (output, value.clone()))
                         .collect(),
@@ -299,6 +304,7 @@ impl Session {
             let mut islands = self.running.iter_mut();
             let island = islands.find(|island| island.name == rest.name)?;
             (island.begun, island.ticks) = (rest.begun, rest.ticks);
+            island.last = rest.last;
             (island.cells, island.resumed) = (rest.cells, true);
             // No message of the run before arrives.
             island.before = Before::Nothing;

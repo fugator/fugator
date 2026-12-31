@@ -4,16 +4,18 @@ What the host does with a voice in a tick, the model says by itself (`voices_pla
 MEDIA-01), and no value of a program shows it. The examples of these rules give a voice few ticks; here come programs with
 several voices whose times go on, stand still and jump, and which come and go. Most of them another version replaces while
 they play, as `fugator play` lets it: also one with other files, whose content the lines `;; @ 0` of that version say
-(MEDIA-02). And pictures of the film are not there in time (MEDIA-05, MEDIA-06). This file says nothing about what the
-host does.
+(MEDIA-02). And pictures of the film are not there in time (MEDIA-05, MEDIA-06). In others each element of a list has its
+sound, which often a function gives that stands outside of the list. This file says nothing about what the host does.
 
 What a program and its script look like is drawn from the seed and the number of the program alone.
 """
 import random
+import re
 
 TICKS = 16
 PROGRAMS = 60                   # for each round
 ON_A_TIMELINE = 30              # and so many more, whose sounds also come from the tracks of a Timeline (LINE-36)
+IN_ELEMENTS = 60                # and so many, in which the elements of lists have a sound each (FILE-96)
 OUTPUT = 'boxen'
 SWAP = ';; === swap '           # what stands before another version, with how many ticks of main lie before it
 HEAD = '''(Sound a :file "a.wav")
@@ -152,6 +154,69 @@ def program(seed, number, on_a_timeline=False):
     return text
 
 
+def numbers(draw):
+    """A list of a few numbers, now and then with one of them twice."""
+    few = draw.choices(range(1, 4), k=3) if draw.random() < 0.2 else draw.sample(range(1, 6), draw.randrange(1, 4))
+    return f'[{" ".join(map(str, few))}]'
+
+
+def of_a_list(draw, sound):
+    """What the sounds of the elements e of a list give together. The list is another one from some tick on."""
+    few = f'(if (< n {draw.randrange(1, TICKS)}.0) {numbers(draw)} {numbers(draw)})'
+    if draw.random() < 0.2:
+        return f'(fold (silence) {few} (fn [so-far e] (+ so-far {sound})))'
+    key = draw.choice((' :key e', ' :key e', ' :key (mod e 2)', ''))
+    return f'(fold (silence) (for-each [e {few}{key}] {sound}) (fn [a b] (+ a b)))'
+
+
+def of_an_element(draw, functions, depth):
+    """The sound of the element e, which these functions can give, too, and up to so many lists in one another."""
+    kind = draw.randrange(8)
+    if kind < 3 and functions:
+        return f'({draw.choice(functions)} e)'
+    if kind == 3:
+        return f'(+ {of_an_element(draw, functions, 0)} {of_an_element(draw, functions, 0)})'
+    if 3 < kind < 7 and depth:
+        return of_a_list(draw, of_an_element(draw, functions, depth - 1))
+    return f'(audio {draw.choice(SOURCES)} (+ (seconds p) (seconds (* {draw.choice((0.02, 0.5))} (float e)))))'
+
+
+def in_elements(seed, number):
+    """A program in which the elements of lists have a sound each. Its time goes on with the ticks and jumps at most once."""
+    draw = random.Random(f'{seed} {number} elements')
+    jumps, swap = draw.randrange(1, 2 * TICKS), draw.randrange(1, TICKS)
+    # After it the program says the same, has other lists, gives another sound with the same functions, or is another one.
+    kind = draw.choice((None, 'same', 'lists', 'sound', 'other'))
+    # The model counts the key of a list in a function twice, so no other place in the program has the same ones (#1283).
+    depth = int(kind in (None, 'same', 'lists'))
+
+    def of_functions():
+        functions = {}
+        for name in 'fgh'[:draw.randrange(4)]:
+            functions[name] = of_an_element(draw, list(functions), depth)
+        return functions
+
+    def program(functions):
+        sound = of_a_list(draw, of_an_element(draw, list(functions), 2))
+        counts = f'n (+ (prev n -1.0) 1.0)\n      p (+ (if (< n {jumps}.0) 0.25 0.5) (* {1 / 60:.6f} n))'
+        called, needed = '', sound                  # what e is in a function that nothing calls, nobody could say
+        for name, of in reversed(functions.items()):
+            if f'({name} e)' in needed:
+                called, needed = f'\n      {name} (fn [e] {of}){called}', needed + of
+        return written(HEAD, (counts + called, f'(output {OUTPUT} {sound})', 'n'))
+
+    functions = of_functions()
+    text = other = program(functions)
+    if kind == 'same':
+        other = text.replace('\n', '  ; as before\n', 1)
+    elif kind == 'lists':
+        other = re.sub(r'\[[0-9 ]+\]', lambda few: numbers(draw) if draw.random() < 0.5 else few[0], text)
+        other = other.replace(*FILES[0]) if draw.random() < 0.3 else other
+    elif kind:
+        other = program(functions if kind == 'sound' else of_functions())
+    return text + SCRIPT + (f'{SWAP}{swap}\n{other}{SCRIPT}' if kind else '')
+
+
 def versions(text):
     """The first version of such a program, and each that replaces it with how many ticks of main lie before it."""
     first, *others = text.split(SWAP)
@@ -160,4 +225,5 @@ def versions(text):
 
 def programs(seed, rounds):
     alone = [program(seed, number) for number in range(PROGRAMS * rounds)]
-    return alone + [program(seed, number, on_a_timeline=True) for number in range(ON_A_TIMELINE * rounds)]
+    of_tracks = [program(seed, number, on_a_timeline=True) for number in range(ON_A_TIMELINE * rounds)]
+    return alone + of_tracks + [in_elements(seed, number) for number in range(IN_ELEMENTS * rounds)]

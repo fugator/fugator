@@ -70,7 +70,7 @@ impl Walk<'_, '_, '_> {
             let since = self.cells.run(at, context, &runs);
             put(self.since.entry(at).or_default(), &since, active);
         }
-        let around = self.length(instance, at.1);
+        let around = self.lapse(instance, at.1);
         self.add_up(at, &around, active, &due);
         add(self.runs.entry(at).or_default(), &runs);
         Ok(true)
