@@ -1357,7 +1357,7 @@ def whatever_there(given_up, t):
     t.give_up(*given_up)
     later = findings_now(t)
     undo(t.trail, start)
-    holes = [(path, typ) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) or path in t.ways]
+    holes = [(path, typ) for path, typ in t.types.items() if of_a_hole(node_at(t.facts, path)) or path in t.ways]
     idle = only_unused(t)                                 # what its fields are no call says, with a hole or without one (N1)
     fields = [(b.at, typ) for b, typ in t.own.items() if '.' in b.name and not idle(b) and {*open_vars(typ)} & {v for g in given_up for v in open_vars(g)}]
     for v, path in [(v, path) for path, typ in holes + fields for v in open_vars(typ)]:

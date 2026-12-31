@@ -899,6 +899,20 @@ Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-35]]):
 (let [xs _] (generate (rel 1.0) (fn [p] (summe xs))))
 ```
 
+Ebenso ein Blatt, das weder eine Zahl noch eine Uhrzeit noch ein Tag ist; es gilt wie ein Loch ([[READ-20]], [[TYPE-36]]). Neben ihm meldet der Prüfer nur, was der Körper anlegt ([[GPU-29]]):
+
+```fuga finding=E-GPU-04@2,E-BLATT-01@3 size=1x1
+(generate (rel 1.0) (fn [p]
+  (sum (if true (bounded [1.0] 1)
+    3a))))
+```
+
+```fuga finding=E-BLATT-01@1 size=1x1
+(let [xs 3a ys (range 2)]
+  (generate (rel 1.0) (fn [p]
+    (sum (if true (bounded ys 2) xs)))))
+```
+
 Eine Klammer ohne Namen am Kopf liest der Prüfer nicht (Kasten `values` in [[20-expressions]]); ob aus ihr eine Liste kommt, weiß er nicht. Hier meldet er nur die leere Liste, die im Körper angelegt wird ([[GPU-29]]), und dass eine Liste kein Texel ist:
 
 ```fuga finding=E-TYP-09@1,E-GPU-04@2 open=values size=3x1
@@ -1188,7 +1202,7 @@ def list_on_the_gpu(facts):
     lines = set()
     for node in [node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
-            here = set() if is_blank(node) or is_field_path(node) or is_made(node, facts) else loose(node)
+            here = set() if isinstance(node, Atom) and not is_name(node) or is_made(node, facts) else loose(node)
             if here and not out_of_field(node, facts):
                 lines |= not_of_a_part(here, node, loose, facts)
     facts.undetermined += dict.fromkeys(map(str, unknown))
