@@ -20,6 +20,7 @@ use super::costs::Origins;
 use super::held::{Held, What};
 use super::kernel::OfATexel;
 use super::raster::given_for_all;
+use super::stands::unchanged;
 use super::taken::is_a_finite_raster;
 use crate::column::{Column, Data, Extent, Of, Raster};
 use crate::kernel::{Kernel, Kind, Part, Refusal, Scalar};
@@ -235,8 +236,9 @@ impl Walk<'_, '_, '_> {
         Ok(Raster::new(size, Arc::new(data)))
     }
 
-    /// Whether the cell whose content the name of this expression shows still holds these rasters in these lanes. Then a kernel that
-    /// has taken from the cell gives the same once more: where it gives nothing finite, that is what it gave the last time.
+    /// Whether the cell whose content the name of this expression shows still holds these values in these lanes, rasters or records
+    /// with some. Then what has taken from the cell gives the same once more: where nothing finite comes, that is what it gave the
+    /// last time.
     pub(super) fn is_still_held(
         &self,
         (instance, node): Key,
@@ -247,11 +249,15 @@ impl Walk<'_, '_, '_> {
         let Some(cell) = name.and_then(|name| self.cells.values.get(&(instance, name))) else {
             return false;
         };
-        let mut lanes = (0..lanes.len()).filter(|&lane| lanes[lane]);
-        lanes.all(|lane| match (held_in(cell, lane), held_in(given, lane)) {
-            (Some(held), Some(given)) => held.is_one_with(given),
-            _ => false,
-        })
+        let lanes = (0..lanes.len()).filter(|&lane| lanes[lane]);
+        let lanes: Vec<[usize; 2]> = lanes.map(|lane| [lane, lane]).collect();
+        let compute = |of: &Column| {
+            let is_on = |&[lane, _]: &[usize; 2]| of.active.get(lane) == Some(&true);
+            lanes.iter().all(is_on)
+        };
+        compute(cell)
+            && compute(given)
+            && !unchanged(&cell.data, &given.data, &lanes).contains(&false)
     }
 }
 
