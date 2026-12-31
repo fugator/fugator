@@ -682,8 +682,10 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                     apart: None,
                 };
                 let computed = session.computed(&version, Until::Due(now), &mut by, Some(together));
+                let whom = (from, begins, &mut *host);
+                let beside = (&mut apart, &mut by);
                 // Without a tick of `main` there is nothing to look at.
-                let given = computed.map_err(|of| version.stopped(of.reason))?;
+                let given = computed.map_err(|of| session.stops(&version, beside, of, whom))?;
                 let dropped = session.show.dropped(&version);
                 if !dropped.is_empty() {
                     host.drops(dropped);
@@ -859,6 +861,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         if !ticks.is_empty() {
             session.tells_with_main(&version, host);
         }
+        session.puts_out(session.show.is_dark(), host);
         // Those that lie behind the begin of this tick of `show` are to be seen later.
         let is_now = lie.partition_point(|&[at, _]| at <= start);
         let mut ticks = ticks.into_iter().zip(lie);
@@ -1074,6 +1077,13 @@ impl Session {
         }
     }
 
+    /// Whoever shows the pictures hears that Panic is on or off before there is another one, also where that still computes.
+    fn puts_out(&mut self, is_dark: bool, host: &mut dyn Host) {
+        if std::mem::replace(&mut self.is_put_out, is_dark) != is_dark {
+            host.puts_out(is_dark);
+        }
+    }
+
     /// The program stops here for this reason. What goes on beside the others has begun before that and nobody has seen what
     /// it sends, so a rehearsal is told of that, too, before it comes to where it stops.
     fn stops<'s>(
@@ -1089,6 +1099,9 @@ impl Session {
             let _ = self.welcomes(version, apart, &mut Given::default(), true, by);
         }
         self.tells_how_long(from, host);
+        // Whoever has pressed it for the tick of `show` before which that is, is not left with the last picture either.
+        let is_dark = self.show.is_dark_at(self.show.moment().begins, version);
+        self.puts_out(is_dark, host);
         let _ = self.gives(version, *given, begins, host);
         stopped
     }
@@ -1760,6 +1773,7 @@ impl Session {
             host.keeps(files);
         }
         let mut out = given.out.take().unwrap_or_default();
+        self.puts_out(self.show.is_dark(), host);
         let goes_on = self.gives(version, given, begins, host);
         self.tells_of_media(version, from, host);
         self.took(version, &mut out, watch);

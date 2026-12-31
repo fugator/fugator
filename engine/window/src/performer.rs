@@ -545,15 +545,18 @@ impl Stage {
             looked.replace(Arc::new(seen));
         };
         let mut lateness = 0;
+        // What is told last holds for the picture of a tick, too, which has begun before that.
+        let mut is_put_out = false;
         let mut hear = |of: Told| {
             let lost = record.as_mut().map(|record| record.hear(&of));
             let lost = lost.transpose()?.flatten();
             match of {
                 Told::Tick {
                     number,
-                    shown,
+                    mut shown,
                     late,
                 } => {
+                    shown.is_dark = is_put_out;
                     lateness += usize::from(late.is_some());
                     // The window wakes with the tick itself.
                     let _ = self.news.send(News::Ticked {
@@ -563,7 +566,6 @@ impl Stage {
                     });
                     let picture = taken.take();
                     let now = Instant::now();
-                    self.walls.hear(|wall| wall.is_put_out(shown.is_dark));
                     if let Some((output, picture)) = shown.given.as_ref().zip(picture.clone()) {
                         held(&self.walls.first.wall).takes(output, picture, now);
                     }
@@ -590,6 +592,13 @@ impl Stage {
                     (self.wake)();
                 }
                 told => {
+                    if let Told::PutOut { is_dark } = told {
+                        is_put_out = is_dark;
+                        self.walls.hear(|wall| wall.is_put_out(is_dark));
+                        if let Some(latest) = held(&self.latest).as_mut() {
+                            latest.shown.is_dark = is_dark;
+                        }
+                    }
                     if matches!(&told, Told::Kept { reason, .. } if reason.says == ENDED) {
                         // It is what the files say now, and nobody else knows of it any more.
                         self.begins_anew.store(true, Ordering::Relaxed);
