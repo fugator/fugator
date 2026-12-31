@@ -61,6 +61,7 @@ mod events;
 mod failure;
 mod file;
 mod function;
+mod gathering;
 mod generic;
 mod gpu;
 pub(crate) mod identity;
@@ -869,6 +870,8 @@ pub(crate) struct Scoped {
     /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
     /// (FAIL-02).
     captures: HashMap<usize, Vec<usize>>,
+    /// Each function that, as the step of a `fold`, only puts something behind what that has so far.
+    pub(crate) gathering: HashSet<usize>,
     /// Each `fn` in what a `let` computes for a `_`, where no binding holds it: nobody can use it.
     pub(crate) functions_of_nobody: Vec<usize>,
     /// The names of definitions of the program as values, and the calls of them.
@@ -1905,6 +1908,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 beside_holes: Vec::new(),
                 functions: Vec::new(),
                 captures: HashMap::new(),
+                gathering: HashSet::new(),
                 functions_of_nobody: Vec::new(),
                 defined: Vec::new(),
                 no_cases: HashSet::new(),
@@ -2040,6 +2044,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);
         out.captures = function::captures(&out);
+        out.gathering = gathering::gathering(tree, &out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
             out.cell_names[binding.expression] = Some((binding.name, binding.shows_its_cell));
         }

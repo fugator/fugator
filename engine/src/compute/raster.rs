@@ -258,7 +258,8 @@ impl<'t> Walk<'t, '_, '_> {
                     return Err(FAULT);
                 }
                 let part = self.compute_called(at, lanes).data;
-                self.elements -= self.leave(at);
+                let held = self.leave(at);
+                self.fewer_elements(held);
                 self.more_texels(part.size(), current.lanes)?;
                 current.parts.push(part);
                 current.done += current.lanes;
