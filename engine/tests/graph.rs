@@ -272,6 +272,35 @@ fn with_each(mut hold: impl FnMut(&str, &Graph)) -> usize {
     read
 }
 
+/// What is said of a node is what it holds, each in a line of its own: the names of its value, that it keeps state, what
+/// it reads and its effect; and nothing of what it has not.
+#[test]
+fn a_node_says_what_it_holds() {
+    let mut met = [0; 4];
+    with_each(|text, graph| {
+        for (k, node) in graph.nodes.iter().enumerate() {
+            let said = graph.says(k);
+            let number = node.effect.map(|number| number.to_string());
+            let held = [
+                !node.names.is_empty(),
+                node.state,
+                !node.reads.is_empty(),
+                number.is_some(),
+            ];
+            let count = held.iter().filter(|&&of| of).count();
+            assert_eq!(said.len(), count, "{said:?} of {node:?} in\n{text}");
+            for word in node.names.iter().chain(&node.reads).chain(&number) {
+                let is_there = said.iter().any(|line| line.contains(word.as_str()));
+                assert!(is_there, "{said:?} lacks {word} in\n{text}");
+            }
+            for (count, held) in met.iter_mut().zip(held) {
+                *count += usize::from(held);
+            }
+        }
+    });
+    assert!(met.iter().all(|&count| count > 0), "{met:?}");
+}
+
 /// The wires that end at an end.
 fn into(graph: &Graph, end: End) -> Vec<End> {
     let wires = graph.wires.iter().filter(|wire| wire.to == end);

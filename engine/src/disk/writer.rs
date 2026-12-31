@@ -780,4 +780,70 @@ mod tests {
         }
         fs::remove_dir_all(folder).unwrap();
     }
+
+    /// More may come after all as long as not everything is done: then what comes is done, too.
+    #[test]
+    fn more_can_come_until_all_is_done() {
+        let todo = Todo::new();
+        let next = || {
+            let next = todo.next(|items| (items.pop_front(), 1));
+            todo.change(|held| held.at_work = None);
+            next.flatten()
+        };
+        assert!(todo.adds(1));
+        todo.ends(false);
+        assert!(todo.goes_on(), "it still has something to do");
+        assert_eq!(next(), Some(1));
+        // Were it over now, it would wait for nothing and be done.
+        assert!(!todo.held().is_over);
+        assert!(todo.adds(2));
+        assert_eq!(next(), Some(2));
+        todo.ends(false);
+        assert_eq!(next(), None);
+        assert!(!todo.goes_on() && !todo.adds(3));
+        assert!(todo.held().is_over && todo.held().items.is_empty());
+    }
+
+    /// The files of a folder that comes again go on after those before it, unless all of them are written.
+    #[test]
+    fn files_go_on_until_all_are_written() {
+        let files = Files::new();
+        assert!(!files.is_done() && files.goes_on());
+        let place = place("files");
+        let bytes = || Content::Bytes(b"1".to_vec());
+        files.takes(&place, "a", bytes()).unwrap();
+        files.ends();
+        assert_eq!(files.left(LONG), 0);
+        assert!(files.is_done() && !files.goes_on());
+        assert!(place.whole().join("a").exists());
+        fs::remove_dir_all(place.folder).unwrap();
+    }
+
+    /// Whoever writes ends once nobody is left who could give it something, and what waits is written before that.
+    #[test]
+    fn a_thread_ends_with_whoever_gives_it_something() {
+        fn ends<T>(todo: &std::sync::Weak<T>) {
+            let begun = Instant::now();
+            while todo.strong_count() > 0 {
+                assert!(begun.elapsed() < LONG, "the thread goes on");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let place = place("dropped");
+        let lines = Lines::into(place.clone(), LOG, "n\n".to_string());
+        sends(&lines, 0..3);
+        let todo = Arc::downgrade(&lines.todo);
+        drop(lines);
+        ends(&todo);
+        assert_eq!(fs::read_to_string(place.whole()).unwrap(), holds(0..3));
+        let files = Files::new();
+        let folder = place.beside("folder".to_string());
+        let of = Content::Bytes(b"1".to_vec());
+        files.takes(&folder, "a", of).unwrap();
+        let todo = Arc::downgrade(&files.todo);
+        drop(files);
+        ends(&todo);
+        assert!(folder.whole().join("a").exists());
+        fs::remove_dir_all(place.folder).unwrap();
+    }
 }

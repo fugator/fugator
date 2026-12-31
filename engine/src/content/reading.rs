@@ -603,4 +603,28 @@ mod tests {
             assert_eq!(point(far), None, "{far}");
         }
     }
+
+    /// FILE-45: whoever reads why a file does not fit finds in it what stands there.
+    #[test]
+    fn a_fault_names_what_stands_there() {
+        let text = |of: &str| of.to_string();
+        let parts = [
+            (What::Cell(text("blau")), "blau"),
+            (What::Text(text("rot")), "rot"),
+            (What::Number(text("1.50")), "1.50"),
+            (What::Truth(true), "true"),
+            (What::Truth(false), "false"),
+            (What::Null, "null"),
+            (What::List(Vec::new()), "list"),
+            (What::Object(Vec::new()), "object"),
+            (What::LongRow(17), "17"),
+        ];
+        let mut before = Vec::new();
+        for (what, word) in parts {
+            let said = standing(&Part { what, line: 3 });
+            assert!(said.contains(word), "{word}: {said}");
+            assert!(!before.contains(&said), "{said}");
+            before.push(said);
+        }
+    }
 }
