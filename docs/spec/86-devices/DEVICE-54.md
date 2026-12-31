@@ -48,7 +48,31 @@ Was das Gerät dabei loslässt, hält es danach nicht mehr. Verschwindet es spä
 ['[1|0|1]', '[0|2|1]', '[0|0|1]', '[0|0|1]', '[0|0|1]']
 ```
 
+Fehlt ihm danach eine Angabe, kommt es nicht wieder ([[DEVICE-58]]). Eine Zeile, die es später noch etwas liefern lässt, passt dann nicht zum Programm, wie in einem Lauf ohne Swap:
+
+```pycon
+>>> def after_swap(before, after, lines, ticks=4):
+...     s = begin(read(before), {}, text=before + lines)
+...     while s.done['main'] < 2:
+...         next_instant(s.islands, s.cells, s.done)
+...     s = SWAPS[0](s, read(after), False)
+...     return [show_value(v) for _ in range(9) for n, v, e in next_instant(s.islands, s.cells, s.done) if n == 'main'][:ticks]
+>>> after_swap('(Gpio k :pin 17)\n(ok? k)', '(Gpio k)\n(ok? k)', '\n;; @ 1 k held true')
+['true', 'false', 'false', 'false']
+>>> after_swap('(Gpio k :pin 17)\n(ok? k)', '(Gpio k)\n(ok? k)', '\n;; @ 1 k held true\n;; @ 6 k held false')
+Traceback (most recent call last):
+    ...
+ValueError: k ist nach dem Swap nicht eingerichtet und liefert nichts mehr
+```
+
 Eine Angabe, die dasteht wie das, was ohne sie gilt, etwa `:device :default` oder `:channels 1`, ändert nichts ([[86-devices]]).
+An einer Kamera ist das auch ihre Größe ([[DEVICE-35]]); mit `:size [1920 1080]` bleibt sie offen, mit einer anderen nicht:
+
+```pycon
+>>> ohne, gleich, kleiner = read('(Camera k) (Camera k :size [1920 1080]) (Camera k :size [640 480])')
+>>> opening(ohne, ()) == opening(gleich, ()), opening(ohne, ()) == opening(kleiner, ())
+(True, False)
+```
 
 ## Modell
 
@@ -61,7 +85,10 @@ def opened_again(islands, g, now):
     for key in [key for key in islands.letters if key[0] == g]:
         later += [l for l in islands.letters[key] if l.message.tick > k]
         islands.letters[key] = [l for l in islands.letters[key] if l.message.tick <= k]
-    for written_ in (':gone', ':back') if set_up(islands.heads.devices[g]) else (':gone',):
+    up = set_up(islands.heads.devices[g])
+    if later and not up:
+        raise ValueError(f'{g} ist nach dem Swap nicht eingerichtet und liefert nichts mehr')
+    for written_ in (':gone', ':back') if up else (':gone',):
         deliver(islands, ScriptLine(k, None, 'device', g, written_, None))
     later.sort(key=lambda l: (l.message.tick, l.message.n))
     for l, then in zip(later, later[1:] + [None]):

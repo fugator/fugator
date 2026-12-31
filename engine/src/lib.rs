@@ -71,6 +71,7 @@ pub mod keys;
 mod last;
 mod late;
 pub mod leaf;
+pub mod learn;
 pub mod lettering;
 mod level;
 pub mod lexed;
@@ -129,6 +130,7 @@ pub mod touch;
 pub mod typeface;
 pub mod unfinished;
 mod unicode;
+pub mod versions;
 pub mod wall;
 mod zone;
 

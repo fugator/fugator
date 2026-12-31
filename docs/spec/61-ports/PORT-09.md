@@ -64,6 +64,7 @@ def start_value(reader, port, env, run):
 
 
 def init_of(port, turn, types):
-    """What the :init of a port gives, with the definitions of the program alone."""
-    return as_start(evaluate(port, defined_env(turn.islands.trees), Run({}, {}, types=types, island=turn)))
+    """What the :init of a port gives, with the definitions of the program alone, in the island whose head holds it (FILE-21)."""
+    head = next((h for h in turn.islands.heads.values() if lies_in(port.path, h.name.path[:1])), None)
+    return as_start(evaluate(port, defined_env(turn.islands.trees), Run({}, {}, types=types, island=replace(turn, head=head))))
 ```

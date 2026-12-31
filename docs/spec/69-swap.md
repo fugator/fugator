@@ -888,9 +888,20 @@ CELL_TYPES = {}           # name of a cell that no program can bind -> function(
 
 
 def cell_type(cell, side):
-    """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
-    what the xfade looks at, else that of a prev on the name, whose start value alone says it (PREV-07), or of the name
-    where none reads it whole; None for a bit."""
+    """The type of what a cell holds; None for a bit. A type variable of a defop stands in it for what the calls on the way to
+    the cell give for it."""
+    typ, given = type_as_written(cell, side), types_at(cell[0], tuple(side.trees))
+
+    def there(word):
+        name = word.strip('()[]')
+        return word.replace(name, show_type(given[name])) if name in given else word
+    return typ and ' '.join(map(there, typ.split(' ')))
+
+
+def type_as_written(cell, side):
+    """The type of what a cell holds, as it is where the program writes it: that of the form where the cell has no name, for
+    the weights behind :time that of what the xfade looks at, else that of a prev on the name, whose start value alone says
+    it (PREV-07), or of the name where none reads it whole; None for a bit."""
     place, name = site(cell), cell[1]
     if name in CELL_TYPES:
         return CELL_TYPES[name](side.nodes[place], side)
@@ -901,7 +912,8 @@ def cell_type(cell, side):
     own = typing(side.facts).own
     b = next((b for b in side.facts.bindings if (cell_place(b, side.facts), b.name) == (place, name)), None)
     read = [p.place for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding is b and is_name(side.nodes[p.place].items[1])]
-    return None if b is None else side.types[read[0]] if read else show_type(own[b])
+    value = bound_value(side.nodes.get(place), name)
+    return None if b is None else side.types[read[0]] if read else show_type(own[b]) if value is None else side.types[value.path]     # of a waiting step what its answer is, beside a hole too (STEP-14)
 
 
 def named_prevs(facts):
@@ -1027,19 +1039,23 @@ def pair_for(a, b, name):
 
 
 def handed_on(facts):
-    """The places whose value goes on without being called there: the end of each defop, fn and method, and each default."""
+    """The places whose value goes on without being called there: the end of each defop, fn and method, each default, and what a
+    Some, an Ok or an Err holds."""
     defops = [node for node, own in facts.notes.get('defops', [])]
     forms = defops + [fn for fn, owner in facts.notes.get('fns', [])] + [m for find in METHOD_CALLS for call, methods in find(facts) for m in methods]
+    forms += [some for some in facts.notes.get('forms', []) if some.items[0].text in ('Some', 'Ok', 'Err')]
     return [f.items[-1].path for f in forms] + [p.items[3].path for d in defops for word, p in param_parts(defop_parts(d)[1])[1] if len(p.items) == 4]
 
 
 def is_taken(path, facts):
-    """Does a form of the library get what arrives at this place, which calls it if it is a function (EVERY-25)?"""
-    return let_binding(path, facts) is None and value_place(path, facts) == path and path not in handed_on(facts)
+    """Does a form of the library get the function that arrives at this place, and calls it (EVERY-25)?"""
+    return (let_binding(path, facts) is None and value_place(path, facts) == path and path not in handed_on(facts)
+            and is_function(final_type(node_at(facts, path), typing(facts))))
 
 
 def functions_at(p, side, seen=()):
-    """The code of the function that the expression at this place of the run gives, or nothing where it gives none."""
+    """The code of the function that the expression at this place of the run gives, or that the Option holds which it gives; of
+    each that it may be, and nothing where it gives none."""
     facts, q, node = side.facts, written(p), side.nodes[written(p)]
     here = beside_calls(p, side), told_apart(types_at(p, side.program), side.program)
     if here in seen or comes_again(p, side):
@@ -1049,6 +1065,8 @@ def functions_at(p, side, seen=()):
         return [p]
     if is_call(node) and node.items[0].text in ('let', 'do', '|>'):
         return at(place_beside(p, node.items[-1].path))
+    if built_in(node, facts):                                      # an Option, which a form of the library makes or hands on
+        return [f for e in gives_on(node, facts) if has_function(final_type(e, typing(facts))) for f in at(place_beside(p, e.path))]
     if bound_expression(node, facts) is not None:
         return at(place_beside(p, bound_expression(node, facts).path))
     found = [p + (AT,) + defop.path for use, defop in bare_operator_names(facts) if use.path == q]
@@ -1056,6 +1074,9 @@ def functions_at(p, side, seen=()):
     for form, inside in run_there(p, side, at):                    # what the call gives
         found += at(inside + form.items[-1].path)
     for b in [u.binding for u in facts.uses if u.path == q and u.binding is not None]:
+        form = side.nodes.get(b.place[:-1])
+        if head_of(form) in ('match', 'xfade'):                    # what a pattern takes out
+            found += at(place_beside(p, form.items[1].path))
         outer = call_around(p, b.place)                            # what the call around it gives its parameter
         for form, inside in run_there(outer, side, at) if outer else ():
             found += [f for x, given in params_given(side.nodes[written(outer)], form, facts) if x is b
@@ -1102,9 +1123,9 @@ def comes_again(p, side):
 
 
 def handing_on(facts):
-    """The places of the calls that have a function among their arguments, once for each that is one."""
+    """The places of the calls that have a function among their arguments, or an Option that holds one, once for each."""
     if 'handing-on' not in facts.notes:
-        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if is_function(final_type(e, typing(facts)))]
+        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if has_function(final_type(e, typing(facts)))]
     return facts.notes['handing-on']
 
 

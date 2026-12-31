@@ -500,7 +500,9 @@ stay with the others however long they take:
   would take that one;
 - a tick with which others would go on after a standstill while this island has more to catch up with (box `lag-order`).
 
-A swap and the end of the program wait until all of them have ended.
+A swap and the end of the program wait until all of them have ended. At the end an island that was busy until then still has
+its ticks that are due before it, as a rehearsal has them, but nobody waits for one that has much to catch up with: after a
+tenth of a second none begins any more (`waits_at_the_end` of `Host`), and only a rehearsal has the rest.
 
 **Pictures that take long.** `main` goes on beside the others, too, and the device with it: however long a picture takes, the
 sound goes on (LAG-10). That begins once a tick of `main` has taken eight milliseconds, about a tick of `show`: nobody is late
@@ -1065,6 +1067,8 @@ src/bytes.rs          values as bytes, for what an island leaves to the next sta
                       `compute/bytes.rs` have the columns and the cells, `session/left.rs` puts it together
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
+src/learn.rs          which control of a MIDI device someone turns, for a window in which one says what it moves
+src/versions.rs       what a program was before, beside it on the disk, and the way back
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
 src/play.rs           a program that runs on while values and new versions come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
@@ -1103,7 +1107,8 @@ src/together/         one show on several computers: `log.rs` what the leader wr
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
-                      tests/shared/ programs that the tests of gpu/ use too
+                      tests/shared/ programs that the tests of gpu/ use too, and `again.rs`, which does a test
+                      in real time once more where the computer has stood still
 benches/              how long a tick takes, as a report and no check; its programs in benches/programs/
 speed/                what the engine needs for the programs of benches/programs/, counted each night (ADR-0194)
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
@@ -1237,6 +1242,13 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   a name is enough to refuse. It refuses a `module`, a `use` and an `instance`, and `Graph::delete` a declaration that is
   written as a chain, of which nothing says who needs them. The comments in a form go with it, and so do those in the
   lines directly above, unless the file begins with them.
+- `edit::turned_by` writes which control of MIDI moves a Control (CUE-39), or that none does. The two then belong only to
+  each other: another `Bind` with one of them goes. The one that names the Control gets the number, or the one with the
+  number the name, or else a new one stands behind the last in a `Bindings`: in one of the module of the Control first,
+  then in one of another module that sees the Control, which can be behind a prefix, and where there is none, in a new
+  `Bindings` behind its Controls. Only the modules that belong to the program count (MOD-33). It refuses what a line of a
+  script plays (`;; @`), a comment that would divide the text, and what brings another error. A comment beside a `Bind`
+  that goes stays.
 - `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
   the other, and `src/edit/series.rs` makes one change of them.
 - `edit::Clip` holds what one has copied, several nodes of any modules, also definitions and declarations, and writes it

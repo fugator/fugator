@@ -30,6 +30,30 @@ Satz N20 zu P4 ([[ADR-0124]]). Im Modell ist `audio` still ([[ADR-0124]], T3); e
   (send (abs audio.right) -> laut))
 (port klang laut)
 ```
+
+Bevor die ersten Samples kommen, liest ein Leser mit eigenem `:init` das ([[PORT-09]]):
+
+```fuga clean value=0.5,0.25
+(AudioIn mic)
+(defisland klang :tick 48000 :block 256 :out [(laut Float :init 0.5)]
+  (send (port mic audio :init 0.25) -> laut))
+(port klang laut)
+```
+```fuga clean value=0.5,0.25
+(AudioIn mic)
+(defisland klang :tick 48000 :block 256 :in [(audio Float :from mic :init 0.25)] :out [(laut Float :init 0.5)]
+  (send audio -> laut))
+(port klang laut)
+```
+```fuga clean value=0.0,0.25
+(AudioIn mic :channels 2)
+(defisland klang :tick 48000 :block 256 :out [(laut Float :init 0.0)]
+  (let [x (port mic audio :init (stereo 0.75 0.25))] (send x.right -> laut)))
+(port klang laut)
+```
+
+Die Samples für einen Block kennt das Modell nicht, und eine Zeile des Drehbuchs lässt ein Mikrofon nur Stille hören. Ein eigener Ausgang, der auch `audio` heißt, trägt keinen Ton:
+
 ```fuga clean open=sound-types
 (AudioIn mic)
 (defisland klang :tick (block 256 :of 48000) :out [(laut Float :init 0.0)]
@@ -40,6 +64,23 @@ Satz N20 zu P4 ([[ADR-0124]]). Im Modell ist `audio` still ([[ADR-0124]], T3); e
 (AudioIn mic)
 (port mic level)
 ;; @ 1 mic audio 0.5
+```
+```fuga open=signatures
+(AudioIn mic :channels 2)
+(port mic level)
+;; @ 1 mic audio (stereo 0.5 0.0)
+```
+```fuga clean value=0.0,0.5
+(AudioIn mic)
+(defisland klang :tick 48000 :block 256 :out [(laut Float :init 0.0)]
+  (send (+ (port mic audio :init 0.25) 0.5) -> laut))
+(port klang laut)
+;; @ 0 mic audio 0.0
+```
+```fuga clean value=0.0,0.5
+(OscIn pult :port 9000 :out [(audio Float :at "/a" :init 0.0)])
+(port pult audio)
+;; @ 1 pult audio 0.5
 ```
 
 Mit einem Kanal ist ein Sample ein `Float`, mit zweien ein `Stereo` ([[STEREO-56]]):
@@ -71,8 +112,9 @@ def sample_clocked(head):
 
 
 def islands_reaching(facts):
-    """The head of each island with the places its ticks reach: its body and the operators it calls."""
-    return [(head, reached(paths, facts)) for head, paths in island_bodies(facts.top, facts)]
+    """The head of each island with the places its ticks reach: its body, each :init in its head and the operators they call."""
+    starts = lambda head: [e.get(':init').path for word in (':in', ':out') for e in entries(head, word) if e.get(':init') is not None] if head else []
+    return [(head, reached(paths + starts(head), facts)) for head, paths in island_bodies(facts.top, facts)]
 
 
 def audio_reads(facts):
@@ -95,6 +137,16 @@ def audio_stops(facts):
 
 
 AFTER.append(audio_stops)
-HOLDS[SOUND] = lambda value, args, holds: value == 0.0      # silence (T3 in ADR-0124)
-HOLDS[STEREO] = lambda value, args, holds: value == SILENT
+HOLDS[SOUND] = lambda value, args, holds: type(value) is KINDS['Float']
+HOLDS[STEREO] = lambda value, args, holds: isinstance(value, Stereo)
+
+
+def only_silence(islands, device, port, value):
+    """A line of the script that lets a microphone hear a sound: the model knows none (T3 in ADR-0124)."""
+    if islands.heads.devices[device].items[0].text == 'AudioIn' and port == 'audio' and value not in (0.0, SILENT):
+        not_modelled('signatures', f'{device} hört {show_value(value)}')
+    return False
+
+
+WITHHELD.append(only_silence)
 ```

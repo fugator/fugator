@@ -18,6 +18,8 @@ Ein langsamerer Kontext (E14): `(every-when c körper)` rechnet seinen Körper n
 
 ![[EVERY-01]]
 
+![[EVERY-26]]
+
 ## Was der Prüfer an einem `every-when` aufschreibt
 
 Der Prüfer liest Bedingung und Körper wie jeden anderen Ausdruck an dieser Stelle und merkt sich die Form für [[EVERY-03]] und [[EVERY-11]].
@@ -182,6 +184,8 @@ def eval_every(node, env, run):
 ```
 
 ![[EVERY-22]]
+
+![[EVERY-27]]
 
 Auf oberster Ebene läuft der Kontext in jedem Tick; `(every 2 t)` läuft in den Ticks 1, 3 und 5 und hält dazwischen:
 

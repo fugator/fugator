@@ -65,6 +65,8 @@ REWRITES = {}             # head -> function(node, a letter for each hold-when a
 
 ![[PREV-12]]
 
+![[PREV-17]]
+
 ![[NR-11]]
 
 Liegt ein Startwert in einem anderen und hat der innere eigenen Zustand, liegt dieser Zustand in beiden; ebenso bei einem `fn` in einem `fn` ([[50-fn]]). Dann bekommt jede Stelle ihren Befund ([[PURE-09]], [[ADR-0069]]). Wo es mehr als eine ist, nennt jeder Befund seine Stelle: die wievielte sie ist und die Zeile der Form, zu der sie gehört, des `fn` oder des `prev`, dessen Startwert sie ist. Die Regeln über Startwert und `fn` melden dafür hier:

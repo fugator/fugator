@@ -21,3 +21,12 @@ Die Antwort A auf Karte 3 ([[ADR-0070]], P5). Geteilt wird in der Folge der Fäl
 ```
 
 So endet eine unterbrochene Blende, sobald die alten Gewichte 0 erreichen, früher als nach t Sekunden.
+
+Über eine Zeit ohne Ende ist jeder Schritt 0. So bleibt das Gewicht von `(B)` 0, `(B)` fällt weg, und was in seinem Zweig scheitert, rechnet nicht:
+
+```fuga clean value=1.0,1.0,1.0,1.0
+(defenum E (A) (B))
+(let [t (+ (prev t 0) 1)
+      e (if (< t 3) (A) (B))]
+  (xfade e :time (/ 1.0 0.0) ((A) 1.0) ((B) (raise "b"))))
+```

@@ -75,10 +75,13 @@ Ebenso eine Island mit Vorsatz ([[MOD-21]]):
 ```
 
 ```python
+NO_ISLAND = '{} ist eine Island und nimmt keine Nachricht an'       # the same in an operator (EFFECT-20), so that what stands in a clip is said once (LINE-41)
+
+
 @rule('PORT-33')
 def main_target_takes_none(facts):
     for node in facts.notes.get('island-targets', []):
-        yield Finding('E-PORT-04', node.line, f'{node.items[3].text} ist eine Island und nimmt keine Nachricht an')
+        yield Finding('E-PORT-04', node.line, NO_ISLAND.format(node.items[3].text))
     for node, target in sends_to_none(facts, None):
         yield Finding('E-PORT-04', node.line, f'{target} nimmt keine Nachrichten')
 ```

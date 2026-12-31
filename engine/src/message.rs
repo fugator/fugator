@@ -488,14 +488,129 @@ struct Text<'t> {
 impl Text<'_> {
     /// Writes a value of this type, or says why the program cannot.
     fn write(&mut self, value: &Value, of: &Declared) -> Result<(), &'static str> {
+        // Values stand in one another, and the stack of a thread is small. So what a value needs beside those in it lies in
+        // functions of its own.
+        match (value, of) {
+            (Value::Record { fields, .. }, Declared::Named(of)) => self.record(fields, *of),
+            (Value::Case { name, payload }, Declared::Named(of)) => self.case(name, payload, *of),
+            (Value::Case { name, payload }, Declared::Option(_) | Declared::Result(_)) => {
+                self.held(name, payload, of.args())
+            }
+            (Value::Map(entries), Declared::Map(of)) => self.map(entries, of),
+            (Value::List(values), Declared::List(of)) => self.list(values, of),
+            (Value::Pair(parts), Declared::Pair(of)) => self.pair(parts, of),
+            (
+                Value::Curve(values) | Value::Mesh(values) | Value::Anim(values),
+                Declared::Geometry(kind, of),
+            ) => {
+                self.opens(&kind.name().to_lowercase())?;
+                self.out.push(' ');
+                self.list(values, of)?;
+                self.out.push(')');
+                Ok(())
+            }
+            _ => self.alone(value, of),
+        }
+    }
+
+    /// Begins a call of this operator of the library.
+    fn opens(&mut self, name: &str) -> Result<(), &'static str> {
+        self.of_the_library(name)?;
+        self.out.push('(');
+        self.out.push_str(name);
+        Ok(())
+    }
+
+    fn record(&mut self, fields: &[(String, Value)], of: usize) -> Result<(), &'static str> {
+        let Parts::Record(types) = &self.scoped.types[of].parts else {
+            unreachable!("a record has the type of one")
+        };
+        self.opens_one_of_its(of, None)?;
+        self.records += 1;
+        for ((field, value), of) in fields.iter().zip(types) {
+            self.begins_the_field(field);
+            self.write(value, of)?;
+        }
+        self.records -= 1;
+        self.out.push(')');
+        Ok(())
+    }
+
+    fn case(&mut self, name: &str, payload: &[Value], of: usize) -> Result<(), &'static str> {
+        let types = &self.scoped.types[of];
+        let number = types.names.parts.iter().position(|part| part == name);
+        let (Parts::Enum(payloads), Some(number)) = (&types.parts, number) else {
+            unreachable!("a case has the type of its enum")
+        };
+        self.opens_one_of_its(of, Some(name))?;
+        self.records += 1;
+        for (value, of) in payload.iter().zip(&payloads[number]) {
+            self.out.push(' ');
+            self.write(value, of)?;
+        }
+        self.records -= 1;
+        self.out.push(')');
+        Ok(())
+    }
+
+    /// Begins a record of this type of the program, or this case of it.
+    fn opens_one_of_its(&mut self, of: usize, case: Option<&str>) -> Result<(), &'static str> {
+        let of = &self.scoped.types[of];
+        let name = case.unwrap_or(&of.names.name);
+        *self.out += &format!("({}", self.defined(of, name)?);
+        Ok(())
+    }
+
+    fn begins_the_field(&mut self, field: &str) {
+        *self.out += &format!(" :{field} ");
+    }
+
+    /// An `Option` or a `Result`.
+    fn held(&mut self, name: &str, payload: &[Value], of: &[Declared]) -> Result<(), &'static str> {
+        // What is in a `Some` or an `Ok` fixes the type (FAIL-29).
+        self.is_open |= matches!(name, "None" | "Err") && self.records == 0;
+        let of = if name == "Err" { &of[1] } else { &of[0] };
+        self.out.push('(');
+        self.out.push_str(name);
+        for value in payload {
+            self.out.push(' ');
+            self.write(value, of)?;
+        }
+        self.out.push(')');
+        Ok(())
+    }
+
+    fn map(&mut self, entries: &[(Value, Value)], of: &[Declared; 2]) -> Result<(), &'static str> {
+        self.is_open |= entries.is_empty() && self.records == 0;
+        self.out.push('{');
+        for (k, (key, value)) in entries.iter().enumerate() {
+            self.out.push_str(if k > 0 { " " } else { "" });
+            self.write(key, &of[0])?;
+            self.out.push(' ');
+            self.write(value, &of[1])?;
+        }
+        self.out.push('}');
+        Ok(())
+    }
+
+    fn pair(&mut self, parts: &[Value; 2], of: &[Declared; 2]) -> Result<(), &'static str> {
+        self.opens("pair")?;
+        for (part, of) in parts.iter().zip(of) {
+            self.out.push(' ');
+            self.write(part, of)?;
+        }
+        self.out.push(')');
+        Ok(())
+    }
+
+    /// A value in which no other one of a type of the program stands.
+    fn alone(&mut self, value: &Value, of: &Declared) -> Result<(), &'static str> {
         match (value, of) {
             (Value::Vector(channels), Declared::Vector(vector)) if vector.is_a_color() => {
                 self.color(channels)
             }
             (Value::Vector(numbers), Declared::Vector(vector)) => {
-                let name = vector.name().to_lowercase();
-                self.of_the_library(&name)?;
-                *self.out += &format!("({name}");
+                self.opens(&vector.name().to_lowercase())?;
                 numbers.iter().for_each(|number| {
                     self.out.push(' ');
                     self.out.push_str(&written(number));
@@ -503,91 +618,12 @@ impl Text<'_> {
                 self.out.push(')');
                 Ok(())
             }
-            (Value::Record { fields, .. }, Declared::Named(of)) => {
-                let of = &self.scoped.types[*of];
-                let Parts::Record(types) = &of.parts else {
-                    unreachable!("a record has the type of one")
-                };
-                *self.out += &format!("({}", self.defined(of, &of.names.name)?);
-                self.records += 1;
-                for ((field, value), of) in fields.iter().zip(types) {
-                    *self.out += &format!(" :{field} ");
-                    self.write(value, of)?;
-                }
-                self.records -= 1;
-                self.out.push(')');
-                Ok(())
-            }
-            (Value::Case { name, payload }, Declared::Named(of)) => {
-                let of = &self.scoped.types[*of];
-                let number = of.names.parts.iter().position(|part| part == name);
-                let (Parts::Enum(payloads), Some(number)) = (&of.parts, number) else {
-                    unreachable!("a case has the type of its enum")
-                };
-                *self.out += &format!("({}", self.defined(of, name)?);
-                self.records += 1;
-                for (value, of) in payload.iter().zip(&payloads[number]) {
-                    self.out.push(' ');
-                    self.write(value, of)?;
-                }
-                self.records -= 1;
-                self.out.push(')');
-                Ok(())
-            }
-            (Value::Case { name, payload }, Declared::Option(_) | Declared::Result(_)) => {
-                // What is in a `Some` or an `Ok` fixes the type (FAIL-29).
-                self.is_open |= matches!(name.as_str(), "None" | "Err") && self.records == 0;
-                let held = of.args();
-                let of = if name == "Err" { &held[1] } else { &held[0] };
-                *self.out += &format!("({name}");
-                for value in payload {
-                    self.out.push(' ');
-                    self.write(value, of)?;
-                }
-                self.out.push(')');
-                Ok(())
-            }
-            (Value::Map(entries), Declared::Map(of)) => {
-                self.is_open |= entries.is_empty() && self.records == 0;
-                self.out.push('{');
-                for (k, (key, value)) in entries.iter().enumerate() {
-                    self.out.push_str(if k > 0 { " " } else { "" });
-                    self.write(key, &of[0])?;
-                    self.out.push(' ');
-                    self.write(value, &of[1])?;
-                }
-                self.out.push('}');
-                Ok(())
-            }
-            (Value::List(values), Declared::List(of)) => self.list(values, of),
-            (Value::Pair(parts), Declared::Pair(of)) => {
-                self.of_the_library("pair")?;
-                self.out.push_str("(pair");
-                for (part, of) in parts.iter().zip(&of[..]) {
-                    self.out.push(' ');
-                    self.write(part, of)?;
-                }
-                self.out.push(')');
-                Ok(())
-            }
-            (
-                Value::Curve(values) | Value::Mesh(values) | Value::Anim(values),
-                Declared::Geometry(kind, of),
-            ) => {
-                let name = kind.name().to_lowercase();
-                self.of_the_library(&name)?;
-                *self.out += &format!("({name} ");
-                self.list(values, of)?;
-                self.out.push(')');
-                Ok(())
-            }
             (Value::Record { fields, .. }, Declared::Camera) => {
-                self.of_the_library("camera")?;
-                self.out.push_str("(camera");
+                self.opens("camera")?;
                 for (field, value) in fields {
-                    *self.out += &format!(" :{field} ");
+                    self.begins_the_field(field);
                     match value {
-                        Value::Vector(_) => self.write(value, &Declared::Vector(Vector::VEC3))?,
+                        Value::Vector(_) => self.alone(value, &Declared::Vector(Vector::VEC3))?,
                         _ => self.out.push_str(&written(value)),
                     }
                 }

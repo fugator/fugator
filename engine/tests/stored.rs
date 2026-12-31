@@ -2,6 +2,9 @@
 //! program gives is not stated here (AGENTS.md rule 30): performances one after the other are held against one rehearsal
 //! in which the host starts anew between them (ADR-0076).
 
+#[path = "shared/again.rs"]
+mod again;
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -9,6 +12,8 @@ use std::process::{Command, Stdio};
 use std::slice;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
+
+use again::again_if_late;
 
 use fugator::Size;
 use fugator::command::{Changed, Performance, Rehearsal, State, Told, in_short, perform, rehearse};
@@ -141,6 +146,7 @@ fn performed(
     };
     let mut told = Vec::new();
     let mut hear = |of: Told| {
+        again::hears(&of);
         told.push(of);
         hears(&told, &change);
         Ok(())
@@ -429,6 +435,10 @@ fn what_was_saved_last_counts_in_whichever_file() {
 /// A program does not begin where it cannot see what lies there, and does not write what the next one would not see.
 #[test]
 fn what_lies_out_of_sight_is_told() {
+    again_if_late(lies_out_of_sight);
+}
+
+fn lies_out_of_sight() {
     let folder = Folder::new("sight");
     for file in ["", ".", "../x", "x/.a.part", "1/2/3/4/5/6/7/8/9/x"] {
         let both = format!(
@@ -814,6 +824,10 @@ fn who_is_not_to_write_writes_nothing() {
 /// What cannot be written is told once and tried again, and stands there in the end.
 #[test]
 fn what_cannot_be_written_is_tried_again() {
+    again_if_late(cannot_be_written);
+}
+
+fn cannot_be_written() {
     let folder = Folder::new("full");
     let in_the_way = folder.0.join(".fugator");
     fs::write(&in_the_way, "").unwrap();

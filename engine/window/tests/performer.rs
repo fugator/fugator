@@ -18,9 +18,14 @@ use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::keys::Stroke;
+use fugator::learn::Heard;
 use fugator::lighting::Lighting;
-use fugator::media::Media;
+use fugator::media::{
+    self, Camera, Input, Instruments, Media, Microphone, Midi, Opening, Output, Sight, Speaker,
+    Synth,
+};
 use fugator::mode::Mode;
+use fugator::named::Named;
 use fugator::picture::Picture;
 use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader};
@@ -1026,6 +1031,91 @@ fn a_window_follows_another() {
     let begun = Instant::now();
     follows.closed();
     assert!(begun.elapsed() < PATIENCE / 2);
+}
+
+/// Someone who turns the control 21 of an instrument all the time, beside the files that the engine reads.
+#[derive(Debug, Default)]
+struct Turning(u8);
+
+impl Media for Turning {
+    fn about(&self) -> &'static str {
+        "MIDI"
+    }
+
+    fn opens(&self, _: &Opening<'_>) -> Result<media::Opened, String> {
+        Err("it reads no files".to_string())
+    }
+
+    fn speaks(&self, _: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
+        Err("it is silent".to_string())
+    }
+
+    fn listens(&self, _: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
+        Err("it hears nothing".to_string())
+    }
+
+    fn looks(&self, _: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        Err("it sees nothing".to_string())
+    }
+
+    fn is_played_on(&self, _: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+        Ok(Box::new(Turning::default()))
+    }
+
+    fn plays_on(&self, _: &Named) -> Result<Box<dyn Synth>, String> {
+        Err("nothing takes MIDI".to_string())
+    }
+}
+
+impl Instruments for Turning {
+    fn says(&self) -> String {
+        "a desk".to_string()
+    }
+
+    fn hears(&mut self) -> Vec<Midi> {
+        self.0 = (self.0 + 1) % 128;
+        let bytes = [0xB0, 21, self.0];
+        vec![Midi::Message { from: 0, bytes }]
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// Only where the window wants to know it for a Control, it hears which control is turned, also where the program has ended,
+/// and is woken for it.
+#[test]
+fn it_says_which_control_is_turned() {
+    let parts = Parts {
+        media: Some(|| Arc::new(Turning::default()) as Arc<dyn Media>),
+        ..Parts::default()
+    };
+    let mut performance = Performance::with("learns", PROGRAM, false, parts);
+    let is_heard = |news: &[News]| news.iter().any(|of| matches!(of, News::Learns(_)));
+    let hears = |performance: &mut Performance| {
+        // For another Control it says again which devices there are.
+        for control in ["speed", "wild"] {
+            performance.performer.is_learning(Some(control));
+            let turned = News::Learns(Heard::Turned(21));
+            performance.until(|news, _| news.contains(&turned));
+            let open = News::Learns(Heard::Stands(State::Open("a desk".to_string())));
+            assert!(performance.news.contains(&open));
+            performance.news.clear();
+        }
+        performance.performer.is_learning(None);
+        performance.news.clear();
+    };
+    performance.until(|_, latest| latest.is_some());
+    assert!(!is_heard(&performance.news));
+    hears(&mut performance);
+    performance.until(|_, latest| latest.is_some());
+    assert!(!is_heard(&performance.news));
+    performance.saves(MANY);
+    performance.performer.send(command::END.to_string());
+    performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    hears(&mut performance);
+    performance.closed();
 }
 
 /// LAG-21, LAG-26, LAG-29: `main` computes as many pictures as the window says that its screen shows, also where that

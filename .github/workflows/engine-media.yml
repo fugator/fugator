@@ -105,4 +105,4 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: cargo test
-        run: cargo test --release --locked
+        run: cargo test --release --locked --no-fail-fast

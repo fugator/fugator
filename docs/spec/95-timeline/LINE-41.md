@@ -49,6 +49,28 @@ Was ein `fn` nicht darf, darf auch dieser nicht. Zustand darin ist `E-REIN-01` w
 (track stueck.licht (seconds 5.0) :else 0.0)
 ```
 
+Liest niemand die Spur, rechnet der `fn` nirgends und sendet auch nichts. Dann hat `main` keinen Ausgang `n`, und ein anderes `send` legt seinen Typ fest ([[PORT-34]]):
+
+```fuga finding=E-PORT-03@2 open=effect-purity
+(Timeline stueck (Track licht (Clip (fn [t] (do (send true -> n) 1.0)) 0:00)))
+(defisland i :tick 60 :in [(n Int :from main)] (nothing))
+```
+
+```fuga clean open=effect-purity
+(Timeline stueck (Track licht (Clip (fn [t] (do (send true -> n) 1.0)) 0:00)))
+(send 1 -> n)
+```
+
+Ein falsches Ziel steht einmal im Text und ist ein Befund, wie viele Operatoren die Spur auch lesen ([[PORT-33]], [[EFFECT-20]]):
+
+```fuga finding=E-PORT-04@1 open=effect-purity
+(Timeline stueck (Track licht (Clip (fn [t] (do (send 1.0 -> i) 1.0)) 0:00)))
+(defisland i :tick 60 (nothing))
+(defop f [] -> Float (track stueck.licht (seconds 1.0) :else 0.0))
+(defop g [] -> Float (track stueck.licht (seconds 1.0) :else 0.0))
+(+ (f) (g))
+```
+
 Was er liest, ist ein Eingang der Form, die die Spur liest ([[INCR-09]]), und was er in jedem Tick teuer rechnet, meldet `check` an seiner Zeile ([[INCR-28]]):
 
 ```pycon

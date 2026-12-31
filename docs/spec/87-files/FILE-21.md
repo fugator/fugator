@@ -40,6 +40,36 @@ In einer Island im Sample-Takt ist sie ein `Stereo` ([[STEREO-56]]), wie `audio`
 (port klang still)
 ```
 
+Ein `:init` im Kopf gehört zu der Island, in deren Kopf es steht, nicht zu der, die den Port liest. `klang` läuft im Sample-Takt, also ist ihre Stille ein `Stereo`, auch wenn `main` sie liest oder ein Operator sie gibt:
+
+```fuga clean value=[0.0|0.0],[0.25|0.5]
+(defisland bild :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defisland klang :tick 48000 :block 256 :out [(o Stereo :init (silence))]
+  (send (stereo 0.25 0.5) -> o))
+(let [o (port klang o)] [o.left o.right])
+```
+
+```fuga clean value=[0.0|0.0],[0.25|0.5]
+(defop leer [] -> Stereo (silence))
+(defisland klang :tick 48000 :block 256 :out [(o Stereo :init (leer))]
+  (send (stereo 0.25 0.5) -> o))
+(let [o (port klang o)] [o.left o.right])
+```
+
+In einer Island ohne Samples ist sie ein `Audio` und hat nicht den Typ des Ports ([[PORT-43]]):
+
+```fuga finding=E-TYP-09@1
+(defisland bild :tick 60 :out [(o Stereo :init (silence))]
+  (send (stereo 0.25 0.5) -> o))
+(let [o (port bild o)] [o.left o.right])
+```
+
+```fuga finding=E-TYP-09@1
+(defisland bild :tick 60 :in [(i Stereo :init (silence))] :out [(n Float :init 0.0)]
+  (send i.left -> n))
+(port bild n)
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (silence 1.0)
 ```

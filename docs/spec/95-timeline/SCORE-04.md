@@ -28,6 +28,16 @@ Jede Zeit ist eine `Duration`, `:until` eine `Option` davon, und mehr Angaben gi
   1)
 ```
 
+Die beiden ersten Argumente sind `x` und `a`, auch wo dort ein Keyword steht ([[DEFOP-25]]); hier trägt der Clip `:from` und beginnt bei 1 s:
+
+```fuga clean value=:from
+(let [c (clip :from (seconds 1))] c.what)
+```
+
+```fuga clean value=[1.0|2.0]
+(let [c (clip :from (seconds 1) :from (seconds 2))] [(seconds c.at) (seconds c.from)])
+```
+
 ## Modell
 
 ```python

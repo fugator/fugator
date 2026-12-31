@@ -395,6 +395,19 @@ Das `:init` liest der Prüfer, wo der Leser steht, hier im Wert des Namens, an d
   v)
 ```
 
+Einen Leser, der nicht so geschrieben ist, liest das Modell nicht, auch wo sein Name `port` heißt oder jemand seine Events zählt:
+
+```fuga finding=E-KAUSAL-01@1 open=library
+(let [port (port x)] port)
+```
+
+```fuga open=signatures
+(Pen stift)
+(let [es (port stift pen 1)
+      s  (+ (prev s 0) (count es))]
+  s)
+```
+
 Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen, `:default` ([[PORT-29]]) und die Angaben `:range`, `:slew` und `:owner` ([[72-sources]]); die Ausdrücke hinter `:default`, `:range` und `:slew` liest der Prüfer auf oberster Ebene. Liest einer, hat er Zustand oder wirkt er, meldet der Prüfer `E-FREI-01`, denn der Host wertet sie außerhalb eines Ticks aus ([[PORT-37]] bis [[PORT-39]]).
 
 ```python
@@ -918,6 +931,11 @@ class Kind:
 
 DEVICES = {}              # name of a kind of device -> Kind (72-sources, 86-devices)
 SOURCES = []              # functions(trees) -> {target: Sink} for what no device takes: the outputs for a picture (86-devices)
+
+
+def is_device(node):
+    """Does this declaration bring a device, not an Output of a Venue?"""
+    return node is not None and node.items[0].text in DEVICES
 
 
 def own_entries(tree):
