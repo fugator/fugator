@@ -1,7 +1,7 @@
 (module szenario.ausfall)   ; Szenario SZ-05: das Programm der Seite product/SZ-05.md
 (use core time show input media)
 
-(Timecode tc :source :ltc :fps 25 :on-loss :freewheel)
+(Timecode tc :source :ltc)
 (Video    film :file "assets/film.hap")
 (Timeline stueck
   (Track bild (Clip film 0:00))

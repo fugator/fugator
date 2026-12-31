@@ -1,12 +1,11 @@
 ;; Korpus 10: Video und Timeline nach Timecode
 ;; Zweck: ein festes Stueck von 3:20, Video-Clips, Keyframes, Marken loesen Cues aus.
 ;; Trifft: Filme, Timeline mit Spuren, Timecode, Zeiten in der Timeline, Lesen einer Spur an einer Stelle.
-;; Heutige Fassung von korpus/10-video.fuga (24.12.2026): ein eigener Modulname; seit ADR-0133 Video statt Media; seit ADR-0145 die Timeline ohne :clock, :length und :kind, mit m:ss statt Timecode, gelesen an der Stelle, die tc gibt; die Marken fragt das Programm mit passed?; die Cues aus korpus.licht fehlen, denn jenes Modul hat Ausdruecke (MOD-25).
+;; Heutige Fassung von korpus/10-video.fuga (24.12.2026): ein eigener Modulname; seit ADR-0133 Video statt Media; seit ADR-0145 die Timeline ohne :clock, :length und :kind, mit m:ss statt Timecode, gelesen an der Stelle, die tc gibt; die Marken fragt das Programm mit passed?; seit ADR-0202 nennt der Timecode nur seine Quelle, und line-in faellt weg; die Cues aus korpus.licht fehlen, denn jenes Modul hat Ausdruecke (MOD-25).
 (module neu.video)
 (use core time show media)
 
-(AudioIn line-in :device :default :channels 1 :rate 48000)
-(Timecode tc :source :ltc :input line-in :fps 25 :on-loss :freewheel :then :pause)
+(Timecode tc :source :ltc)
 
 (Video intro :file "assets/intro.hap")
 (Video loop  :file "assets/loop.hap" :loop true)
