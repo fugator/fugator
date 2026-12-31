@@ -130,7 +130,7 @@ fn number(bytes: &[u8]) -> u64 {
 
 /// A sum of all these bytes in their order. It tells what was written from what was broken off or has rotten, and is no
 /// guard against anyone who means to change it.
-fn sum(bytes: &[u8]) -> u64 {
+pub(crate) fn sum(bytes: &[u8]) -> u64 {
     let with = |sum: u64, number: u64| {
         let sum = (sum ^ number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         sum ^ sum >> 32

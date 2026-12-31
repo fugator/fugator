@@ -11,6 +11,8 @@ mod stored;
 mod watch;
 mod writer;
 
+pub(crate) use snapshots::sum;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};

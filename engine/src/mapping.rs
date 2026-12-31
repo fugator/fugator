@@ -757,7 +757,7 @@ impl Mapping {
     pub fn keep(&self, file: &Path) -> Result<(), String> {
         let is_empty = self.outputs.is_empty();
         let kept = match is_empty {
-            false => writes_whole(file, &self.text()),
+            false => writes_whole(file, self.text()),
             true => std::fs::remove_file(file),
         };
         match kept {

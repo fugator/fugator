@@ -35,6 +35,7 @@ use crate::performer::{Call, News, Parts, Performer};
 use crate::projector::{Projector, Screen, rate_of};
 use crate::start::{Start, is_program};
 use crate::text::Text;
+use crate::versions::STANDS;
 use crate::{fonts, keys, report, texts, touch};
 
 /// How large the window is at first, in points.
@@ -268,8 +269,9 @@ impl Shell {
                 .to_string_lossy(),
         };
         let mut desk = Desk::new(name.into_owned(), call.size);
-        if call.follow.is_some() {
-            desk.follows();
+        match call.follow {
+            Some(_) => desk.follows(),
+            None => desk.keeps_versions(&call.program, STANDS),
         }
         desk.is_in(call.mode);
         desk.keeps_places_in(beside(&call.program));
