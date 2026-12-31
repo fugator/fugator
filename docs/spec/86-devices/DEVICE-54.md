@@ -66,6 +66,13 @@ ValueError: k ist nach dem Swap nicht eingerichtet und liefert nichts mehr
 ```
 
 Eine Angabe, die dasteht wie das, was ohne sie gilt, etwa `:device :default` oder `:channels 1`, ändert nichts ([[86-devices]]).
+An einer Kamera ist das auch ihre Größe ([[DEVICE-35]]); mit `:size [1920 1080]` bleibt sie offen, mit einer anderen nicht:
+
+```pycon
+>>> ohne, gleich, kleiner = read('(Camera k) (Camera k :size [1920 1080]) (Camera k :size [640 480])')
+>>> opening(ohne, ()) == opening(gleich, ()), opening(ohne, ()) == opening(kleiner, ())
+(True, False)
+```
 
 ## Modell
 
