@@ -308,7 +308,7 @@ struct Large(usize);
 
 impl Picture for Large {
     fn size(&self) -> [u32; 2] {
-        [640, 480]
+        [800, 600]
     }
 
     fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
@@ -324,7 +324,7 @@ impl Picture for Large {
 fn many_films_go_up_in_one_tick() {
     let film = || {
         let film = Medium::film(
-            [640, 480],
+            [800, 600],
             [60, 1],
             10_000,
             Arc::new(Shows(|number| Box::new(Large(number)))),
@@ -345,9 +345,9 @@ fn many_films_go_up_in_one_tick() {
          (let [n (+ (prev n 0) 1){films}]
            (generate (rel 1.0) (fn [p] (+{reads}))))"
     );
-    let without = played_on([640, 480], &text, [film(), film()], None);
+    let without = played_on([800, 600], &text, [film(), film()], None);
     for mut gpu in gpus() {
-        let with = played_on([640, 480], &text, [film(), film()], Some(&mut gpu));
+        let with = played_on([800, 600], &text, [film(), film()], Some(&mut gpu));
         assert!(with == without, "{text}");
     }
 }
