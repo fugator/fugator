@@ -943,7 +943,7 @@ impl Card {
     }
 
     /// The same for a pass that says something, so many words that begin with 0: they lie in the buffer that the work gets,
-    /// with how the pass is to begin.
+    /// with how the pass is to begin. Work that says nothing computes nothing either, such as a copy, and nobody measures it.
     pub(crate) fn add_a_pass(
         self: &Arc<Card>,
         count: usize,
@@ -952,7 +952,7 @@ impl Card {
     ) -> Result<Arc<Said>, Error> {
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
         let there = self.lend_for(wish, usage, 4 * count as u64)?;
-        let stamp = self.stamp();
+        let stamp = if count > 0 { self.stamp() } else { None };
         let stamp = stamp
             .as_ref()
             .map(|(set, place)| wgpu::ComputePassTimestampWrites {

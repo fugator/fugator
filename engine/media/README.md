@@ -134,8 +134,8 @@ and those beside them; half a second after no one reads them any more they go, b
 last. Where each texel of a body asks for another picture of a folder, all of them count as read, also without a GPU
 ([../README.md](../README.md), "Pictures, films and sound"). For a film 3 to 12 pictures are ready ahead of each place at which the program shows it, beside the one that
 stands there and the one before it: all these take up to 256 MB, or more where that is not enough for three ahead at
-each place, such as 330 MB for four places in a film of 1920 x 1080 texels. What a picture takes as its film holds it
-counts, too. They go when no one has read the film for a
+each place, such as 390 MB for four places in a film in H.264 of 1920 x 1080 texels. What a picture takes as its film holds
+it counts, too. They go when no one has read the film for a
 second, but for the one that was shown last. All this stays for four ticks at least of the island that read it, as
 these may be slow. A sound keeps up to 12 MB of its samples, about half a minute.
 

@@ -161,7 +161,9 @@ impl State {
     /// again.
     fn was_shown(&mut self) {
         self.unread += 1;
-        if self.ready.iter().any(|of| of.placed.is_read()) {
+        // One whose texels no device can make has them anyway. That says nothing of the others.
+        let mut ready = self.ready.iter().map(|of| &of.placed);
+        if ready.any(|placed| placed.packed().is_some() && placed.is_read()) {
             (self.was_read, self.unread) = (true, 0);
         }
     }
@@ -305,11 +307,11 @@ impl Films {
                 placed,
             }
         };
-        let first = ready(0, first);
-        let came = first.placed.packed().map(|packed| &packed.picture);
+        // It does not stay as it came where it is turned.
+        let beside = if quarters == 0 { first.bytes() } else { 0 };
         let mut state = State {
-            beside: came.map_or(0, AsItCame::bytes),
-            ready: vec![first],
+            beside,
+            ready: vec![ready(0, first)],
             ..State::default()
         };
         // Where the program shows it as soon as it is open: the first picture, but for one that goes by the clock of a show
@@ -1101,6 +1103,33 @@ mod tests {
             film.film.ticks();
         }
         assert!(shows(20).is_unpacked());
+    }
+
+    /// A small raster whose texels no device makes says nothing of who reads the others.
+    #[test]
+    fn a_small_raster_does_not_say_who_reads_the_film() {
+        for (side, is_learned) in [(64, true), (128, false)] {
+            let texture = Texture::of(Kind::Colours, &vec![0; side * side / 2]);
+            let size = [side as u32; 2];
+            let blocks = InBlocks::new(size, vec![texture], vec![0.0; 256].into());
+            let onto = Onto {
+                size: [1, 1],
+                ..ONTO
+            };
+            let placed = laid(blocks.unwrap().into(), 0, onto);
+            placed.texel(0, 0);
+            let place = 0;
+            let mut state = State {
+                ready: vec![Ready {
+                    place,
+                    onto,
+                    placed,
+                }],
+                ..State::default()
+            };
+            state.was_shown();
+            assert_eq!(state.was_read, is_learned, "{side}");
+        }
     }
 
     /// A film takes as much memory as it may, and what stays of a picture beside its texels counts, too.
