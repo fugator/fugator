@@ -80,43 +80,57 @@ pub fn values(graph: &Graph, layout: &Layout, values: &[Looked]) -> Vec<Mark> {
         else {
             continue;
         };
-        let place = Rect {
-            x: at.x + BESIDE,
-            y: at.y + BELOW,
-            width: 0.0,
-            height: HEIGHT,
+        out.extend(beside(graph, layout, (node, at), |longest| {
+            in_a_word(looked, longest)
+        }));
+    }
+    out
+}
+
+/// The marks of a word beside this output of a node; it is told how many characters there is room for.
+pub(super) fn beside(
+    graph: &Graph,
+    layout: &Layout,
+    (node, at): (usize, Point),
+    says: impl FnOnce(usize) -> Said,
+) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let place = Rect {
+        x: at.x + BESIDE,
+        y: at.y + BELOW,
+        width: 0.0,
+        height: HEIGHT,
+    };
+    let room = room(graph, layout, node, &place);
+    let longest = (room / look::SMALL) as usize;
+    let said = says(longest.clamp(SHORTEST, LONGEST));
+    let field = said.field.map_or(0.0, |_| FIELD + 3.0);
+    let width = field + small(&said.text);
+    let plate = Rect {
+        x: place.x - 2.0,
+        width: width + 4.0,
+        ..place
+    };
+    out.push(Mark::Plate(plate, 3.0, look::of_the_place_of_a_value()));
+    if let Some(colour) = said.field {
+        let field = Rect {
+            x: place.x,
+            y: place.y + (HEIGHT - FIELD) / 2.0,
+            width: FIELD,
+            height: FIELD,
         };
-        let room = room(graph, layout, node, &place);
-        let longest = (room / look::SMALL) as usize;
-        let said = in_a_word(looked, longest.clamp(SHORTEST, LONGEST));
-        let field = said.field.map_or(0.0, |_| FIELD + 3.0);
-        let width = field + small(&said.text);
-        let plate = Rect {
-            x: place.x - 2.0,
-            width: width + 4.0,
-            ..place
-        };
-        out.push(Mark::Plate(plate, 3.0, look::of_the_place_of_a_value()));
-        if let Some(colour) = said.field {
-            let field = Rect {
-                x: place.x,
-                y: place.y + (HEIGHT - FIELD) / 2.0,
-                width: FIELD,
-                height: FIELD,
-            };
-            out.push(Mark::Plate(field, 2.0, look::of_a_field(colour)));
-        }
-        if !said.text.is_empty() {
-            out.push(Mark::Word(Word {
-                at: Point {
-                    x: place.x + field,
-                    y: place.y + HEIGHT - 3.5,
-                },
-                is_the_end: false,
-                letters: said.letters,
-                text: said.text,
-            }));
-        }
+        out.push(Mark::Plate(field, 2.0, look::of_a_field(colour)));
+    }
+    if !said.text.is_empty() {
+        out.push(Mark::Word(Word {
+            at: Point {
+                x: place.x + field,
+                y: place.y + HEIGHT - 3.5,
+            },
+            is_the_end: false,
+            letters: said.letters,
+            text: said.text,
+        }));
     }
     out
 }

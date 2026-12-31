@@ -65,8 +65,8 @@ pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Words, Error
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
     });
-    let said = card.add_a_pass(0, |work, _| {
-        let mut pass = work.begin_compute_pass(&Default::default());
+    let said = card.add_a_pass(0, |work, _, how| {
+        let mut pass = work.begin_compute_pass(how);
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(across, down, 1);
