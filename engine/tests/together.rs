@@ -4,7 +4,7 @@
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep};
@@ -68,7 +68,17 @@ struct Runs {
 }
 
 impl Runs {
-    fn begin(project: Project, size: Size, (keeps_up, ticks): (bool, Option<usize>)) -> Runs {
+    fn begin(project: Project, size: Size, how: (bool, Option<usize>)) -> Runs {
+        Runs::begin_slowly(project, size, how, Duration::ZERO)
+    }
+
+    /// The same where showing the first tick takes so long.
+    fn begin_slowly(
+        project: Project,
+        size: Size,
+        (keeps_up, ticks): (bool, Option<usize>),
+        mut first: Duration,
+    ) -> Runs {
         let (says, lines) = channel();
         let (changes, changes_in) = channel();
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -90,7 +100,8 @@ impl Runs {
             };
             let mut hear = |of: Told| {
                 if is_a_tick(&of) {
-                    sleep(Duration::from_millis(lasts.load(Ordering::Relaxed)));
+                    let lasts = Duration::from_millis(lasts.load(Ordering::Relaxed));
+                    sleep(lasts + std::mem::take(&mut first));
                 }
                 hears.lock().unwrap().push((Instant::now(), of));
                 Ok(())
@@ -121,12 +132,12 @@ impl Runs {
     }
 
     fn leads(project: Project, leader: &Leader) -> Runs {
-        let together = Some(Together::Leads(leader.clone()));
-        Runs::begin(
-            project.with_together(together),
-            Size::Of(8, 4),
-            (true, None),
-        )
+        Runs::leads_slowly(project, leader, Duration::ZERO)
+    }
+
+    fn leads_slowly(project: Project, leader: &Leader, first: Duration) -> Runs {
+        let project = project.with_together(Some(Together::Leads(leader.clone())));
+        Runs::begin_slowly(project, Size::Of(8, 4), (true, None), first)
     }
 
     /// Follows the leader at this port, with the files that lie in the folder of this project.
@@ -198,6 +209,16 @@ impl Runs {
 
 fn is_a_tick(of: &Told) -> bool {
     matches!(of, Told::Tick { .. })
+}
+
+fn is_gone(of: &Told) -> bool {
+    matches!(
+        of,
+        Told::Device {
+            state: State::Gone(_),
+            ..
+        }
+    )
 }
 
 fn is_swapped(of: &Told) -> bool {
@@ -425,6 +446,8 @@ struct Network {
     port: u16,
     is_silent: Arc<AtomicBool>,
     is_cut: Arc<AtomicBool>,
+    /// So many more connections it takes.
+    takes: Arc<AtomicUsize>,
     streams: Arc<Mutex<Vec<TcpStream>>>,
 }
 
@@ -435,13 +458,17 @@ impl Network {
             port: listener.local_addr().unwrap().port(),
             is_silent: Arc::default(),
             is_cut: Arc::default(),
+            takes: Arc::new(AtomicUsize::new(usize::MAX)),
             streams: Arc::default(),
         };
+        let takes = Arc::clone(&network.takes);
         let (is_cut, streams) = (Arc::clone(&network.is_cut), Arc::clone(&network.streams));
         let is_silent = Arc::clone(&network.is_silent);
         std::thread::spawn(move || {
             for one in listener.incoming().map_while(Result::ok) {
-                if is_cut.load(Ordering::Relaxed) {
+                let takes_one = |left: usize| left.checked_sub(1);
+                let relaxed = Ordering::Relaxed;
+                if is_cut.load(relaxed) || takes.try_update(relaxed, relaxed, takes_one).is_err() {
                     continue;
                 }
                 let Ok(other) = TcpStream::connect(("127.0.0.1", port)) else {
@@ -958,15 +985,7 @@ fn a_connection_can_break() {
     leads.say("speed 2.5");
     leads.turns_into(NEXT);
     leads.waits_for(1, is_swapped);
-    follows.waits_for(1, |of| {
-        matches!(
-            of,
-            Told::Device {
-                state: State::Gone(_),
-                ..
-            }
-        )
-    });
+    follows.waits_for(1, is_gone);
     network.is_cut(false);
     follows.waits_for(1, |of| {
         matches!(
@@ -982,6 +1001,45 @@ fn a_connection_can_break() {
     leads.turns_into(SHOW);
     leads.waits_for(2, is_swapped);
     follows.waits_for(2, is_swapped);
+    end(leads, vec![follows]);
+}
+
+/// One that has the program, but not what time the show has, says that nothing comes, and begins once it has that.
+#[test]
+fn a_follower_without_the_time_says_so() {
+    let leader = leader();
+    let network = Network::to(leader.port());
+    // The show comes with the first connection, its time with the second one.
+    network.takes.store(1, Ordering::Relaxed);
+    let leads = Runs::leads(project(SHOW), &leader);
+    // Else the leader could refuse the one connection.
+    leads.goes_on(1);
+    let follows = Runs::follows(network.port, &Project::empty());
+    let is_open = |of: &Told| {
+        matches!(
+            of,
+            Told::Device {
+                state: State::Open(_),
+                ..
+            }
+        )
+    };
+    follows.waits_for(1, is_gone);
+    assert!(follows.ticks().is_empty() && !follows.has_told(is_open));
+    network.takes.store(usize::MAX, Ordering::Relaxed);
+    follows.waits_for(1, is_open);
+    follows.goes_on(10);
+    end(leads, vec![follows]);
+}
+
+/// A leader that only takes long for its first tick is there.
+#[test]
+fn a_leader_can_begin_late() {
+    let leader = leader();
+    let leads = Runs::leads_slowly(project(SHOW), &leader, Duration::from_secs(3));
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(10);
+    assert!(!follows.has_told(is_gone));
     end(leads, vec![follows]);
 }
 
