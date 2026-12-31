@@ -1848,6 +1848,9 @@ fugator play --follow 192.168.0.10 pictures/
   one about five ticks of `show` later.
 - **33 milliseconds.** With `--lead` what comes in counts four ticks of `show` later than without, for the leader,
   too, so that it is with the followers in time. Where the network is slower, a follower is late and catches up.
+- **The end** comes with the same tick everywhere: the leader says it four ticks of `show` ahead, and goes on until then.
+  Where it has `--ticks`, the others have as many. Where it stops at once, for a fault or since its window is closed, the
+  others may show a picture or two more.
 - **Another version** takes its place in the same tick everywhere, once each follower has read it. Whoever takes
   longer than two seconds is not waited for, and no more is one that has said nothing for four. One that cannot go over
   with the others says so, and begins the show anew.

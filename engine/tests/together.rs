@@ -20,7 +20,7 @@ use fugator::media::{
 };
 use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
-use fugator::play::Seen;
+use fugator::play::{Seen, begins_at};
 use fugator::project::{File, Project, Shelved};
 use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader, Together};
@@ -28,9 +28,6 @@ use fugator::{Outcome, Program, Recording, Size, run};
 
 /// For a test that waits for something: it does not wait for ever.
 const LONG: Duration = Duration::from_secs(60);
-
-/// How many ticks of `show` each tick of `main` has: its last one can be the only one of them that the leader has not begun.
-const OF_SHOW: u64 = 2;
 
 /// Holds a state of each sort that a tick leaves to the next one, and takes something from outside.
 const SHOW: &str = "(Control speed :default 0.5)
@@ -71,7 +68,7 @@ struct Runs {
 }
 
 impl Runs {
-    fn begin(project: Project, size: Size, [writes, keeps_up]: [bool; 2]) -> Runs {
+    fn begin(project: Project, size: Size, (keeps_up, ticks): (bool, Option<usize>)) -> Runs {
         let (says, lines) = channel();
         let (changes, changes_in) = channel();
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -84,9 +81,9 @@ impl Runs {
         let thread = std::thread::spawn(move || {
             let performance = Performance {
                 size,
-                ticks: None,
+                ticks,
                 lines: &lines,
-                writes,
+                writes: true,
                 confirm: false,
                 changes: Some(&changes_in),
                 keeps_up,
@@ -125,16 +122,25 @@ impl Runs {
 
     fn leads(project: Project, leader: &Leader) -> Runs {
         let together = Some(Together::Leads(leader.clone()));
-        Runs::begin(project.with_together(together), Size::Of(8, 4), [true; 2])
+        Runs::begin(
+            project.with_together(together),
+            Size::Of(8, 4),
+            (true, None),
+        )
     }
 
     /// Follows the leader at this port, with the files that lie in the folder of this project.
     fn follows(port: u16, here: &Project) -> Runs {
+        Runs::follows_for(port, here, None)
+    }
+
+    /// The same where this one is to have so many ticks.
+    fn follows_for(port: u16, here: &Project, ticks: Option<usize>) -> Runs {
         let begun = Instant::now();
         let goes_on = |_: Option<&str>| begun.elapsed() < LONG;
         let joined = Follower::of(&format!("127.0.0.1:{port}")).waits(here, goes_on);
         let (project, size) = joined.unwrap().expect("a leader");
-        Runs::begin(project, size, [true; 2])
+        Runs::begin(project, size, (true, ticks))
     }
 
     fn say(&self, line: &str) {
@@ -218,7 +224,7 @@ fn taken(all: &[Told]) -> Vec<(u64, String)> {
 
 /// Ends the show at its leader, and holds against it what each of the others has computed, tick for tick to the bit.
 fn end(leads: Runs, others: Vec<Runs>) {
-    leads.say(END);
+    let _ = leads.says.send(Ok(END.to_string()));
     let begun = Instant::now();
     while !leads.thread.is_finished() || others.iter().any(|of| !of.thread.is_finished()) {
         let told: Vec<_> = others.iter().map(Runs::others).collect();
@@ -226,27 +232,31 @@ fn end(leads: Runs, others: Vec<Runs>) {
         sleep(Duration::from_millis(5));
     }
     let (values, came) = (leads.values(), leads.others());
+    // It has told of the findings right before it has begun, and shows no picture before its time, also none of the last ones.
+    let all = leads.all();
+    let begun = all.iter().find(|(_, of)| matches!(of, Told::Findings(_)));
+    let begun = begun.expect("the findings").0;
+    for (n, (at, _)) in leads.ticks().iter().enumerate() {
+        let time = begins_at(2 * n as u64);
+        assert!(
+            *at >= begun + time,
+            "tick {n} of {}: {:?}",
+            values.len(),
+            *at - begun
+        );
+    }
     leads.thread.join().unwrap().unwrap();
     for other in others {
         let own = other.values();
-        // The word that it ends can come to a follower while it computes what comes behind that.
-        let is_longer = own.len() - own.len().min(values.len());
-        assert!(own.len() >= values.len() && is_longer <= 4, "{is_longer}");
+        // The leader says ahead when it ends, and goes on until then.
+        assert_eq!(own.len(), values.len(), "{:?}", other.others());
         let differs = own
             .iter()
             .zip(&values)
             .position(|(own, there)| own != there);
         assert_eq!(differs, None, "{:?}", other.others());
-        // What stands in such a tick the leader has not told, as its show ended before. All else both have told.
-        let (own, there) = (swaps(&other.others()), swaps(&came));
-        let (both, more) = own.split_at(there.len().min(own.len()));
-        assert_eq!(both, there);
-        assert!(more.iter().all(|of| of.0 > values.len()), "{more:?}");
-        let (own, there) = (taken(&other.others()), taken(&came));
-        let (both, more) = own.split_at(there.len().min(own.len()));
-        assert_eq!(both, there);
-        let is_behind = |at: u64| at + 1 >= OF_SHOW * values.len() as u64;
-        assert!(more.iter().all(|of| is_behind(of.0)), "{more:?}");
+        assert_eq!(swaps(&other.others()), swaps(&came));
+        assert_eq!(taken(&other.others()), taken(&came));
         other.thread.join().unwrap().unwrap();
         // It ends with the show, and does not wait for the next one.
         assert!(!other.project.has_lost_the_leader());
@@ -579,6 +589,31 @@ fn a_follower_gets_the_modules_from_everywhere() {
     end(leads, vec![follows]);
 }
 
+/// Where the leader is to have so many ticks, the others have as many, also where all leave out some, and nobody waits for
+/// an end that is not said. One that is to have fewer has those.
+#[test]
+fn all_have_as_many_ticks_as_the_leader_wants() {
+    for (ticks, millis) in [(91, 0), (30, 60)] {
+        let leader = leader();
+        let project = project(SHOW).with_together(Some(Together::Leads(leader.clone())));
+        let leads = Runs::begin(project, Size::Of(8, 4), (true, Some(ticks)));
+        leads.takes.store(millis, Ordering::Relaxed);
+        let follows = Runs::follows(leader.port(), &Project::empty());
+        let short = Runs::follows_for(leader.port(), &Project::empty(), Some(20));
+        let begun = Instant::now();
+        while [&leads, &follows, &short]
+            .iter()
+            .any(|of| !of.thread.is_finished())
+        {
+            assert!(begun.elapsed() < LONG, "{ticks}: {:?}", follows.others());
+            sleep(Duration::from_millis(5));
+        }
+        assert_eq!(leads.values().len(), ticks);
+        assert_eq!(short.values(), leads.values()[..20]);
+        end(leads, vec![follows]);
+    }
+}
+
 /// The ticks of all begin at the same time.
 #[test]
 fn all_show_it_at_the_same_time() {
@@ -790,7 +825,7 @@ fn one_that_leaves_nothing_out_stands_never_still() {
     let leader = leader();
     let together = Some(Together::Leads(leader.clone()));
     let leads = project(SHOW).with_together(together);
-    let leads = Runs::begin(leads, Size::Of(8, 4), [true, false]);
+    let leads = Runs::begin(leads, Size::Of(8, 4), (false, None));
     let follows = Runs::follows(leader.port(), &Project::empty());
     follows.goes_on(10);
     leads.takes.store(60, Ordering::Relaxed);
@@ -890,7 +925,7 @@ fn all_go_by_the_screen_of_the_leader() {
     let leads = project(text).with_refresh(Some(here.clone()));
     let leads = leads.with_together(Some(Together::Leads(leader.clone())));
     // It leaves nothing out, also where the computer has much else to do.
-    let leads = Runs::begin(leads, Size::Of(8, 4), [true, false]);
+    let leads = Runs::begin(leads, Size::Of(8, 4), (false, None));
     let its_own = Project::empty().with_refresh(Some(there));
     let follows = Runs::follows(leader.port(), &its_own);
     let shows = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains(":shows"));
@@ -1333,7 +1368,7 @@ fn a_follower_joins_the_next_show() {
     let waits = |_: Option<&str>| begun.elapsed() < LONG;
     let (joined, size) = here.waits(&Project::empty(), waits).unwrap().unwrap();
     assert_eq!((joined.text(), size), (SHOW, Size::Of(8, 4)));
-    let follows = Runs::begin(joined.clone(), size, [true; 2]);
+    let follows = Runs::begin(joined.clone(), size, (true, None));
     follows.goes_on(5);
     assert!(!joined.has_lost_the_leader());
     network.is_cut(true);
@@ -1348,7 +1383,7 @@ fn a_follower_joins_the_next_show() {
     assert!(follows.thread.join().unwrap().is_err() && joined.has_lost_the_leader());
     let (joined, _) = here.waits(&Project::empty(), waits).unwrap().unwrap();
     assert_eq!(joined.text(), NEXT);
-    let follows = Runs::begin(joined, size, [true; 2]);
+    let follows = Runs::begin(joined, size, (true, None));
     follows.goes_on(5);
     end(leads, vec![follows]);
 }

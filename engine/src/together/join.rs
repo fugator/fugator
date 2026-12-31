@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::wire::{Item, Programme};
@@ -122,7 +122,7 @@ impl Follower {
             looks: Mutex::default(),
             says: Mutex::new(stream.try_clone().ok()),
             has: AtomicU64::new(0),
-            confirms: AtomicBool::new(false),
+            begins: OnceLock::new(),
             ends: AtomicBool::new(false),
         }))));
         let show = Arc::clone(&joined.0.0);
@@ -144,11 +144,7 @@ impl Follower {
             return Err(Refusal::now(NOT_UNDERSTOOD));
         };
         let size = programme.size;
-        joined
-            .0
-            .0
-            .confirms
-            .store(programme.confirm, Ordering::Relaxed);
+        let _ = (joined.0.0.begins).set((programme.confirm, programme.wants));
         let project = joined.project(programme, here);
         Ok((project.ok_or(Refusal::now(NOT_UNDERSTOOD))?, size))
     }
@@ -197,8 +193,8 @@ struct Show {
     says: Mutex<Option<TcpStream>>,
     /// How many versions of the program are read here.
     has: AtomicU64,
-    /// Whether the program that performs first may lose something of the one before.
-    confirms: AtomicBool,
+    /// Whether the program that performs first may lose something of the one before, and how many ticks the show is to have.
+    begins: OnceLock<(bool, Option<usize>)>,
     ends: AtomicBool,
 }
 
@@ -260,7 +256,12 @@ impl Joined {
 
     /// Whether the program that performs first may lose something of the one before.
     pub(crate) fn confirms(&self) -> bool {
-        self.0.0.confirms.load(Ordering::Relaxed)
+        self.0.0.begins.get().is_some_and(|of| of.0)
+    }
+
+    /// How many ticks the show is to have, where that is known.
+    pub(crate) fn wants(&self) -> Option<usize> {
+        self.0.0.begins.get()?.1
     }
 
     /// The project of a program that the leader performs.
