@@ -643,6 +643,7 @@ impl<W: Write> Teller<W> {
             Told::Begins
             | Told::Took { .. }
             | Told::Heard { .. }
+            | Told::Lasted { .. }
             | Told::Moved { .. }
             | Told::Tick { .. }
             | Told::Findings(_)

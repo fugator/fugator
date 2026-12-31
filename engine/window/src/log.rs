@@ -286,8 +286,9 @@ impl Log {
                 Said::of(Kind::Hint, &of.island, says).at(at)
             }
             Told::KeepsUp { island } => Said::of(Kind::Hint, island, "keeps up again"),
-            // The one is what [`Log::begins`] says, and of the other [`Log::ticks`] hears.
-            Told::Begins | Told::Tick { .. } => return,
+            // The one is what [`Log::begins`] says, and of the other [`Log::ticks`] hears. An island whose ticks last too long
+            // is behind, and that is told.
+            Told::Begins | Told::Tick { .. } | Told::Lasted { .. } => return,
         };
         self.goes_on(said, value_of.as_deref(), VALUES);
     }

@@ -270,6 +270,11 @@ impl Glances {
         self.keeps == keeps
     }
 
+    /// Whether they are for someone who looks in the same way as these.
+    pub(crate) fn is_like(&self, other: &Glances) -> bool {
+        self.keeps == other.keeps
+    }
+
     /// How many expressions it keeps an account of, each in all its places.
     pub(crate) fn places(&self) -> usize {
         self.of.len()

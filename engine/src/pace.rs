@@ -1,11 +1,13 @@
-//! What the script says of the computer (`68-lag`): when it computes nothing (LAG-27), and how many pictures a second its
-//! screens show (LAG-28). It holds for all versions of a run, and with it the clock of each island as the computer keeps
-//! up with it: with the times in which it stands still, and on the display with the rate of its screen (LAG-21 to LAG-26).
+//! What the script says of the computer (`68-lag`): when it computes nothing (LAG-27), how long a tick computes (LAG-34), and
+//! how many pictures a second its screens show (LAG-28). It holds for all versions of a run, and with it the clock of each
+//! island as the computer keeps up with it: with the times in which it stands still, and on the display with the rate of its
+//! screen (LAG-21 to LAG-26).
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::device::Shows;
-use crate::island::{CATCHUP, Clock, Display, FAST, SECOND};
+use crate::island::{Busy, CATCHUP, Clock, Display, FAST, Moment, SECOND, Takes};
 use crate::leaf::{self, Kind};
 use crate::port::Outside;
 use crate::read::{self, is_space};
@@ -26,6 +28,8 @@ const SLOW: &str = "a slower display than the engine counts";
 pub(crate) enum Host {
     /// From the first time to the second one this island computes nothing, or none does.
     Stands(Option<String>, i128, i128),
+    /// The next tick of this island that begins from this time on computes for so long.
+    Takes(String, i128, i128),
     /// From this time on the screen of this output shows so many pictures a second, or none.
     Shows(i128, String, Option<Rate>),
 }
@@ -40,11 +44,12 @@ const RECENT: i128 = 2 * SECOND;
 
 /// The words by which a line of a script says something of the computer.
 const STANDS: &str = ":stands";
+const TAKES: &str = ":takes";
 pub(crate) const SHOWS: &str = ":shows";
 
 /// Whether a line of a script with this word says something of the computer, and not of the program.
 pub(crate) fn is_of_the_computer(word: &str) -> bool {
-    matches!(word, STANDS | SHOWS)
+    matches!(word, STANDS | TAKES | SHOWS)
 }
 
 impl Host {
@@ -69,6 +74,7 @@ impl Host {
         };
         match &*says {
             STANDS => Some(Host::standing(name, now, &number, program)),
+            TAKES => Some(Host::taking(name, now, &number, program)),
             SHOWS => Some(Host::showing(name, now, &number, program)),
             _ => None,
         }
@@ -83,13 +89,23 @@ impl Host {
     ) -> Result<Host, &'static str> {
         let is_one =
             |name: &String| matches!(&**name, "main" | "show") || program.is_an_island(name);
-        if !name.as_ref().is_none_or(is_one) || !is_a_number(number) || is_nothing(number) {
+        if !name.as_ref().is_none_or(is_one) {
             return Err(NO_LINE);
         }
-        let (above, below) = exactly(number).ok_or(LONG)?;
-        let lasts = above.checked_mul(SECOND).ok_or(LONG)?.div_euclid(below);
-        let until = now.checked_add(lasts).filter(|&until| until <= LONGEST);
-        Ok(Host::Stands(name, now, until.ok_or(LONG)?))
+        Ok(Host::Stands(name, now, now + lasting(now, number)?))
+    }
+
+    /// The next tick that begins from this time on computes for so many seconds: one of an island, as `show` computes nothing
+    /// that takes long (LAG-34).
+    fn taking(
+        name: Option<String>,
+        now: i128,
+        number: &str,
+        program: &Outside,
+    ) -> Result<Host, &'static str> {
+        let name = name.filter(|name| name == "main" || program.is_an_island(name));
+        let name = name.ok_or(NO_LINE)?;
+        Ok(Host::Takes(name, now, lasting(now, number)?))
     }
 
     /// The screen of the output of this name shows so many pictures a second from this time on, or none (LAG-28).
@@ -115,6 +131,33 @@ impl Host {
     }
 }
 
+/// How long so many seconds last from this time on.
+fn lasting(now: i128, number: &str) -> Result<i128, &'static str> {
+    if !is_a_number(number) || is_nothing(number) {
+        return Err(NO_LINE);
+    }
+    let (above, below) = exactly(number).ok_or(LONG)?;
+    let lasts = above.checked_mul(SECOND).ok_or(LONG)?.div_euclid(below);
+    let ends = now.checked_add(lasts).filter(|&ends| ends <= LONGEST);
+    ends.map(|_| lasts).ok_or(LONG)
+}
+
+/// How a line of a script says so long a time in seconds, but at least the first of these and at most the second one, and how
+/// long that is for it. It has as few digits as that takes, and at least those of a microsecond.
+pub(crate) fn seconds_between([least, most]: [i128; 2], lasts: i128) -> (String, i128) {
+    let lasts = lasts.clamp(least, most);
+    let written = (6..=13).find_map(|digits| {
+        let below = 10i128.pow(digits);
+        let first = lasts * below / SECOND;
+        let mut near = [first, first + 1].into_iter();
+        let above = near.find(|above| (least..=most).contains(&(above * SECOND / below)))?;
+        let (whole, part) = (above / below, above % below);
+        let digits = digits as usize;
+        Some((format!("{whole}.{part:0digits$}"), above * SECOND / below))
+    });
+    written.expect("a unit of show time is longer than a step of the last digit")
+}
+
 /// Whether this text is one number, not below 0.
 fn is_a_number(text: &str) -> bool {
     let tree = read::read(text).ok();
@@ -134,6 +177,9 @@ fn is_nothing(number: &str) -> bool {
 #[derive(Clone, Debug)]
 pub(crate) struct Computer {
     says: Rc<Vec<Host>>,
+    /// When the version that runs began, and by their islands the ticks before it that compute for a while.
+    begun: i128,
+    busy: Rc<BTreeMap<String, Vec<Busy>>>,
     /// The clock of the display of the version that runs.
     display: Clock,
 }
@@ -149,6 +195,8 @@ impl Computer {
     pub(crate) fn of(says: Vec<Host>) -> Computer {
         Computer {
             says: Rc::new(says),
+            begun: 0,
+            busy: Rc::default(),
             display: Clock::DISPLAY,
         }
     }
@@ -187,8 +235,27 @@ impl Computer {
         let display = self.display.known_before(now);
         let display = display.turned(std::iter::once(first).chain(later));
         Computer {
-            says: Rc::clone(&self.says),
+            begun: now,
             display,
+            ..self.clone()
+        }
+    }
+
+    /// The same for the version that comes at this time after one with these islands on these clocks: what a line of the script
+    /// says of a tick before that stays, and which tick another line means says the clock of the version to come (LAG-34).
+    pub(crate) fn goes_on<'c>(
+        &self,
+        now: i128,
+        clocks: impl Iterator<Item = (&'c str, &'c Clock)>,
+    ) -> Computer {
+        let mut busy = Rc::clone(&self.busy);
+        for (name, clock) in clocks.filter(|(_, clock)| !clock.busy().is_empty()) {
+            let before = clock.busy().iter().filter(|of| of.tick.due < now);
+            Rc::make_mut(&mut busy).insert(name.to_string(), before.copied().collect());
+        }
+        Computer {
+            busy,
+            ..self.clone()
         }
     }
 
@@ -205,7 +272,56 @@ impl Computer {
             }
             _ => None,
         });
-        clock.standing(stands.collect(), catchup)
+        let clock = clock.standing(stands.collect(), catchup);
+        let lines = self.says.iter().enumerate();
+        let lines = lines.filter_map(|(line, of)| match of {
+            Host::Takes(who, from, lasts) if who == name => Some((line, *from, *lasts)),
+            _ => None,
+        });
+        let takes = Takes {
+            lines: lines.collect(),
+            now: self.begun,
+            before: self.busy.get(name).cloned().unwrap_or_default(),
+        };
+        match takes.lines.is_empty() && takes.before.is_empty() {
+            true => clock,
+            false => clock.busy_with(takes, catchup),
+        }
+    }
+
+    /// When the others go on that have stood still together with the island of this name on this clock, while that computes and
+    /// has more to catch up behind it: whether they wait for that nobody has written down for a script (LAG-11).
+    pub(crate) fn others_go_on(&self, name: &str, clock: &Clock) -> Vec<i128> {
+        let busy = clock.busy().iter();
+        busy.flat_map(|of| self.others_go_on_while(name, clock, of.tick, of.ends))
+            .collect()
+    }
+
+    /// The same for this one of its ticks, where it computes until then.
+    pub(crate) fn others_go_on_while(
+        &self,
+        name: &str,
+        clock: &Clock,
+        tick: Moment,
+        ends: i128,
+    ) -> Vec<i128> {
+        let stands = self.says.iter().filter_map(|of| match of {
+            Host::Stands(who, from, to) => Some((who.as_deref(), *from, *to)),
+            _ => None,
+        });
+        let stands: Vec<(Option<&str>, i128, i128)> = stands.collect();
+        let while_it_computes = |&&(who, _, to): &&(Option<&str>, i128, i128)| {
+            who != Some(name) && tick.begins <= to && to < ends
+        };
+        let next = clock.next_after(tick.due.max(self.begun - 1));
+        let ends_there = stands.iter().filter(while_it_computes);
+        let go_on = ends_there.filter_map(|&(_, from, to)| {
+            let stood = |&(who, begins, ends): &(Option<&str>, i128, i128)| {
+                who.is_none_or(|who| who == name) && begins < to && from < ends
+            };
+            (next < to && stands.iter().any(stood)).then_some(to)
+        });
+        go_on.collect()
     }
 
     /// The clock of `show` as the computer keeps up with it.
@@ -213,9 +329,18 @@ impl Computer {
         self.clock("show", &Clock::SHOW, CATCHUP)
     }
 
-    /// From the first of these times to the second one it has computed nothing, as someone has measured who plays.
-    pub(crate) fn stood(&mut self, [from, to]: [i128; 2]) {
-        Rc::make_mut(&mut self.says).push(Host::Stands(None, from, to));
+    /// From the first of these times to the second one it has computed nothing, or nothing of this island, as someone has
+    /// measured who plays.
+    pub(crate) fn stood(&mut self, who: Option<&str>, [from, to]: [i128; 2]) {
+        let who = who.map(str::to_string);
+        Rc::make_mut(&mut self.says).push(Host::Stands(who, from, to));
+    }
+
+    /// This tick of the island of this name has computed until then, as someone has measured who plays.
+    pub(crate) fn has_computed(&mut self, name: &str, tick: Moment, ends: i128) {
+        let busy = Rc::make_mut(&mut self.busy);
+        let of_it = busy.entry(name.to_string()).or_default();
+        of_it.push(Busy::measured(tick, ends));
     }
 
     /// The screen of this output shows so many pictures a second from this time on, or there is none.
@@ -229,18 +354,39 @@ impl Computer {
         self.display = self.display.clone().turned(std::iter::once(rate));
     }
 
-    /// Lets go of the times in which it stood still so long ago that no tick to come is compared with them, and says whether
-    /// there were any. An island can still need them for its next one.
-    pub(crate) fn forgets(&mut self, now: i128, needs: impl Fn([i128; 2]) -> bool) -> bool {
-        let is_old = |of: &Host| match *of {
-            Host::Stands(_, from, to) => to < now - RECENT && !needs([from, to]),
-            Host::Shows(..) => false,
+    /// Lets go of the times in which it stood still, or in which a tick has computed, so long ago that no tick to come is
+    /// compared with them, and says whether there were any. An island can still need them for its next one, and of this name
+    /// it alone where they are its own.
+    pub(crate) fn forgets(
+        &mut self,
+        now: i128,
+        needs: impl Fn(Option<&str>, [i128; 2]) -> bool,
+    ) -> bool {
+        let is_old =
+            |who: Option<&str>, times: [i128; 2]| times[1] < now - RECENT && !needs(who, times);
+        let stood = |of: &Host| match of {
+            Host::Stands(who, from, to) => is_old(who.as_deref(), [*from, *to]),
+            Host::Shows(..) | Host::Takes(..) => false,
         };
-        let is_any = self.says.iter().any(is_old);
-        if is_any {
-            Rc::make_mut(&mut self.says).retain(|of| !is_old(of));
+        let computed = |who: &str, of: &Busy| is_old(Some(who), [of.tick.begins, of.ends]);
+        let has_stood = self.says.iter().any(stood);
+        if has_stood {
+            Rc::make_mut(&mut self.says).retain(|of| !stood(of));
         }
-        is_any
+        let mut busy = self.busy.iter();
+        let has_computed = busy.any(|(who, all)| all.iter().any(|of| computed(who, of)));
+        if has_computed {
+            for (who, all) in Rc::make_mut(&mut self.busy) {
+                all.retain(|of| !computed(who, of));
+            }
+        }
+        has_stood || has_computed
+    }
+
+    /// Whether a tick still computes at this time that was due before.
+    pub(crate) fn computes_at(&self, now: i128) -> bool {
+        let mut busy = self.busy.values().flatten();
+        busy.any(|of| of.tick.due < now && now < of.ends)
     }
 
     /// Whether this time lies within a standstill, neither at its begin nor at its end.

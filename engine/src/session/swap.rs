@@ -127,7 +127,8 @@ impl Session {
         let sides = [from.side(), to.side()];
         let hints = Rc::new(said(sides)?.hints);
         self.post.fits(sides)?;
-        let mut session = Session::begin(to, self.number, self.now(), true, &self.computer)?;
+        let computer = self.computer_at(self.now());
+        let mut session = Session::begin(to, self.number, self.now(), true, &computer)?;
         let mut lost = Firm::No;
         for before in &self.running {
             let mut islands = session.running.iter_mut();
@@ -160,6 +161,7 @@ impl Session {
             }
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
             island.last = before.last;
+            (island.long, island.quiet) = (before.long, before.quiet);
             island.before = self.before(from, before, island);
             lost = lost.max(of_island.lost);
         }

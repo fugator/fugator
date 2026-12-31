@@ -24,6 +24,7 @@ const WAYS: [Blocks; 3] = [
         samples: false,
         ahead: false,
         beside: Duration::ZERO,
+        apart: Duration::MAX,
     },
     Blocks {
         from: 1,
@@ -34,6 +35,7 @@ const WAYS: [Blocks; 3] = [
         samples: true,
         ahead: true,
         beside: Duration::ZERO,
+        apart: Duration::MAX,
     },
     Blocks {
         from: 256,
@@ -44,6 +46,7 @@ const WAYS: [Blocks; 3] = [
         samples: true,
         ahead: true,
         beside: Duration::ZERO,
+        apart: Duration::MAX,
     },
 ];
 
