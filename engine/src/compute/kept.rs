@@ -253,9 +253,8 @@ pub(super) struct Asked<'t> {
     fixed: Vec<Arc<Fixed>>,
     /// The other rasters: lists that every tick has alike, and copies.
     others: Vec<usize>,
-    /// The values from outside that must be the same ones, and the images that must have the same size.
+    /// The values from outside that must be the same ones.
     exact: BTreeSet<usize>,
-    sizes: BTreeSet<usize>,
     /// Which images were compared, and whether they were one.
     compared: Vec<([usize; 2], bool)>,
     /// For each `random` the calls that lead to it, from the inside out.
@@ -448,7 +447,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     pub(super) fn size_of_image(&self, image: usize) -> Extent {
-        self.asked.borrow_mut().sizes.insert(image);
+        self.walk.now();
         self.images[image].raster.size
     }
 
@@ -477,9 +476,8 @@ pub(super) struct Recorded {
     /// The steps read no texel of the others.
     is_read: Vec<bool>,
     /// By the numbers that the values and the images have among the answers, in the order in which they come: those values
-    /// that must be the same ones, the images whose size must be this one, and whether two images must be one.
+    /// that must be the same ones, and whether two images must be one.
     exact: Vec<(usize, Scalar)>,
-    sizes: Vec<(usize, Extent)>,
     /// Which of the answers that no kernel computes with the builder has read.
     fixed: Vec<bool>,
     compared: Vec<([usize; 2], bool)>,
@@ -526,8 +524,6 @@ impl Builder<'_, '_, '_, '_> {
         let exact = asked.exact.iter();
         // One that is no answer is the same in every tick.
         let exact = exact.filter_map(|&k| Some((among(&asked.values, k)?, self.outside[k])));
-        let sizes = asked.sizes.iter();
-        let sizes = sizes.map(|&k| Some((among(&asked.images, k)?, self.images[k].raster.size)));
         let compared = asked.compared.iter().map(|&([a, b], are_one)| {
             let two = [among(&asked.images, a)?, among(&asked.images, b)?];
             Some((two, are_one))
@@ -540,7 +536,6 @@ impl Builder<'_, '_, '_, '_> {
             rasters: (0..self.rasters.len()).map(raster).collect::<Option<_>>()?,
             is_read: is_read.to_vec(),
             exact: exact.collect(),
-            sizes: sizes.collect::<Option<_>>()?,
             fixed: asked.fixed.iter().map(|of| of.is_read()).collect(),
             compared,
             calls: asked.calls.clone(),
@@ -870,17 +865,18 @@ impl Walk<'_, '_, '_> {
     fn as_of_now(&self, kept: &Kept, begins: Place) -> Option<OfATexel> {
         let recorded = &kept.recorded;
         let takes_it = |(read, any): &(usize, Arc<Column>)| self.begins_with(*read, any).is_ok();
-        let knows_strangers = recorded.asks_for_strangers && !self.strangers().is_empty();
-        if knows_strangers || !recorded.begins.iter().all(takes_it) {
+        // One may come with each answer.
+        let knows_strangers = || recorded.asks_for_strangers && !self.strangers().is_empty();
+        if knows_strangers() || !recorded.begins.iter().all(takes_it) {
             return None;
         }
         let (mut before, mut after) = (kept.answers.iter(), Lengths::default());
-        let (mut exact, mut sizes) = (&recorded.exact[..], &recorded.sizes[..]);
-        let mut compared = &recorded.compared[..];
+        let (mut exact, mut compared) = (&recorded.exact[..], &recorded.compared[..]);
         let mut builder = Builder::new(self);
         builder.asks_again(recorded, begins, |builder, answer| {
             let (then, up_to) = before.next().expect("it asks the same questions");
-            if builder.lengths() != *up_to
+            if knows_strangers()
+                || builder.lengths() != *up_to
                 || !answer.is_like(then)
                 || !builder.goes_on_like(&kept.looks, after, *up_to)
             {
@@ -889,17 +885,12 @@ impl Walk<'_, '_, '_> {
             after = *up_to;
             let (values, images) = (builder.outside.len(), builder.images.len());
             let is_that_one = |&(k, value): &(usize, Scalar)| builder.outside[k] == value;
-            let has_this_size =
-                |&(k, size): &(usize, Extent)| builder.images[k].raster.size == size;
             let are_as_before =
                 |&(two, before): &([usize; 2], bool)| builder.are_one(two) == before;
             let are_there = |two: &[usize; 2]| two.iter().all(|&k| k < images);
             taken(&mut exact, |(k, _)| *k < values)
                 .iter()
                 .all(is_that_one)
-                && taken(&mut sizes, |(k, _)| *k < images)
-                    .iter()
-                    .all(has_this_size)
                 && taken(&mut compared, |(two, _)| are_there(two))
                     .iter()
                     .all(are_as_before)
@@ -1040,6 +1031,8 @@ pub(super) mod tests {
     const STAY: &[(&str, usize)] = &[
         ("(* h p.uv.x)", 1),
         ("(+ (seconds now) (random p.px t))", 1),
+        ("(* (seconds now) p.uv.x)", 1),
+        ("(* (seconds (+ now (seconds 0.5))) p.uv.x)", 12),
         ("(+ d.a d.v.x (float d.b))", 1),
         ("(+ (sum l) (texel r p.px))", 1),
         ("(half (* h p.uv.y))", 1),
@@ -1058,12 +1051,21 @@ pub(super) mod tests {
             "(let [b (if (= (mod t 2) 0) r s)] (texel (if (< p.px.x 2) r b) p.px :edge :wrap))",
             2,
         ),
+        // Whether two rasters are one, which it compares only once both have come.
+        (
+            "(let [b (if (= (mod t 2) 0) r (fill (pixels 4 3) (- 1.0 h)))] (generate (pixels 4 3) (fn [p] (+ h (texel \
+             (iterate r 2 (fn [a i] (if (< p.uv.x 0.5) b a))) p.px)))))",
+            2,
+        ),
         ("(+ (dice p.px) (half (dice p.px)))", 1),
         ("(let [c (texel (texture film) p.px :edge :wrap)] c.r)", 1),
         ("(+ (* (control c) p.uv.x) (port i n))", 2),
-        ("(hash-float (control word) p.px)", 2),
+        ("(hash-float (control word) p.px)", 3),
+        // From the tick on that brings a word which does not stand in the text, each has its own.
+        ("(+ h (hash-float (control word) p.px))", 11),
         ("(* (control w :init 0.5) (port i n :init 0.25) p.uv.x)", 3),
         ("(* (control w :init p.uv.x) (port i late :init p.uv.y))", 3),
+        ("(* (control w :init (if (= k :red) 0.5 0.25)) p.uv.x)", 3),
         ("(if (fired? go) h (float (count (port i e))))", 7),
         (
             "(for-each [x (range 3)] (generate (pixels 4 3) (fn [p] (* (float x) p.uv.x))))",
@@ -1170,7 +1172,7 @@ pub(super) mod tests {
                        s (generate (pixels (+ 2 (mod t 3)) 2) (fn [p] h)) \
                        f (fn [u] (* u h)) \
                        k (if (= (mod t 2) 0) :red :blue) o (if (= (mod t 2) 0) (Some h) (None))] {of})\n\
-                 ;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)\n;; @ 3 c 0.25\n;; @ 4 word :pink\n;; @ 5 go\n;; @ 7 w 0.125\n;; @ 9 c 0.75"
+                 ;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)\n;; @ 2 word :blue\n;; @ 3 c 0.25\n;; @ 4 word :pink\n;; @ 5 go\n;; @ 7 w 0.125\n;; @ 9 c 0.75"
             );
             let program = Program {
                 size: Size::Of(8, 6),

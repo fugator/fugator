@@ -1885,7 +1885,7 @@ pub(crate) fn block(
     walk.cells.frames = std::mem::take(&mut walk.frames).at_the_end();
     if let (Some(costs), Ok(Some(sent))) = (turn.costs, &sent) {
         let many = sent.ends.len() as i128;
-        costs.ends(&mut turn.by, many * turn.clock.lasts(turn.k));
+        costs.ends(&turn.by, many * turn.clock.lasts(turn.k));
     }
     sent
 }
