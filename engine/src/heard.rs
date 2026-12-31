@@ -1,7 +1,6 @@
 //! What the microphones have heard, for the islands in the clock of samples (DEVICE-20): the host says it tick by tick of
 //! `show`, before they compute. Without a host a microphone is silent.
 
-use crate::Value;
 use crate::port::Owner;
 
 /// For such an island and a microphone a sample for each of the ticks that come next.
@@ -31,15 +30,14 @@ impl Heard {
         });
     }
 
-    /// What this island hears there in tick `k`, as one number or as one for each side.
-    pub(crate) fn at(&self, by: Owner, output: usize, k: u64, is_stereo: bool) -> Option<Value> {
+    /// What this island hears there from tick `k` on, a sample for each tick, with its sides; none where nobody says it.
+    pub(crate) fn from(&self, by: Owner, output: usize, k: u64) -> &[[f32; 2]] {
         let mut all = self.0.iter();
-        let of = all.find(|of| of.by == by && of.output == output)?;
-        let k = usize::try_from(k.checked_sub(of.first)?).ok()?;
-        let [left, right] = of.samples.get(k)?.map(Value::Float);
-        Some(match is_stereo {
-            true => Value::Stereo(vec![left, right]),
-            false => left,
-        })
+        let of = all.find(|of| of.by == by && of.output == output);
+        let heard = of.and_then(|of| {
+            let k = usize::try_from(k.checked_sub(of.first)?).ok()?;
+            of.samples.get(k..)
+        });
+        heard.unwrap_or_default()
     }
 }
