@@ -1,0 +1,47 @@
+; Die gemalte Marionette: drei Regler führen sie an ihren Fäden. Mit einer eigenen Figur, siehe unten, geht es genauso
+(use figure.move)
+(Control kippen :default 0.0 :range [-1.0 1.0] :slew 0.25)
+(Control gehen  :default 0.0 :range [0.0 4.0] :slew 0.4)
+(Control heben  :default 0.0 :range [0.0 1.0] :slew 0.4)
+(Control drehen :default 0.06 :range [-0.5 0.5] :slew 0.3)
+
+(defrecord Punkt (pos Vec3) (width Float))
+(defrecord Strich (curve (Curve Punkt)) (color Color))
+
+; Ein Pinselstrich von a nach b, in der Mitte voll; k gibt jedem Strich seinen eigenen Schwung.
+(defop pinsel [(a Vec3) (b Vec3) (dick Float) (k Int) (farbe Color)] -> Strich
+  (let [s   (float k)
+        weg (* (length (- b a)) (vec3 (* 0.16 (sin (* 2.1 s))) (* 0.08 (cos (* 1.3 s))) (* 0.16 (cos (* 2.9 s)))))]
+    (Strich :color farbe
+            :curve (curve [(Punkt :pos (- a (* 0.3 weg)) :width (* 0.3 dick)) (Punkt :pos (+ (mix a b 0.33) weg) :width dick)
+                           (Punkt :pos (- (mix a b 0.66) (* 0.7 weg)) :width (* 0.8 dick)) (Punkt :pos (+ b (* 0.2 weg)) :width (* 0.2 dick))]))))
+
+(defop faden [(a Vec3) (b Vec3) (dick Float) (farbe Color)] -> Strich
+  (Strich :color farbe :curve (curve [(Punkt :pos a :width dick) (Punkt :pos (mix a b 0.33) :width dick)
+                                      (Punkt :pos (mix a b 0.66) :width dick) (Punkt :pos b :width dick)])))
+
+; Drei Farben übereinander auf jedem Knochen.
+(defop gemalt [(m Model) (w (List Pose))] -> (List Strich)
+  (fold (list Strich) (range (count m.joints)) (fn [alle i]
+    (match (at m.joints i)
+      ((None) alle)
+      ((Some j) (if (< j.parent 0) alle
+        (let [a (or-else (at w j.parent) (pose)) b (or-else (at w i) (pose)) l (length (- b.pos a.pos))]
+          (append alle (for-each [k [0 1 2]]
+            (pinsel a.pos b.pos (* (- 0.42 (* 0.08 (float k))) (if (= j.name "mixamorig:HeadTop_End") 0.45 (min 0.3 l))) (+ (* 3 i) k)
+                    (cond ((= k 0) (rgb 0.10 0.20 0.42)) ((= k 1) (rgb 0.72 0.10 0.06)) :else (rgb 0.95 0.55 0.14))))))))))))
+
+(let [m     (puppet (rgb 1.0 1.0 1.0))        ; oder: (Model figur :file "meine.fbx") oben und hier (model figur)
+      kipp  (control kippen) hebe (control heben)
+      w     (marionette m kipp (control gehen) hebe)
+      ort   (fn [n] (let [p (hang w m n)] p.pos))
+      ; Das Kreuz über ihr, gekippt wie der Regler
+      kreuz (pose :pos (vec3 0.0 (+ 2.25 (* 0.2 hebe)) 0.05) :rot (turn (vec3 0.0 0.0 1.0) (* 0.5 kipp)))
+      an    (fn [x z] (place kreuz (vec3 x 0.0 z)))
+      grau  (rgb 0.5 0.5 0.56) holz (rgb 0.55 0.36 0.18)
+      faeden [(faden (an -0.55 0.0) (an 0.55 0.0) 0.035 holz) (faden (an 0.0 -0.25) (an 0.0 0.3) 0.035 holz)
+              (faden (an 0.5 0.0) (ort "mixamorig:LeftHand") 0.006 grau) (faden (an -0.5 0.0) (ort "mixamorig:RightHand") 0.006 grau)
+              (faden (an 0.2 0.0) (ort "mixamorig:LeftLeg") 0.006 grau) (faden (an -0.2 0.0) (ort "mixamorig:RightLeg") 0.006 grau)
+              (faden (an 0.0 0.0) (ort "mixamorig:HeadTop_End") 0.006 grau)]]
+  (over (fill (rel 1.0) (rgb 0.86 0.83 0.76))
+    (draw-strokes (append faeden (gemalt m w)) :depth false :camera (view m :turns (control drehen) :zoom 0.75 :rise 0.2))))

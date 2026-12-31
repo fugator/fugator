@@ -1,0 +1,28 @@
+; Zeigt figure.move: links eine Holzpuppe an drei Fädengriffen, rechts eine, die winkt
+(use figure.move)
+(Control kippen  :default 0.3 :range [-1.0 1.0] :slew 0.2)
+(Control gehen   :default 0.2 :range [0.0 1.0])
+(Control heben   :default 0.0 :range [0.0 1.0] :slew 0.3)
+(Control winken  :default 0.5 :range [0.0 1.0] :slew 0.2)
+(Control drehen  :default 0.05 :range [-0.5 0.5] :slew 0.2)
+
+(defrecord Punkt (pos Vec3) (width Float))
+(defrecord Faden (curve (Curve Punkt)) (color Color))
+
+(let [m      (puppet (rgb 0.8 0.45 0.2))
+      ; Ganze Figur mit drei Griffen
+      links  (show-figure (marionette m (control kippen) (control gehen) (control heben)) m :turns (control drehen))
+      ; Einzeln: die Ruhelage, ein Arm oben, den Kopf geneigt, beides gemischt. dance bleibt ohne Bewegung in der Ruhelage
+      oben   (|> (rest m)
+                 (pull m "mixamorig:LeftHand" (vec3 0.3 1.8 0.2) :knee -1.0)
+                 (bend m "mixamorig:Head" :z -0.05))
+      steht  (stand (blend-poses (dance m 0.0) oben (control winken)) m)
+      ; Der Faden hängt an der Hand; view gibt denselben Blick
+      hand   (hang steht m "mixamorig:LeftHand")
+      weg    (fn [k] (Punkt :pos (+ hand.pos (vec3 0.0 (* 0.4 k) 0.0)) :width 0.01))
+      faden  (draw-strokes [(Faden :curve (curve [(weg 0.0) (weg 1.0) (weg 2.0) (weg 3.0)]) :color (rgb 0.6 0.6 0.65))]
+               :camera (view m :turns (control drehen)))
+      rechts (over (show-figure steht m :turns (control drehen)) faden)]
+  (generate (rel 1.0) (fn [p]
+    (let [x (+ p.uv.x -0.5)]
+      (if (< x 0.0) (sample links (vec2 (+ x 0.75) p.uv.y)) (sample rechts (vec2 (+ x 0.25) p.uv.y)))))))

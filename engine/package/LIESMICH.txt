@@ -84,6 +84,14 @@ FERTIGE SIMULATIONEN
   MIDI-Pult oder ein Sensor. Für eigene Simulationen gibt es die Teile daraus, dazu sim.near (wer ist in der Nähe?),
   sim.forces (Kräfte) und sim.view (Punkte und Kugeln zeichnen). Zu jeder Datei gibt es eine Show in beispiele-nodes.
 
+FIGUREN UND MARIONETTEN
+  7-marionette im Ordner beispiele ist eine gemalte Marionette an Fäden, geführt mit drei Griffen: kippen, gehen, heben.
+  Das macht der Node marionette aus figure.move im Ordner nodes. Er führt auch eine eigene Figur: die Datei neben die
+  Show legen, oben (Model figur :file "meine.fbx") schreiben und statt der Holzpuppe (model figur) nehmen. Gelesen
+  werden FBX und glTF (.fbx, .gltf, .glb), eine USD-Datei vorher in Blender als glTF speichern. Eine Figur aus Mixamo
+  geht so, wie sie ist. Was die anderen Nodes tun (tanzen lassen, einen Arm beugen, eine Hand an einen Ort
+  ziehen, etwas daran hängen), steht in nodes\figure-move.fuga, und die Show dazu liegt in beispiele-nodes.
+
 EIGENE NODES FÜR ALLE SHOWS
   Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
   liegt, und im Graphen steht es in der Liste der Nodes. Wie eine solche Datei aussieht, steht in

@@ -1,0 +1,213 @@
+; Figuren mit Skelett: tanzen lassen, einzelne Gelenke drehen, an Fäden ziehen und zeichnen
+(module figure.move :private [joint-at parent-of around back turned aim picture-of skin moved lit high low sideways hand-at limb wide stick side-of])
+
+; Der Platz eines Gelenks nach seinem Namen, -1 wenn es keins gibt.
+(defop joint-at [(m Model) (name String)] -> Int
+  (fold -1 (range (count m.joints)) (fn [k i]
+    (match (at m.joints i) ((Some j) (if (= j.name name) i k)) ((None) k)))))
+
+(defop parent-of [(m Model) (k Int)] -> Int
+  (match (at m.joints k) ((Some j) j.parent) ((None) -1)))
+
+; Die Ruhelage: jedes Gelenk so, wie die Datei es hinstellt
+(defop rest [(m Model)] -> (List Pose)
+  (for-each [j m.joints] j.rest))
+
+; Eine Bewegung aus der Datei, nach dem Ende wieder von vorn. time: Sekunden, which: die wievielte, von 0 an
+(defop dance [(m Model) (time Float) :which (which Int :default 0)] -> (List Pose)
+  (match (at m.motions which)
+    ((Some b) (or-else (at b.poses (round-int (/ time (seconds b.step))) :edge :wrap) (list Pose)))
+    ((None) (for-each [j m.joints] j.rest))))
+
+; Mischt zwei Haltungen. amount: 0 ist die erste, 1 die zweite
+(defop blend-poses [(a (List Pose)) (b (List Pose)) (amount Float)] -> (List Pose)
+  (let [k (clamp amount 0.0 1.0)]
+    (for-each [i (range (count a))]
+      (let [p (or-else (at a i) (pose)) q (or-else (at b i) p)
+            s (if (< (+ (* p.rot.w q.rot.w) (* p.rot.x q.rot.x) (* p.rot.y q.rot.y) (* p.rot.z q.rot.z)) 0.0) (- k) k)
+            w (+ (* (- 1.0 k) p.rot.w) (* s q.rot.w)) x (+ (* (- 1.0 k) p.rot.x) (* s q.rot.x))
+            y (+ (* (- 1.0 k) p.rot.y) (* s q.rot.y)) z (+ (* (- 1.0 k) p.rot.z) (* s q.rot.z))
+            l (max 0.000001 (sqrt (+ (* w w) (* x x) (* y y) (* z z))))]
+        (pose :pos (mix p.pos q.pos k) :scale (mix p.scale q.scale k)
+              :rot (Quat :w (/ w l) :x (/ x l) :y (/ y l) :z (/ z l)))))))
+
+; Dreht ein Gelenk weiter, um seine drei Achsen; 1 ist einmal rundum
+(defop bend [(p (List Pose)) (m Model) (name String)
+             :x (x Float :default 0.0) :y (y Float :default 0.0) :z (z Float :default 0.0)] -> (List Pose)
+  (let [k (joint-at m name)
+        q (turned (turned (turn (vec3 0.0 0.0 1.0) (* tau z)) (turn (vec3 0.0 1.0 0.0) (* tau y)))
+                  (turn (vec3 1.0 0.0 0.0) (* tau x)))]
+    (for-each [i (range (count p))]
+      (let [l (or-else (at p i) (pose))]
+        (if (= i k) (with l :rot (turned l.rot q)) l)))))
+
+(defop around [(p (List Pose)) (k Int) (q Quat)] -> (List Pose)
+  (for-each [i (range (count p))]
+    (let [l (or-else (at p i) (pose))] (if (= i k) (with l :rot q) l))))
+
+(defop back [(q Quat)] -> Quat (Quat :w q.w :x (- q.x) :y (- q.y) :z (- q.z)))
+(defop turned [(a Quat) (b Quat)] -> Quat (let [p (compose (pose :rot a) (pose :rot b))] p.rot))
+
+; Die kleinste Drehung von der Richtung a zur Richtung b.
+(defop aim [(a Vec3) (b Vec3)] -> Quat
+  (let [n (normalize a) m (normalize b) c (cross n m) w (+ 1.0 (dot n m))
+        l (sqrt (+ (* w w) (dot c c)))]
+    (if (< l 0.0001) (Quat :w 1.0 :x 0.0 :y 0.0 :z 0.0)
+      (Quat :w (/ w l) :x (/ c.x l) :y (/ c.y l) :z (/ c.z l)))))
+
+; Zieht ein Gelenk wie an einem Faden an einen Ort, die zwei darüber folgen. knee: 1 beugt nach vorn wie ein Knie,
+; -1 nach hinten wie ein Ellbogen
+(defop pull [(p (List Pose)) (m Model) (name String) (to Vec3)
+             :knee (knee Float :default 1.0)] -> (List Pose)
+  (let [kc (joint-at m name)
+        w  (stand p m)
+        kb (parent-of m kc) ka (parent-of m kb)
+        wa (or-else (at w ka) (pose)) wb (or-else (at w kb) (pose)) wc (or-else (at w kc) (pose))
+        ab (- wb.pos wa.pos) bc (- wc.pos wb.pos)
+        l1 (length ab) l2 (length bc)
+        u  (normalize (- to wa.pos))
+        d  (min (max (length (- to wa.pos)) (+ 0.001 (abs (- l1 l2)))) (- (+ l1 l2) 0.001))
+        x  (/ (+ (- (* l1 l1) (* l2 l2)) (* d d)) (* 2.0 d))
+        h  (sqrt (max 0.0 (- (* l1 l1) (* x x))))
+        g  (+ (* 0.2 ab) (* (* l1 knee) (vec3 0.0 0.0 1.0)))
+        s  (- g (* (dot g u) u))
+        v  (normalize (if (< (length s) 0.001) (+ s (vec3 0.0 0.0 0.01)) s))
+        b2 (+ (* x u) (* h v))
+        qa (aim ab b2)
+        na (turned qa wa.rot)
+        qb (aim (place (pose :rot qa) bc) (- (* d u) b2))
+        nb (turned qb (turned qa wb.rot))
+        top (or-else (at w (parent-of m ka)) (pose))]
+    (if (< ka 0) p
+      (around (around p ka (turned (back top.rot) na)) kb (turned (back na) nb)))))
+
+; Stellt die Figur in den Raum. x, y und z: wohin, lean: wie weit sie zur Seite kippt, turns: wie weit sie sich dreht
+(defop stand [(p (List Pose)) (m Model) :x (x Float :default 0.0) :y (y Float :default 0.0) :z (z Float :default 0.0)
+              :lean (lean Float :default 0.0) :turns (turns Float :default 0.0)] -> (List Pose)
+  (let [root (pose :pos (vec3 x y z) :rot (turned (turn (vec3 0.0 0.0 1.0) (* tau lean)) (turn (vec3 0.0 1.0 0.0) (* tau turns))))]
+    (fold (list Pose) (range (count m.joints)) (fn [done i]
+      (match (at m.joints i)
+        ((Some j) (append done [(compose (or-else (at done j.parent) root) (or-else (at p i) j.rest))]))
+        ((None) done))))))
+
+; Wo ein Gelenk im Raum steht, um etwas daran zu hängen
+(defop hang [(w (List Pose)) (m Model) (name String)] -> Pose
+  (or-else (at w (joint-at m name)) (pose)))
+
+; Das Bild auf einem Teil, weiß wo die Datei keins hat.
+(defop picture-of [(m Model) (p Part)] -> (Texture Color)
+  (or-else (at m.images p.image) (fill (pixels 1 1) (rgb 1.0 1.0 1.0))))
+
+; Was jedes Gelenk mit den Ecken eines Teils macht.
+(defop skin [(p Part) (w (List Pose))] -> (List Pose)
+  (for-each [i (range (count p.bind))] (compose (or-else (at w i) (pose)) (or-else (at p.bind i) (pose)))))
+
+(defop moved [(c Corner) (p0 Pose) (p1 Pose) (p2 Pose) (p3 Pose)] -> Corner
+  (with c :pos (+ (* c.w0 (place p0 c.pos)) (* c.w1 (place p1 c.pos)) (* c.w2 (place p2 c.pos)) (* c.w3 (place p3 c.pos)))
+          :normal (+ (* c.w0 (- (place p0 c.normal) p0.pos)) (* c.w1 (- (place p1 c.normal) p1.pos))
+                     (* c.w2 (- (place p2 c.normal) p2.pos)) (* c.w3 (- (place p3 c.normal) p3.pos)))))
+
+(defop lit [(c Color) (normal Vec3) (sun Vec3) (shade Float)] -> Color
+  (let [l (mix 1.0 (max 0.0 (dot (normalize normal) (normalize sun))) shade)]
+    (rgba (* l c.r) (* l c.g) (* l c.b) c.a)))
+
+(defop high [(w (List Pose))] -> Vec3
+  (fold (vec3 -100000.0 -100000.0 -100000.0) w (fn [a p] (vec3 (max a.x p.pos.x) (max a.y p.pos.y) (max a.z p.pos.z)))))
+(defop low [(w (List Pose))] -> Vec3
+  (fold (vec3 100000.0 100000.0 100000.0) w (fn [a p] (vec3 (min a.x p.pos.x) (min a.y p.pos.y) (min a.z p.pos.z)))))
+
+; Die Kamera von show-figure, um Fäden oder anderes im selben Blick zu zeichnen. Sie richtet sich nach den Gelenken in der
+; Ruhelage und lässt Platz für das, was über sie hinausragt, wie Kopf und Schnauze. rise: wie weit der Blick höher rückt
+(defop view [(m Model) :turns (turns Float :default 0.05) :zoom (zoom Float :default 1.0) :rise (rise Float :default 0.0)] -> Camera
+  (let [still (stand (list Pose) m) top (high still) floor-at (low still)
+        span (- top floor-at) size (max 0.001 (max span.x (max (* 1.1 span.y) (* 1.4 span.z))))
+        middle (+ (* 0.5 (+ top floor-at)) (vec3 0.0 (+ (* 0.1 span.y) (* rise size)) 0.0))
+        far-off (/ (* 1.9 size) (max 0.05 zoom))]
+    (camera :eye (+ middle (vec3 (* far-off (sin (* tau turns))) (* 0.15 far-off) (* far-off (cos (* tau turns)))))
+            :target middle :up (vec3 0.0 1.0 0.0) :fov 40.0)))
+
+; Zeichnet die Figur mitten ins Bild, wie groß ihre Datei sie auch macht. turns: von welcher Seite, zoom: näher heran,
+; unter 1 weiter weg, shade: wie dunkel die Seite ohne Licht ist, light: woher das Licht kommt. Ein Teil hängt an
+; höchstens 128 Gelenken
+(defop show-figure [(w (List Pose)) (m Model) :turns (turns Float :default 0.05) :zoom (zoom Float :default 1.0)
+                    :shade (shade Float :default 0.6) :light (light Float :default 0.1)] -> (Texture Color)
+  (let [cam (view m :turns turns :zoom zoom) sun (vec3 (sin (* tau light)) 1.0 (cos (* tau light)))
+        empty (draw (mesh (list Corner)) :size (rel 1.0) :camera cam :depth true
+                :vertex (fn [c _] c) :fragment (fn [f _] (rgb 0.0 0.0 0.0)))
+        drawn (fold empty m.parts (fn [z a]
+          (let [h (bounded (skin a w) 128) i (picture-of m a)]
+            (draw a.mesh :into z :camera cam :depth true
+              :vertex (fn [c _] (moved c (or-else (at h c.j0) (pose)) (or-else (at h c.j1) (pose))
+                                         (or-else (at h c.j2) (pose)) (or-else (at h c.j3) (pose))))
+              :fragment (fn [f _] (lit (* a.color (sample i f.uv :edge :wrap)) f.normal sun shade))))))]
+    drawn.color))
+
+; Eine Marionette mit drei Griffen: tilt kippt das Kreuz (-1 bis 1), walk geht (1 ist ein Doppelschritt), lift hebt sie
+; hoch (0 bis 1). Eine Figur aus Mixamo geht so, wie sie ist; bei anderen nennt man die fünf Gelenke mit ihrem Namen.
+; Wie sie in einer Datei heißen, sagt (for-each [j m.joints] j.name)
+(defop marionette [(m Model) (tilt Float) (walk Float) (lift Float)
+                   :head (head String :default "mixamorig:Head")
+                   :left-hand (left-hand String :default "mixamorig:LeftHand") :right-hand (right-hand String :default "mixamorig:RightHand")
+                   :left-foot (left-foot String :default "mixamorig:LeftFoot") :right-foot (right-foot String :default "mixamorig:RightFoot")] -> (List Pose)
+  (let [still (stand (list Pose) m) tall (let [a (high still) b (low still)] (- a.y b.y))
+        stride (sin (* tau walk))
+        left (sideways m still left-hand) right (sideways m still right-hand)
+        x (* -0.04 tall tilt) y (* tall (- (* 0.14 lift) (* 0.02 (abs stride)))) lean (* -0.02 tilt)
+        out (invert (pose :pos (vec3 x y 0.0) :rot (turn (vec3 0.0 0.0 1.0) (* tau lean))))
+        hand (fn [p name side up] (pull p m name (place out (hand-at m still name side tall up)) :knee -1.0))
+        foot (fn [p name ahead]
+          (let [f (hang still m name)]
+            (pull p m name (place out (+ f.pos (vec3 0.0 (* tall (+ (* 0.1 lift) (* 0.06 (max 0.0 ahead)))) (* 0.12 tall ahead)))))))]
+    (|> (for-each [j m.joints] j.rest)
+        (bend m head :y (* 0.06 tilt) :z (* 0.02 stride))
+        (hand left-hand left (+ (max 0.0 (* tilt left)) (* 0.25 lift) (* 0.12 stride)))
+        (hand right-hand right (+ (max 0.0 (* tilt right)) (* 0.25 lift) (* -0.12 stride)))
+        (foot left-foot stride)
+        (foot right-foot (- stride))
+        (stand m :x x :y y :lean lean))))
+
+; Auf welcher Seite der Figur ein Gelenk liegt, 1 oder -1.
+(defop sideways [(m Model) (still (List Pose)) (name String)] -> Float
+  (let [a (high still) b (low still) p (hang still m name)] (if (< p.pos.x (* 0.5 (+ a.x b.x))) -1.0 1.0)))
+
+; Wohin der Faden eine Hand zieht. up: 0 hängt sie, 1 ist sie oben
+(defop hand-at [(m Model) (still (List Pose)) (name String) (side Float) (tall Float) (up Float)] -> Vec3
+  (let [k (parent-of m (joint-at m name))
+        a (or-else (at still (parent-of m k)) (pose)) b (or-else (at still k) (pose)) c (hang still m name)
+        l (+ (length (- b.pos a.pos)) (length (- c.pos b.pos)))]
+    (+ a.pos (* l (vec3 (* side (+ 0.3 (* 0.3 up))) (+ -0.85 (* 1.4 up)) 0.25)))))
+
+; Eine einfache Holzpuppe zum Ausprobieren, ohne Datei
+(defop puppet [(color Color)] -> Model
+  (let [joints [(limb "hip" -1 0.0 0.9 0.0)
+                (limb "chest" 0 0.0 0.35 0.0) (limb "neck" 1 0.0 0.17 0.0) (limb "mixamorig:Head" 2 0.0 0.08 0.0) (limb "mixamorig:HeadTop_End" 3 0.0 0.22 0.0)
+                (limb "arm-l" 1 0.2 0.12 0.0) (limb "elbow-l" 5 0.27 0.0 0.0) (limb "mixamorig:LeftHand" 6 0.26 0.0 0.0)
+                (limb "arm-r" 1 -0.2 0.12 0.0) (limb "elbow-r" 8 -0.27 0.0 0.0) (limb "mixamorig:RightHand" 9 -0.26 0.0 0.0)
+                (limb "leg-l" 0 0.1 -0.05 0.0) (limb "mixamorig:LeftLeg" 11 0.0 -0.4 0.0) (limb "mixamorig:LeftFoot" 12 0.0 -0.4 0.0) (limb "toe-l" 13 0.0 -0.03 0.16)
+                (limb "leg-r" 0 -0.1 -0.05 0.0) (limb "mixamorig:RightLeg" 15 0.0 -0.4 0.0) (limb "mixamorig:RightFoot" 16 0.0 -0.4 0.0) (limb "toe-r" 17 0.0 -0.03 0.16)]
+        bare (Model :joints joints :motions (list Motion) :parts (list Part) :images (list (Texture Color)))
+        still (stand (list Pose) bare)]
+    (with bare :parts [(Part :mesh (mesh (fold (list Corner) (range (count joints)) (fn [all i]
+                                     (match (at joints i)
+                                       ((Some j) (if (< j.parent 0) all (append all (stick still i j.parent (wide j.name)))))
+                                       ((None) all)))))
+                             :bind (for-each [p still] (invert p)) :color color :image -1)])))
+
+(defop limb [(name String) (parent Int) (x Float) (y Float) (z Float)] -> Joint
+  (Joint :name name :parent parent :rest (pose :pos (vec3 x y z))))
+
+(defop wide [(name String)] -> Float
+  (cond ((= name "mixamorig:HeadTop_End") 0.11) ((= name "chest") 0.1) :else 0.045))
+
+; Ein Holzstab vom Gelenk from zum Gelenk to, in der Mitte dicker: zwölf Dreiecke.
+(defop stick [(still (List Pose)) (to Int) (from Int) (wide Float)] -> (List Corner)
+  (let [a (or-else (at still from) (pose)) b (or-else (at still to) (pose))
+        u (normalize (- b.pos a.pos)) s (normalize (cross u (if (< (abs u.z) 0.9) (vec3 0.0 0.0 1.0) (vec3 1.0 0.0 0.0)))) t (cross u s)
+        ring (fn [k] (+ (mix a.pos b.pos 0.4) (* wide (+ (* (cos (* 0.16666667 tau (float k))) s) (* (sin (* 0.16666667 tau (float k))) t)))))]
+    (fold (list Corner) (range 6) (fn [all k]
+      (append (append all (side-of a.pos (ring (+ k 1)) (ring k) from)) (side-of b.pos (ring k) (ring (+ k 1)) from))))))
+
+(defop side-of [(a Vec3) (b Vec3) (c Vec3) (k Int)] -> (List Corner)
+  (let [n (normalize (cross (- b a) (- c a)))]
+    (for-each [p [a b c]]
+      (Corner :pos p :normal n :uv (vec2 0.0 0.0) :j0 k :j1 0 :j2 0 :j3 0 :w0 1.0 :w1 0.0 :w2 0.0 :w3 0.0))))
