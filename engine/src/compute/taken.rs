@@ -634,21 +634,63 @@ fn goes_unasked(raster: &Raster, held: &Raster) -> bool {
     raster.size == held.size && is_to_tell(raster.texels()) && is_a_finite_raster(held)
 }
 
-/// Whether some of these values are such rasters, and of no other one that computes only a device can say whether it is finite.
+/// Whether some of these values are such rasters, or records with one, and of no other raster in the lanes that compute only a
+/// device can say whether it is finite.
 fn go_unasked(new: &Column, held: Option<&Column>) -> bool {
-    let (Data::Raster(rasters), Some(held)) = (&new.data, held) else {
-        return false;
-    };
-    let Data::Raster(others) = &held.data else {
-        return false;
-    };
-    let mut lanes = (0..rasters.len())
-        .filter(|&lane| new.active[lane] && is_to_tell(rasters[lane].texels()))
-        .peekable();
-    let goes = |lane: usize| {
-        held.active.get(lane) == Some(&true) && goes_unasked(&rasters[lane], &others[lane])
-    };
-    lanes.peek().is_some() && lanes.all(goes)
+    let is_held = |lane: usize| held.is_some_and(|held| held.active.get(lane) == Some(&true));
+    let on = (0..new.active.len()).filter(|&lane| new.active[lane]);
+    let lanes: Vec<(usize, bool)> = on.map(|lane| (lane, is_held(lane))).collect();
+    held.and_then(|held| some_go_unasked(&new.data, &held.data, &lanes)) == Some(true)
+}
+
+/// Whether one of the rasters in these lanes is such a one; none where the device has to tell of one. Beside each lane stands
+/// whether something is held there.
+fn some_go_unasked(new: &Data, held: &Data, lanes: &[(usize, bool)]) -> Option<bool> {
+    match (new, held) {
+        (Data::Raster(rasters), Data::Raster(others)) => {
+            let mut to_tell = lanes
+                .iter()
+                .filter(|&&(lane, _)| is_to_tell(rasters[lane].texels()))
+                .peekable();
+            let is_one = to_tell.peek().is_some();
+            let mut goes = to_tell
+                .map(|&(lane, is_held)| is_held && goes_unasked(&rasters[lane], &others[lane]));
+            goes.all(|goes| goes).then_some(is_one)
+        }
+        (Data::Record(of), Data::Record(_)) if of.names().of != Of::Map => {
+            let fields = new.fields().iter().zip(held.fields());
+            let mut each = fields.map(|(new, held)| some_go_unasked(new, held, lanes));
+            each.try_fold(false, |any, one| Some(any | one?))
+        }
+        _ => {
+            let mut on = vec![false; new.len()];
+            lanes.iter().for_each(|&(lane, _)| on[lane] = true);
+            (!new.has_away(&on)).then_some(false)
+        }
+    }
+}
+
+/// Whether one of the rasters in these lanes, also one in a record, is one of which only a device can say whether it is finite.
+fn has_one_to_tell(data: &Data, active: &[bool]) -> bool {
+    match data {
+        Data::Raster(of) => {
+            let mut on = of.iter().zip(active).filter(|&(_, &on)| on);
+            on.any(|(of, _)| is_to_tell(of.texels()))
+        }
+        Data::Record(of) if of.names().of != Of::Map => {
+            of.fields().iter().any(|part| has_one_to_tell(part, active))
+        }
+        _ => false,
+    }
+}
+
+/// Whether these values are rasters or records with some.
+fn are_of_rasters(data: &Data) -> bool {
+    match data {
+        Data::Raster(_) => true,
+        Data::Record(of) if of.names().of != Of::Map => of.fields().iter().any(are_of_rasters),
+        _ => false,
+    }
 }
 
 /// Whether one lies in a raster. A body asks this of the same raster for each part of its texels, so that they are looked
@@ -686,11 +728,7 @@ pub(super) fn is_finite(data: &Data, active: &[bool]) -> bool {
 /// Whether a number that is not finite can lie in these lanes: it says so, too, where only a device knows it, so that nobody waits
 /// for that.
 pub(super) fn can_have_others(data: &Data, active: &[bool]) -> bool {
-    let is_away = |rasters: &Vec<Raster>| {
-        let mut on = rasters.iter().zip(active).filter(|&(_, &on)| on);
-        on.any(|(of, _)| is_to_tell(of.texels()))
-    };
-    matches!(data, Data::Raster(of) if is_away(of)) || !is_finite(data, active)
+    has_one_to_tell(data, active) || !is_finite(data, active)
 }
 
 /// Whether a part lies in the lanes of a cell that was never finite there.
@@ -742,8 +780,7 @@ pub(super) fn holds_nothing(data: &Data, lane: usize) -> bool {
 /// What a cell with a guard takes of these values, where it holds the others; none where it takes them as they are.
 pub(super) fn taken<'c>(new: &Column, old: impl FnOnce() -> Option<&'c Column>) -> Option<Data> {
     let old = LazyCell::new(old);
-    let is_away =
-        matches!(&new.data, Data::Raster(of) if of.iter().any(|of| is_to_tell(of.texels())));
+    let is_away = has_one_to_tell(&new.data, &new.active);
     if !(is_away && go_unasked(new, *old)) && is_finite(&new.data, &new.active) {
         return None;
     }
@@ -963,10 +1000,10 @@ impl Walk<'_, '_, '_> {
         let Some(data) = taken(&column, held) else {
             return column;
         };
-        match &data {
-            // It stands as long as the cell holds it.
-            Data::Raster(_) => self.settles.insert(at),
-            _ => self.strays.insert(at),
+        // It stands as long as the cell holds it.
+        match are_of_rasters(&data) {
+            true => self.settles.insert(at),
+            false => self.strays.insert(at),
         };
         Arc::new(Column {
             data: shown(data, &column),

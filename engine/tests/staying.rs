@@ -302,9 +302,23 @@ const BEHIND: [&str; 11] = [
     "(let [xs (for-each [k (range 2)] (delay (* z (float k)) 0.05))] (or-else (at xs 1) b))",
 ];
 
+/// The same where the cell holds a record of rasters, also one in another one and one with a number beside them.
+const IN_RECORDS: [&str; 6] = [
+    "(let [o (prev s (W :a b :b b)) s (W :a (+ (* 0.5 o.a) z) :b (+ (* 0.5 o.b) o.a))] (+ s.a s.b))",
+    "(let [s (moved (prev s (W :a b :b b)) z r)] (- s.a s.b))",
+    "(let [o (prev s (D :w (W :a b :b r) :n 1.0)) u o.w
+           s (D :w (W :a (+ (* 0.5 u.a) z) :b (+ (* 0.5 u.b) r)) :n (/ 1.0 (float (- t 4)))) w s.w]
+       (* s.n (+ w.a w.b)))",
+    "(let [xs (for-each [k (range 3)] (let [s (moved (prev s (W :a b :b r)) (if (= k 1) z r) r)] (+ s.a s.b)))] (at xs 1))",
+    "(let [s (if (> (mod t 5) 0) (moved (prev s (W :a b :b b)) z r) (W :a r :b b))] (+ s.a s.b))",
+    "(let [o (delay (W :a z :b r) 0.05)] (+ o.a o.b))",
+];
+
 fn feedback(of: &str) -> String {
     format!(
         "(defrecord P (a Float) (v Vec2) (n Int)) (defenum E (One) (Two (x Float)))
+         (defrecord W (a (Texture Float)) (b (Texture Float))) (defrecord D (w W) (n Float))
+         (defop moved [(o W) (z (Texture Float)) (r (Texture Float))] -> W (W :a (+ (* 0.5 o.a) z) :b (- (* 0.5 o.b) (* 0.25 o.a))))
          (defop trail [(a (Texture Float)) (r (Texture Float))] -> (Texture Float) (+ (* 0.5 a) r))
          (defop sum-of [(all (List (Texture Float))) (b (Texture Float))] -> (Texture Float) (fold b all (fn [a x] (+ a x))))
          (let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ (float t) p.uv.x))) b (generate (rel 1.0) (fn [p] p.uv.y))
@@ -317,7 +331,7 @@ fn feedback(of: &str) -> String {
 /// for that. Once all that the cell holds is finite the kernel keeps it itself, and nobody asks.
 #[test]
 fn nobody_asks_whether_a_cell_keeps_something() {
-    for of in FEEDBACKS.into_iter().chain(BEHIND) {
+    for of in FEEDBACKS.into_iter().chain(BEHIND).chain(IN_RECORDS) {
         let text = feedback(of);
         let program = not_finite::program(&text);
         let asked_in = |mut device: Keeps, ticks| {
