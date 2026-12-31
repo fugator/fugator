@@ -163,17 +163,39 @@ fn what_is_nested_on_the_top_level_stays() {
         // So a `let` goes in which one of several was all there was.
         (
             "(output decke a)\n(let [b (blur a)\n      c (tint b)]\n  «(output wand (fade b c))»)",
-            "(let [b (blur a) c (tint b) fade1 (fade b c)] (output decke a))",
+            "(let [b (blur a)\n      c (tint b)\n      fade1 (fade b c)]\n  (output decke a))",
         ),
         (
             "(let [b (blur a)] (let [c (tint b)] «(output wand c)»))\n(let [b 1] (output decke b))",
-            "(let [b (blur a) c (tint b)] (let [b 1] (output decke b)))",
+            "(let [b (blur a)] (let [c (tint b)] (let [b 1] (output decke b))))",
         ),
         ("(let [b 1] «(* b 2)»)\n3", "(let [b 1] 3)"),
+        // With all that is said in it, and also where it stands behind the others.
+        (
+            "(output decke a)\n\n; Nebel\n(let [; dicht\n      b (blur a) ; weich\n      ; blau\n      c (tint b)]\n    «(output wand c)»)",
+            "(let [; dicht\n      b (blur a) ; weich\n      ; blau\n      c (tint b)]\n    (output decke a))\n\n; Nebel\n",
+        ),
+        // An inner name can hide another one that is read outside of it.
+        (
+            "(defop f [] -> Int 5)\n(let [a (f)] (let [f 2] «(output wand (+ a f))»))\n3",
+            "(defop f [] -> Int 5)\n(let [a (f)] (let [f 2 add1 (+ a f)] 3))",
+        ),
+        (
+            "(let [b 1] «(output wand b)»)\n(let [c 2\n      d 3]\n  (output decke c d))",
+            "(let [b 1]\n  (let [c 2\n        d 3]\n    (output decke c d)))",
+        ),
         // Not where its names mean something else there, and not where nothing stays beside it.
         (
             "(let [b (blur a)] «(output wand b)»)\n(output decke b)",
             "(let [b (blur a)] _)\n(output decke b)",
+        ),
+        (
+            "(let [n (+ (prev n 0) 1)] «(output wand n)»)\n(let [n (+ (prev n 0) 2)] (output decke n))",
+            "(let [n (+ (prev n 0) 1)] _)\n(let [n (+ (prev n 0) 2)] (output decke n))",
+        ),
+        (
+            "(let [b 1] «(output wand b)»)\n(let [b (let [c b] 1)] (output decke b))",
+            "(let [b 1] _)\n(let [b (let [c b] 1)] (output decke b))",
         ),
         (
             "(let [b (blur a)] «(output wand b)»)",

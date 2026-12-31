@@ -15,9 +15,17 @@ use crate::scope::CORE_FORMS;
 pub(super) fn written(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
     let tree = alone(text)?;
     let meanings = Meanings::of(&tree);
-    let mut draft = Draft::new(text, &meanings);
-    draft.gesture(gesture)?;
-    draft.change()
+    let write = |takes_along: bool| {
+        let mut draft = Draft::new(text, &meanings);
+        draft.takes_along = takes_along;
+        draft.gesture(gesture)?;
+        draft.change()
+    };
+    match write(true) {
+        // Around another expression a name would mean something else there, so the `let` stays where it is.
+        Err(Refusal::Taken(_)) if matches!(gesture, Gesture::Delete { .. }) => write(false),
+        written => written,
+    }
 }
 
 /// What nodes read from outside, in the order they read it, and in whose place a call of a definition with them would stand.
@@ -695,27 +703,16 @@ impl Draft<'_, '_> {
             }
         };
         let whole = self.whole(node);
-        let lets = match through {
-            None => self.lets_that_go(whole),
-            Some(_) => Vec::new(),
-        };
-        let gone = lets.last().copied().unwrap_or(whole);
-        let is_beside_others = through.is_none() && self.body_of(gone).len() > 1;
-        let other = is_beside_others.then(|| self.other_home(gone)).flatten();
-        if let Some(home) = other {
-            for &form in lets.iter().rev() {
-                for (name, value) in self.pairs(form) {
-                    let [name, value] = [name, value].map(|of| Piece::Old(self.range(of)));
-                    self.bind(home, name, vec![value])?;
-                }
-            }
-        }
+        // What is nested goes into such a `let` as always, and that around another expression.
+        let around = through.is_none().then(|| self.goes_with(whole)).flatten();
+        let is_beside_others = through.is_none() && self.body_of(whole).len() > 1;
+        let other = is_beside_others.then(|| self.other_home(whole)).flatten();
         let home = other.or_else(|| self.meanings.home(whole));
         if stage {
             let chain = self.tree.around(node).ok_or(Refusal::Chain)?;
             let before = self.tree.children(chain)[self.tree.number(node) - 1];
             if self.holds_a_node(before) {
-                let is_gone = is_beside_others && self.is_an_effect(gone);
+                let is_gone = is_beside_others && self.is_an_effect(whole);
                 match home.filter(|_| is_gone || other.is_some()) {
                     Some(home) => self.name_at(home, before, None, None)?,
                     None => self.name(before, None, None)?,
@@ -733,7 +730,10 @@ impl Draft<'_, '_> {
                 self.cut(self.range(reader), vec![Piece::new("_")]);
             }
             self.unbind(form, number);
-        } else if !self.is_an_effect(gone) || !self.stop(gone) {
+        } else if let Some((form, last)) = around {
+            self.put_around(last, form, whole);
+            self.stop(form);
+        } else if !self.is_an_effect(whole) || !self.stop(whole) {
             self.cut(self.wire(whole), vec![Piece::new("_")]);
         }
         Ok(())
@@ -741,19 +741,19 @@ impl Draft<'_, '_> {
 
     /// The body for what is nested in an expression that goes from beside others, where that is a body itself: a step of a
     /// `sequence` (STEP-05), and each expression on the top level (TICK-06). There it is the last one that stays.
-    fn other_home(&self, gone: usize) -> Option<Home> {
-        if let Some(steps) = self.tree.around(gone).filter(|&k| self.holds_steps(k)) {
+    fn other_home(&self, whole: usize) -> Option<Home> {
+        if let Some(steps) = self.tree.around(whole).filter(|&k| self.holds_steps(k)) {
             return self.meanings.home(steps);
         }
-        if self.meanings.slot(gone) != Slot::Top || !self.is_an_effect(gone) {
+        if self.meanings.slot(whole) != Slot::Top || !self.is_an_effect(whole) {
             return None;
         }
-        let last = self.last_beside(gone)?;
+        let last = self.last_beside(whole)?;
         let hides = |node: usize| {
             let name = self.tree.leaf(node).map(before_the_point);
             name.is_some_and(|name| self.binds(last, name))
         };
-        let is_free = self.meanings.is_a_let(last) && !(gone..self.tree.end(gone)).any(hides);
+        let is_free = self.meanings.is_a_let(last) && !(whole..self.tree.end(whole)).any(hides);
         Some(match is_free {
             true => Home::Let {
                 form: last,
@@ -767,40 +767,17 @@ impl Draft<'_, '_> {
         self.body_of(gone).into_iter().rfind(|&k| k != gone)
     }
 
-    /// The `let`s in which an expression is all there is, from the inside out, where they stand on the top level beside others
-    /// and nobody reads what they give. They go with it, and what they bind goes to the last one of the others. None where one
-    /// of their names is another one's there.
-    fn lets_that_go(&self, whole: usize) -> Vec<usize> {
-        let mut lets = Vec::new();
-        let mut gone = whole;
-        while self.meanings.slot(gone) == Slot::Result
-            && self.body_of(gone).len() == 1
-            && let Some(form) = self.tree.around(gone)
-        {
-            lets.push(form);
-            gone = form;
+    /// The outermost of the `let`s in which an expression is all there is, where it stands on the top level beside others and
+    /// nobody reads what it gives, and the last one of these: without the expression the `let` goes around that.
+    fn goes_with(&self, whole: usize) -> Option<(usize, usize)> {
+        let mut form = whole;
+        while self.meanings.slot(form) == Slot::Result && self.body_of(form).len() == 1 {
+            form = self.tree.around(form)?;
         }
-        let is_on_the_top_level = self.meanings.slot(gone) == Slot::Top && self.is_an_effect(gone);
-        let Some(last) = self.last_beside(gone).filter(|_| is_on_the_top_level) else {
-            return Vec::new();
-        };
-        let pairs = lets.iter().flat_map(|&form| self.pairs(form));
-        let binders = pairs.flat_map(|(of, _)| self.meanings.names_in(of).collect::<Vec<_>>());
-        let names = binders.filter_map(|of| self.tree.name(of));
-        let names: Vec<&str> = names.collect();
-        let is_twice = |k: usize| names[..k].contains(&names[k]);
-        let there = last..self.tree.end(last);
-        let means_another = |node: usize| {
-            let name = self.tree.leaf(node).map(before_the_point);
-            let is_from_there =
-                matches!(self.meanings.means(node), Meaning::Bound(of) if there.contains(&of));
-            let is_bound = self.meanings.slot(node) == Slot::Binder;
-            name.is_some_and(|name| names.contains(&name)) && !is_from_there && !is_bound
-        };
-        match (0..names.len()).any(is_twice) || there.clone().any(means_another) {
-            true => Vec::new(),
-            false => lets,
-        }
+        let is_on_the_top_level = self.meanings.slot(form) == Slot::Top && self.is_an_effect(form);
+        let is_one = self.takes_along && form != whole && is_on_the_top_level;
+        let last = self.last_beside(form).filter(|_| is_one)?;
+        Some((form, last))
     }
 
     /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, an
