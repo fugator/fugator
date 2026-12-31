@@ -17,8 +17,8 @@ use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::desk::is_of_the_desk;
 use crate::device::{
-    self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding,
-    THERE,
+    self, CONTENT, Declaration, ELSEWHERE, HEARD, Kind, NAME, PICTURE, Ports, SAMPLES, Shows, Sink,
+    Sounding, THERE,
 };
 use crate::dmx::Protocol;
 use crate::effect::{Goal, SIGNATURES, head_of};
@@ -198,6 +198,7 @@ impl<'a> Walk<'_, 'a> {
         }
         let shows = match kind.ports {
             Ports::Sound => Some(Shows::Sound(index)),
+            Ports::Pictures => Some(Shows::Sent(index)),
             ports => ports.takes_messages().then_some(Shows::Messages(index)),
         };
         if let Some(shows) = shows.filter(|_| is_first) {
@@ -418,11 +419,15 @@ impl<'a> Walk<'_, 'a> {
         let tree = self.tree;
         let is_a =
             |node: usize, kind: Leaf| tree.leaf(node).is_some_and(|text| leaf::kind(text) == kind);
-        let options = [":channels", ":timeout", ":freewheel"];
-        let mut options = options.iter().filter_map(|word| of.option(word));
-        let is_a_camera = of.kind.name == "Camera";
-        options.any(|node| !is_a(node, Leaf::Number))
-            || is_a_camera && device::size_of_the_picture(tree, of.option(":size")).is_none()
+        let sends = of.kind.ports == Ports::Pictures;
+        let numbers = [":channels", ":timeout", ":freewheel"].into_iter();
+        let numbers = numbers.chain(sends.then_some(":fps"));
+        let mut numbers = numbers.filter_map(|word| of.option(word));
+        let has_one_size = sends || of.kind.brings().iter().any(|of| of.name == PICTURE);
+        let name = of.option(NAME).filter(|_| sends);
+        numbers.any(|node| !is_a(node, Leaf::Number))
+            || name.is_some_and(|name| !is_a(name, Leaf::String))
+            || has_one_size && device::size_of_the_picture(tree, of.option(":size")).is_none()
             || of.entries.iter().flatten().any(|entry| {
                 let at = entry.at.is_none_or(|at| match of.kind.ports {
                     Ports::Lamps => device::is_whole(tree, at),
@@ -453,7 +458,7 @@ impl<'a> Walk<'_, 'a> {
         let device = devices.iter().position(|of| of.name == name);
         let shows_a_picture = outside
             .sink(name)
-            .is_some_and(|sink| outside.sinks[sink].shows == Shows::Picture);
+            .is_some_and(|sink| outside.sinks[sink].shows == Shows::Picture); // NDI-09: that of an `NdiOut` is known.
         let is_known = outside.declared.get(name).copied();
         self.out.roles[node] = Role::Status { of: device, status };
         // DEVICE-49, TC-10.
@@ -526,6 +531,7 @@ impl<'a> Walk<'_, 'a> {
                 self.no_port(of),
                 self.no_channel(of),
                 self.no_picture(of),
+                self.no_rate(of),
             ];
             found.extend(
                 not_there
@@ -613,7 +619,16 @@ impl<'a> Walk<'_, 'a> {
         (!is_there && !self.tree.is_blank(written)).then_some(written)
     }
 
-    /// PLUG-08: what stands behind the `:output` of a `Touch` and is no picture of the program.
+    /// NDI-12: what stands behind the `:fps` of an `NdiOut` where no picture would go out.
+    fn no_rate(&self, of: &Declaration) -> Option<usize> {
+        let sends = of.kind.ports == Ports::Pictures;
+        let written = of.option(":fps").filter(|_| sends)?;
+        let text = self.tree.leaf(written)?;
+        let is_above = text.contains(|digit| matches!(digit, '1'..='9')) && !text.starts_with('-');
+        (leaf::kind(text) == Leaf::Number && !is_above).then_some(written)
+    }
+
+    /// PLUG-08: what stands behind the `:output` of a `Touch` and is no picture of the program that a screen shows (NDI-19).
     fn no_picture(&self, of: &Declaration) -> Option<usize> {
         let written = of.option(":output").filter(|_| of.kind.name == "Touch")?;
         if self.tree.is_blank(written) {
@@ -894,7 +909,7 @@ impl<'a> Walk<'_, 'a> {
             .into_iter()
             .filter_map(|sink| match outside.sinks[sink].shows {
                 Shows::Light { device, entry } => Some((device, entry)),
-                Shows::Picture | Shows::Sound(_) | Shows::Messages(_) => None,
+                Shows::Picture | Shows::Sent(_) | Shows::Sound(_) | Shows::Messages(_) => None,
             })
             .collect();
         let mut devices = std::mem::take(&mut self.out.outside.sources.devices);

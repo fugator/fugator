@@ -1,6 +1,6 @@
 //! What reads the pictures, films and sounds of a program that plays, what plays its sound (`87-files`), and what listens
-//! for it and opens the cameras and the devices for MIDI (`86-devices`): the part of the engine that rests on the crates
-//! of ADR-0160, ADR-0173 and ADR-0179.
+//! for it, opens the cameras and the devices for MIDI (`86-devices`), and exchanges pictures over NDI (`99-ndi`): the part
+//! of the engine that rests on the crates of ADR-0160, ADR-0173, ADR-0179 and ADR-0203.
 //!
 //! [`Files`] is given to the engine as its [`Media`]. `README.md` says which files it reads.
 
@@ -19,6 +19,7 @@ mod line;
 mod microphone;
 mod midi;
 mod mixer;
+mod ndi;
 mod pictures;
 mod places;
 mod plan;
@@ -33,13 +34,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use fugator::media::{
-    Camera, Input, Instruments, Line, Media, Microphone, Opened, Opening, Output, SECOND, Sight,
-    Speaker, Synth,
+    Camera, Input, Instruments, Line, Media, Microphone, Opened, Opening, Outlet, Output, SECOND,
+    Sending, Sight, Speaker, Synth,
 };
 use fugator::named::Named;
 use fugator::typeface::Face;
 
-/// Reads files, and opens the outputs for sound, the microphones, the cameras and the devices for MIDI of this computer.
+/// Reads files, and opens the outputs for sound, the microphones, the cameras and the devices for MIDI of this computer, and
+/// reaches the sources of NDI in its network.
 #[derive(Debug, Default)]
 pub struct Files {
     folders: pictures::Folders,
@@ -58,7 +60,9 @@ It reads
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
 hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
 instruments, and a MidiOut plays on one. A Timecode hears LTC on a channel of a microphone, or MIDI
-timecode from an instrument.";
+timecode from an instrument. An NdiIn takes in the pictures of a source of NDI in the network, and an
+NdiOut sends pictures there; for both this computer needs the NDI Runtime, version 6, from
+https://ndi.video (NDI® is a registered trademark of Vizrt NDI AB).";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
@@ -95,6 +99,14 @@ impl Media for Files {
 
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
         camera::looks(of)
+    }
+
+    fn receives(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        ndi::receives(of)
+    }
+
+    fn transmits(&self, of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
+        ndi::transmits(of)
     }
 
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {

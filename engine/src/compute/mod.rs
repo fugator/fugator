@@ -203,6 +203,7 @@ pub(crate) use cells::Cells;
 pub(crate) use costs::Costs;
 pub(crate) use glances::Glances;
 pub(crate) use mixing::{ToMix, mixed_alone};
+pub(crate) use raster::{LARGE, MOST_TEXELS};
 pub(crate) use samples::{Sent, Ways, block};
 pub(crate) use swap::{
     Ahead, Firm, Roots, Side, SideOf, called, carried, define_the_same, ended, is_one_open, said,

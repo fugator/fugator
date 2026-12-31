@@ -118,7 +118,7 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
      Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
      draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Timecode Gpio Keyboard Touch \
-     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age position Presets Cues Bindings";
+     AudioOut DmxOut OscOut MidiOut NdiIn NdiOut Venue osc ok? ready? age position Presets Cues Bindings";
 
 /// The interfaces that decided text gives the library.
 const INTERFACES: &str = "Eq Ord Hash Lerp";

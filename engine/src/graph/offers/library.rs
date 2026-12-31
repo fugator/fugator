@@ -276,7 +276,7 @@ pub(super) const LEFT_OUT: [(&str, &str); 8] = [
         "a definition or a declaration",
         "module use defop defrecord defenum definterface instance defisland derive Tracker Control Trigger Pen \
          Stored Font Image Images Video Sound Model Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Timecode Gpio \
-         Keyboard Touch AudioOut DmxOut OscOut MidiOut Venue Cues Presets Bindings",
+         Keyboard Touch AudioOut DmxOut OscOut MidiOut NdiIn NdiOut Venue Cues Presets Bindings",
     ),
     (
         "it reads a declaration of the program, which its name says",

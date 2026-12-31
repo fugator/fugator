@@ -2635,6 +2635,7 @@ impl Way {
                     value: of.value.value(row),
                     is_shown: false,
                     fit: Fit::default(),
+                    is_sent_out: false,
                 };
                 sent.all.push((of.goal, effect));
             }

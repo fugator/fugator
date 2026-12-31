@@ -572,7 +572,7 @@ impl Checker<'_, '_> {
     fn shown(&mut self, sink: usize, got: Type, node: usize) {
         let outside = &self.scoped.outside;
         match outside.sinks[sink].shows {
-            Shows::Picture => self.soon(Later::Presented { of: got, node }),
+            Shows::Picture | Shows::Sent(_) => self.soon(Later::Presented { of: got, node }),
             Shows::Sound(_) => self.soon(Later::Heard { of: got, node }),
             Shows::Messages(device) => self.soon(Later::Told {
                 of: got,

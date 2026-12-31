@@ -94,6 +94,7 @@ pub mod movable;
 mod moved;
 pub mod named;
 mod native;
+mod ndi;
 mod network;
 mod nodes;
 mod noise;
@@ -526,6 +527,8 @@ pub struct Effect {
     pub is_shown: bool,
     /// How that lies on an output of another size (RASTER-27, DEVICE-71).
     pub fit: medium::Fit,
+    /// Such a picture goes out to other programs, and no screen of this computer is there for it (NDI-09).
+    pub is_sent_out: bool,
 }
 
 /// Why an expression has no value in a tick.

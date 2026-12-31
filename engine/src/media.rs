@@ -1,6 +1,6 @@
 //! What reads the pictures, films, sounds and fonts of a program that plays, what plays its sound and what listens for
 //! it, and what opens the cameras and the devices for MIDI. The engine itself has none, as that takes crates from
-//! outside (ADR-0160 sentence 3, ADR-0173 sentence 3): `engine/media/` brings one, and without it such a file is as one
+//! outside (ADR-0160 sentence 3, ADR-0173 sentence 3, ADR-0203 sentence 3): `engine/media/` brings one, and without it such a file is as one
 //! that no one can read, and such a device as one that is not there.
 
 use std::fmt::Debug;
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crate::medium::{Fit, Medium, Placed};
 use crate::named::Named;
 use crate::pan;
+use crate::picture::Picture;
 use crate::typeface::Face;
 
 /// How many units of show time a second has.
@@ -46,6 +47,17 @@ pub trait Media: Debug + Send + Sync {
 
     /// Opens a camera, or says why that is not possible.
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String>;
+
+    /// Receives the pictures of a source of NDI: of the first one that this means, in the order of their names and without
+    /// what this program sends itself (NDI-04 to NDI-06). Or it says why that is not possible.
+    fn receives(&self, _of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        Err(format!("nothing here reaches {NDI}"))
+    }
+
+    /// Begins to send pictures over NDI, or says why that is not possible.
+    fn transmits(&self, _of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
+        Err(format!("nothing here reaches {NDI}"))
+    }
 
     /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String>;
@@ -155,6 +167,9 @@ pub struct Opened {
     /// stands in its file, each with what became of it.
     pub unreadable: Vec<(String, String)>,
 }
+
+/// NDI where a person reads of it, with whose mark it is and where to find it (ADR-0203).
+pub const NDI: &str = "NDI (NDI® is a registered trademark of Vizrt NDI AB, https://ndi.video)";
 
 /// Why a device is not there that neither opens nor says why.
 pub const NO_ANSWER: &str = "it does not answer";
@@ -277,6 +292,33 @@ pub trait Camera: Send {
     fn sees(&mut self) -> Option<Arc<Placed>>;
 
     /// Why it sees nothing any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// An `NdiOut` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Sending<'s> {
+    /// How other programs see it (NDI-10).
+    pub name: &'s str,
+    /// How large the pictures are that go out (NDI-11).
+    pub size: [u32; 2],
+    /// How many go out in a second, more than none (NDI-12).
+    pub rate: f64,
+}
+
+/// An `NdiOut` that is open. It sends the picture that it shows again and again, also where nothing new comes; before the
+/// first one and while `Panic` is on that is a transparent one (NDI-12, NDI-16, NDI-17).
+pub trait Outlet: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// It shows this picture from now on, whatever its size. That does not wait until it is out.
+    fn shows(&mut self, picture: Picture);
+
+    /// `Panic` is on, or no longer.
+    fn is_put_out(&mut self, is_dark: bool);
+
+    /// Why it does not send any more, if so.
     fn problem(&mut self) -> Option<String>;
 }
 

@@ -1,10 +1,11 @@
 # engine/media
 
 The part of the engine that reads the pictures, films, sounds, fonts and models of a program that plays, that plays its sound
-(`87-files`), and that opens its microphones, instruments for MIDI and cameras (`86-devices`). It is the only one that
+(`87-files`), that opens its microphones, instruments for MIDI and cameras (`86-devices`), and that exchanges pictures
+with other programs over NDI (`99-ndi`). It is the only one that
 depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)), on
-midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and on harfrust and skrifa
-([ADR-0179](../../docs/decisions/ADR-0179.md)), and on ufbx ([ADR-0201](../../docs/decisions/ADR-0201.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
+midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), on harfrust and skrifa
+([ADR-0179](../../docs/decisions/ADR-0179.md)), on ufbx ([ADR-0201](../../docs/decisions/ADR-0201.md)), and on grafton-ndi ([ADR-0203](../../docs/decisions/ADR-0203.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
 folder above builds and runs without a crate from outside.
 
 What a program computes, the engine alone says. It asks this part for what stands in a file or comes from a device and
@@ -38,6 +39,7 @@ src/later.rs        what a microphone hears, sample by sample for the islands th
 src/line.rs         a channel of an input for sound with a timecode, and when each sample was heard
 src/midi.rs         its instruments for MIDI, and what it plays on them
 src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
+src/ndi.rs          the sources of NDI in the network, and what an NdiOut sends there
 src/held.rs         a device that stays on the thread that has opened it
 font/               Inter, which the engine brings along, its licence, how the file was made, and what it looks like
 tests/media/        what it reads, as the engine asks for it; tests/files/ holds small files, and says how
@@ -291,6 +293,33 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   app of the engine needs `NSCameraUsageDescription` in its `Info.plist`. Until someone has said yes, the camera is gone,
   and `play` says that.
 
+## NDI
+
+NDI® is a registered trademark of Vizrt NDI AB, <https://ndi.video>.
+
+- **What the computer needs.** An `NdiIn` and an `NdiOut` need the library of NDI, version 6. It is no part of this
+  repository nor of what we hand on (ADR-0203): whoever wants NDI installs NDI Tools or the NDI Runtime from
+  <https://ndi.video> on each computer that sends or receives, and agrees there to its licence. grafton-ndi looks for it
+  beside the program, then in the folder that the variable `NDI_RUNTIME_DIR_V6` names, and then where the system looks.
+  Without it both kinds of device are gone for the program, `play` says why and where to get it, and looks again every
+  second; the show goes on.
+- **An `NdiIn`.** The sources of the network count in the order of their names (NDI-06), and those that this program
+  sends itself do not (NDI-05), also for ten seconds after an `NdiOut` was closed, as a network may still name it then.
+  Another program with an outlet of the same name on the same computer is taken for the program's own. They make
+  themselves known only after a while, so the first look at them takes a second and a half. A source that comes later
+  changes nothing for an `NdiIn` that is open, but its number may mean another one at the next start.
+- One thread takes the pictures and another one lays the newest on the raster of `:size`, as with a camera. Red, green,
+  blue and the opacity come as 8 bits each, whatever the source sends. An interlaced picture is made whole by NDI.
+- A source is there once its first picture has come; one that gives none within two seconds is looked for again. It counts
+  as gone when it is not reached any more for five seconds, or sends for so long only what cannot be read. One that is
+  there and sends nothing new is not gone: its last picture stands.
+- **An `NdiOut`.** One thread makes bytes of the newest picture that the program gave, and another one sends what is there
+  each time that a picture is due (NDI-12). So a tick waits for neither. Where they do not keep up, or the program
+  gives more pictures than `:fps` says, pictures are left
+  out. NDI takes no picture with an odd width: with one the `NdiOut` is gone, and `play` says so. A picture of another size than `:size` lies on it as `:fit` at the `output` says, as a whole where that is left out (NDI-11), and beside it all is transparent (NDI-15).
+- Whoever opens a second `NdiOut` with the same name leaves it to NDI how the two are told apart; `play` says the name
+  under which each is seen.
+
 ## What is checked
 
 `tests/files/README.md` says what the small files of the tests hold: pictures, tones and signs that are known, so the
@@ -298,7 +327,9 @@ tests compare numbers. The mixer is tested at a device that is only computed, wi
 all and with a clock that runs faster or slower. Beyond that, films, pictures and sounds in all these formats were
 compared with what FFmpeg 6.1 gives: H.264 differs by at most 1 of 255 before the light is computed, HAP by at most
 3, a sound by less than a hundred-thousandth, and a WAV or FLAC not at all. No test here hears a real device, sees with
-a camera or plays an instrument: what comes from them is made by the test, and nobody has tried real ones yet.
+a camera or plays an instrument: what comes from them is made by the test, and nobody has tried real ones yet. Of NDI
+the tests see the bytes, the names and the times alone. A whole performance was played against a stand-in for its library
+that lies outside of this repository, with a source, a swap and `Panic`, and none yet against NDI itself.
 
 ```
 cargo fmt --check

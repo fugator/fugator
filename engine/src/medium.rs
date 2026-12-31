@@ -1304,8 +1304,8 @@ pub(crate) fn in_their_order(names: Vec<String>, unreadable: &[String]) -> Vec<(
     pictures
 }
 
-/// The files of a folder in the order of its pictures (FILE-33).
-pub(crate) fn in_order(files: Vec<String>) -> Vec<String> {
+/// The files of a folder in the order of its pictures (FILE-33), and the sources of NDI in theirs (NDI-06).
+pub fn in_order(files: Vec<String>) -> Vec<String> {
     let composed: Vec<String> = files
         .iter()
         .map(|name| normal::composed(name).into())
