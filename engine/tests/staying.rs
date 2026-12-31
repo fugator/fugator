@@ -237,10 +237,29 @@ const FEEDBACKS: [&str; 7] = [
     "(let [s (select (generate (rel 1.0) (fn [p] (= (mod (+ t p.px.x) 3) 0))) (prev s b) r)] s)",
 ];
 
+/// The same where another form stands between the name and what computes the raster, and other states over one.
+const BEHIND: [&str; 12] = [
+    "(let [s (if (> (mod t 5) 0) (+ (* 0.5 (prev s b)) z) (* 2.0 b))] s)",
+    "(let [s (let [h (/ (float t) 8.0)] (+ (* h (prev s b)) z))] s)",
+    "(let [s (trail (prev s b) z)] s)",
+    "(let [s (reset-when (= t 6) (+ (* 0.5 (prev s b)) z))] s)",
+    "(let [s (smooth (+ (* 0.5 (prev s b)) z) 0.05)] s)",
+    "(let [u (+ (* 0.5 (prev s b)) z) s u] (+ s u))",
+    "(let [s (match (if (= (mod t 2) 0) (One) (Two 0.5)) ((One) (+ (* 0.5 (prev s b)) z)) ((Two x) (+ (* x (prev s b)) z)))] s)",
+    "(let [xs (for-each [k (range 3)] (let [s (trail (prev s b) (if (= k 1) z r))] (+ s 1.0)))] (at xs 1))",
+    "(delay (+ z r) 0.05)",
+    "(sum-of (history (+ z r) :depth 3) b)",
+    "(xfade (if (= (mod (/ t 3) 2) 0) (One) (Two 0.5)) ((One) z) ((Two x) (* x r)))",
+    "(let [xs (for-each [k (range 2)] (delay (* z (float k)) 0.05))] (or-else (at xs 1) b))",
+];
+
 fn feedback(of: &str) -> String {
     format!(
-        "(defrecord P (a Float) (v Vec2) (n Int))
-         (let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ (float t) p.uv.x))) b (generate (rel 1.0) (fn [p] p.uv.y))]
+        "(defrecord P (a Float) (v Vec2) (n Int)) (defenum E (One) (Two (x Float)))
+         (defop trail [(a (Texture Float)) (r (Texture Float))] -> (Texture Float) (+ (* 0.5 a) r))
+         (defop sum-of [(all (List (Texture Float))) (b (Texture Float))] -> (Texture Float) (fold b all (fn [a x] (+ a x))))
+         (let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ (float t) p.uv.x))) b (generate (rel 1.0) (fn [p] p.uv.y))
+               z (generate (rel 1.0) (fn [p] (/ (float t) (float (- t p.px.x 5)))))]
            {of})"
     )
 }
@@ -249,7 +268,7 @@ fn feedback(of: &str) -> String {
 /// for that. Once all that the cell holds is finite the kernel keeps it itself, and nobody asks.
 #[test]
 fn nobody_asks_whether_a_cell_keeps_something() {
-    for of in FEEDBACKS {
+    for of in FEEDBACKS.into_iter().chain(BEHIND) {
         let text = feedback(of);
         let program = not_finite::program(&text);
         let asked_in = |ticks| {
@@ -264,7 +283,8 @@ fn nobody_asks_whether_a_cell_keeps_something() {
     }
 }
 
-/// So it does where the device does not take what the cell holds beside all that the kernel reads: then it asks, as before.
+/// So it does where the device does not take what the cell holds beside all that the kernel reads: then the cell takes it as it
+/// takes any other raster, and nobody asks either.
 #[test]
 fn a_cell_keeps_the_same_where_its_raster_is_too_much_for_the_device() {
     for of in FEEDBACKS {
@@ -278,12 +298,19 @@ fn a_cell_keeps_the_same_where_its_raster_is_too_much_for_the_device() {
             let with = run_on(&program, &recording, &mut device);
             let has_values = matches!(with, Outcome::Values { .. });
             assert!(!has_values || shown(&with) == without, "{from}, {text}");
-            (has_values, device.counts.wondered.load(Ordering::Relaxed))
+            let counts = [&device.counts.refused, &device.counts.wondered];
+            has_values.then(|| counts.map(|of| of.load(Ordering::Relaxed)))
         };
-        let of_all: Vec<_> = (1..40).map(values_from).collect();
-        let with_all = of_all.last().expect("there is one").1;
-        let asks_more = |&(has_values, asked): &(bool, usize)| has_values && asked > with_all;
-        assert!(of_all.iter().any(asks_more), "{text}: {of_all:?}");
+        let of_all: Vec<_> = (1..40).filter_map(values_from).collect();
+        let [_, with_all] = *of_all.last().expect("there is one");
+        assert!(
+            of_all.iter().any(|&[refused, _]| refused > 0),
+            "{text}: {of_all:?}"
+        );
+        assert!(
+            of_all.iter().all(|&[_, asked]| asked == with_all),
+            "{text}: {of_all:?}"
+        );
     }
 }
 

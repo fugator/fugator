@@ -10,7 +10,7 @@ use super::cells::{Fading, Key};
 use super::lifted::Texel;
 use super::mixing::Portion;
 use super::operators::zip;
-use super::taken::{is_finite, lies_never, settled, taken};
+use super::taken::{can_have_others, lies_never, settled, taken};
 use super::{Task, Walk, add, both};
 use crate::column::{Column, Data, Mask, Raster};
 use crate::island::Lapse;
@@ -175,7 +175,7 @@ impl Walk<'_, '_, '_> {
             }
         }
         // What a cell takes of a value depends on what it holds of the case (STATE-43).
-        let before = match self.is_guarded && !is_finite(&value, active) {
+        let before = match self.is_guarded && can_have_others(&value, active) {
             true => held.iter().map(|fading| fading.value.clone()).collect(),
             false => Vec::new(),
         };
