@@ -1,4 +1,7 @@
-; Die gemalte Marionette: drei Regler führen sie an ihren Fäden. Mit einer eigenen Figur, siehe unten, geht es genauso
+; Die gemalte Marionette: drei Regler führen sie an ihren Fäden.
+; Mit einer eigenen Figur: die Datei neben diese hier legen, das ; vor der nächsten Zeile wegnehmen, den Namen der Datei
+; eintragen, und unten bei m statt (puppet …) schreiben: (model figur)
+; (Model figur :file "meine.fbx")
 (use figure.move)
 (Control kippen :default 0.0 :range [-1.0 1.0] :slew 0.25)
 (Control gehen  :default 0.0 :range [0.0 4.0] :slew 0.4)
@@ -20,28 +23,36 @@
   (Strich :color farbe :curve (curve [(Punkt :pos a :width dick) (Punkt :pos (mix a b 0.33) :width dick)
                                       (Punkt :pos (mix a b 0.66) :width dick) (Punkt :pos b :width dick)])))
 
-; Drei Farben übereinander auf jedem Knochen.
-(defop gemalt [(m Model) (w (List Pose))] -> (List Strich)
+; Drei Farben übereinander auf jedem Knochen. g: wie groß die Figur neben der Holzpuppe ist.
+(defop gemalt [(m Model) (w (List Pose)) (scheitel String) (g Float)] -> (List Strich)
   (fold (list Strich) (range (count m.joints)) (fn [alle i]
     (match (at m.joints i)
       ((None) alle)
       ((Some j) (if (< j.parent 0) alle
         (let [a (or-else (at w j.parent) (pose)) b (or-else (at w i) (pose)) l (length (- b.pos a.pos))]
           (append alle (for-each [k [0 1 2]]
-            (pinsel a.pos b.pos (* (- 0.42 (* 0.08 (float k))) (if (= j.name "mixamorig:HeadTop_End") 0.45 (min 0.3 l))) (+ (* 3 i) k)
+            (pinsel a.pos b.pos (* (- 0.42 (* 0.08 (float k))) (if (= j.name scheitel) (* 0.45 g) (min (* 0.3 g) l))) (+ (* 3 i) k)
                     (cond ((= k 0) (rgb 0.10 0.20 0.42)) ((= k 1) (rgb 0.72 0.10 0.06)) :else (rgb 0.95 0.55 0.14))))))))))))
 
-(let [m     (puppet (rgb 1.0 1.0 1.0))        ; oder: (Model figur :file "meine.fbx") oben und hier (model figur)
-      kipp  (control kippen) hebe (control heben)
-      w     (marionette m kipp (control gehen) hebe)
+(let [m     (puppet (rgb 1.0 1.0 1.0))
+      ; So heißen die Gelenke bei einer Figur aus Mixamo und bei der Holzpuppe. Heißen sie in einer Datei anders, hier ändern
+      kopf    "mixamorig:Head"      scheitel "mixamorig:HeadTop_End"
+      hand-l  "mixamorig:LeftHand"  hand-r   "mixamorig:RightHand"
+      knie-l  "mixamorig:LeftLeg"   knie-r   "mixamorig:RightLeg"
+      fuss-l  "mixamorig:LeftFoot"  fuss-r   "mixamorig:RightFoot"
+      kipp  (control kippen) hebe (control heben) g (/ (height m) 1.7)
+      w     (marionette m kipp (control gehen) hebe :head kopf :left-hand hand-l :right-hand hand-r :left-foot fuss-l :right-foot fuss-r)
       ort   (fn [n] (let [p (hang w m n)] p.pos))
       ; Das Kreuz über ihr, gekippt wie der Regler
-      kreuz (pose :pos (vec3 0.0 (+ 2.25 (* 0.2 hebe)) 0.05) :rot (turn (vec3 0.0 0.0 1.0) (* 0.5 kipp)))
+      kreuz (pose :pos (* g (vec3 0.0 (+ 2.25 (* 0.2 hebe)) 0.05)) :rot (turn (vec3 0.0 0.0 1.0) (* 0.5 kipp)) :scale g)
       an    (fn [x z] (place kreuz (vec3 x 0.0 z)))
       grau  (rgb 0.5 0.5 0.56) holz (rgb 0.55 0.36 0.18)
-      faeden [(faden (an -0.55 0.0) (an 0.55 0.0) 0.035 holz) (faden (an 0.0 -0.25) (an 0.0 0.3) 0.035 holz)
-              (faden (an 0.5 0.0) (ort "mixamorig:LeftHand") 0.006 grau) (faden (an -0.5 0.0) (ort "mixamorig:RightHand") 0.006 grau)
-              (faden (an 0.2 0.0) (ort "mixamorig:LeftLeg") 0.006 grau) (faden (an -0.2 0.0) (ort "mixamorig:RightLeg") 0.006 grau)
-              (faden (an 0.0 0.0) (ort "mixamorig:HeadTop_End") 0.006 grau)]]
-  (over (fill (rel 1.0) (rgb 0.86 0.83 0.76))
-    (draw-strokes (append faeden (gemalt m w)) :depth false :camera (view m :turns (control drehen) :zoom 0.75 :rise 0.2))))
+      stab  (fn [a b] (faden a b (* 0.035 g) holz))
+      schnur (fn [x n] (faden (an x 0.0) (ort n) (* 0.006 g) grau))
+      faeden [(stab (an -0.55 0.0) (an 0.55 0.0)) (stab (an 0.0 -0.25) (an 0.0 0.3)) (schnur 0.5 hand-l) (schnur -0.5 hand-r)
+              (schnur 0.2 knie-l) (schnur -0.2 knie-r) (schnur 0.0 scheitel)]
+      grund (fill (rel 1.0) (rgb 0.86 0.83 0.76))
+      ; Die Figur selbst statt des Gemäldes: hier (append faeden (gemalt …)) durch faeden ersetzen, und in der letzten Zeile
+      ; grund durch (over grund (show-figure w m :turns (control drehen) :zoom 0.75 :rise 0.2))
+      bild  (draw-strokes (append faeden (gemalt m w scheitel g)) :depth false :camera (view m :turns (control drehen) :zoom 0.75 :rise 0.2))]
+  (over grund bild))

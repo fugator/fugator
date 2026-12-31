@@ -86,11 +86,17 @@ FERTIGE SIMULATIONEN
 
 FIGUREN UND MARIONETTEN
   7-marionette im Ordner beispiele ist eine gemalte Marionette an Fäden, geführt mit drei Griffen: kippen, gehen, heben.
-  Das macht der Node marionette aus figure.move im Ordner nodes. Er führt auch eine eigene Figur: die Datei neben die
-  Show legen, oben (Model figur :file "meine.fbx") schreiben und statt der Holzpuppe (model figur) nehmen. Gelesen
-  werden FBX und glTF (.fbx, .gltf, .glb), eine USD-Datei vorher in Blender als glTF speichern. Eine Figur aus Mixamo
-  geht so, wie sie ist. Was die anderen Nodes tun (tanzen lassen, einen Arm beugen, eine Hand an einen Ort
-  ziehen, etwas daran hängen), steht in nodes\figure-move.fuga, und die Show dazu liegt in beispiele-nodes.
+  Eine eigene Figur mit Skelett führt man genauso. Fugator liest FBX und glTF (.fbx, .gltf, .glb); eine USD-Datei vorher
+  in Blender öffnen und als glTF speichern. Die Datei neben die Show legen, dann reicht das hier als ganze Show:
+      (use figure.move)
+      (Model figur :file "meine.fbx")
+      (Control gehen :default 0.0 :range [0.0 4.0])
+      (let [m (model figur)] (show-figure (marionette m 0.3 (control gehen) 0.0) m))
+  Eine Figur aus Mixamo geht so, wie sie ist. Bei einer anderen heißen Kopf, Hände und Füße anders. Die Namen zeigt
+  Blender am Skelett; man schreibt sie dazu, zum Beispiel (marionette m 0.3 0.0 0.0 :head "Kopf" :left-hand "HandL").
+  Alles andere steht in nodes\figure-move.fuga über jedem Node: tanzen lassen, einen Arm beugen, eine Hand an einen Ort
+  ziehen, etwas daran hängen. Die Show dazu liegt in beispiele-nodes. Wie die gemalte Marionette mit einer eigenen Figur
+  spielt, steht oben in 7-marionette.fuga.
 
 EIGENE NODES FÜR ALLE SHOWS
   Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
