@@ -415,7 +415,8 @@ pub(super) fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
 }
 
 impl Cells {
-    /// What a tick begins with, to begin it once more: the state, and nothing that the ticks have only found out.
+    /// What a tick begins with, to begin it once more: the state, and nothing that the ticks have only found out. Each part is named,
+    /// so that nobody forgets one that comes later.
     pub(super) fn as_a_tick_begins(&self) -> Cells {
         Cells {
             ways: self.ways.clone(),
@@ -442,7 +443,17 @@ impl Cells {
             resized: self.resized.clone(),
             open: self.open.clone(),
             alone: self.alone.clone(),
-            ..Cells::default()
+            stood: BTreeMap::default(),
+            coming: BTreeMap::default(),
+            restless: BTreeMap::default(),
+            pictures: Pictures::default(),
+            meshes: Meshes::default(),
+            habits: BTreeMap::default(),
+            folds: BTreeMap::default(),
+            literals: Vec::default(),
+            frames: Frames::default(),
+            kernels: Kernels::default(),
+            settling: Settling::default(),
         }
     }
 

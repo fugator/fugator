@@ -160,7 +160,8 @@ says only once the GPU has drawn, and so does how much room those lists needed. 
 right. So the tick goes on with it and hears of all its drawings together where the CPU waits anyway, at the latest at its end
 (`src/doubts.rs`). For that the engine keeps the state with which the tick began (`Device::draws`, `../src/compute/mod.rs`). Where a
 drawing was wrong, the tick begins again from that state, and what the first go gave is dropped: no effect has gone out by
-then. In the second go each drawing says at once whether the CPU has to do it, and all with the same shader
+then. Until its end the first go computes on with the wrong picture, and no read fails for that, as zeros would stand for what it
+was to bring, also in that state. In the second go each drawing says at once whether the CPU has to do it, and all with the same shader
 do so for the next 64 ticks, and for as many again after each one that the CPU has to draw. Where that comes again and again
 with long pauses, they do so each time for twice as long, up to 16,384 ticks. How much room the lists of a drawing needed at
 the most is forgotten only slowly, over some ten seconds, so that one that beats does not need a second go at each beat. The CPU

@@ -18,7 +18,7 @@ use fugator::kernel::{
 use crate::brought::Pairs;
 use crate::card::{Card, OnTheCard, TELLS_TIME, Travelled};
 use crate::corners;
-use crate::doubts::About;
+use crate::doubts::{About, Needs};
 use crate::kernel::Kernel;
 use crate::known::{AllKnown, Known, OF_THE_TARGET, Sort};
 use crate::lanes::{Kind, Lanes};
@@ -512,7 +512,7 @@ impl Gpu {
         };
         // Of one that moves the next picture needs a little more or less.
         let mut room = match last.flatten() {
-            Some(last) => last + last / 4 + tiles,
+            Some(Needs { most, .. }) => most + most / 4 + tiles,
             None => 4 * (corners.triangles() + tiles),
         };
         // Where the CPU had to draw the last time, the shader that draws waits until one knows, and so it does where so many
@@ -531,7 +531,7 @@ impl Gpu {
             };
             // What it needed the last time is known, and so much is not too much.
             let waits = may_wait && !may_be_too_much && last.flatten().is_some();
-            if let (true, Some(last)) = (waits, last.flatten()) {
+            if let (true, Some(Needs { last, .. })) = (waits, last.flatten()) {
                 let about = About::Listed(known.shader.clone(), sort, has_room_for);
                 self.card
                     .doubts()

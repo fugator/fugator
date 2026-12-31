@@ -3,28 +3,27 @@
 //! A few things only the CPU can draw: what has a number that is not finite, or one too small or too large to stay exact. Whether
 //! there is such a one the shader says, and the CPU would wait for that at each drawing. The answer is almost always no. So it
 //! goes on as if it were, and hears all of them together where it waits anyway, at the latest when the tick ends. Where one was
-//! wrong the tick fails as if the device were gone, and whoever computes ticks begins this one again
-//! ([`fugator::kernel::Device::was_wrong`]): then nothing is taken for granted.
+//! wrong, whoever computes ticks begins this one again ([`fugator::kernel::Device::was_wrong`]): then nothing is taken for
+//! granted. Until it ends the tick goes on with the wrong picture. It must not fail for that: zeros would stand for what it was
+//! about to read, also in rasters of the state with which it begins again.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::card::Said;
-use crate::gpu::Error;
 use crate::wgsl::Shader;
 
 /// For so many ticks after a drawing the next ones count as ticks that draw.
 const LATELY: u32 = 60;
-/// For so many shaders it is known that one was wrong, and for so many drawings how much room they need.
+/// For so many drawings it is known how much room they need.
 const MOST: usize = 256;
+/// Beyond so many shaders that were wrong all are forgotten.
+const MOST_WRONG: usize = 1 << 12;
 /// In each tick what a drawing needed at the most loses this part of it.
 const FADES: usize = 512;
 /// For so many ticks a shader is asked at once after it was wrong for the first time, and at most.
 const AT_FIRST: u64 = 1 << 6;
 const AT_MOST: u64 = 1 << 14;
-
-/// Why a tick fails that has taken a wrong drawing. The device is not gone.
-pub(crate) const DRAWN_WRONG: &str = "the CPU has to draw";
 
 /// A drawing whose triangles lie on the device: how many there are, the sides of its target, and how many like it came before it
 /// in the tick.
@@ -36,6 +35,13 @@ pub(crate) enum About {
     Drawn(Shader),
     /// The same of the lists that the device makes for it, and how many entries they need: so many have room.
     Listed(Shader, Corners, usize),
+}
+
+/// How many entries the lists of a drawing have needed: the last time, and at the most lately.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Needs {
+    pub(crate) last: usize,
+    pub(crate) most: usize,
 }
 
 /// How long a shader is asked at once.
@@ -56,8 +62,8 @@ pub(crate) struct Doubts {
     /// How many ticks more count as ones that draw.
     lately: u32,
     asks_for: HashMap<Shader, Asks>,
-    /// How many entries the lists of a drawing have needed lately; none where the CPU had to draw.
-    needs: HashMap<Corners, Option<usize>>,
+    /// None where the CPU had to draw.
+    needs: HashMap<Corners, Option<Needs>>,
     /// How many drawings like these the tick has had.
     met: HashMap<[usize; 3], usize>,
     /// How many ticks were wrong.
@@ -78,6 +84,7 @@ impl Doubts {
     }
 
     pub(crate) fn end_a_tick(&mut self) {
+        self.met.clear();
         self.ticks += 1;
         self.lately = self.lately.saturating_sub(1);
     }
@@ -98,7 +105,7 @@ impl Doubts {
     }
 
     fn asks(&mut self, shader: &Shader) -> &mut Asks {
-        if self.asks_for.len() >= MOST && !self.asks_for.contains_key(shader) {
+        if self.asks_for.len() >= MOST_WRONG && !self.asks_for.contains_key(shader) {
             self.asks_for.clear();
         }
         let (until, lasts) = (0, AT_FIRST);
@@ -119,8 +126,8 @@ impl Doubts {
         [triangles, width, height, *before - 1]
     }
 
-    /// How many entries its lists needed lately; none where the CPU had to draw.
-    pub(crate) fn needed(&self, of: &Corners) -> Option<Option<usize>> {
+    /// How many entries its lists needed; none where the CPU had to draw.
+    pub(crate) fn needed(&self, of: &Corners) -> Option<Option<Needs>> {
         self.needs.get(of).copied()
     }
 
@@ -130,8 +137,11 @@ impl Doubts {
         if self.needs.len() >= MOST {
             self.needs.clear();
         }
-        let before = self.needed(&of).flatten().unwrap_or(0);
-        let now = now.map(|now| now.max(before - before.div_ceil(FADES)));
+        let before = self.needed(&of).flatten().map_or(0, |of| of.most);
+        let now = now.map(|last| {
+            let most = last.max(before - before.div_ceil(FADES));
+            Needs { last, most }
+        });
         self.needs.insert(of, now);
     }
 
@@ -141,7 +151,7 @@ impl Doubts {
     }
 
     /// The device has done its work.
-    pub(crate) fn hear(&mut self) -> Result<(), Error> {
+    pub(crate) fn hear(&mut self) {
         for (said, about) in std::mem::take(&mut self.open) {
             let Some(words) = said.words.get() else {
                 // It went with the work, and who asks for that hears it.
@@ -166,14 +176,12 @@ impl Doubts {
                 self.was_wrong = true;
             }
         }
-        match self.was_wrong {
-            true => Err(Error::Lost(DRAWN_WRONG.to_string())),
-            false => Ok(()),
-        }
     }
 
-    /// Whether the tick has to be computed once more, now that it has ended.
+    /// Whether the tick has to be computed once more, now that it has ended and the device has done all of its work.
     pub(crate) fn was_wrong(&mut self) -> bool {
+        // What a drawing says may have come before anybody waited for it.
+        self.hear();
         self.goes_on = false;
         let was_wrong = std::mem::take(&mut self.was_wrong);
         self.begun_again += u64::from(was_wrong);
@@ -182,5 +190,40 @@ impl Doubts {
 
     pub(crate) fn begun_again(&self) -> u64 {
         self.begun_again
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a drawing says may have come before the tick ends, and nobody waits any more: then it is heard all the same.
+    #[test]
+    fn what_has_come_already_is_heard() {
+        let (mut doubts, shader) = (Doubts::default(), Shader::new(String::new(), 0));
+        for (says, is_wrong) in [(0, false), (1, true)] {
+            doubts.begin(true);
+            assert!(doubts.may_wait(&shader));
+            let said = Arc::new(Said::already(vec![says]));
+            doubts.wait(said, About::Drawn(shader.clone()));
+            doubts.end_a_tick();
+            assert_eq!(doubts.was_wrong(), is_wrong);
+        }
+        doubts.begin(true);
+        assert!(!doubts.may_wait(&shader), "it is asked at once now");
+    }
+
+    /// What a drawing needed is found again in the next tick, also where nobody tells of its beginning.
+    #[test]
+    fn a_drawing_is_the_same_one_in_each_tick() {
+        let mut doubts = Doubts::default();
+        let mut of_a_tick = || {
+            let of = [[3, 8, 4], [3, 8, 4], [6, 8, 4]].map(|of| doubts.meets(of));
+            doubts.end_a_tick();
+            of
+        };
+        let first = of_a_tick();
+        assert_eq!(of_a_tick(), first);
+        assert_ne!(first[0], first[1]);
     }
 }

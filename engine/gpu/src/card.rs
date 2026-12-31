@@ -118,6 +118,18 @@ pub(crate) struct Said {
     is_gone: AtomicBool,
 }
 
+#[cfg(test)]
+impl Said {
+    /// What the device has said already.
+    pub(crate) fn already(words: Vec<u32>) -> Said {
+        Said {
+            count: words.len(),
+            words: OnceLock::from(words),
+            is_gone: AtomicBool::new(false),
+        }
+    }
+}
+
 impl Drop for Told {
     fn drop(&mut self) {
         if self.said.words.get().is_none() {
@@ -1048,7 +1060,7 @@ impl Card {
         self.reads_the_stamps(&stamped);
         let taken = read(back, take);
         self.has_travelled(0, beside.0 - 4 + back.0);
-        self.doubts().hear()?;
+        self.doubts().hear();
         Ok(taken)
     }
 

@@ -103,6 +103,11 @@ fn with_a_number(x: &str) -> Vec<String> {
         "d (draw m :into g) s (reset-when (= t 5) (+ (* 0.5 (prev s b)) d)) l (for-each [k (range 3)] (let [o (+ (* 0.5 (prev o b)) (* (float (+ k n)) s))] o))]
            (or-else (at l 1) b))",
         "d (draw m :into (prev e b)) e (+ (* 0.5 d) (* 0.5 g))] (+ d e))",
+        // The CPU reads a raster of the tick before once the drawing was wrong.
+        "d (draw m :into g) f (generate (rel 1.0) (fn [p] (+ p.uv.x (* p.uv.y h)))) z (generate (rel 1.0) (fn [p] 0.25))
+           s (mean (prev f z) :else 0.0)] (* s d))",
+        "d (draw m :into g) z (generate (rel 1.0) (fn [p] (+ p.uv.x (* p.uv.y h)))) u (+ (* 0.5 (prev u z)) z)
+           s (mean (prev u z) :else 0.0) k (+ (prev k 0.0) (readback s 0.0))] (* k d))",
     ];
     gives.map(|gives| format!("{begins} {gives}")).to_vec()
 }
@@ -153,19 +158,28 @@ fn what_beats_has_room_the_next_time() {
         "(+ v.pos i.at)",
         "(+ (* (if (= (mod t 12) 5) 8.0 1.0) v.pos) i.at)",
     );
-    let program = Program {
-        text: &text,
-        size: Size::Of(96, 64),
-    };
-    let recording = Recording::ticks(60);
-    for (asks, gpu) in gpus().into_iter().zip(gpus()) {
-        let mut asks = asks::Asks(asks.that_waits());
-        let at_once = run_on(&program, &recording, &mut asks);
-        assert!(matches!(at_once, Outcome::Values { .. }), "{at_once:?}");
-        assert_eq!(asks.0.begun_again(), 0);
-        let mut gpu = gpu.that_waits();
-        let later = run_on(&program, &recording, &mut gpu);
-        assert_eq!(format!("{later:?}"), format!("{at_once:?}"));
-        assert_eq!(gpu.begun_again(), 1);
+    // The CPU also reads a raster of the tick before.
+    let read = text.replace("\n      b)", "\n      (* b (mean (prev r z) :else 0.0)))");
+    let read = read.replace(
+        " at (gen",
+        " r (generate (rel 1.0) (fn [p] (+ h p.uv.x))) z (generate (rel 1.0) (fn [p] 0.25)) at (gen",
+    );
+    assert!(read.contains("(mean (prev r") && read.contains(" r (generate"));
+    for text in [&text, &read] {
+        let program = Program {
+            text,
+            size: Size::Of(96, 64),
+        };
+        let recording = Recording::ticks(60);
+        for (asks, gpu) in gpus().into_iter().zip(gpus()) {
+            let mut asks = asks::Asks(asks.that_waits());
+            let at_once = run_on(&program, &recording, &mut asks);
+            assert!(matches!(at_once, Outcome::Values { .. }), "{at_once:?}");
+            assert_eq!(asks.0.begun_again(), 0);
+            let mut gpu = gpu.that_waits();
+            let later = run_on(&program, &recording, &mut gpu);
+            assert_eq!(format!("{later:?}"), format!("{at_once:?}"), "{text}");
+            assert_eq!(gpu.begun_again(), 1);
+        }
     }
 }

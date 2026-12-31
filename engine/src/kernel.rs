@@ -1017,8 +1017,9 @@ pub trait Device: Send {
     /// later that it could not ([`Device::was_wrong`]); else it says so at once.
     fn begins_a_tick(&mut self, _can_begin_again: bool) {}
 
-    /// Whether something that it has drawn in this tick has to be drawn by the CPU. It may have failed as if it were gone, also
-    /// where nobody has heard that. What the tick gave does not count then: it has to begin again, and it says so once.
+    /// Whether something that it has drawn in this tick has to be drawn by the CPU. What the tick gave does not count then: it has to
+    /// begin again, and it says so once. Until then the device goes on as if the picture were right, and fails no read for it:
+    /// zeros would stand for what was to be read, also in the state with which the tick begins again.
     fn was_wrong(&mut self) -> bool {
         false
     }
