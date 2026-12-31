@@ -491,6 +491,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     fields[0] = Declared::Int;
                     Parts::Record(fields)
                 }
+                Input::ClockReading => Parts::Record(vec![Declared::Duration, Declared::Float]),
             };
             self.out
                 .types

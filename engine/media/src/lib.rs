@@ -15,6 +15,7 @@ mod h264;
 mod hap;
 mod held;
 mod later;
+mod line;
 mod microphone;
 mod midi;
 mod mixer;
@@ -32,8 +33,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use fugator::media::{
-    Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, SECOND, Sight, Speaker,
-    Synth,
+    Camera, Input, Instruments, Line, Media, Microphone, Opened, Opening, Output, SECOND, Sight,
+    Speaker, Synth,
 };
 use fugator::named::Named;
 use fugator::typeface::Face;
@@ -56,7 +57,8 @@ It reads
   Font               TrueType and OpenType; what is written without one stands in Inter
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
 hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
-instruments, and a MidiOut plays on one.";
+instruments, and a MidiOut plays on one. A Timecode hears LTC on a channel of a microphone, or MIDI
+timecode from an instrument.";
 
 impl Media for Files {
     fn about(&self) -> &'static str {
@@ -87,12 +89,20 @@ impl Media for Files {
         microphone::listens(of)
     }
 
+    fn follows(&self, device: Option<&Named>, channel: u32) -> Result<Box<dyn Line>, String> {
+        line::follows(device, channel)
+    }
+
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
         camera::looks(of)
     }
 
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
-        midi::is_played_on(device)
+        midi::is_played_on(device, false)
+    }
+
+    fn names_times(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+        midi::is_played_on(device, true)
     }
 
     fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String> {

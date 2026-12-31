@@ -66,12 +66,13 @@ const OTHERS: [&str; 16] = [
     "WriteImage",
 ];
 
-/// A status of a device (DEVICE-44, DEVICE-46, DEVICE-47).
+/// A status of a device (DEVICE-44, DEVICE-46, DEVICE-47), or where the timecode is that it follows (TC-05).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Status {
     Ok,
     Ready,
     Age,
+    Position,
 }
 
 impl Status {
@@ -79,6 +80,7 @@ impl Status {
         match head {
             "ok?" => Status::Ok,
             "ready?" => Status::Ready,
+            "position" => Status::Position,
             _ => Status::Age,
         }
     }
@@ -416,7 +418,7 @@ impl<'a> Walk<'_, 'a> {
         let tree = self.tree;
         let is_a =
             |node: usize, kind: Leaf| tree.leaf(node).is_some_and(|text| leaf::kind(text) == kind);
-        let options = [":channels", ":timeout"];
+        let options = [":channels", ":timeout", ":freewheel"];
         let mut options = options.iter().filter_map(|word| of.option(word));
         let is_a_camera = of.kind.name == "Camera";
         options.any(|node| !is_a(node, Leaf::Number))
@@ -433,7 +435,7 @@ impl<'a> Walk<'_, 'a> {
             })
     }
 
-    /// `(ok? g)`, `(ready? g)` or `(age g)`.
+    /// `(ok? g)`, `(ready? g)`, `(age g)` or `(position g)`.
     pub(super) fn status_form(&mut self, node: usize, head: &str, children: &[usize]) {
         let status = Status::of(head);
         let name = match *children {
@@ -454,8 +456,9 @@ impl<'a> Walk<'_, 'a> {
             .is_some_and(|sink| outside.sinks[sink].shows == Shows::Picture);
         let is_known = outside.declared.get(name).copied();
         self.out.roles[node] = Role::Status { of: device, status };
-        // DEVICE-49.
+        // DEVICE-49, TC-10.
         let is_wrong = match device {
+            Some(device) if status == Status::Position => !devices[device].kind.ports.has_a_place(),
             Some(device) => status != Status::Ok && !devices[device].kind.delivers(),
             None => {
                 let is_an_output = status == Status::Ok && shows_a_picture;
@@ -530,6 +533,7 @@ impl<'a> Walk<'_, 'a> {
                     .flatten()
                     .map(|node| ("E-GERAET-02", node)),
             );
+            self.no_timecode(of, &mut found);
             self.entries_of_a_device(of, &mut found);
         }
         if self.files(&devices, &mut found) {
@@ -564,9 +568,39 @@ impl<'a> Walk<'_, 'a> {
         self.is_no_number_of(written, 1..=u16::MAX)
     }
 
-    /// PLUG-18: the same behind `:channel`, of the channels of MIDI.
+    /// TC-11 to TC-14: what stands behind an option of a `Timecode` and is none.
+    fn no_timecode(&self, of: &Declaration, found: &mut Vec<(&'static str, usize)>) {
+        if !of.kind.ports.has_a_place() {
+            return;
+        }
+        let tree = self.tree;
+        let written = |word| of.option(word).filter(|&node| !tree.is_blank(node));
+        let source = written(":source");
+        found.extend(
+            source
+                .filter(|&node| !matches!(tree.leaf(node), Some(":ltc" | ":mtc")))
+                .map(|node| ("E-GERAET-02", node)),
+        );
+        if let Some(channel) = written(":channel") {
+            let is_one = device::is_whole(tree, channel) && device::whole(&tree.text(channel)) > 0;
+            if !is_one {
+                found.push(("E-GERAET-02", channel));
+            }
+            if of.says(tree, ":source", ":mtc") {
+                found.push(("E-GERAET-01", channel));
+            }
+        }
+        let is_below_zero = |node: &usize| {
+            let text = tree.leaf(*node).unwrap_or_default();
+            leaf::kind(text) == Leaf::Number && text.parse().is_ok_and(|number: f64| number < 0.0)
+        };
+        let freewheel = written(":freewheel").filter(is_below_zero);
+        found.extend(freewheel.map(|node| ("E-GERAET-02", node)));
+    }
+
+    /// PLUG-18: the same behind `:channel`, of the channels of MIDI alone (ADR-0202).
     fn no_channel(&self, of: &Declaration) -> Option<usize> {
-        let has_channels = of.kind.options.contains(&":channel");
+        let has_channels = of.kind.options.contains(&":channel") && !of.kind.ports.has_a_place();
         let written = of.option(":channel").filter(|_| has_channels)?;
         self.is_no_number_of(written, 1..=16)
     }

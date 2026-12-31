@@ -33,6 +33,7 @@ use crate::play::{
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, shown_value, tame};
+use crate::timecode::Timecodes;
 use crate::together::Together;
 use crate::typeface::{Face, Faces};
 use crate::unfinished::{Lacking, Unfinished, unfinished};
@@ -712,6 +713,7 @@ pub fn perform_and_look(
         microphones: Microphones::of(project.media().cloned()),
         cameras: Cameras::of(project.media().cloned()),
         keys: Keys::of(project.media().cloned()),
+        timecodes: Timecodes::of(project.media().cloned()),
         desks: Desks::of(project.media().cloned()),
         synths: Synths::of(project.media().cloned()),
         clock: WallClock::default(),
@@ -902,6 +904,7 @@ struct Stage<'s, 'k, 'l, 'h> {
     microphones: Microphones,
     cameras: Cameras,
     keys: Keys,
+    timecodes: Timecodes,
     desks: Desks,
     synths: Synths,
     clock: WallClock,
@@ -1140,6 +1143,8 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told);
         let told = self.keys.opens(devices);
         self.tell_all(told);
+        let told = self.timecodes.opens(devices);
+        self.tell_all(told);
         let told = self.desks.opens(devices);
         self.tell_all(told);
         let told = self.synths.opens(devices);
@@ -1250,6 +1255,7 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.microphones.comes_in(),
             self.cameras.comes_in(),
             self.keys.comes_in(),
+            self.timecodes.comes_in(begun + begins_at(k + self.ahead)),
             self.desks.comes_in(),
             self.synths.comes_in(),
         ];

@@ -1266,7 +1266,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Entered { .. } | Role::Fired(_) => BOOL,
             Role::Status { status, .. } => match status {
                 Status::Ok | Status::Ready => BOOL,
-                Status::Age => types::DURATION,
+                Status::Age | Status::Position => types::DURATION,
             },
             Role::Look {
                 look,

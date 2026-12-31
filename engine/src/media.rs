@@ -39,11 +39,21 @@ pub trait Media: Debug + Send + Sync {
     /// Opens a microphone, or says why that is not possible.
     fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String>;
 
+    /// Opens a channel of a sound input, counted from 0, for a timecode, or says why that is not possible (TC-12).
+    fn follows(&self, _device: Option<&Named>, _channel: u32) -> Result<Box<dyn Line>, String> {
+        Err("this program hears no sound".to_string())
+    }
+
     /// Opens a camera, or says why that is not possible.
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String>;
 
     /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String>;
+
+    /// Opens the same for a timecode: of these, [`Midi::Whole`] may come only here.
+    fn names_times(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+        self.is_played_on(device)
+    }
 
     /// Opens the first device that takes MIDI of those that this means, or says why that is not possible.
     fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String>;
@@ -211,6 +221,29 @@ pub trait Microphone: Send {
     fn problem(&mut self) -> Option<String>;
 }
 
+/// A channel of a sound input that is open.
+pub trait Line: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// How many samples it hears in a second.
+    fn rate(&self) -> u32;
+
+    /// What it has heard since it was asked last, in its order.
+    fn hears(&mut self) -> Vec<Heard>;
+
+    /// Why it hears nothing any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// Samples that follow each other without a gap, and those of the time before.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heard {
+    pub samples: Vec<f32>,
+    /// When the last of them was heard.
+    pub ended: Instant,
+}
+
 /// The time of ticks that follow each other in an island in the clock of samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stretch {
@@ -269,6 +302,15 @@ pub enum Midi {
     Message { from: u32, bytes: [u8; 3] },
     /// This one is gone, while another one is still there (DEVICE-26).
     Gone { from: u32 },
+    /// A message for a quarter of a picture of a timecode, with what stands behind its first byte, and when it came.
+    Quarter { from: u32, says: u8, at: Instant },
+    /// A message that names a whole time of a timecode at once, with its hours, minutes, seconds and picture as they
+    /// stand there (TC-24).
+    Whole {
+        from: u32,
+        says: [u8; 4],
+        at: Instant,
+    },
 }
 
 /// A device that takes MIDI and is open. When it is dropped, what it was given last still goes out.

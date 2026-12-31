@@ -14,9 +14,9 @@ pub(super) const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"
 
 /// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, MODEL-01, DEVICE-44,
 /// DEVICE-46, LINE-38).
-const BY_NAME: [&str; 12] = [
+const BY_NAME: [&str; 13] = [
     "control", "fired?", "stored", "file", "model", "texture", "audio", "ended?", "duration",
-    "ok?", "ready?", "age",
+    "ok?", "ready?", "age", "position",
 ];
 
 /// The other forms that read something from outside, or of the place where they stand (PURE-49).

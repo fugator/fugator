@@ -124,6 +124,7 @@ mod stateful;
 mod stored;
 mod text;
 mod time;
+mod timecode;
 mod timeline;
 pub mod together;
 pub mod touch;
