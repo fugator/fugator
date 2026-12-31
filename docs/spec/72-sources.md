@@ -882,7 +882,7 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 ;; @ 1 b x 5
 ```
 
-Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt. Was der Wert selbst offen lässt, wie `(None)` und `[]`, sagt der Port, das `Stored` oder die Quelle, an die er geht (`place_of`); sonst hat er den Befund, den er in jedem Programm hätte, und das Werkzeug lehnt die Zeile ab:
+Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt. Was der Wert selbst offen lässt, wie `(None)` und `[]`, sagt der Port, das `Stored`, das Control oder die Quelle, an die er geht (`place_of`); sonst hat er den Befund, den er in jedem Programm hätte, und das Werkzeug lehnt die Zeile ab:
 
 ```pycon
 >>> island_values('(defisland a :tick 60 :in [(s (Option Int) :init (None))] s)\n;; @ 1 a s (let [x (None)] (Some 1))', 'a', 1)
@@ -1032,7 +1032,9 @@ ONLY_IN_SCRIPT = []       # the heads of values that a line of the script writes
 
 def place_of(islands, line):
     """function(typing) -> the type of what the value of this line goes to: an input of an island, an output of a device,
-    a file or a Stored; None at the fader of a Control, whose type its :default says (SRC-28)."""
+    a file, a Stored or the fader of a Control (SRC-25); None for a line of another kind."""
+    if line.kind == 'control':
+        return lambda t: CONTROL_TYPES[0](line.word, t)
     if line.kind == BEFORE:
         tree = declarations(islands.trees)[stored_there(islands.trees, line.word)]
         return lambda t: type_from(option(read_parts(tree, 1)[1], ':type'), t)

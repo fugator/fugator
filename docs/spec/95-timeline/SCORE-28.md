@@ -113,6 +113,18 @@ Ein Pool auf der CPU trägt Griffe und Clips, wenn darin nur Werte fester Größ
   (count (f [1])))
 ```
 
+Ein Pool auf der GPU trägt keinen Clip, ob gesagt ist, was darin steht, oder nicht; hier sagt es auch niemand:
+
+```fuga finding=E-TYP-01@1,E-TYP-09@1
+(count (for-each [p (pool Int :capacity 1)] (clip (None) (seconds 0))))
+```
+
+Ein Schlüssel ist ein Griff nie ([[EACH-22]]), auch wo niemand sagt, was seine Clips tragen:
+
+```fuga finding=E-TYP-02@1,W-HINWEIS-01@1
+(for-each [e [(Remove 1)] :key e] 1)
+```
+
 `is` fragt nach einem seiner Fälle ([[LIB-56]]):
 
 ```fuga clean value=[true|false|false|false|true]

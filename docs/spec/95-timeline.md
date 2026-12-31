@@ -755,7 +755,7 @@ def score_values(node, env, run):
 SCORE_A, CLIP_A, CARRIED = Con(SCORE, (Con('a'),)), Con(CLIP, (Con('a'),)), Con('a')
 WITH_ONE_TYPE.extend([SCORE, CLIP, EDIT])
 LIBRARY_RECORDS[CLIP] = fields_of_clip
-KEY_PARTS.append(lambda typ, t: {CLIP: typ.args, EDIT: (Con(CLIP, typ.args),)}.get(typ.name))      # a pool of them waits until it is known what they carry (COLL-73)
+POOL_PARTS.append(lambda typ, t: {CLIP: typ.args, EDIT: (Con(CLIP, typ.args),)}.get(typ.name))      # a pool of them waits until it is known what they carry (COLL-73)
 ```
 
 ### Was sie ist
