@@ -8,13 +8,13 @@ use std::time::{Duration, Instant};
 use fugator::command::Told;
 
 thread_local! {
-    /// Whether a tick was late or has taken long since the test has begun.
+    /// Whether a tick was late since the test has begun.
     static IS_LATE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Every test that may be tried again shows this what is told.
 pub fn hears(of: &Told) {
-    if matches!(of, Told::Lasted { .. } | Told::Tick { late: Some(_), .. }) {
+    if matches!(of, Told::Tick { late: Some(_), .. }) {
         IS_LATE.set(true);
     }
 }

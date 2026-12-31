@@ -20,7 +20,7 @@ use fugator::named::Named;
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
-#[path = "shared/again.rs"]
+#[path = "room/again.rs"]
 mod again;
 #[path = "room/cameras.rs"]
 mod cameras;

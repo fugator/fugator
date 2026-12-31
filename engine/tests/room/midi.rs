@@ -559,8 +559,8 @@ fn ends_again() {
     let room = Room::default();
     let (mut is_away, mut back) = (false, None);
     room.performed(text, |ticks, told| {
-        // At once after the last end has gone out.
-        if tick(told) >= 59 && !is_away {
+        // Soon after the last end has gone out, which it does once its tick is told.
+        if tick(told) >= 60 && !is_away {
             is_away = true;
             room.is_empty.store(true, Ordering::Relaxed);
             *room.problem.lock().unwrap() = Some("pulled out".to_string());

@@ -6,7 +6,7 @@ mod device;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
-use std::thread::sleep;
+use std::thread::{available_parallelism, sleep};
 use std::time::Duration;
 
 use device::StepByStep;
@@ -180,9 +180,11 @@ fn what_does_not_keep_up_leaves_out_no_tick() {
         )
         .unwrap();
         let (from, next) = from.expect("the version came");
+        // With one processor all others wait for the picture.
+        let is_alone = available_parallelism().is_ok_and(|of| of.get() < 2);
         assert_eq!(
             [from > next, lasted > 0],
-            [keeps_up; 2],
+            [keeps_up, keeps_up && !is_alone],
             "{from} {next} {lasted}"
         );
     }
