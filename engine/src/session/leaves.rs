@@ -171,7 +171,7 @@ impl Leaves {
     ) {
         self.saved.retain(|_, there| *there + RECENT > k);
         let saved = kept.saved(self.saved.keys());
-        let at = Clock::SHOW.begins(k);
+        let at = Clock::SHOW.due(k);
         let Left {
             state,
             islands,
@@ -202,6 +202,8 @@ impl Leaves {
 impl Session {
     /// How many ticks have begun of the islands that go on over a restart.
     fn has_begun(&self, version: &Version<'_>) -> u64 {
-        self.resuming(version).map(|island| island.begun).sum()
+        self.resuming(version)
+            .map(|island| island.pulse.begun())
+            .sum()
     }
 }

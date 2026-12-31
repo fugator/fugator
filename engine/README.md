@@ -208,6 +208,25 @@ line has set them stops for `wall-clock`, but only where it is computed. Which n
 say, as at `t.date` and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are
 looked through twice.
 
+**The computer.** Two lines of a block say something of the computer and not of the program, and hold for all versions
+of the run (`src/pace.rs`). With `;; @ 4 :stands 0.5` nothing computes for half a second from tick 4 of `show` on, and
+with `;; @ 4 welt :stands 0.5` only this island does not (LAG-27). Which ticks are begun later then and which are left
+out, `src/island.rs` counts from the clock of the island: of the ticks that are due, one on the display computes the
+last one only, as does one whose head says `:on-overrun :skip` or that computes in blocks of samples; any other also
+computes those that are at most `:max-catchup` old, a tenth of a second without it, and blocks where it stands (LAG-02
+to LAG-04, LAG-08). What was delivered to a tick that is left out waits for the next one that computes (LAG-05).
+Where a swap comes in such a gap, the last tick due before it computes only if the next version brings none that is due by
+the time the island goes on (LAG-12). So the swaps to come are tried first, on a copy of what an island hands on
+(`src/session/gap.rs`); where one finds a place for everything only with or only without what waited, the engine stops, as
+the model does (NR-253, `lag-swaps`).
+Behind the gap all that the language counts itself stands where it would stand without one, and `random` gives what it
+would give (LAG-14, RAND-03). What a program counts with `prev`, once a tick, does not, and neither does what it
+computes with `tick-dt`, which `:max-dt` cuts off (LAG-09). With `;; @ 0 wand :shows 144` the screen of the output
+`wand` shows 144 pictures a second, and 0 says that it shows none (LAG-28). `main` and each island with `:tick
+:display` compute a tick for each of them, or as many as stand behind `:rate` at the `Output` to which `main` writes
+first, or 60 (LAG-21 to LAG-25). Each rate is a fraction and each tick a whole number of units, also where the rate
+changes (LAG-26). The engine itself never falls behind in `run` (LAG-30).
+
 **Devices.** The engine has every kind of device, with `ok?`, `ready?` and `age` (`86-devices`). What a device delivers,
 and that it goes or comes back, happens at `show` like the move of a fader, so a recording holds it (ZS-10). What
 `output` or `:to` gives to a lamp or to an output for a picture is an effect of the tick. Only `fugator play` opens a
@@ -643,8 +662,8 @@ The program goes through these steps, and the first reason that comes up counts:
    reading, for `no line between versions`. From here on each version is taken for itself.
 2. A text that cannot be read gets `E-READ-01` where the first error becomes certain (`10-reading`).
 3. A module behind the first `;; ---` without a `(module …)` stops for `module without a name`, and a
-   recording with a line that ADR-0091 does not allow in a script, or with a script in a block of several
-   versions, for `no line of a script`: there the model cannot run the block either.
+   recording with a line that ADR-0091 does not allow in a script, or in a block of several versions with one that says
+   more than how the computer keeps up, for `no line of a script`: there the model cannot run the block either.
 4. A leaf that begins, maybe after a minus sign, with a character that Unicode 14.0 does not know or
    that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
    (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
@@ -687,9 +706,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   names something for some calls of an operator only where an `every-when` calls this operator and nothing but the code of
   the operator differs in its body (SWAP-46), or two that bring different values to one name which the same tick computed:
   the one counts whose hint names this place itself, else the last one in the text (SWAP-72, #1122);
-- `a rate of the display` (#1093): the `Output` whose pictures `main` counts has a `:rate` other than 60 (LAG-21, LAG-22);
-- `a line of a script on the computer` (#1093): one that says since when an island stands still or how many pictures the
-  screen shows, `;; @ 4 :stands 0.5` or `;; @ 0 wand :shows 144` (LAG-27, LAG-28);
 - `a line of a script on how long an island computes` (#1177): `;; @ 3 main :takes 0.02` (LAG-34);
 - `a line of a script on what was stored` (#1122): `;; @ 0 x :stored 0.5`, which says what a `Stored` read at the start
   (STORE-34);
@@ -797,9 +813,10 @@ cluster at Hangul in parts, at scripts such as those of India and at a joiner be
 ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its
 Rust and from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
-Two reasons have a name of their own here: `a program of several versions is only rehearsed`, where such a one is to
-play, and `type at a port`, where a value comes to a reader that expects another type, or where nobody knows which
-one the reader expects. The model stops there for `signatures` or `shapes`.
+Three reasons have a name of their own here: `a program of several versions is only rehearsed`, where such a one is to
+play; `type at a port`, where a value comes to a reader that expects another type, or where nobody knows which
+one the reader expects, and the model stops for `signatures` or `shapes`; and `a restart while the computer stands
+still`, which a script cannot say (LAG-27) and the model refuses as well.
 
 ### Limits of the engine
 
@@ -813,7 +830,8 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
 | `larger sizes than the engine counts` | a size of reference with a side beyond 2^24, times a `Float`, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
 | `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together; twelve numbers of a picture count as one |
-| `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
+| `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds, and a line that says that the computer stands still until more than 420 days of the show |
+| `a slower display than the engine counts` | a `:rate`, or a line that says what a screen shows, of less than one picture in some four hours |
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `names with two definitions in a large program` | something else is wrong beside such names, and the programs in which each of these definitions is the only one of its name have more than 1 048 576 nodes together (TYPE-36); what it finds on the names it says all the same |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
@@ -902,6 +920,7 @@ src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/exact.rs          `exp`, rounded from as many digits as it takes, and in exact/ the whole numbers for that
 src/stateful.rs       the operators with state of the library and what each takes
 src/island.rs         the clocks of the islands
+src/pace.rs           what the script says of the computer: when it stands still, and what its screens show
 src/civil.rs          days, times of day and the points of the wall clock: how they are counted, what a
                       text says of them, and the patterns of format-time
 src/zone.rs           a time zone with the changes of its clocks, and the line of a script that names it; in zone/
@@ -1250,9 +1269,9 @@ are those of `run`. What happens outside comes in on standard input, one line ea
 a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, and `world
 cmd 7` for an input without `:from`.
 
-- A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
-  and none of them begins before its time; the ticks of a faster island are computed together, with the
-  tick of `show` before them. A line goes to the next tick of `show`, behind what the devices say in it, so a line
+- A tick of `main` begins every sixtieth of a second, or as often as `:rate` says at the first output that it writes to
+  (LAG-22), and one of `show` every 120th (ISLAND-23, PORT-27), and none begins before its time. Only the ticks between
+  two of `show`, as those of a faster island, are computed together, with the one of `show` before them. A line goes to the next tick of `show`, behind what the devices say in it, so a line
   `tasten :back` that waits as the program begins counts; the end of the input ends nothing.
 - A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
   the last module, which reads its names; what that one does not see, the module reads in which the device, the island or
@@ -1302,8 +1321,9 @@ cmd 7` for an input without `:from`.
   rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
   those after it follow without a pause until they are on time again. What `:on-overrun` and
-  `:max-catchup` do instead `68-lag` says, and the engine does not do it yet: it reads both and finds what is wrong
-  there (LAG-04), but catches up with every tick (#1093, #1094).
+  `:max-catchup` say, the engine does where a script says that the computer stands still (above). When it falls behind
+  itself, it does not do so yet, and `main` computes as many ticks as stand behind `:rate`, or 60, whatever the screen
+  shows (#1094).
 - What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
   `main`, that of `main` has been told already; `run` leaves it out.
 

@@ -325,6 +325,92 @@ fn an_island_goes_on_with_the_tick_behind_the_last() {
     }
 }
 
+/// STORE-22, STORE-27, LAG-24: so does one with a tick for each picture, however many of them the first output wants.
+#[test]
+fn an_island_that_counts_pictures_goes_on() {
+    // What comes from outside the island begins anew with a start, and so it looks there only before that.
+    for (rate, before) in [
+        ("60", 45),
+        ("50", 37),
+        ("24", 18),
+        ("59.94", 45),
+        ("7.3", 5),
+        ("144", 100),
+    ] {
+        let text = format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n\
+             (OscIn s :port 9000 :out [(x Float :init 0.5)])\n\
+             (OscOut q :address \"127.0.0.1\" :port 9)\n\
+             (defisland a :tick :display :resume true\n\
+             \u{20} (let [t (+ (prev t 0) 1) x (+ (prev x 0.0) (if (< t {before}) (port s x) 0.0))]\n\
+             \u{20}   (send (osc \"/a\" t x (seconds (time-true true)) (seconds tick-dt)) -> q)))\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n\
+             1"
+        );
+        let lines = [(3, "s x 0.25"), (40, "s x 0.75")];
+        let whole = ended(&text, &lines, 150, None);
+        assert!(sent(&[&whole]).len() > 8);
+        for ends in [96, 101, 120, 121, 122, 137] {
+            let one = until(&text, &lines, ends, None);
+            let other = ended(&text, &lines, 150, one.left.clone());
+            assert_eq!(other.forgets, [""; 0]);
+            // The run counts from the first tick of `main` on, so its end lies up to a tick of each of the two elsewhere.
+            let (all, both) = (sent(&[&whole]), sent(&[&one, &other]));
+            assert!(all.len().abs_diff(both.len()) <= 2, "{ends}\n{text}");
+            assert!(all.iter().zip(&both).all(|(a, b)| a == b), "{ends}\n{text}");
+            if all.len() == both.len() {
+                assert!(state(&other) == state(&whole), "{ends}\n{text}");
+            }
+        }
+    }
+}
+
+/// STORE-22, LAG-26: and behind a version that wants another number of pictures it goes on with their ticks.
+#[test]
+fn an_island_goes_on_behind_another_rate() {
+    let program = |rate: &str, more: &str| {
+        format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n\
+             (OscOut q :address \"127.0.0.1\" :port 9)\n\
+             (defisland a :tick :display :resume true\n\
+             \u{20} (let [t (+ (prev t 0) 1)]\n\
+             \u{20}   (send (osc \"/a\" t (seconds now) (seconds tick-dt)) -> q)))\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n\
+             {more}"
+        )
+    };
+    for (one, other) in [
+        ("60", "60"),
+        ("30", "60"),
+        ("60", "30"),
+        ("50", "24"),
+        ("59.94", "144"),
+        ("7.3", "100"),
+    ] {
+        let (one, other) = (program(one, "1"), program(other, "2"));
+        for (at, ends) in [(60, 62), (60, 200), (61, 200), (75, 100), (75, 199)] {
+            let changes = |ends| Breaks {
+                ends,
+                changes: Some((at, other.clone())),
+                ..Breaks::default()
+            };
+            let whole = performed(&one, changes(260));
+            let first = performed(&one, changes(ends));
+            let then = until(&other, &[], 260, first.left.clone());
+            assert_eq!(then.forgets, [""; 0]);
+            let (all, both) = (sent(&[&whole]), sent(&[&first, &then]));
+            assert!(
+                all.len().abs_diff(both.len()) <= 2,
+                "{at} {ends}\n{one}\n{other}"
+            );
+            assert!(
+                all.iter().zip(&both).all(|(a, b)| a == b),
+                "{at} {ends}\n{one}\n{other}"
+            );
+        }
+    }
+}
+
 /// STORE-22, STORE-29, FILE-40, FILE-47: where an island goes on before `main` can, the wall clock and what stands in a file are
 /// there for it, too. Where the program has changed since, it is as if that had been a change while it plays.
 #[test]

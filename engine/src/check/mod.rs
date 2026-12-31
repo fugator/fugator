@@ -111,6 +111,7 @@ use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
+use display::Display;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
@@ -169,6 +170,8 @@ pub(crate) struct Checked {
     pub(crate) seen: Option<HashMap<usize, Written>>,
     /// The first unfinished thing on which something hangs that the program gives to the outside (MATCH-08).
     pub(crate) hanging: Option<usize>,
+    /// The output whose screen says how often `main` computes, where it writes to one.
+    pub(crate) display: Option<Display>,
 }
 
 /// What a program with something wrong in it leaves open, and what it asks of its types.
@@ -607,6 +610,8 @@ struct Checker<'t, 'a> {
     lacking: BTreeMap<usize, Vec<usize>>,
     /// The calls that a hole leaves unfinished as a whole ([`unfinished`]).
     unfinished: Unfinished,
+    /// The output for pictures that `main` writes to first, once the types are known.
+    display: Option<Display>,
     /// The names whose uses have still to meet, in the end of a round.
     unmet: Unmet,
     /// The nodes that read the time zone of the computer, as their types say (TIME-23, TIME-43, TIME-44).
@@ -736,6 +741,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             places: Places::default(),
             lacking: BTreeMap::new(),
             unfinished: Unfinished::default(),
+            display: None,
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
             spoiled: Vec::new(),

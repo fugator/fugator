@@ -449,6 +449,39 @@ fn a_performance_keeps_the_time() {
     }
 }
 
+/// LAG-22: the same with as many ticks as `:rate` says. The run ends with the last tick of `show` before the next one would
+/// begin, and none is late that was done before that.
+#[test]
+fn a_performance_keeps_the_time_of_its_rate() {
+    for (rate, ticks) in [(30, 6), (45, 9), (144, 31), (20, 1)] {
+        let text = format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n(seconds now)"
+        );
+        let (begun, (told, result)) = (Instant::now(), performed(&text, ticks, &[], |_| Ok(())));
+        let took = begun.elapsed();
+        assert_eq!(result, Ok(()));
+        let one = Duration::from_secs(1) / rate;
+        let shown = told.iter().filter_map(|(of, since)| match of {
+            Told::Tick { late, .. } => Some((late, since)),
+            _ => None,
+        });
+        let shown: Vec<_> = shown.collect();
+        assert_eq!(shown.len(), ticks, "{rate}");
+        assert!(
+            took + begins_at(1) >= one * ticks as u32,
+            "{rate}: {took:?}"
+        );
+        for (k, (late, since)) in shown.into_iter().enumerate() {
+            // A tick between two of `show` is computed with the first of them.
+            let begins = one * k as u32;
+            assert!(*since + begins_at(1) >= begins, "{rate}: {since:?}");
+            assert!(late.is_none_or(|late| late > one
+                && late <= since.saturating_sub(begins) + Duration::from_micros(1)));
+        }
+    }
+}
+
 /// What takes too long makes the ticks behind it late, and leaves none of them out.
 #[test]
 fn a_late_tick_is_computed_and_says_so() {

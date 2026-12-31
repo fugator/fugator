@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{CONFIRM, Changed, Goes, OF_SHOW, Stage, State, Told};
+use super::{CONFIRM, Changed, Goes, Stage, State, Told};
 use crate::disk::media::is_one as is_a_medium;
 use crate::dmx::Levels;
 use crate::kept::File;
@@ -202,6 +202,7 @@ macro_rules! is_told_the_stage {
             drops(expressions: Vec<Place>);
             leaves_out(device: &str, line: &str);
             sees(seen: Seen);
+            lies(at: Duration, next: Duration);
             gives(tick: Tick) -> ControlFlow<()>;
             looks_at_it() -> Option<Looks>;
         }
@@ -230,6 +231,21 @@ macro_rules! is_told_the_stage {
             self.stage.measures()
         }
     };
+}
+
+/// The tick of `show` in which this time of the run lies; it was rounded a little.
+fn of_show(time: Duration) -> u64 {
+    let units = (time + Duration::from_micros(1)).as_nanos() * 120 / 1_000_000_000;
+    units.try_into().unwrap_or(u64::MAX)
+}
+
+/// The first tick of `show` from this one on in which a tick of `main` begins, where two of them lie so.
+fn of_main_from(k: u64, [last, next]: [Duration; 2]) -> u64 {
+    let (every, mut at) = (next - last, next);
+    while of_show(at) < k {
+        at += every.max(Duration::from_millis(1));
+    }
+    of_show(at)
 }
 
 struct Leads<'l, 's, 'k, 'g, 'h> {
@@ -418,9 +434,8 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
             return k >= at;
         }
         if self.log.all_have(self.versions) || since.elapsed() > READY {
-            // The followers know it before they have what comes in with the tick before. Like this one it begins with a tick
-            // of `main`.
-            let at = k + (AHEAD + 2).next_multiple_of(OF_SHOW);
+            // The followers know it before they have what comes in with the tick before.
+            let at = of_main_from(k + AHEAD + 2, self.stage.lies);
             self.swap = Some((since, Some(at)));
             let loaded = std::mem::take(&mut self.loaded);
             let loaded = self.sent(&loaded);
@@ -807,7 +822,8 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         self.now = k;
         self.looks_around();
-        if (self.swap.as_ref()).is_some_and(|swap| k >= swap.at + OF_SHOW) {
+        // Else `main` has gone on there as the new version.
+        if (self.swap.as_ref()).is_some_and(|swap| of_show(self.stage.lies[0]) >= swap.at) {
             self.fails(STAYS);
         }
         // It looks no further ahead than the leader does, and waits only for what it needs.
@@ -904,5 +920,25 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
         }
         self.joined.has(self.has);
         self.stage.changed(change, findings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::of_main_from;
+
+    /// ISLAND-23: a tick of `main` begins in the tick of `show` that is found for it, at whatever rate the display goes.
+    #[test]
+    fn the_next_tick_of_main_is_found() {
+        for rate in [24, 25, 50, 60, 100, 120, 144, 240] {
+            let time = |n: u64| Duration::from_nanos(n * 1_000_000_000 / rate);
+            for (now, k) in (0..40).flat_map(|now| (0..200).map(move |k| (now, k))) {
+                let first = (now + 1..).map(|n| n * 120 / rate).find(|&at| at >= k);
+                let found = of_main_from(k, [time(now), time(now + 1)]);
+                assert_eq!(Some(found), first, "{rate} {now} {k}");
+            }
+        }
     }
 }
