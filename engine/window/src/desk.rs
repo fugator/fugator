@@ -26,6 +26,7 @@ use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
 use crate::cues::{Cues, Runs};
+use crate::learning::{Learned, Learning};
 use crate::log::Log;
 use crate::mapping::{MEASURES, Mapper, Wall};
 use crate::paint::PICTURE;
@@ -168,6 +169,7 @@ pub struct Desk {
     versions: usize,
     faders: Vec<Fader>,
     triggers: Vec<String>,
+    learning: Learning,
     cues: Cues,
     /// The keys that the program takes, each with the line it stands for.
     keys: BTreeMap<String, String>,
@@ -296,9 +298,8 @@ impl Fader {
         fader
     }
 
-    /// Shows the fader where it stands, and gives the line where someone moves it.
+    /// Shows the fader where it stands, below its name, and gives the line where someone moves it.
     fn show(&mut self, stands: Option<Value>, ui: &mut Ui) -> Option<String> {
-        ui.label(&self.control.name);
         // The number beside a slider needs its place.
         ui.spacing_mut().slider_width = (ui.available_width() - 70.0).max(40.0);
         let range = self.control.range.as_ref();
@@ -392,6 +393,7 @@ impl Desk {
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
+            learning: Learning::default(),
             cues: Cues::default(),
             keys: BTreeMap::new(),
             sent: VecDeque::new(),
@@ -699,10 +701,43 @@ impl Desk {
                 effects,
                 late,
             } => self.log.ticks(number, effects, late),
+            News::Learns(heard) => {
+                if let Some(learned) = self.learning.hears(heard) {
+                    self.learns(learned);
+                }
+            }
             News::Told(told) => {
                 self.log.hears(&told, &self.name);
                 self.is_told(told);
             }
+        }
+    }
+
+    /// The Control for which it waits that someone turns a control of a MIDI device.
+    pub fn is_learning(&self) -> Option<&str> {
+        self.learning.waits()
+    }
+
+    /// Someone has pressed Escape, which only the program hears.
+    pub fn waits_no_more(&mut self) {
+        self.learning.ceases();
+    }
+
+    /// Writes into the text of the program which control of a MIDI device moves this Control from now on.
+    fn learns(&mut self, Learned { control, number }: Learned) {
+        let has_it = |of: &&Fader| {
+            let numbers = of.control.turned_by.iter().flatten();
+            of.control.name != control && numbers.into_iter().any(|of| Some(*of) == number)
+        };
+        let others = self.faders.iter().filter(has_it);
+        let others: Vec<&str> = others.map(|of| of.control.name.as_str()).collect();
+        match (self.sheet.is_turned_by(&control, number), number) {
+            (Ok(()), Some(number)) if !others.is_empty() => {
+                let says = format!("control {number} moved {} before", others.join(", "));
+                self.learning.says(control, number, says);
+            }
+            (Ok(()), _) => {}
+            (Err(why), _) => self.refused = Some(format!("not written  {control}: {why}")),
         }
     }
 
@@ -841,6 +876,13 @@ impl Desk {
         if is_pressed(ALONE, ui) || is_left {
             self.is_alone = !self.is_alone;
         }
+        self.learning.begins();
+        let asked = self.shows_all(areas, ui);
+        self.learning.ends();
+        asked
+    }
+
+    fn shows_all(&mut self, areas: &mut Areas, ui: &mut Ui) -> Vec<Asked> {
         self.sheet.hides();
         self.text.hides();
         self.stands = None;
@@ -979,8 +1021,10 @@ impl Desk {
 
     /// The triggers, the lists of cues and the Controls of the program, one below the other.
     fn moves(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
-        let mut lines = Vec::new();
-        let (faders, sent) = (&mut self.faders, &self.sent);
+        let (mut lines, mut learned) = (Vec::new(), None);
+        let (faders, sent, learning) = (&mut self.faders, &self.sent, &mut self.learning);
+        // What stands in the text nobody changes in the view for the show, or where it is that of another computer.
+        let can_learn = !self.is_locked && !self.follows;
         let triggers = self.triggers.iter().cloned();
         // In the view for the show they stand beside this.
         let lists = self.cues.lines().filter(|_| !self.is_locked);
@@ -1001,10 +1045,25 @@ impl Desk {
                     let taken = || fader.taken.clone();
                     let stands = on_its_way.or_else(taken).or(fader.control.default.clone());
                     let name = fader.control.name.clone();
-                    lines.extend(ui.push_id(name, |ui| fader.show(stands, ui)).inner);
+                    let moved = ui.push_id(name, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(&fader.control.name);
+                            if can_learn {
+                                learned = learning.shows(&fader.control, ui).or(learned.take());
+                            }
+                        });
+                        if can_learn {
+                            learning.explains(&fader.control, ui);
+                        }
+                        fader.show(stands, ui)
+                    });
+                    lines.extend(moved.inner);
                 }
             });
         });
+        if let Some(learned) = learned {
+            self.learns(learned);
+        }
         self.sends(lines, asked);
     }
 

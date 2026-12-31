@@ -386,6 +386,7 @@ impl Shell {
         let (mut leaves, mut closes) = (false, Vec::new());
         if let Some(Stage { desk, performer }) = &mut self.stage {
             performer.is_watched(desk.watches());
+            performer.is_learning(desk.is_learning());
             // One sees on a projector what one drags here.
             self.beamers.throw(desk, performer);
             for of in asked {
@@ -592,7 +593,13 @@ impl Shell {
                     Key::Named(NamedKey::Escape) => is_whole && word.is_none(),
                     _ => false,
                 };
-                !is_for_the_window && (performer.is_struck(stroke) || word.is_some())
+                let is_taken =
+                    !is_for_the_window && (performer.is_struck(stroke) || word.is_some());
+                // Whatever the program does with this one, the window hears it no more.
+                if is_taken && event.logical_key == Key::Named(NamedKey::Escape) {
+                    desk.waits_no_more();
+                }
+                is_taken
             }
             _ => false,
         }
