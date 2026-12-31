@@ -1,7 +1,8 @@
 //! What the state of an island holds as bytes ([`crate::bytes`]), for the next start of the program (STORE-22).
 
 use super::cells::{
-    Automaton, Branch, CaseName, Cells, Element, ElementKey, Entry, Fading, Retained, Standing,
+    Automaton, Branch, CaseName, Cells, Computed, Element, ElementKey, Entry, Fading, Retained,
+    Standing,
 };
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::island::Lapse;
@@ -12,6 +13,7 @@ const RESIZED: &str =
 
 in_bytes!(ElementKey: 0 Int(of), 1 String(of), 2 Id(of), 3 Case(case, parts), 4 Place(place, generation), 5 Some);
 in_bytes!(Element { around, key, rank });
+in_bytes!(Computed: 0 All(tick), 1 Each(ticks));
 in_bytes!(Branch {
     was,
     entered,
@@ -92,6 +94,8 @@ impl InBytes for Cells {
             frames: _,
             // That is for whoever reads them to say.
             keeps: _,
+            // Only while versions change.
+            alone: _,
         } = self;
         if unread.values().any(|all| !all.is_empty()) {
             return Err(RESIZED);

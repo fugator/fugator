@@ -29,8 +29,15 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// What a `Keep` tells a swap, or a `Moved` where the engine does not follow it (`69-swap`, SWAP-42, SWAP-46, SWAP-67).
+/// What a `Keep` tells a swap, or a `Moved` where the engine does not follow it (`69-swap`, SWAP-67).
 pub(crate) const HINTS: &str = "hint for a swap";
+/// A `Moved` out of one element, where a name in every element of the new version holds the same value (`69-swap`, SWAP-51).
+pub(crate) const HINT_OUT: &str = "hint out of an element";
+/// Whether a hint of the new version keeps the engine from going on.
+pub(crate) fn is_of_a_hint(reason: &str) -> bool {
+    [HINTS, HINT_OUT].contains(&reason)
+}
+
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
