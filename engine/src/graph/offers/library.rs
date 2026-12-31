@@ -252,7 +252,7 @@ wall-clock
 
 /// The names of the library that are no node of the list, and why.
 #[cfg(test)]
-pub(super) const LEFT_OUT: [(&str, &str); 7] = [
+pub(super) const LEFT_OUT: [(&str, &str); 8] = [
     (
         "a type, which a node cannot be",
         "Vec2 Vec3 IVec2 IVec3 Color Hit Pose Quat Pair Map StrokeId ShowTime Duration Anim WallTime Date \
@@ -260,7 +260,8 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     ),
     (
         "a value that one writes",
-        "pi tau NoteEvent NoteOn NoteOff ControlChange TouchPoint Body Monday Tuesday Wednesday Thursday \
+        "pi tau NoteEvent NoteOn NoteOff ControlChange TouchPoint Body ClockReading PenSample PenStroke PenEvent \
+         Committed Monday Tuesday Wednesday Thursday \
          Friday Saturday Sunday wall-time None Error raise",
     ),
     (
@@ -275,17 +276,21 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     (
         "a definition or a declaration",
         "module use defop defrecord defenum definterface instance defisland derive Tracker Control Trigger Pen \
-         Stored Font Image Images Video Sound Model Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Gpio \
-         Keyboard Touch AudioOut DmxOut OscOut MidiOut Venue Cues Presets Bindings",
+         Stored Font Image Images Video Sound Model Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Timecode Gpio \
+         Keyboard Touch AudioOut DmxOut OscOut MidiOut NdiIn NdiOut Venue Cues Presets Bindings",
     ),
     (
         "it reads a declaration of the program, which its name says",
-        "port control fired? stored texture audio duration ended? track playhead passed? file model ok? ready? age",
+        "port control fired? stored texture audio duration ended? track playhead passed? file model ok? ready? age position",
     ),
     (
         "it stands for something else, or the engine does not know it yet",
         "tick-rate event-id id-of new-id silence stereo pan layout text extent draw-text hud is-nan finite? \
          finite",
+    ),
+    (
+        "it is of a score as a value, which the engine does not know yet (#1328)",
+        "Clip Edit Insert Remove Replace Score clip clips edit play record score score-at",
     ),
 ];
 

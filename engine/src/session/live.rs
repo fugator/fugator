@@ -2,6 +2,7 @@
 //! between two it can bring another version of the program.
 
 use std::cmp::Reverse;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
@@ -636,6 +637,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     let mut gone = None;
     // The show time goes on where it stood, and the host counts from the begin of the run.
     let begins = session.now();
+    session.is_to_have(host.wants());
     let (from, first) = (Clock::SHOW.first_from(begins), session.ticks_of_main());
     let mut done = from;
     let mut k = 0;
@@ -643,6 +645,7 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     let mut came_with = None;
     // When the tick of `main` has begun that nobody wants any more: the run ends before it.
     let mut refused = None;
+    let mut is_over = false;
     let (mut watch, mut screens) = (Watch::default(), Screens::default());
     // What those have sent that others have waited for before a change. An island that has not kept up beside them can still
     // send something that leaves before that.
@@ -746,6 +749,12 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             }
         }
         session.lag(&watch);
+        let [start, end] = [from + k, from + k + 1].map(|k| Clock::SHOW.due(k));
+        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
+        is_over = session.ends_before().is_some_and(|of| of.begins <= start);
+        if is_over {
+            break;
+        }
         let Some(come) = host.comes_in(k) else {
             break;
         };
@@ -765,11 +774,10 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             leaves.shows = Some(shows);
             line.into_iter().for_each(|line| host.runs_like(k, &line));
         }
-        let [start, end] = [from + k, from + k + 1].map(|k| Clock::SHOW.due(k));
         let times = [begins, Clock::SHOW.time(from + k)];
         let mut given = None;
-        // A screen that shows more or fewer pictures from now on puts it elsewhere.
-        let is_due = |session: &Session| session.now() < end;
+        // A screen that shows more or fewer pictures from now on puts it elsewhere. With a tick that nobody wants nothing comes.
+        let is_due = |session: &Session| session.now() < end && session.ends_before().is_none();
         let comes = is_due(&session) && is_free(&session, &mut apart, k) && host.takes_its_place(k);
         if comes {
             let whom = (&mut *host, &mut kept, &mut watch, &mut held);
@@ -846,7 +854,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 | Incoming::Says(name, _)
                 | Incoming::Turns(name, ..)
                 | Incoming::Picture(name, _)
-                | Incoming::Held(name, _) => is_opened_anew(name),
+                | Incoming::Held(name, _)
+                | Incoming::Draws(name, _) => is_opened_anew(name),
                 Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming
@@ -1107,18 +1116,23 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     let times = [begins, Clock::SHOW.time(done)];
     let goes_on = session.takes_all_back(&version, (&mut apart, &mut by), (from, times), whom)?;
     // An island that was busy until now has not begun yet what is due before the end behind that; a rehearsal has it. It ends
-    // with the first tick of `main` that nobody wants any more. For an island that has much to catch up with nobody waits.
-    let end = match refused.or(goes_on.break_value()) {
-        Some(at) => at,
-        None => session.main().moment().begins,
+    // with the first tick of `main` that nobody wants any more, which may have begun here. For an island that has much to catch
+    // up with nobody waits.
+    session.is_to_have(Some(0));
+    let refused = refused.or(goes_on.break_value()).unwrap_or(i128::MAX);
+    let end = match is_over {
+        // Where the computer has stood still until that one would begin, one of an island that has waited for longer comes before
+        // it (LAG-11).
+        true => i128::MAX,
+        false => refused.min(Clock::SHOW.due(done)),
     };
-    let end = end.min(Clock::SHOW.due(done));
     let (over, longest) = (Instant::now(), host.waits_at_the_end());
     let next = |session: &Session| {
         let next = session.next_before(None).map(|next| next.begins);
         next.filter(|&begins| begins < end && over.elapsed() < longest)
     };
     if next(&session).is_some() {
+        let end = end.min(session.main().moment().begins);
         session.listens(&version, [begins, end], &HashSet::new(), host);
     }
     while let Some(first) = next(&session) {
@@ -1619,7 +1633,7 @@ impl Running {
             if version.text.get(node.range()) != Some(node.written()) {
                 return None;
             }
-            Some(Looked {
+            let looked = Looked {
                 at: node.range(),
                 places: of.places,
                 more: of.more,
@@ -1628,9 +1642,18 @@ impl Running {
                 lacks: of.lacks.map(|(text, places)| (text.to_string(), places)),
                 rests: of.rests.map(ago),
                 came: of.came.map(|(came, ticks)| (came, ago(ticks))),
-            })
+            };
+            Some((of.node, looked))
         });
-        looked.collect()
+        // What a clip computes stands once in the text, however many forms read its track.
+        let mut out: BTreeMap<usize, Looked> = BTreeMap::new();
+        for (node, looked) in looked {
+            match out.entry(*version.same.get(&node).unwrap_or(&node)) {
+                Entry::Vacant(place) => _ = place.insert(looked),
+                Entry::Occupied(mut of) => of.get_mut().joins(&looked),
+            }
+        }
+        out.into_values().collect()
     }
 
     /// What it has cost of late; none where nothing is known yet.
@@ -1654,9 +1677,14 @@ impl Version<'_> {
             is_there.then(|| node.range())
         });
         let around = (0..nodes.len()).map(|node| self.tree.parent(node).map(|of| of as u32));
+        let same = self
+            .same
+            .iter()
+            .map(|(&of, &first)| (of as u32, first as u32));
         Arc::new(Stands {
             at: at.collect(),
             around: around.collect(),
+            same: same.collect(),
         })
     }
 
@@ -1668,7 +1696,7 @@ impl Version<'_> {
 
     fn picture_outputs(&self) -> Vec<String> {
         let sinks = self.scoped.outside.sinks.iter();
-        let pictures = sinks.filter(|of| of.shows == Shows::Picture);
+        let pictures = sinks.filter(|of| of.shows.is_a_picture());
         pictures.map(|of| of.name.clone()).collect()
     }
 

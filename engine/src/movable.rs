@@ -119,7 +119,7 @@ impl Movable {
         let pairs = apart::Names::of(&read);
         let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
-        let version = version(given, &read, &written, None).ok()?;
+        let version = version(given, &read, &written, false).ok()?;
         passed(
             std::slice::from_ref(&version),
             version.checked.findings.clone(),
@@ -181,6 +181,7 @@ impl Movable {
             keys.insert(name.to_string(), format!("{desk} (key {key})"));
         }
         let sinks = scoped.outside.sinks.iter();
+        // A screen or a projector shows no picture that goes to other programs (NDI-09).
         let pictures = sinks.filter(|of| of.shows == Shows::Picture);
         let word = |node: usize| tree.leaf(node);
         let lists = board.lists.iter().map(|list| {

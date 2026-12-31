@@ -71,6 +71,7 @@ mod branch;
 mod bytes;
 mod cells;
 mod civil;
+mod clips;
 mod collections;
 mod components;
 mod composed;
@@ -97,6 +98,7 @@ mod held;
 mod identity;
 mod in_words;
 mod instances;
+mod kept;
 mod kernel;
 mod keyed;
 mod lacking;
@@ -132,6 +134,7 @@ mod retain;
 mod same;
 mod samples;
 mod sequence;
+mod settling;
 mod sides;
 mod slots;
 mod small;
@@ -201,6 +204,7 @@ pub(crate) use cells::Cells;
 pub(crate) use costs::Costs;
 pub(crate) use glances::Glances;
 pub(crate) use mixing::{ToMix, mixed_alone};
+pub(crate) use raster::{LARGE, MOST_TEXELS};
 pub(crate) use samples::{Sent, Ways, block};
 pub(crate) use swap::{
     Ahead, Firm, Roots, Side, SideOf, called, carried, define_the_same, ended, is_one_open, said,
@@ -310,6 +314,8 @@ struct Walk<'t, 'a, 'r> {
     /// The expressions whose names have not shown what these gave alone, but also what their cells hold (FINITE-16):
     /// they do not stand.
     strays: BTreeSet<Key>,
+    /// Those whose kernels took something from these cells, if it was needed.
+    settles: BTreeSet<Key>,
     /// The `prev`s that gave a start value with a pool in it.
     begun: Vec<sides::Begun>,
     /// What each `readback` holds then.
@@ -432,7 +438,51 @@ pub(crate) type Given = (Option<Result<Value, Lack>>, Vec<(Goal, Effect)>, Vec<G
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
 /// the expression at `_` only where a cell arises in it (LET-16). A call computes every argument,
 /// and a call of an operator with state is computed where its value is not needed.
+///
+/// A device may take for granted that it can draw what it is given. Where it could not after all, the tick begins again from
+/// the same state, and nothing is left of the first go.
 pub(crate) fn tick(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    typed: &Typed,
+    roots: &[usize],
+    (cells, mut ways): (&mut Cells, Option<&mut Ways>),
+    turn: &mut Turn<'_>,
+) -> Result<Given, &'static str> {
+    // Whoever looks at the tick takes note of one go.
+    let is_looked_at = turn.glances.as_ref().is_some_and(|of| of.looks());
+    let begins = (!is_looked_at && turn.by.draws()).then(|| cells.as_a_tick_begins());
+    let mut go = |cells: &mut Cells, turn: &mut Turn<'_>, can_begin_again: bool| {
+        if turn.by.is_a_device() {
+            turn.by.device().begins_a_tick(can_begin_again);
+        }
+        let given = one_go(
+            tree,
+            scoped,
+            typed,
+            roots,
+            (cells, ways.as_deref_mut()),
+            turn,
+        );
+        let was_wrong = can_begin_again && turn.by.device().was_wrong();
+        // Where the device gave nothing back, zeros stand for that in the state, too, and nothing begins with these.
+        let is_lost = matches!(given, Err(why) if why == LOST);
+        (!was_wrong || is_lost).then_some(given)
+    };
+    match (go(cells, turn, begins.is_some()), begins) {
+        (Some(given), _) => given,
+        (None, begins) => {
+            cells.begin_again(begins.expect("only then it can"));
+            if let Some(glances) = &mut turn.glances {
+                glances.begins_again();
+            }
+            go(cells, turn, false).expect("it says of each drawing at once whether it can")
+        }
+    }
+}
+
+/// The same, as the device has it at first.
+fn one_go(
     tree: &Tree<'_>,
     scoped: &Scoped,
     typed: &Typed,
@@ -596,6 +646,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             is_guarded,
             written: Vec::new(),
             strays: BTreeSet::new(),
+            settles: BTreeSet::new(),
             begun: Vec::new(),
             read_back: Vec::new(),
             stateless: 0,
@@ -823,7 +874,7 @@ impl<'t> Walk<'t, '_, '_> {
                     Role::Prev { .. } => self.more_elements(column.data.entries(true))?,
                     _ => {}
                 }
-                let column = self.shows(at, column);
+                let column = self.shows(at, column)?;
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
                 if may_stand {
@@ -875,7 +926,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.weigh(at, &column)?;
             self.flows(at, &column.data);
             let (instance, id) = at;
-            let column = self.shows(at, column.into());
+            let column = self.shows(at, column.into())?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
             if may_stand {
@@ -896,7 +947,7 @@ impl<'t> Walk<'t, '_, '_> {
         literal: Arc<Column>,
     ) -> Result<(), &'static str> {
         self.more_steps(EXPRESSION + 1)?;
-        let literal = self.shows((instance, node), literal);
+        let literal = self.shows((instance, node), literal)?;
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.share(node, literal);
         Ok(())
@@ -979,7 +1030,8 @@ impl<'t> Walk<'t, '_, '_> {
     fn weigh(&mut self, (instance, id): Key, column: &Column) -> Result<(), &'static str> {
         let makes_one = match &self.scoped.roles[id] {
             Role::Record { .. } | Role::Case { .. } | Role::With { .. } => true,
-            Role::Generic { of, .. } => of.gives_an_option() || *of == Generic::Pair,
+            Role::Generic { of, .. } => *of == Generic::Pair,
+            // An `Option` has a single part, and a step pays for each.
             _ => false,
         };
         if makes_one {
@@ -1058,8 +1110,12 @@ impl<'t> Walk<'t, '_, '_> {
             Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
             Some(_) => return self.advance(at),
         }
-        if matches!(role, Role::Fade { .. }) {
-            self.begin_to_mix_the_branches(at, active)?;
+        match role {
+            Role::Fade { .. } => self.begin_to_mix_the_branches(at, active)?,
+            Role::Reads(reading) if !reading.clips.is_empty() => {
+                self.begin_to_mix_the_branches(at, active)?;
+            }
+            _ => {}
         }
         let active: &Mask = &match self.frames[&at.0].begun(at.1) {
             Some(begun) => {
@@ -1119,6 +1175,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_generate(at, *size, *delegate, active)?
             }
             Role::Draw(drawing) => self.begin_draw(at, drawing, active)?,
+            Role::Reads(reading) => self.begin_the_clips(at, reading, active)?,
             Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             role if mixes(role) => self.begin_to_mix(at, active)?,
@@ -1478,7 +1535,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,
-            Role::Content { of, .. } => self.compute_content(at, *of, active),
+            Role::Content { of, .. } => self.compute_content(at, *of, active)?,
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Merge(args) => self.compute_merge(instance, args, active)?,
@@ -1506,7 +1563,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Format(parts) => {
                 self.compute_format(instance, parts, self.arguments(id), active)?
             }
-            Role::Select(args) => self.compute_select(instance, args, active)?,
+            Role::Select(args) => self.compute_select(at, args, active)?,
             Role::Grain {
                 picture,
                 strength,
@@ -1521,7 +1578,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let how = Reading::of(*edge, *filter).ok_or(RASTER_SIGNATURES)?;
                 self.compute_texel(instance, [*raster, *place], how, active)?
             }
-            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
+            Role::Vector { of, parts } => self.compute_vector(at, *of, parts, active)?,
             Role::Hole { .. } => self.fails(&active, &Lack::hole()),
             _ => unreachable!("the checker passes no other expression"),
         })
@@ -1581,7 +1638,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut written = std::mem::take(&mut self.written);
         written
             .iter_mut()
-            .for_each(|of| self.takes_what_is_finite(of));
+            .try_for_each(|of| self.takes_what_is_finite(of))?;
         // The device has all work of the tick now, and the CPU waits for it only once.
         self.late.come(None)?;
         self.stand_with_what_came();
@@ -1591,7 +1648,7 @@ impl<'t> Walk<'t, '_, '_> {
                 column: Arc::clone(late.column()),
                 is_taken: false,
             };
-            self.takes_what_is_finite(&mut late);
+            self.takes_what_is_finite(&mut late)?;
             written.push(late);
         }
         for Written {
@@ -1640,16 +1697,17 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The cell takes the parts of this that are finite (FINITE-08).
-    fn takes_what_is_finite(&self, of: &mut Written) {
+    fn takes_what_is_finite(&self, of: &mut Written) -> Result<(), &'static str> {
         if !self.is_guarded || of.is_taken {
-            return;
+            return Ok(());
         }
         let held = || self.cells.values.get(&of.place).map(|cell| &**cell);
-        if let Some(data) = taken(&of.column, held) {
+        if let Some(data) = taken(&of.column, held)? {
             let active = of.column.active.clone();
             of.column = Arc::new(Column { data, active });
             of.is_taken = true;
         }
+        Ok(())
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

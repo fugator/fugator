@@ -2,6 +2,8 @@
 //! a device (`src/kernel.rs`): computed step by step it gives what the engine gives without a device.
 //! What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/clips.rs"]
+mod clips;
 #[path = "shared/device.rs"]
 mod device;
 #[path = "shared/rasters.rs"]
@@ -164,6 +166,59 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
             device.kernels.windows(2).all(|two| two[0] == two[1]),
             "{text}"
         );
+    }
+}
+
+/// GPU-13, RASTER-33: nor is it the length of a list of values that rasters give as a whole. Where it is empty, no round
+/// reads an element, whatever stands for one there.
+#[test]
+fn a_list_of_what_rasters_give_may_be_empty() {
+    for (elements, body) in [
+        ("(mean n :else 0.5)", "(sum l)"),
+        (
+            "(sum n)",
+            "(fold p.uv.x (bounded l 3) (fn [s x] (+ (* 0.5 s) x)))",
+        ),
+        (
+            "(texel n (ivec2 x 0) :edge :clamp)",
+            "(or-else (at l p.px.x) 0.25)",
+        ),
+        ("(max-of n :else 0.5)", "(float (count l))"),
+        (
+            "(mean v :else (vec2 0.5 0.5))",
+            "(let [m (sum l)] (+ m.x m.y))",
+        ),
+        (
+            "(R :a (mean n :else 0.5) :b x)",
+            "(sum (for-each [r l] (* r.a (float r.b))))",
+        ),
+        (
+            "(Some (mean n :else 0.5))",
+            "(sum (for-each [o l] (or-else o 0.25)))",
+        ),
+        (
+            "[(mean n :else 0.5) (sum n)]",
+            "(sum (for-each [m (bounded l 4)] (sum (bounded m 2))))",
+        ),
+        ("n", "(sum (for-each [m l] (mean m :else 0.5)))"),
+    ] {
+        let text = format!(
+            "(defrecord R (a (GpuValue Float)) (b Int)) \
+             (let [t (+ (prev t 0) 1) h (* 0.125 (float t)) \
+                   n (generate (pixels 3 2) (fn [p] (+ h p.uv.x))) v (generate (pixels 3 2) (fn [p] (vec2 h p.uv.y))) \
+                   l (for-each [x (range (mod t 4))] {elements})] \
+               (generate (pixels 4 2) (fn [p] (+ h {body}))))"
+        );
+        let program = rasters::program(&text);
+        let recording = Recording::ticks(9);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&with), shown(&without), "{text}");
     }
 }
 
@@ -658,6 +713,39 @@ fn pictures_to_choose_from_do_not_count_for_the_tick() {
     let program = rasters::program(text);
     let without = run(&program, &Recording::of_block(text, 1));
     assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+}
+
+/// LINE-41, LINE-44, LINE-45, LINE-48, GPU-09: what a clip computes has a kernel where a GPU body reads its track, for one
+/// value of all texels as for one of each, also in a blend and through an operator, and gives what it gives without a device.
+#[test]
+fn a_clip_that_computes_has_a_kernel() {
+    for text in clips::programs() {
+        let program = rasters::program(&text);
+        let recording = Recording::of_block(&text, clips::TICKS);
+        let outcome = run(&program, &recording);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+        let mut device = StepByStep::default();
+        let other = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&other), shown(&outcome), "{text}");
+        assert!(!device.kernels.is_empty(), "{text}");
+    }
+}
+
+/// GPU-13: where neither the place nor what is below a clip is that of a texel, the value of the track is one from outside,
+/// and a device has the same kernel whether a clip holds or none, in a blend or not.
+#[test]
+fn a_clip_that_comes_or_goes_has_no_new_kernel() {
+    for body in clips::OUTSIDE {
+        let text = clips::program(body);
+        let mut device = StepByStep::default();
+        let recording = Recording::of_block(&text, clips::TICKS);
+        run_on(&rasters::program(&text), &recording, &mut device);
+        let kernels = &device.kernels;
+        assert!(kernels.windows(2).all(|two| two[0] == two[1]), "{text}");
+    }
 }
 
 /// GPU-09: what has no kernel stops with a reason, and the CPU does not compute it instead. The

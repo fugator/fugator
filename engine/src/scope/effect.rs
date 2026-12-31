@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use super::device::is_an_output;
 use super::{Context, Given, Role, Step, Walk};
 use crate::collection::Operation;
-use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
+use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, fit_of, head_of};
 use crate::part::FAULT;
 use crate::read::Tree;
 use crate::{meant, module};
@@ -117,12 +117,7 @@ impl Walk<'_, '_> {
         let node = place.node;
         let parts = match *children {
             [_, target, value] => Some((target, value)),
-            [_, target, value, word, how]
-                if self.leaf(word) == Some(":fit")
-                    && matches!(self.leaf(how), Some(":stretch" | ":contain" | ":cover")) =>
-            {
-                Some((target, value))
-            }
+            [_, target, value, ..] if fit_of(self.tree, node).is_some() => Some((target, value)),
             _ => None,
         };
         let parts = parts.filter(|&(_, value)| self.keyword(value).is_none());
@@ -221,7 +216,10 @@ impl Walk<'_, '_> {
         let top = top_of(self.tree, node);
         // Under `:init` in the head of an island it acts where nothing may (PORT-22), and behind `:size` for no island.
         let is_in_a_head = self.out.is_in_a_head(node);
-        let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
+        // A clip sees what its `Timeline` sees, not the island that reads its track (LINE-40).
+        let is_of_a_clip = self.tree.is_beside(node);
+        let island = self.out.outside.island_at(top);
+        let island = island.filter(|_| !is_in_a_head && !is_of_a_clip);
         let takes_none = self.takes_no_message(name);
         if BUILT_IN.contains(&name) && !takes_none {
             self.open_at(node, TARGETS);
@@ -235,7 +233,7 @@ impl Walk<'_, '_> {
             }
             return Goal::Own(output);
         }
-        let is_in_an_operator = island.is_none() && head_of(self.tree, top) == Some("defop");
+        let is_in_an_operator = head_of(self.tree, top) == Some("defop");
         let is_brought = self.may_be_brought(target);
         let outside = &self.out.outside;
         let sink = outside.sink(name);
@@ -268,9 +266,17 @@ impl Walk<'_, '_> {
             return Goal::Told(sink);
         }
         match self.out.outside.of_main(name) {
-            Some(output) if island.is_none() && !is_in_an_operator => Goal::Main(output),
+            Some(output) if self.is_of_main(top) => Goal::Main(output),
             _ => Goal::None,
         }
+    }
+
+    /// Whether this form on the top level is an expression of `main`: what is written in another one `main` does not send
+    /// (PORT-34, LINE-41).
+    fn is_of_main(&self, top: usize) -> bool {
+        let hides_derive = self.definitions.hides_derive;
+        !module::is_a_definition(self.tree, top, hides_derive)
+            && !module::is_a_declaration(self.tree, top)
     }
 
     /// Whether a declaration of a kind that the language has is all that this name means, and that takes no message, such as

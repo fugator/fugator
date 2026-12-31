@@ -4,8 +4,8 @@
 //! read.
 //!
 //! Where the value of a `fn` goes another way to its calls than through names, parameters and
-//! results, the model does not know which body it belongs to: in a program with both forms it
-//! gives neither hint and, without an error, no value (box `fn-flow`).
+//! results, the model does not know which body it belongs to: in a program with both forms, of which one
+//! belongs to such a `fn`, it gives neither hint and, without an error, no value (box `fn-flow`).
 //!
 //! Every body is looked at by itself, so the work is that of the bodies times the program; it is
 //! counted, and too much of it stops the engine.
@@ -547,7 +547,8 @@ impl<'s, 'a> Program<'s, 'a> {
 
     /// What an expression at this node reads: the places whose values it reads, itself or through
     /// names bound inside, and whether it reads a name bound elsewhere. A `prev` reads the cell of its name,
-    /// not its value.
+    /// not its value. What such a place binds itself gets its value there, or at the call of its `fn` that the
+    /// expression reads, too.
     fn read_by(&mut self, node: usize, inside: &Inside) -> (Vec<usize>, bool) {
         let mut seen = HashSet::from([node]);
         let mut places = vec![node];
@@ -560,9 +561,11 @@ impl<'s, 'a> Program<'s, 'a> {
                     continue;
                 };
                 let used = &self.scoped.uses[used];
-                if !inside.holds(self.scoped.bindings[used.binding].form()) {
+                let form = self.scoped.bindings[used.binding].form();
+                let is_bound_there = (place..self.scoped.ends[place]).contains(&form);
+                if !inside.holds(form) {
                     outer = true;
-                } else if !used.in_prev {
+                } else if !used.in_prev && !is_bound_there {
                     for value in self.values_of(used.binding, inside) {
                         if seen.insert(value) {
                             places.push(value);
@@ -705,6 +708,11 @@ impl<'s, 'a> Program<'s, 'a> {
                         let of = &self.scoped.defops[defop];
                         (of.stateful, of.reads)
                     }
+                    // That of a bare name has its state, whatever it counts to (FN-15).
+                    Role::Apart(ref args) if self.tree.head(node) == Some("pulse-every") => {
+                        let is_of_it = |&of: &usize| self.tree.is_of_a_bare_name(of);
+                        (args.iter().any(is_of_it), false)
+                    }
                     ref role => (role.cells() > 0 || self.is_of_a_state(node, inside), false),
                 };
                 if cell || bit && self.bit_inside(node, inside) {
@@ -742,9 +750,9 @@ impl<'s, 'a> Program<'s, 'a> {
         }
     }
 
-    /// Finds the calls of each `fn`, each after those it needs, and what stands in the expressions of names. No
-    /// where one goes another way to its calls: such a one has none.
-    pub(crate) fn follow_all(&mut self) -> bool {
+    /// Finds the calls of each `fn`, each after those it needs, and what stands in the expressions of names. Gives
+    /// those that go another way to their calls: such a one has none.
+    pub(crate) fn follow_all(&mut self) -> Vec<usize> {
         let scoped = self.scoped;
         let is_a_fn = |&node: &usize| matches!(scoped.roles[node], Role::Fn { .. });
         let mut known: HashMap<usize, Option<Vec<usize>>> = HashMap::new();
@@ -767,14 +775,14 @@ impl<'s, 'a> Program<'s, 'a> {
                     }
                 }
                 if self.visited > MOST_VISITED {
-                    return true;
+                    return Vec::new();
                 }
             }
         }
-        let mut all_go_there = true;
+        let mut lost = Vec::new();
         for (function, calls) in known {
             let Some(calls) = calls else {
-                all_go_there = false;
+                lost.push(function);
                 continue;
             };
             for &call in &calls {
@@ -795,7 +803,7 @@ impl<'s, 'a> Program<'s, 'a> {
             let part = part.or_else(|| self.parts[around?]);
             self.parts.push(part);
         }
-        all_go_there
+        lost
     }
 }
 
@@ -840,7 +848,10 @@ pub(crate) fn hints(tree: &Tree<'_>, scoped: &Scoped, meant: Arc<Meant>) -> Hint
         return Hints::default();
     }
     let mut program = Program::new(tree, scoped, meant);
-    if !program.follow_all() {
+    let lost = program.follow_all();
+    let of_the_lost = program.belonging(&lost);
+    let mut places = renewed.iter().flat_map(|(_, body)| *body).chain(&everies);
+    if places.any(|&place| of_the_lost.holds(place)) {
         return Hints {
             open: Some(FN_FLOW),
             ..Hints::default()

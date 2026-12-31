@@ -9,6 +9,7 @@ use fugator::kernel::{Channel, Refusal, There};
 use wgpu::BufferUsages;
 
 use crate::blocks;
+use crate::bound::Wish;
 use crate::card::{Card, Lay, OnTheCard, Words};
 use crate::gpu::Error;
 use crate::lanes::Kind;
@@ -114,28 +115,27 @@ fn together(
     }
     let words = card.ask(|| {
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
-        let words = card.lend_to_fill(usage, bytes(twos))?;
+        let words = card.lend_to_fill(Wish::default(), usage, bytes(twos))?;
         let mut copies = Vec::new();
         let mut filled = 0;
         for (place, n) in (0..2).filter(|&n| read[n]).enumerate() {
             match &there[n] {
-                Some([of, _]) => copies.push((of, place)),
+                Some([of, _]) => copies.push((of.result.buffer()?, of.first, place)),
                 None => {
-                    let two = [2 * n, 2 * n + 1].map(|number| channel.halves(number));
-                    card.write_halves(&words, place * len, two);
+                    card.write_channels(&words, place * len, channel, [2 * n, 2 * n + 1]);
                     filled += bytes(1);
                 }
             }
         }
-        let said = card.add_a_pass(0, |work, _, _| {
-            for &(of, place) in &copies {
-                let from = 4 * of.first as u64;
-                work.copy_buffer_to_buffer(&of.result.there, from, &words, bytes(place), bytes(1));
+        let said = card.add_a_pass(0, Wish::default(), |work, _, _| {
+            for &(of, first, place) in &copies {
+                let from = 4 * first as u64;
+                work.copy_buffer_to_buffer(of, from, &words, bytes(place), bytes(1));
             }
         })?;
         card.has_copied(bytes(copies.len()));
         card.is_filled(filled)?;
-        Ok(Words { there: words, said })
+        Ok(Words::new((words, said)))
     });
     let words = Arc::new(words?);
     let mut place = 0;

@@ -6,7 +6,6 @@
 
 use super::{Context, Frame, Role, Scoped, Step, Target, Walk};
 use crate::leaf::{self, Kind};
-use crate::read::Item;
 
 /// A `for-each` as it is written.
 struct Parts {
@@ -179,10 +178,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 _ => 0,
             };
-            if let Item::Seq { children, .. } = &nodes[id].item {
-                for &child in children {
-                    most[id] = most[id].max(most[child]);
-                }
+            for child in self.tree.inside(id) {
+                most[id] = most[id].max(most[child]);
             }
         }
         let inside = most.iter().enumerate();

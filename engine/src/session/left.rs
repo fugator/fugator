@@ -36,7 +36,8 @@ type Head = ((Size, Stands), [BTreeMap<String, String>; 2]);
 pub(super) struct Stands {
     /// Its number.
     pub(super) run: u64,
-    /// The time before which every tick that begins is computed.
+    /// The time before which every tick that begins is computed, but for those behind the last tick of `main` of a run that was
+    /// to have only so many: with these it goes on.
     pub(super) at: i128,
     /// How the wall clock was set last.
     pub(super) clock: Option<Setting>,
@@ -177,8 +178,7 @@ impl Session {
         islands.filter(|island| island.resumes(version))
     }
 
-    /// What it leaves where it stops at this time, before which every tick that begins is computed, with what was saved not
-    /// long ago; in about so many bytes.
+    /// What it leaves where it stops at this time ([`Stands::at`]), with what was saved not long ago; in about so many bytes.
     pub(super) fn leaves(
         &self,
         version: &Version<'_>,

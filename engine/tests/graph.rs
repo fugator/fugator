@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use fugator::edit::Change;
+use fugator::edit::{Change, Refusal};
 use fugator::graph::{
     Carries, End, Entry, Field, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside,
     json, of_text, page, same, svg, wrong,
@@ -815,6 +815,32 @@ fn what_one_holds_goes_alone() {
             assert!(is_as_far(ends, path), "{wire:?} in\n{text}");
         }
     });
+}
+
+/// What the places say of a region hangs on nothing outside it: where someone first puts a node in it somewhere, they say
+/// the same wherever the region lies on the sheet.
+#[test]
+fn the_places_in_a_region_say_nothing_of_where_it_lies() {
+    let text =
+        "(let [a (f now) c (for-each [x a] (let [d (g x) e (h (k d) x)] e))] (output main c))";
+    let graph = of_text(text).expect("a text");
+    let [outside, inside] = ["a", "d"].map(|name| named(&graph, name));
+    let region = graph.nodes[inside].parent.expect("a region");
+    let after = |(x, y)| {
+        let (places, layout) = put(&graph, &Places::default(), outside, Point { x, y });
+        let (places, _) = put(&graph, &places, inside, Point { x: 40.0, y: 60.0 });
+        let lines = places.text();
+        let lines = lines.lines().filter(|line| line.contains(" > "));
+        let of_it: Vec<String> = lines.map(String::from).collect();
+        (layout.boxes[region], of_it)
+    };
+    let (first, places) = after((10.0, 10.0));
+    assert!(places.len() > 2, "{places:?}");
+    for by in [(-400.0, 0.0), (0.0, -300.0)] {
+        let (lies, others) = after(by);
+        assert!((lies.x - first.x).abs().max((lies.y - first.y).abs()) > 100.0);
+        assert_eq!(others, places, "{by:?}");
+    }
 }
 
 /// The text changes around nodes that someone has put somewhere: they stay, and so does everything of their region
@@ -2286,9 +2312,40 @@ fn a_prefix_changes_no_graph() {
     }
 }
 
-/// Behind a prefix stands no word of the library where a module of the program has the name of that one (MOD-21), nor for
-/// the graph where the text gives the name alone to something else: it says as little of the word then as behind a prefix
-/// that no `use` gives.
+/// MOD-22: what stands behind the prefix of a type or a declaration says what it is. What only looks like one, as a text, is none.
+#[test]
+fn what_a_prefix_stands_before_on_the_top_level_is_a_card() {
+    let kinds = |text: &str| -> Vec<Kind> {
+        let graph = of_text(text).expect("a text");
+        graph.nodes.iter().map(|node| node.kind).collect()
+    };
+    let used = "(use core :as m) (use licht :as f)";
+    for form in [
+        "(P/Ball :x (+ 1.0 2.0))",
+        "(P/Blau (+ 1 2))",
+        "(P/Knob knopf)",
+        "(P/Some 1)",
+    ] {
+        let bare = kinds(&format!("{used} {}", form.replace("P/", "")));
+        assert_eq!(bare, [Kind::Card; 3], "{form}");
+        for prefix in ["m/", "f/"] {
+            let text = format!("{used} {}", form.replace("P/", prefix));
+            assert_eq!(kinds(&text), bare, "{text}");
+        }
+    }
+    // MOD-30: also where the program has a case of that name.
+    let case = "(defenum Art (Video) (Ton)) (m/Video film :file \"a.mp4\")";
+    for used in ["(use media :as m)", "(use media :as n)"] {
+        assert_eq!(kinds(&format!("{used} {case}")), [Kind::Card; 3], "{used}");
+    }
+    for form in ["(\"a/B\" (+ 1 2))", "(:a/B (+ 1 2))", "(2/X (+ 1 2))"] {
+        assert!(kinds(form).contains(&Kind::Main), "{form}");
+    }
+}
+
+/// A word with a prefix means the one of the module that a `use` calls so, whatever has the name alone in the program
+/// (MOD-21). Where a module of the program is called as that of the library the graph says as little of the word as behind a
+/// prefix that no `use` gives.
 #[test]
 fn a_prefix_stands_for_no_other_word_of_the_same_name() {
     let is_known = |text: &str| {
@@ -2307,19 +2364,19 @@ fn a_prefix_stands_for_no_other_word_of_the_same_name() {
         &format!("{used} (Control texture 1.0) {film}"),
         &format!("{used} (list (let [texture 1] texture) {film})"),
         &format!("(use fx) {tone}\n;; ---\n(module fx) (defop hart [] 1)"),
+        &format!("{used} (let [texture 1] (list texture {film}))"),
+        &format!("{used} (for-each [texture [1 2]] {film})"),
+        &format!("{used} (defop texture [x] x) {film}"),
+        &format!("(definterface Weich [t] (smooth [(x t)] -> Float)) {tone}"),
+        &format!("(use fx) {tone}\n;; ---\n(module fx) (defop smooth [x] x)"),
     ] {
         assert!(is_known(text), "{text}");
     }
     for text in [
-        &format!("{used} {film}\n;; ---\n(module media)"),
-        &format!("{used} (let [texture 1] (list texture {film}))"),
-        &format!("{used} (for-each [texture [1 2]] {film})"),
-        &format!("{used} (defop texture [x] x) {film}"),
-        &format!("{used} (defenum Art (Video) (Ton)) (m/Video film :file \"a.mp4\")"),
-        &format!("(definterface Weich [t] (smooth [(x t)] -> Float)) {tone}"),
-        &format!("(use fx) {tone}\n;; ---\n(module fx) (defop smooth [x] x)"),
+        format!("{used} {film}\n;; ---\n(module media)"),
+        format!("{tone}\n;; ---\n(module core) (defop hart [] 1)"),
     ] {
-        assert!(!is_known(text), "{text}");
+        assert!(!is_known(&text), "{text}");
     }
     // What has such a name itself stays apart from the word without it.
     let bound = "(use core :as m) (let [m/max 1] (max 1 2))";
@@ -2631,6 +2688,24 @@ fn no_end_breaks_a_text() {
     assert!(written > 300, "{written}");
 }
 
+/// Where one can take a wire by its end there is a place to write, so it goes off, or another name is in the way.
+#[test]
+fn a_wire_that_one_can_take_goes_off() {
+    let mut chance = Chance(11);
+    let mut off = 0;
+    for text in (0..TEXTS / 30).map(|_| program(&mut chance)) {
+        let graph = of_text(&text).expect("a program whose brackets are in order");
+        let taken = graph.wires.iter().map(|wire| wire.to);
+        for to in taken.filter(|&to| graph.wire_into(to).is_some()) {
+            let change = graph.disconnect(&text, to);
+            let is_no_place = matches!(change, Err(Refusal::Place));
+            assert!(!is_no_place, "{to:?} in\n{text}");
+            off += 1;
+        }
+    }
+    assert!(off > 100, "{off}");
+}
+
 /// Whether a pin of the graph lies there that is this end.
 fn lies_at(layout: &Layout, end: End, at: Point) -> bool {
     layout.pin(end).is_some_and(|pin| pin == at)
@@ -2648,7 +2723,7 @@ fn a_hand_takes_and_leaves_what_lies_there() {
         let pins: Vec<(End, Point)> = ends
             .filter_map(|end| Some((end, layout.pin(end)?)))
             .collect();
-        for _ in 0..pins.len().min(8) {
+        for _ in 0..pins.len().min(9) {
             let (end, at) = pins[chance.below(pins.len())];
             let of_that = pins.iter().filter(|(_, pin)| *pin == at);
             let mut of_that = of_that.map(|&(end, _)| end);

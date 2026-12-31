@@ -162,7 +162,7 @@ pub(crate) enum Values<'a> {
 }
 
 /// What the shapes of a drawing are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Are {
     Triangles,
     Strokes,

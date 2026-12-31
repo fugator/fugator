@@ -40,6 +40,24 @@ const DEFOPS: &str = "\
 (defop pair [(x Float)] -> Vec2 (let [v (+ (* 0.9 (prev v (vec2 0.0 1.0))) (vec2 x (* x x)))] v))
 ";
 
+/// Clips that compute (LINE-40). They stand only where a body reads them: with a `reset-when` and an `every-when` beside
+/// them the model leaves open what a program gives (box `fn-flow`).
+const LINE: &str = "\
+(Control wert :default 0.75)
+(Timeline line
+  (Track a (Clip (fn [z] (* (control wert) (seconds z))) 0:00.01 :from 0.5 :until 0.06)
+           (Clip (fn [z] (sin (* 900.0 (seconds z)))) 0:00.03 :until 0:00.09 :fade-in 0.02 :fade-out 0.03))
+  (Track b (Clip (fn [z] (+ z z)) 0:00.02 :until 0.05)))
+";
+
+/// What stands above a program with this body.
+fn above(body: &str) -> String {
+    match body.contains(" line.") {
+        true => format!("{DEFOPS}{LINE}"),
+        false => DEFOPS.to_string(),
+    }
+}
+
 /// An island with this body, whose value it sends as an event of each tick, and `main`, which shows them all. The island
 /// reads an event that `main` sends every so many ticks, if it does, and a value of an island with a slow clock.
 fn island(clock: &str, body: &str, taps: usize) -> String {
@@ -55,7 +73,7 @@ fn island(clock: &str, body: &str, taps: usize) -> String {
         false => "(vec2 e (port klang last))",
     };
     format!(
-        "{DEFOPS}(AudioOut boxen)
+        "{}(AudioOut boxen)
 (defisland slow :tick 30 :out [(w Float :init 0.5) (span Duration :init (seconds 0.25))]
   (let [c (+ (prev c 0.0) 0.37)] (send (fract c) -> w) (send (seconds c) -> span)))
 (defisland klang {clock} :in [(w Float :from slow)]
@@ -64,7 +82,8 @@ fn island(clock: &str, body: &str, taps: usize) -> String {
         out {body}]
     (do (send out -> all) (when (> x -0.2) (send (* 0.5 out) -> last)) (output boxen out))))
 (let [q (+ (prev q 0) 1)] (do {taps}
-  (for-each [e (port klang all)] {shows})))"
+  (for-each [e (port klang all)] {shows})))",
+        above(body)
     )
 }
 
@@ -299,6 +318,14 @@ const TIMES: &[&str] = &[
     "(do (when (> x 0.3) (send (seconds x) -> time)) (when (= (mod n 30) 1) (send now -> point)) x)",
     "(seconds (+ (port slow span) (seconds x)))",
     "(if (ended? gong (seconds x)) 1.0 0.0)",
+    // What a clip computes, at a time of its own for each sample (LINE-40).
+    "(track line.a (playhead line) :else x)",
+    "(track line.a (seconds (* 0.2 (abs x))) :else t)",
+    "(track line.a (seconds 0.04) :else 0.0)",
+    "(* x (track line.a (+ (playhead line) (seconds x)) :else (track line.a (seconds t) :else 0.5)))",
+    "(let [c (+ (prev c 0.0) (track line.a (playhead line) :else 1.0))] c)",
+    "(seconds (track line.b (playhead line) :else (seconds x)))",
+    "(let [k (playhead line)] (if (> x 0.0) (track line.a k :else 1.0) (cycle (track line.b k :else tick-dt) (seconds 0.01))))",
     // In loops, also as what goes from round to round.
     "(iterate x 20 (fn [a i] (+ (* 0.5 a) (seconds (seconds (* t (float i)))))))",
     "(iterate x 20 (fn [a i] (+ (* 0.5 a) (cycle now (seconds (+ 0.01 (* 0.001 (float i))))))))",
@@ -345,6 +372,16 @@ const VERSIONS: &[&[&str]] = &[
     &[
         "(reset-when R (every-when B (let [c (+ (prev c 0.0) 0.1)] c)))",
         "(reset-when R (every-when B (if (entered?) (/ tick-rate 100.0) 0.1)))",
+    ],
+    // One in the body of another, which takes over how long that has rested.
+    &[
+        "(every-when A (every-when B x))",
+        "(every-when A (every-when B (/ tick-rate 100.0)))",
+        "(every-when A (every-when B (let [c (+ (prev c 0.0) (/ 1.0 tick-rate))] c)))",
+    ],
+    &[
+        "(reset-when R (every-when A (if B (every-when B x) 0.0)))",
+        "(reset-when R (every-when A (if B (every-when B (/ tick-rate 100.0)) 0.0)))",
     ],
     &[
         "(reset-when R (if A (if (pulse-every 5) x 0.3) 0.0))",
@@ -414,6 +451,15 @@ fn bodies_give_the_same() {
     all_give_the_same(BODIES, CLOCKS, 8);
 }
 
+/// One with more steps than a kernel on a device may have.
+#[test]
+fn a_long_body_gives_the_same() {
+    let voices = (1..=120).map(|k| format!(" (voice {k}0.0 (< (mod n {}) 9))", k + 9));
+    let body = format!("(* 0.01 (+{}))", voices.collect::<String>());
+    let outcome = both_ways(&island(SLOW[1], &body, 0), 4);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+}
+
 #[test]
 fn bodies_with_times_give_the_same() {
     all_give_the_same(TIMES, SLOW, 12);
@@ -447,7 +493,7 @@ fn times_in_a_tick_give_the_same() {
                     "(defisland beside :tick 60 :out [(is Float :init 0.0)] (send {of} -> is))\n(port beside is)"
                 ),
             };
-            let text = format!("{DEFOPS}{program}\n{of}");
+            let text = format!("{}{program}\n{of}", above(body));
             let (program, recording) = (Program::new(&text), Recording::of_block(&text, 40));
             let [walked, ahead] = [false, true]
                 .map(|ahead| run_in_blocks(&program, &recording, Blocks { ahead, ..WALKED }));
@@ -542,6 +588,43 @@ fn another_version_goes_on_with_the_same() {
                     "{text}: {outcome:?}"
                 );
             }
+        }
+    }
+}
+
+/// EVERY-07, LAG-15: blocks are left out while the outer of two `every-when` has yet to run, and behind a swap the inner one says
+/// how long that was: with the gaps, or without them where its branch was entered only as the outer one ran.
+#[test]
+fn a_gap_counts_for_the_same() {
+    for (inner, outer) in [
+        ("(every-when (= (mod n 7) 1) E)", 230),
+        (
+            "(if (> (mod n 40) 20) (every-when (= (mod n 3) 1) E) 0.0)",
+            230,
+        ),
+        (
+            "(if (> (mod n 40) 3) (every-when (= (mod n 200) 9) E) 0.0)",
+            41,
+        ),
+        ("(if (> n 150) (every-when (> n 420) E) 0.0)", 110),
+        (
+            "(every-when (> (mod n 5) 2) (if (> (mod n 9) 4) (every-when (= (mod n 4) 1) E) 0.0))",
+            170,
+        ),
+    ] {
+        for (swap, clock) in [(6, SLOW[0]), (9, SLOW[1]), (11, SLOW[2])] {
+            let version = |gives: &str| {
+                let body = inner.replace('E', gives);
+                island(
+                    clock,
+                    &format!("(every-when (= (mod n {outer}) 5) {body})"),
+                    0,
+                )
+            };
+            let gaps = "\n;; @ 3 klang :stands 0.03\n;; @ 5 klang :stands 0.05\n";
+            let (first, then) = (version("x"), version("(seconds tick-dt)"));
+            let text = format!("{first}{gaps};; === swap {swap}\n{then}");
+            both_ways(&text, 16);
         }
     }
 }

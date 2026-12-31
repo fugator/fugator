@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::Walk;
+use super::cells::Key;
 use super::collections::{mean_of, over_lists};
 use super::late::Late;
 use super::lifted::Texel;
@@ -90,17 +91,18 @@ impl Walk<'_, '_, '_> {
     /// such.
     pub(super) fn compute_vector(
         &mut self,
-        instance: usize,
+        at: Key,
         of: Vector,
         parts: &[usize],
         active: Mask,
     ) -> Result<Column, &'static str> {
+        let instance = at.0;
         let nodes = parts.iter().map(|&part| (instance, part));
         let gives = move |parts: &[&Column]| vector(of, parts, [true].into()).data;
         if let Some(late) = self.of_late_ones(nodes, gives) {
             return Ok(late);
         }
-        if let Some(rasters) = self.over_rasters(&Texel::Vector(of), (instance, parts), &active)? {
+        if let Some(rasters) = self.over_rasters(&Texel::Vector(of), (at, parts), &active)? {
             return Ok(rasters);
         }
         let parts = parts.iter().map(|&part| self.computed((instance, part)));

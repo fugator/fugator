@@ -41,6 +41,28 @@ pub(crate) struct Track {
     pub(crate) clips: Vec<Clip>,
 }
 
+impl Track {
+    /// The number of each clip that computes, and its `fn` (LINE-40).
+    pub(crate) fn functions(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let clips = self.clips.iter().enumerate();
+        clips
+            .filter(|of| of.1.computes)
+            .map(|(k, clip)| (k, clip.source))
+    }
+}
+
+/// The tracks that have the name of this one, itself among them, also those of another `Timeline` of the same name.
+pub(crate) fn named_as(
+    timelines: &[Timeline],
+    (timeline, track): (usize, usize),
+) -> impl Iterator<Item = &Track> {
+    let name = &timelines[timeline].name;
+    let part = &timelines[timeline].tracks[track].name;
+    let of = timelines.iter().filter(move |of| of.name == *name);
+    let tracks = of.flat_map(|of| &of.tracks);
+    tracks.filter(move |track| track.name == *part)
+}
+
 /// `(Key time value :ease curve)`.
 #[derive(Debug)]
 pub(crate) struct Key {
@@ -73,8 +95,9 @@ impl Ease {
 #[derive(Debug)]
 pub(crate) struct Clip {
     pub(crate) node: usize,
-    /// The leaf that names its source.
+    /// The leaf that names its source, or the `fn` that computes it (LINE-40).
     pub(crate) source: usize,
+    pub(crate) computes: bool,
     pub(crate) time: Option<i128>,
     pub(crate) until: Option<i128>,
     pub(crate) from: Option<i128>,
@@ -99,6 +122,8 @@ enum Place {
     Time,
     Value,
     Name,
+    /// The name of a source, or a `fn` (LINE-40).
+    Source,
     Curve,
 }
 
@@ -114,7 +139,7 @@ fn shape(head: &str) -> Shape {
     ];
     match head {
         "Key" => (&[Place::Time, Place::Value], &[(":ease", Place::Curve)]),
-        "Clip" => (&[Place::Name, Place::Time], &TIMES),
+        "Clip" => (&[Place::Source, Place::Time], &TIMES),
         "Loop" => (&[Place::Time, Place::Time], &[]),
         _ => (&[Place::Name, Place::Time], &[]),
     }
@@ -195,6 +220,7 @@ impl Reader<'_, '_> {
                 Place::Time => tree.leaf(node).is_some() && tree.keyword(node).is_none(),
                 Place::Value => tree.keyword(node).is_none(),
                 Place::Name => tree.name(node).is_some(),
+                Place::Source => tree.name(node).is_some() || tree.head(node) == Some("fn"),
                 Place::Curve => tree.leaf(node).is_some_and(|word| Ease::of(word).is_some()),
             }
     }
@@ -314,6 +340,7 @@ impl Reader<'_, '_> {
             track.clips.push(Clip {
                 node: piece.node,
                 source: piece.args[0],
+                computes: tree.head(piece.args[0]) == Some("fn"),
                 time: self.time(piece.args[1]),
                 until,
                 from,

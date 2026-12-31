@@ -496,9 +496,4 @@ impl<'v> Body<'v> {
         let of = self.names(of).by_name.get(name);
         of.filter(|(count, _)| *count == 1).map(|&(_, spot)| spot)
     }
-
-    /// Whether it is the body of the operator of this name.
-    pub(super) fn is_of(&self, name: &str) -> bool {
-        self.operator == Some(name)
-    }
 }

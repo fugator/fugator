@@ -75,8 +75,16 @@ impl Piece {
     }
 
     /// The least gap (DRAW-53, ADR-0094 P22 no. 5): in the hollow, where there is one and it lies in the
-    /// range, else on an edge of the range, of equal ones the first.
+    /// range, else on an edge of the range, of equal ones the first. Between limits of which one is NaN there is none, so
+    /// the gap has no end there.
     fn least(&self, gap: &Gap, view: &View, ray: V3) -> Least {
+        if view.near.is_nan() || view.far.is_nan() {
+            return Least {
+                gap: f32::INFINITY,
+                s: 0.0,
+                t: view.near,
+            };
+        }
         let at = |s, t| Least {
             gap: self.at(view, ray, s, t),
             s,

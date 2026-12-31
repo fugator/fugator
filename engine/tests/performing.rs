@@ -7,7 +7,6 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fugator::Size;
 use fugator::command::{Performance, Told, Watches, in_short, perform_and_look};
 use fugator::mcp::Server;
 use fugator::media::{
@@ -19,6 +18,7 @@ use fugator::mode::Mode;
 use fugator::named::Named;
 use fugator::play::{Seen, UNFINISHED};
 use fugator::project::{File, Project};
+use fugator::{Outcome, Program, Recording, Size, run};
 
 fn project(text: &str) -> Project {
     let file = File {
@@ -193,6 +193,38 @@ fn opened(name: &str, text: &str, hears: impl FnMut(&Told, &Films)) -> Vec<(Stri
     fs::remove_dir_all(folder).unwrap();
     let films = films.0.lock().unwrap();
     films.iter().map(|of| (of.0.clone(), of.1)).collect()
+}
+
+/// RASTER-27, DEVICE-71: with each picture for an output comes how it is to lie there, also where the program says nothing of
+/// it. No other effect says anything else.
+#[test]
+fn a_picture_comes_with_its_fit() {
+    let fits = [
+        ("a", "", Fit::Contain),
+        ("b", ":fit :contain", Fit::Contain),
+        ("c", ":fit :cover", Fit::Cover),
+        ("d", ":fit :stretch", Fit::Stretch),
+    ];
+    let mut text = "(Venue saal".to_string();
+    for (k, (name, ..)) in fits.iter().enumerate() {
+        text += &format!(" (Output {name} :display {})", k + 1);
+    }
+    text += ")\n(let [n (+ (prev n 0) 1)] (do";
+    for (name, fit, _) in fits {
+        text += &format!(" (output {name} (generate (pixels 1 1) (fn [p] (float n))) {fit})");
+    }
+    let program = Program {
+        text: &(text + "))"),
+        size: Size::Of(4, 2),
+    };
+    let Outcome::Values { ticks, .. } = run(&program, &Recording::ticks(6)) else {
+        panic!("{} has no values", program.text);
+    };
+    assert_eq!(ticks.len(), 6);
+    for tick in ticks {
+        let given = tick.effects.iter().map(|of| (of.target.as_str(), of.fit));
+        assert_eq!(given.collect::<Vec<_>>(), fits.map(|of| (of.0, of.2)));
+    }
 }
 
 /// FILE-28, FILE-29: whoever opens a film hears how its pictures are to lie, also where the program says nothing of it.

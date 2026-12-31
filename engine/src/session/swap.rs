@@ -160,7 +160,7 @@ impl Session {
                 return Err(reason);
             }
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
-            island.last = before.last;
+            (island.last, island.rests) = (before.last, before.rests);
             (island.long, island.quiet) = (before.long, before.quiet);
             island.before = self.before(from, before, island);
             lost = lost.max(of_island.lost);

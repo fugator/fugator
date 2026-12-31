@@ -18,8 +18,10 @@ use std::ops::Range;
 use super::names::circles;
 use super::purity::spread;
 use super::small::Small;
-use super::{Hole, Role};
+use super::{Defop, Hole, Role};
+use crate::check::Side;
 use crate::part;
+use crate::read::Tree;
 use crate::time::Moment;
 
 /// The box of the model where only an instance knows whether something runs in every tick.
@@ -110,6 +112,8 @@ impl Rates {
 /// What is read of the program for the rates.
 struct Program<'x, 'a> {
     small: &'x Small<'x, 'a>,
+    /// The side whose rates are asked for: what comes to a parameter on the one does not count on the other (INCR-43).
+    side: Side,
     /// For each node whether it stands in a start value.
     starts: Vec<bool>,
     /// For each node the innermost `fn` or `defop` around it.
@@ -123,7 +127,7 @@ struct Program<'x, 'a> {
 }
 
 impl<'x, 'a> Program<'x, 'a> {
-    fn new(small: &'x Small<'x, 'a>) -> Program<'x, 'a> {
+    fn new(small: &'x Small<'x, 'a>, side: Side) -> Program<'x, 'a> {
         let (tree, out) = (small.tree, small.out);
         let count = tree.nodes().len();
         let mut starts = vec![false; count];
@@ -138,7 +142,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 starts[start] = true;
             }
             let head = tree.head(node);
-            for (k, &child) in tree.children(node).iter().enumerate() {
+            for (k, child) in tree.inside(node).enumerate() {
                 starts[child] |= starts[node];
                 functions[child] = functions[node];
                 around[child] = match head {
@@ -158,6 +162,7 @@ impl<'x, 'a> Program<'x, 'a> {
         let bindings = out.uses.iter().map(|used| (used.node, used.binding));
         let mut program = Program {
             small,
+            side,
             starts,
             functions,
             bindings: bindings.collect(),
@@ -166,6 +171,11 @@ impl<'x, 'a> Program<'x, 'a> {
         };
         program.asks = program.asks();
         program
+    }
+
+    /// Where this function is named on this side.
+    fn named(&self, function: usize) -> &'x [usize] {
+        self.small.named_on(function, self.side)
     }
 
     fn asks(&self) -> Vec<bool> {
@@ -207,9 +217,8 @@ impl<'x, 'a> Program<'x, 'a> {
         if items[0] == place {
             return Some((holder, true));
         }
-        self.small
-            .runs_a_function(holder)
-            .then_some((holder, false))
+        let runs_it = self.small.runs_a_function(holder) || self.small.runs_a_clip(holder);
+        runs_it.then_some((holder, false))
     }
 
     /// Where each function computes: where it is called.
@@ -221,7 +230,7 @@ impl<'x, 'a> Program<'x, 'a> {
         let functions =
             functions.filter(|(_, role)| matches!(role, Role::Fn { .. } | Role::Defop(_)));
         for (function, _) in functions {
-            let places = self.small.named(function);
+            let places = self.named(function);
             // One that nothing calls computes as it is written.
             let mut here = if places.is_empty() { OUT } else { 0 };
             for &place in places {
@@ -264,7 +273,7 @@ impl<'x, 'a> Program<'x, 'a> {
 
     /// The functions that call this one or hand it to a form over a collection.
     fn callers(&self, function: usize) -> impl Iterator<Item = usize> {
-        let places = self.small.named(function).iter();
+        let places = self.named(function).iter();
         places.filter_map(|&place| match self.around[self.calling(place)?.0] {
             Around::Function(caller) => Some(caller),
             Around::Runs(_) => None,
@@ -285,7 +294,7 @@ impl<'x, 'a> Program<'x, 'a> {
         // Those that nothing calls, each with the holes that may.
         let mut firsts: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         while let Some(of) = todo.pop() {
-            let places = self.small.named(of);
+            let places = self.named(of);
             if places.is_empty() {
                 firsts.insert(of, self.small.calling_holes(of, &[]));
             }
@@ -433,7 +442,6 @@ impl<'x, 'a> Program<'x, 'a> {
             ways: Vec::new(),
         };
         let binding = |of: usize| count + of;
-        let loose = out.first_operators(tree);
         let (tick, instance) = (rates.cell(), rates.cell());
         rates.cells[tick] = TICK;
         rates.cells[instance] = if joined { INSTANCE } else { 0 };
@@ -459,7 +467,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 rates.give(children.get(1).copied().unwrap_or(node), inside);
                 inside
             });
-            for (k, &child) in children.iter().enumerate() {
+            for (k, child) in tree.inside(node).enumerate() {
                 (deciding[child], renewing[child]) = (deciding[node], renewing[node]);
                 entering[child] = entering[node];
                 if let Some(inside) = inside.filter(|_| is_inside(k)) {
@@ -499,7 +507,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 .iter()
                 .filter(|defop| tree.head(defop.node) == Some("defop"))
             {
-                for &place in self.small.named(defop.node) {
+                for &place in self.named(defop.node) {
                     rates.give(deciding[place], deciding[defop.node]);
                     rates.give(entering[place], entering[defop.node]);
                     rates.give(renewing[place], renewing[defop.node]);
@@ -580,9 +588,6 @@ impl<'x, 'a> Program<'x, 'a> {
             if ticks(self.small, node) {
                 read(tick, None, false);
             }
-            if let Some(&defop) = loose.get(&node) {
-                read(out.defops[defop].node, None, false);
-            }
             match role {
                 Role::Call { defop: index, .. } | Role::Bare { defop: index, .. } => {
                     let index = *index;
@@ -649,8 +654,6 @@ impl<'x, 'a> Program<'x, 'a> {
                 Role::Defop(defop) if joined && tree.head(form) == Some("defop") => {
                     let defop = &out.defops[*defop];
                     let index = defop.params.iter().position(|&param| param == of.name);
-                    // Before each named parameter stands its keyword.
-                    let index = index.map(|k| k + (k + 1).saturating_sub(defop.positional()));
                     self.arguments(form, index, instance, to, &mut rates);
                 }
                 _ => rates.give(instance, to),
@@ -680,15 +683,31 @@ impl<'x, 'a> Program<'x, 'a> {
                 matches!(out.roles[at], Role::Defop(_)) && tree.head(at) == Some("defop");
             // A second walk through it finds nothing else, but where only the first one had come to no context yet.
             if is_a_defop && been.insert((at, found.is_empty())) {
-                todo.extend(self.small.named(at).iter().rev());
+                todo.extend(self.named(at).iter().rev());
             }
         }
         found
     }
 
+    /// What a call gives the parameter of a `defop` with this number: its argument, also behind a keyword, or its default
+    /// (DEFOP-24, DEFOP-33); as far as that is written in a call that does not fit, too.
+    fn argument_of(&self, call: usize, defop: &Defop, index: usize) -> Option<usize> {
+        let tree = self.small.tree;
+        let written = &tree.children(call)[1..];
+        let positional = defop.positional();
+        if index < positional {
+            return written.get(index).copied();
+        }
+        let rest = written.get(positional..).unwrap_or_default();
+        let is_it = |word: usize| defop.number_of(tree.keyword(word)?);
+        let (pairs, _) = rest.as_chunks::<2>();
+        let named = pairs.iter().rfind(|pair| is_it(pair[0]) == Some(index));
+        named.map(|pair| pair[1]).or(defop.defaults[index])
+    }
+
     /// Gives a parameter of a function, the one with this number, the rates of what the calls of it pass there.
-    /// Where neither the place of an argument nor the form over a collection says which it is, the parameter gets
-    /// those of all arguments and defaults, more than it must.
+    /// Where the form over a collection does not say which argument that is, the parameter gets those of all, more than it
+    /// must, and so does that of a clip from the form that reads its track.
     fn arguments(
         &self,
         function: usize,
@@ -699,14 +718,11 @@ impl<'x, 'a> Program<'x, 'a> {
     ) {
         let (tree, out) = (self.small.tree, self.small.out);
         let index = index.expect("a parameter of the function");
-        let (defaults, has_names) = match out.roles[function] {
-            Role::Defop(defop) => {
-                let defop = &out.defops[defop];
-                (&defop.defaults[..], !defop.named.is_empty())
-            }
-            _ => (&[][..], false),
+        let defop = match out.roles[function] {
+            Role::Defop(defop) => Some(&out.defops[defop]),
+            _ => None,
         };
-        for &place in self.small.named(function) {
+        for &place in self.named(function) {
             let Some((call, is_at_the_head)) = self.calling(place) else {
                 rates.give(instance, to);
                 continue;
@@ -720,18 +736,26 @@ impl<'x, 'a> Program<'x, 'a> {
                     "filter" | "find" | "find-last" | "remove-where" | "update-where" | "added"
                     | "removed" | "group-by" | "sort-by",
                 ) => &[&[0]],
+                // Nothing gives the number of the step a rate.
+                Some("iterate" | "iterate-all") => &[&[0, 2], &[]],
+                Some("iterate-until") => &[&[0, 1], &[]],
                 _ => &[],
             };
-            let has_a_keyword = || arguments.iter().any(|&arg| tree.keyword(arg).is_some());
             if let Some(given) = given.get(index) {
                 for &arg in given.iter().filter_map(|&k| arguments.get(k)) {
                     rates.give(arg, to);
                 }
-            } else if !is_at_the_head || has_names || has_a_keyword() {
-                let all = arguments.iter().chain(defaults.iter().flatten());
-                rates.ways.extend(all.map(|&arg| (arg, to, true)));
-            } else if let Some(&arg) = arguments.get(index) {
-                rates.give(arg, to);
+            } else if !is_at_the_head {
+                let all = tree.inside(call).skip(1);
+                rates.ways.extend(all.map(|arg| (arg, to, true)));
+            } else {
+                let given = match defop {
+                    Some(defop) => self.argument_of(call, defop, index),
+                    None => arguments.get(index).copied(),
+                };
+                if let Some(arg) = given {
+                    rates.give(arg, to);
+                }
             }
         }
     }
@@ -802,6 +826,32 @@ pub(crate) struct EveryTick {
     pub(crate) misread: Option<usize>,
     /// Too many ways lead to a function to say it of all.
     pub(crate) is_large: bool,
+    /// What has a hint in the `fn` of a clip: by its line and its text the place where it is written.
+    of_clips: HashMap<(u32, String), usize>,
+}
+
+impl EveryTick {
+    /// Whether this place in the `fn` of a clip has its hint already: it stands beside each form that reads the track, and what
+    /// it costs is said at its line once (LINE-41). The model says it once, too, of two such places in a line that have the
+    /// same text.
+    fn is_told_of_a_clip(&mut self, tree: &Tree<'_>, node: usize) -> bool {
+        if !tree.is_beside(node) {
+            return false;
+        }
+        let of = &tree.nodes()[node];
+        match self.of_clips.entry((of.line, tree.text(node))) {
+            Entry::Vacant(entry) => {
+                entry.insert(of.range().start);
+                false
+            }
+            Entry::Occupied(told) => {
+                if *told.get() != of.range().start {
+                    self.misread.get_or_insert(node);
+                }
+                true
+            }
+        }
+    }
 }
 
 /// The functions that nothing calls, each with the holes outside of it that may call it, and for each of these the
@@ -817,21 +867,49 @@ impl Ways {
     }
 }
 
-/// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30).
+/// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30), each on the sides
+/// where it computes (INCR-43).
 pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
-    let (tree, out) = (small.tree, small.out);
+    let out = small.out;
     let mut found = EveryTick::default();
-    let ticks = |node: usize| ticks(small, node);
     let mut nodes = 0..out.roles.len();
     if !something_ticks(small) {
         return found;
     }
-    let program = Program::new(small);
-    let costly = nodes.clone().filter(|&node| program.is_costly(node));
-    let costly: Vec<usize> = costly.collect();
-    if costly.is_empty() || !nodes.any(|node| ticks(node) && !program.starts[node]) {
+    let program = Program::new(small, Side::Cpu);
+    let is_of_a_clip = out.is_of_a_clip();
+    let costly = nodes.clone();
+    let costly = costly.filter(|&node| program.is_costly(node) && !is_of_a_clip(node));
+    let mut costly: Vec<usize> = costly.collect();
+    if costly.is_empty() || !nodes.any(|node| ticks(small, node) && !program.starts[node]) {
         return found;
     }
+    for side in [Side::Cpu, Side::Gpu] {
+        let here = |&&node: &&usize| small.sides.of(node).contains(&side);
+        let here: Vec<usize> = costly.iter().filter(here).copied().collect();
+        if here.is_empty() {
+            continue;
+        }
+        let program = Program::new(small, side);
+        let told = every_tick_on(&program, &here, &mut found);
+        if found.is_large {
+            return found;
+        }
+        // Once is enough.
+        costly.retain(|node| !told.contains(node));
+    }
+    found
+}
+
+/// The same of these nodes on one side: those that have a hint now.
+fn every_tick_on(
+    program: &Program<'_, '_>,
+    costly: &[usize],
+    found: &mut EveryTick,
+) -> HashSet<usize> {
+    let small = program.small;
+    let (tree, out) = (small.tree, small.out);
+    let mut told = HashSet::new();
     let (joined, alone) = (program.rates(true, false), program.rates(false, false));
     let has_a_cond = (0..out.roles.len()).any(|node| tree.goes_on(node));
     let misread = has_a_cond.then(|| program.rates(true, true));
@@ -873,14 +951,14 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     };
     let taken = (0..out.roles.len()).filter(|&of| is_taken_for_a_function(of));
     let taken: Vec<usize> = taken.collect();
-    for node in costly {
+    for &node in costly {
         if taken.iter().any(|&of| (of..out.ends[of]).contains(&node)) {
             found.open.push((node, part::FAULT));
             continue;
         }
         let Some(runs) = runs_of(node) else {
             found.is_large = true;
-            return found;
+            return told;
         };
         let is_over = |joined: &[Rate]| {
             let is_exact = runs == OUT && joined[node] & (INSTANCE | OVER) == 0;
@@ -894,7 +972,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
         if !is_told(&joined) && !differs {
             continue;
         }
-        match small.is_one_not_small(node) {
+        match small.is_one_not_small(node, program.side) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(reason) => {
@@ -904,9 +982,14 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
         }
         match is_sure {
             _ if differs => _ = found.misread.get_or_insert(node),
-            true => found.lines.push(tree.nodes()[node].line),
+            true => {
+                told.insert(node);
+                if !found.is_told_of_a_clip(tree, node) {
+                    found.lines.push(tree.nodes()[node].line);
+                }
+            }
             false => found.open.push((node, RATES)),
         }
     }
-    found
+    told
 }

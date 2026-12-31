@@ -105,6 +105,8 @@ pub(super) enum Code {
     Cycle,
     /// These only a list for one value has ([`super::alone::run`]). Where `a` does not hold, it goes on so many steps later.
     Unless,
+    /// A loop begins that makes at least `a` rounds of so many steps.
+    Begins,
     /// It goes on with the one that lies so many before.
     Back,
     /// The texel that the step with the number `a` reads; in a sample a side of a source, whose number and that of the side
@@ -373,7 +375,9 @@ pub(super) fn compute<const N: usize>(small: &Small, row: &mut [Lanes<N>]) {
             let period = units_of([low, high].into_iter()) as i64;
             time::share(units_of([a, b, c, d].into_iter()), period).bits()
         }),
-        Code::Unless | Code::Back | Code::Read => unreachable!("such a list has none"),
+        Code::Unless | Code::Begins | Code::Back | Code::Read => {
+            unreachable!("such a list has none")
+        }
     }
 }
 

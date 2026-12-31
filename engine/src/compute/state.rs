@@ -215,7 +215,7 @@ impl Walk<'_, '_, '_> {
         let Some(mut cell) = cell else {
             self.begins(at, target, begin, active.iter().copied());
             let start = self.column((instance, begin)).expect("computed before");
-            return Ok(self.as_the_guard_has_it(start));
+            return self.as_the_guard_has_it(start);
         };
         let mut is_anew = false;
         if let Some(place) = resized {
@@ -243,6 +243,7 @@ impl Walk<'_, '_, '_> {
         let begins: Vec<bool> = begins.map(|(&on, &there)| on && !there).collect();
         let begun = start.filter(|_| begins.contains(&true));
         let begun = begun.map(|start| self.as_the_guard_has_it(start));
+        let begun = begun.transpose()?;
         let mut read = Column::select(&cell.active, Some(&cell), begun.as_ref().or(start), active);
         // A start value that a raster gives way to may have such parts, too (RASTER-72).
         let may_be_partly = is_anew || !self.cells.partly.is_empty();

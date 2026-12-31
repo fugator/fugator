@@ -23,7 +23,7 @@ const MOST_DEEP: usize = 1000;
 
 /// The forms and the names of the island that read what no name of the program holds, so that it may be another value in
 /// the next tick (INCR-09). `count` reads only how many pictures a folder has.
-const READING: [&str; 20] = [
+const READING: [&str; 21] = [
     "port",
     "control",
     "stored",
@@ -31,6 +31,7 @@ const READING: [&str; 20] = [
     "ok?",
     "ready?",
     "age",
+    "position",
     "texture",
     "audio",
     "file",

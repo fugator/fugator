@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use super::Walk;
 use super::held::{Held, What};
-use super::kernel::Builder;
+use super::kernel::{Builder, OfATexel};
 use super::outside::Shape;
+use super::raster::LARGE;
 use crate::collection::Operation;
 use crate::column::{Data, Extent, LOST, Raster};
-use crate::kernel::{Field, Kept, Refusal, Scalar, Step};
+use crate::kernel::{Field, Refusal, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
 use crate::reading::Reading;
@@ -49,7 +50,7 @@ impl Walk<'_, '_, '_> {
         };
         let mut left = self.fewer(of, row.size, |builder| {
             let image = builder.image(row.clone())?;
-            Ok(Arc::clone(&builder.image_of(image).shape))
+            Ok(builder.shape_of_image(image))
         })?;
         while let Some(all) = &left
             && all.len() > FEW
@@ -127,7 +128,7 @@ impl Walk<'_, '_, '_> {
         }
         self.given_there(lanes, stays, |builder| {
             let image = builder.image(raster.clone())?;
-            let shape = Arc::clone(&builder.image_of(image).shape);
+            let shape = builder.shape_of_image(image);
             let place = place.iter().map(|of| {
                 let row = builder.row(of.clone())?;
                 builder.push(Step::Texel(row))
@@ -148,17 +149,29 @@ impl Walk<'_, '_, '_> {
             let held = gives(&mut builder)?;
             builder.that_gives(held)
         });
-        let (Ok(of), Ok(row)) = (built, u32::try_from(lanes)) else {
-            return Ok(None);
-        };
-        if of.ready.made.saturating_mul(lanes as u64) > self.steps_left_on_the_device() {
+        match (built, u32::try_from(lanes)) {
+            (Ok(of), Ok(row)) => self.if_the_device_can(&of, Extent::of(&[row, 1]), stays),
+            _ => Ok(None),
+        }
+    }
+
+    /// What the device gives with this kernel for each texel of this size, where that stays or comes at once; none where it
+    /// cannot, or where the kernel makes too many steps.
+    pub(super) fn if_the_device_can(
+        &self,
+        of: &OfATexel,
+        size: Extent,
+        stays: bool,
+    ) -> Result<Option<Data>, &'static str> {
+        let texels = usize::try_from(size.texels()).map_err(|_| LARGE)?;
+        if of.ready.made.saturating_mul(texels as u64) > self.steps_left_on_the_device() {
             return Ok(None);
         }
-        self.more_on_the_device(&of.ready, lanes)?;
-        match self.of_the_device(&of.ready, Extent::of(&[row, 1]), stays) {
-            Ok(Kept { texels, .. }) => {
-                let mut leaves = texels.into_iter().map(Data::computed).map(Arc::new);
-                Ok(Some(self.data_of(&of.value, &mut leaves, lanes)))
+        self.more_on_the_device(&of.ready, texels)?;
+        match self.of_the_device(&of.ready, size, stays) {
+            Ok(given) => {
+                let mut leaves = given.texels.into_iter().map(Data::computed).map(Arc::new);
+                Ok(Some(self.data_of(&of.value, &mut leaves, texels)))
             }
             Err(Refusal::Lost(_)) => Err(LOST),
             Err(_) => Ok(None),

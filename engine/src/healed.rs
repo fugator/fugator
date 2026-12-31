@@ -5,8 +5,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::part::{FAULT, LARGE_REPAIRS};
+use crate::part::LARGE_REPAIRS;
 use crate::read::Tree;
+
+/// Looks at a repaired program.
+type Say<'s> = dyn for<'c> FnMut(Tree<'c>) -> Result<Said, &'static str> + 's;
 
 /// How many nodes all the repairs may have together before looking at them takes too long.
 const MOST_LOOKED_AT: usize = 1 << 20;
@@ -80,68 +83,128 @@ impl Repaired {
     }
 }
 
-/// Those of the findings in this program that came from a name of two definitions. `say` looks at a repaired one.
-pub(crate) fn healed(
-    tree: &Tree<'_>,
-    doubled: &[Vec<Named>],
-    told: &Said,
-    say: &mut dyn for<'c> FnMut(Tree<'c>) -> Result<Said, &'static str>,
-) -> Result<HashSet<(String, u32)>, &'static str> {
-    if told.found.iter().all(|(code, _)| is_of_a_name(code)) {
-        return Ok(HashSet::new());
+/// The names of a program that can be repaired.
+#[derive(Default)]
+pub(crate) struct Names {
+    /// For each name of two definitions where they give it.
+    pub(crate) doubled: Vec<Vec<Named>>,
+    /// For each name that two `use` bring a module (MOD-12), and each of them but the first, what its uses are called where
+    /// that one alone brings it.
+    pub(crate) brought: Vec<HashMap<usize, String>>,
+    /// The holes that stand for the name of a declaration.
+    pub(crate) unnamed: Vec<usize>,
+    /// The words of the program that such a declaration can be called by. Of those that no form can mean it by there is
+    /// one: with each of them the program is the same.
+    pub(crate) words: Vec<String>,
+}
+
+impl Names {
+    /// Whether a finding can come from one of them.
+    pub(crate) fn are_none(&self) -> bool {
+        self.doubled.is_empty() && self.brought.is_empty() && self.unnamed.is_empty()
     }
-    let repairs: usize = doubled.iter().map(|places| 2 * places.len()).sum();
-    if repairs.saturating_mul(tree.size()) > MOST_LOOKED_AT {
-        return Err(LARGE_REPAIRS);
+
+    /// The findings in this program that came from them. `say` looks at a repaired one.
+    pub(crate) fn healed(
+        &self,
+        tree: &Tree<'_>,
+        told: &Said,
+        say: &mut Say<'_>,
+    ) -> Result<HashSet<(String, u32)>, &'static str> {
+        let is_more = told.found.iter().any(|(code, _)| !is_of_a_name(code));
+        let doubled: usize = self.doubled.iter().map(|places| 2 * places.len()).sum();
+        let by_a_name = usize::from(is_more) * (doubled + self.brought.len());
+        let by_a_word = usize::from(!told.found.is_empty()) * self.unnamed.len() * self.words.len();
+        if (by_a_name + by_a_word).saturating_mul(tree.size()) > MOST_LOOKED_AT {
+            return Err(LARGE_REPAIRS);
+        }
+        let mut healed = HashSet::new();
+        if by_a_name > 0 {
+            healed.extend(self.by_a_name(tree, told, say)?);
+        }
+        if by_a_word > 0 {
+            healed.extend(self.by_a_word(tree, told, say)?);
+        }
+        Ok(healed)
     }
-    let leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
-    let longest = leaves.map(|leaf| leaf.chars().count()).max();
-    // Longer than any name: nothing has it, nor does a name with it.
-    let fresh = "q".repeat(1 + longest.unwrap_or(0));
-    // As the rule says it, and as the model does.
-    let mut repaired = [Repaired::default(), Repaired::default()];
-    for places in doubled {
-        for one in places {
-            let others = || places.iter().filter(|of| of.name != one.name);
-            let names = others().map(|of| (of.name, tree.leaf(of.name).unwrap_or_default()));
-            let names: HashMap<usize, String> = names
-                .map(|(node, name)| (node, format!("{name}{fresh}")))
-                .collect();
-            let still = say(tree.with_other_names(&names))?;
-            let counts = still.beside(told)?;
-            for repaired in &mut repaired {
-                repaired.takes(told, counts, &HashSet::new());
-            }
-            let forms: Option<HashSet<usize>> = others().map(|of| of.form).collect();
-            let Some(forms) = forms else {
-                continue;
-            };
-            let left = say(tree.with_nothing_in(&forms, &fresh))?;
-            // Else something needs what is gone.
-            let found = left.beside(&still);
-            let is_whole = |found: &HashSet<_>| found.is_subset(&still.found);
-            let found = match counts {
-                Some(_) => found?.filter(|found| is_whole(found)),
-                None => None,
-            };
-            // The model has all that is gone in line 1, so two definitions less have a second finding on their name there.
-            let of_a_name = ("E-NAME-02".to_string(), 1);
-            let is_seen = forms.len() == 1 || still.found.contains(&of_a_name);
-            if let Some(found) = found {
-                let lines = forms.iter().flat_map(|&form| {
-                    let last = (form..tree.end(form)).map(|node| tree.nodes()[node].line);
-                    tree.nodes()[form].line..=last.max().unwrap_or(0)
-                });
-                let lines = lines.collect();
-                for repaired in &mut repaired[..1 + usize::from(is_seen)] {
-                    repaired.takes(told, Some(found), &lines);
+
+    /// What goes once a declaration with a hole for its name has one that stands in the program (FIND-17). What the program
+    /// finds with that name, it says once it stands there; a name that brings a finding of its own is none.
+    fn by_a_word(
+        &self,
+        tree: &Tree<'_>,
+        told: &Said,
+        say: &mut Say<'_>,
+    ) -> Result<HashSet<(String, u32)>, &'static str> {
+        let mut healed = HashSet::new();
+        for &hole in &self.unnamed {
+            for word in &self.words {
+                let there = say(tree.with_other_names(&HashMap::from([(hole, word.clone())])))?;
+                if let Some(reason) = there.unstated {
+                    return Err(reason);
+                }
+                let mut new = there.found.difference(&told.found);
+                if !new.any(|(code, _)| is_of_a_name(code)) {
+                    healed.extend(told.found.difference(&there.found).cloned());
                 }
             }
         }
+        Ok(healed)
     }
-    let [healed, as_the_model] = repaired.map(Repaired::healed);
-    match healed == as_the_model {
-        true => Ok(healed),
-        false => Err(FAULT),
+
+    /// Those that came from a name of two definitions, or from one that two `use` bring.
+    fn by_a_name(
+        &self,
+        tree: &Tree<'_>,
+        told: &Said,
+        say: &mut Say<'_>,
+    ) -> Result<HashSet<(String, u32)>, &'static str> {
+        let leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        let longest = leaves.map(|leaf| leaf.chars().count()).max();
+        // Longer than any name: nothing has it, nor does a name with it.
+        let fresh = "q".repeat(1 + longest.unwrap_or(0));
+        let mut repaired = Repaired::default();
+        for places in &self.doubled {
+            for one in places {
+                // Each of the others with a name of its own.
+                let others = places.iter().filter(|of| of.name != one.name);
+                let others = others.enumerate();
+                let others: Vec<(String, &Named)> = others
+                    .map(|(k, of)| (format!("{fresh}{}", "q".repeat(k)), of))
+                    .collect();
+                let names = others.iter().map(|(new, of)| {
+                    let name = tree.leaf(of.name).unwrap_or_default();
+                    (of.name, format!("{name}{new}"))
+                });
+                let still = say(tree.with_other_names(&names.collect()))?;
+                let counts = still.beside(told)?;
+                repaired.takes(told, counts, &HashSet::new());
+                let forms = others.iter().map(|(new, of)| Some((of.form?, &**new)));
+                let forms: Option<HashMap<usize, &str>> = forms.collect();
+                let Some(forms) = forms else {
+                    continue;
+                };
+                let left = say(tree.with_nothing_in(&forms))?;
+                // Else something needs what is gone.
+                let found = left.beside(&still);
+                let is_whole = |found: &HashSet<_>| found.is_subset(&still.found);
+                let found = match counts {
+                    Some(_) => found?.filter(|found| is_whole(found)),
+                    None => None,
+                };
+                if let Some(found) = found {
+                    let lines = forms.keys().flat_map(|&form| {
+                        let last = (form..tree.end(form)).map(|node| tree.nodes()[node].line);
+                        tree.nodes()[form].line..=last.max().unwrap_or(0)
+                    });
+                    repaired.takes(told, Some(found), &lines.collect());
+                }
+            }
+        }
+        for names in &self.brought {
+            let left = say(tree.with_other_names(names))?;
+            repaired.takes(told, left.beside(told)?, &HashSet::new());
+        }
+        Ok(repaired.healed())
     }
 }

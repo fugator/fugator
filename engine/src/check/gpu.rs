@@ -15,8 +15,8 @@ use crate::library::Generic;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{
-    Common, Dimensions, Geometry, Given, GpuBody, Kinds, Parts, Role, Target, makes_a_collection,
-    most,
+    Binding, Common, Dimensions, Geometry, Given, GpuBody, Kinds, Parts, Role, Target,
+    makes_a_collection, most,
 };
 use crate::stateful::Stateful;
 
@@ -50,6 +50,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.places.bodies.is_empty() {
             return;
         }
+        self.functions_in_payloads();
         self.times_there();
         self.comparisons_there();
         self.forms_there();
@@ -682,6 +683,28 @@ impl<'t, 'a> Checker<'t, 'a> {
                 lines.extend(entries.into_iter().map(|call| self.line(call)));
             }
             self.found_in("E-GPU-15", lines);
+        }
+    }
+
+    /// Which function a pattern takes out of a payload is not followed, so nobody knows whether a hole stands in it or whether
+    /// it can fail (GPU-18, GPU-20): neither where a GPU body calls it nor where the program hands it on, perhaps to one.
+    fn functions_in_payloads(&mut self) {
+        let scoped = self.scoped;
+        let is_of_a_pattern = |of: &Binding| {
+            let is_a_branch = |form| matches!(scoped.roles[form], Role::Branch { .. });
+            of.expression == of.name && is_a_branch(of.form())
+        };
+        for of in &scoped.uses {
+            let binding = &scoped.bindings[of.binding];
+            if !is_of_a_pattern(binding) || !self.types.is_function(self.typ(binding.name)) {
+                continue;
+            }
+            let call = self.tree.parent(of.node);
+            let call = call.and_then(|call| self.tree.call_of(call));
+            let is_called = call.is_some_and(|call| call[0] == of.node);
+            if !is_called || self.places.is_there(of.node) {
+                self.leave_open_at(of.node, FLOW);
+            }
         }
     }
 

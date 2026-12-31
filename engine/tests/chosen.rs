@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use fugator::edit::{Change, Refusal};
-use fugator::graph::{Graph, Kind, of_text};
+use fugator::graph::{Entry, Graph, Kind, of_text};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 use specs::programs;
 
@@ -105,6 +105,114 @@ fn what_is_chosen_goes() {
             "(sequence «(if c (wait 1) (stay (sin 1)))» (stay 2))",
             "(sequence (stay 2))",
         ),
+        (
+            "(sequence (|> t (+ 1) «(wait)») (stay 2))",
+            "(let [add1 (|> t (+ 1))] (sequence (stay 2)))",
+        ),
+        (
+            "(sequence (do (|> t (+ 1) «(send -> p)») (stay 3)) (stay 2))",
+            "(let [add1 (|> t (+ 1))] (sequence (do (stay 3)) (stay 2)))",
+        ),
+    ] {
+        assert_eq!(deleted(marked, false).as_deref(), Ok(after), "{marked}");
+    }
+}
+
+/// On the top level each expression of `main` is a body of its own, so what is nested in one that goes comes to the last one
+/// that stays.
+#[test]
+fn what_is_nested_on_the_top_level_stays() {
+    for (marked, after) in [
+        ("«(* 2 (+ 1 1))»\n3", "(let [add1 (+ 1 1)] 3)"),
+        ("1\n«(* 2 (+ 1 1))»\n3", "1\n(let [add1 (+ 1 1)] 3)"),
+        ("«(* 2 «(+ 1 1)»)»\n3", "3"),
+        // What a chain hands on is nested in its last stage.
+        ("(|> 1 (+ 1) «(* 2)»)\n3", "(let [add1 (|> 1 (+ 1))] 3)"),
+        (
+            "1\n(|> (sin 1) (+ (cos 1)) «(* 2 (tan 1))»)\n3",
+            "1\n(let [add1 (|> (sin 1) (+ (cos 1))) tan1 (tan 1)] 3)",
+        ),
+        // The last one goes itself where it has an effect.
+        (
+            "(output wand a)\n«(output boden (blur a))»",
+            "(let [blur1 (blur a)] (output wand a))",
+        ),
+        (
+            "«(output wand (blur a))»\n«(output boden (tint a))»\n(output decke a)",
+            "(let [tint1 (tint a) blur1 (blur a)] (output decke a))",
+        ),
+        // One that stays is the last one, and it has names already.
+        (
+            "«(* 2 (+ 1 1))»\n(let [a 1\n      b 2]\n  (+ a b))",
+            "(let [a 1\n      b 2\n      add1 (+ 1 1)]\n  (+ a b))",
+        ),
+        // One of them would hide what is meant.
+        (
+            "(defop f [(x Int)] -> Int x)\n«(* 2 (f 1))»\n(let [f 2] f)",
+            "(defop f [(x Int)] -> Int x)\n(let [f1 (f 1)] (let [f 2] f))",
+        ),
+        // Of several that go none takes up what was nested in another one.
+        (
+            "(output decke a)\n«(output wand (blur a))»\n«(output boden (tint a))»",
+            "(let [tint1 (tint a) blur1 (blur a)] (output decke a))",
+        ),
+        (
+            "«(output decke a)»\n«(output wand (blur a))»",
+            "(let [blur1 (blur a)] _)",
+        ),
+        // So a `let` goes in which one of several was all there was.
+        (
+            "(output decke a)\n(let [b (blur a)\n      c (tint b)]\n  «(output wand (fade b c))»)",
+            "(let [b (blur a)\n      c (tint b)\n      fade1 (fade b c)]\n  (output decke a))",
+        ),
+        (
+            "(let [b (blur a)] (let [c (tint b)] «(output wand c)»))\n(let [b 1] (output decke b))",
+            "(let [b (blur a)] (let [c (tint b)] (let [b 1] (output decke b))))",
+        ),
+        ("(let [b 1] «(* b 2)»)\n3", "(let [b 1] 3)"),
+        // With all that is said in it, and also where it stands behind the others.
+        (
+            "(output decke a)\n\n; Nebel\n(let [; dicht\n      b (blur a) ; weich\n      ; blau\n      c (tint b)]\n    «(output wand c)»)",
+            "(let [; dicht\n      b (blur a) ; weich\n      ; blau\n      c (tint b)]\n    (output decke a))\n\n; Nebel\n",
+        ),
+        // An inner name can hide another one that is read outside of it.
+        (
+            "(defop f [] -> Int 5)\n(let [a (f)] (let [f 2] «(output wand (+ a f))»))\n3",
+            "(defop f [] -> Int 5)\n(let [a (f)] (let [f 2 add1 (+ a f)] 3))",
+        ),
+        (
+            "(let [b 1] «(output wand b)»)\n(let [c 2\n      d 3]\n  (output decke c d))",
+            "(let [b 1]\n  (let [c 2\n        d 3]\n    (output decke c d)))",
+        ),
+        // Not where its names mean something else there, and not where nothing stays beside it.
+        (
+            "(let [b (blur a)] «(output wand b)»)\n(output decke b)",
+            "(let [b (blur a)] _)\n(output decke b)",
+        ),
+        (
+            "(let [n (+ (prev n 0) 1)] «(output wand n)»)\n(let [n (+ (prev n 0) 2)] (output decke n))",
+            "(let [n (+ (prev n 0) 1)] _)\n(let [n (+ (prev n 0) 2)] (output decke n))",
+        ),
+        (
+            "(let [b 1] «(output wand b)»)\n(let [b (let [c b] 1)] (output decke b))",
+            "(let [b 1] _)\n(let [b (let [c b] 1)] (output decke b))",
+        ),
+        (
+            "(let [b (blur a)] «(output wand b)»)",
+            "(let [b (blur a)] _)",
+        ),
+        // A declaration that is written as a chain is none of the expressions.
+        (
+            "(output decke hell)\n«(output wand (blur a))»\n(|> hell (Control :default 1))",
+            "(let [blur1 (blur a)] (output decke hell))\n(|> hell (Control :default 1))",
+        ),
+        (
+            "«(output wand (blur a))»\n(|> hell (Control :default 1))",
+            "(let [blur1 (blur a)] _)\n(|> hell (Control :default 1))",
+        ),
+        // Without another one a hole stays in its place.
+        ("«(* 2 (+ 1 1))»", "(let [add1 (+ 1 1)] _)"),
+        ("1\n«(* 2 (+ 1 1))»", "1\n(let [add1 (+ 1 1)] _)"),
     ] {
         assert_eq!(deleted(marked, false).as_deref(), Ok(after), "{marked}");
     }
@@ -320,8 +428,7 @@ fn errors(text: &str) -> Option<Vec<String>> {
 #[test]
 fn no_other_node_goes() {
     let (mut gone, mut refused, mut asked, mut wrong) = (0, 0, 0, 0);
-    // Where it is 0 there is a program at which this does not hold yet, as #1299 says.
-    for (k, text) in programs().iter().filter(|(k, _)| k % 3 == 1) {
+    for (k, text) in programs().iter().filter(|(k, _)| k % 3 == 0) {
         let mut chance = Chance(*k as u64);
         let Ok(graph) = of_text(text) else { continue };
         // A gesture knows one version of a program.
@@ -332,6 +439,11 @@ fn no_other_node_goes() {
         if ones.is_empty() {
             continue;
         }
+        let before = heads(text);
+        let has_a_hole = graph.nodes.iter().any(|of| {
+            let is_open = of.inputs.iter().any(|input| input.of == Entry::Hole);
+            is_open || of.title == "_"
+        });
         for goes_on in [false, true] {
             let count = 1 + chance.below(3);
             let nodes: Vec<usize> = (0..count).map(|_| ones[chance.below(ones.len())]).collect();
@@ -352,10 +464,17 @@ fn no_other_node_goes() {
                 let mut steps = found.iter();
                 let is_misplaced = steps.any(|of| ["E-ABLAUF-01", "E-ABLAUF-03"].contains(&&**of));
                 assert!(!is_misplaced, "{nodes:?} of\n{text}\n{}", change.text);
+                // A port can lack what was sent to it, and a hole that goes no longer keeps back that nothing says how large
+                // a picture is (FIND-17).
+                let is_known = |of: &String| match of.as_str() {
+                    "E-PORT-03" => before.contains_key("send"),
+                    "E-GROESSE-02" => has_a_hole,
+                    _ => false,
+                };
                 asked += usize::from(!goes_on);
-                wrong += usize::from(!goes_on && !found.is_empty());
+                wrong += usize::from(!goes_on && !found.iter().all(is_known));
             }
-            let (before, after) = (heads(text), heads(&change.text));
+            let after = heads(&change.text);
             let is_within = |node: usize, others: &[usize]| {
                 let of = &graph.nodes[node].range;
                 let is_in = |&k: &usize| {
@@ -407,7 +526,7 @@ fn no_other_node_goes() {
         }
     }
     assert!(gone > 5000 && refused < 10, "{gone} {refused}");
-    assert!(asked > 1500 && wrong < 10, "{asked} {wrong}");
+    assert!(asked > 1500 && wrong < 5, "{asked} {wrong}");
 }
 
 /// What a program gives in some ticks; none where the engine does not compute it.
