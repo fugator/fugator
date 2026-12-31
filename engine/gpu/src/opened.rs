@@ -164,6 +164,10 @@ impl There for ToldThere {
         self.there.beyond()
     }
 
+    fn are_known_as_finite(&self) -> bool {
+        self.there.are_known_as_finite()
+    }
+
     fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         let settled = self.there.settled(parts)?;
         let settled = settled.inspect_err(|why| self.teller.lost(why));

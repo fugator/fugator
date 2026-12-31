@@ -492,6 +492,28 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
     }
 }
 
+/// A cell that takes now one raster and now another one, which both stand, costs no pass once the GPU has said that all in them
+/// is finite: the CPU hears that with the next texels it reads, and waits for nothing else.
+#[test]
+fn what_is_known_to_be_finite_costs_no_pass() {
+    let body = "(let [n (+ (prev n 0) 1) k (generate (rel 1.0) (fn [p] p.uv.y)) s (if (= (mod n 2) 0) k r)]
+                  (+ (prev s k) (texel s (ivec2 1 1))))";
+    let text = |body: &str| format!("(let [r (generate (rel 1.0) (fn [p] p.uv.x))] {body})");
+    let program = of_size(&text(body), [96, 64]);
+    for mut gpu in gpus() {
+        let mut in_ticks = |ticks| {
+            let begun = gpu.passes();
+            let recording = Recording::ticks(ticks);
+            let outcome = run_on(&program, &recording, &mut gpu);
+            assert_eq!(outcome, run(&program, &recording));
+            gpu.passes() - begun
+        };
+        let [six, nine] = [in_ticks(6), in_ticks(9)];
+        // One for the sum that is shown.
+        assert_eq!(nine - six, 3);
+    }
+}
+
 /// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and nothing is left for
 /// the end of the tick.
 #[test]

@@ -133,8 +133,9 @@ All passes of a tick go to the GPU together, at the latest when the tick ends: t
 work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: what
 it needs of a raster itself, such as for a `sum` or a `texel`, what a pass for a pool gives, whether a drawing or a mark
 of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16), as long as
-that cell holds one that is not. From then on the shader itself gives what the cell holds where a number is not finite, or a
-pass more does it, where another form stands behind the name, such as an `if` or a call. So a chain of rasters goes over
+that cell holds one that is not, and for a cell that holds rasters in a list or in an enum such as `Option`. Else the shader
+itself gives what the cell holds where a number is not finite, or a pass more does it, where another form stands behind the
+name, such as an `if` or a call; what the CPU has heard already to be finite needs neither. So a chain of rasters goes over
 once in a tick, also with a `prev` whose name something reads, but once or a few times more in its first tick, or for each
 of them that has never been finite somewhere. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64
 MiB lie ready to go up for them, they go over without a wait, so that the next ones can have their buffers; only where more

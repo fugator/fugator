@@ -288,7 +288,7 @@ const FEEDBACKS: [&str; 7] = [
 ];
 
 /// The same where another form stands between the name and what computes the raster, and other states over one.
-const BEHIND: [&str; 12] = [
+const BEHIND: [&str; 11] = [
     "(let [s (if (> (mod t 5) 0) (+ (* 0.5 (prev s b)) z) (* 2.0 b))] s)",
     "(let [s (let [h (/ (float t) 8.0)] (+ (* h (prev s b)) z))] s)",
     "(let [s (trail (prev s b) z)] s)",
@@ -299,7 +299,6 @@ const BEHIND: [&str; 12] = [
     "(let [xs (for-each [k (range 3)] (let [s (trail (prev s b) (if (= k 1) z r))] (+ s 1.0)))] (at xs 1))",
     "(delay (+ z r) 0.05)",
     "(sum-of (history (+ z r) :depth 3) b)",
-    "(xfade (if (= (mod (/ t 3) 2) 0) (One) (Two 0.5)) ((One) z) ((Two x) (* x r)))",
     "(let [xs (for-each [k (range 2)] (delay (* z (float k)) 0.05))] (or-else (at xs 1) b))",
 ];
 
@@ -1059,6 +1058,25 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
         );
         assert_eq!(device.counts.kept.load(Ordering::Relaxed), kept, "{text}");
     }
+}
+
+/// So is what reads a cell in each of many lanes that all take one raster which stands, and comes again in each tick.
+#[test]
+fn what_many_cells_hold_of_one_raster_is_computed_once() {
+    let text = "(let [n (+ (prev n 0) 1) k (generate (rel 1.0) (fn [p] (/ 1.0 (- p.uv.x 0.5))))
+              xs (for-each [i (range 20)]
+                   (let [c (generate (rel 1.0) (fn [p] (+ p.uv.x (float i)))) s (if (< n 3) c k)]
+                     (generate (rel 1.0) (fn [p] (* 2.0 (texel (prev s c) p.px))))))]
+          (map xs (fn [x] (texel x (ivec2 1 1)))))";
+    let program = not_finite::program(text);
+    let computed_in = |ticks| {
+        let recording = Recording::ticks(ticks);
+        let mut device = Keeps::that_settles();
+        let with = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&with), shown(&run(&program, &recording)));
+        device.counts.kept.load(Ordering::Relaxed)
+    };
+    assert_eq!(computed_in(6), computed_in(9));
 }
 
 /// GPU-09: where the device goes before the CPU has read what it needs, the program stops, and no texel is

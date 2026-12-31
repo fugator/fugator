@@ -144,7 +144,9 @@ impl Away {
 
     /// Whether that is known, or no other number is possible.
     pub(crate) fn are_known_as_finite(&self) -> bool {
-        self.there.kind() != Kind::Float || self.are_finite.load(Relaxed)
+        self.there.kind() != Kind::Float
+            || self.are_finite.load(Relaxed)
+            || self.there.are_known_as_finite()
     }
 
     /// The same as the numbers of the cases of this enum.
@@ -2781,26 +2783,33 @@ pub(crate) struct Known {
     /// The raster that stands for it as a start value (FINITE-15).
     pub(crate) start: OnceLock<Raster>,
     /// What cells have taken of it without a question to the device that has it.
-    gave: Mutex<Vec<Identity>>,
+    gave: Mutex<Given>,
 }
 
-/// Of so many of them it knows that at most.
-const MOST_GIVEN: usize = 8;
+/// Rasters by the place of their texels.
+#[derive(Debug, Default)]
+struct Given {
+    of: HashMap<usize, Identity>,
+    /// Once there are so many, those go that nobody holds any more.
+    room: usize,
+}
 
 impl Known {
     /// Whether a cell that holds this one has taken it of the raster of which this is known.
     pub(crate) fn gave(&self, held: &Raster) -> bool {
         let gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
-        gave.iter().any(|of| of.has_the_texels_of(held))
+        let given = gave.of.get(&held.place());
+        given.is_some_and(|of| of.has_the_texels_of(held))
     }
 
     /// A cell takes this one.
     pub(crate) fn gives(&self, taken: &Raster) {
         let mut gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
-        gave.retain(|of| !of.is_gone());
-        if gave.len() < MOST_GIVEN {
-            gave.push(taken.identity());
+        if gave.of.len() >= gave.room {
+            gave.of.retain(|_, of| !of.is_gone());
+            gave.room = (2 * gave.of.len()).max(8);
         }
+        gave.of.insert(taken.place(), taken.identity());
     }
 }
 
@@ -2872,6 +2881,11 @@ impl Raster {
             other: self.other.as_ref().map(Arc::downgrade),
             laid: self.laid,
         }
+    }
+
+    /// Where its texels lie, as long as someone holds them.
+    fn place(&self) -> usize {
+        Arc::as_ptr(&self.whole).addr()
     }
 
     /// One that has just been computed and has the same texels.
