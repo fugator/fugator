@@ -2,15 +2,16 @@
 type: rule
 id: CUE-66
 title: "Eine Blende, die unterwegs keinen Wert hat"
-status: interpretation
-source: "Auslegung von „steht ein Fader […] s Sekunden danach auf `(lerp a b (/ s t))`“ ([[CUE-24]]) nach dem Vorbild von [[CUE-62]] und [[FAIL-08]]"
+status: proposed
+decisions:
+  - "[[ADR-0207]]"
 implementation: "`on_its_way` in [[CUE-24]] bewegt den Fader dann nicht; `bring` in [[CUE-25]] lässt ihn dafür zuerst, wo er steht"
 ---
 # CUE-66 Eine Blende, die unterwegs keinen Wert hat
 
 > Hat das `lerp` einer Blende in einem Tick keinen Wert oder einen, der nicht endlich ist, bleibt der Fader in diesem Tick, wo er steht, und die Blende geht weiter.
 
-Eine Auslegung. [[CUE-24]] sagt, wo der Fader in jedem Tick steht, und nicht, was gilt, wenn das `lerp` dort scheitert. [[CUE-62]] spricht vom Ziel, das ein Cue setzt, nicht vom Weg dorthin: „geschieht an diesem Fader nichts“. Ein Control ist ein Port von `show` ([[PORT-26]]), und einer, dem ein neuer Wert fehlt, behält seinen ([[FAIL-08]]).
+Die Antwort auf die Karte vom 31.12.2026 ([[ADR-0207]]). [[CUE-24]] sagt, wo der Fader in jedem Tick steht, und nicht, was gilt, wenn das `lerp` dort scheitert. [[CUE-62]] spricht vom Ziel, das ein Cue setzt, nicht vom Weg dorthin: „geschieht an diesem Fader nichts“. Ein Control ist ein Port von `show` ([[PORT-26]]), und einer, dem ein neuer Wert fehlt, behält seinen ([[FAIL-08]]).
 
 Auf der Bühne trifft das nur ein `Lerp`, das das Programm selbst schreibt ([[IFACE-28]]), etwa für eine Lage im Raum, die unterwegs etwas ausweichen soll. Hier scheitert es auf halbem Weg. Die Lage bleibt so lange stehen, das Licht im selben Cue blendet ruhig weiter, und am Ende sind beide am Ziel:
 
