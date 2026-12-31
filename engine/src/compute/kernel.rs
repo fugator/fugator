@@ -33,11 +33,12 @@ use super::outside::{Image, Shape, Type, numbers_of};
 use super::picked::Pick;
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
+use super::resized::{How, Place};
 use super::samples::Fed;
 use super::unrolled::Unrolled;
 use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
-use crate::column::{Column, Data, Function, Names, Of, Raster};
+use crate::column::{Column, Data, Extent, Function, Names, Of, Raster};
 use crate::kernel::{self, Chosen, Kernel, Note, Read, Scalar, Step};
 use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
@@ -337,7 +338,10 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
     /// The same of what the cells of names from outside hold: a loop that is written again asks for the
     /// same raster.
-    cells: BTreeMap<(usize, usize, usize, &'t str), Held>,
+    cells: BTreeMap<Place<'t>, Held>,
+    /// The same of those that a `prev` reads in another size since a swap, and whether a part of them waits for the start
+    /// value.
+    pub(super) anew: Vec<(Place<'t>, (Extent, How), Held, bool)>,
     /// The images of the fields that are read of others, by the number of that one and the path.
     pub(super) fields: BTreeMap<(usize, String), usize>,
     /// The choices between several rasters ([`super::picked`]), the rasters that stand behind each other for them, by the
@@ -572,6 +576,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             in_place: Vec::new(),
             names: BTreeMap::new(),
             cells: BTreeMap::new(),
+            anew: Vec::new(),
             fields: BTreeMap::new(),
             picks: Vec::new(),
             behind_each_other: BTreeMap::new(),
@@ -1380,19 +1385,31 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 target,
                 start: Some(start),
                 delay: None,
-            } => match *target {
-                // The start value only where a value is missing.
-                Target::Name(used) => match self.cell_owner(body, used) {
-                    (Around::Outside(instance, lane), name)
-                        if self.starts((instance, name), lane, self.path_behind(used))
-                            != Ok(true) =>
-                    {
-                        Vec::new()
-                    }
-                    _ => here(&[*start]),
-                },
-                Target::Expression(of) | Target::Unsaid(of) => here(&[of, *start]),
-            },
+            } => {
+                // What stands behind `:resize` in every tick where a cell stands in it, else only where a raster is converted.
+                let how = self.walk.resize_of(node);
+                let mut asks = how.is_some_and(|how| self.walk.scoped.eager[how]);
+                let mut nodes = Vec::new();
+                match *target {
+                    // The start value only where a value is missing, and where it says in which size a raster is read.
+                    Target::Name(used) => match self.cell_owner(body, used) {
+                        (Around::Outside(instance, lane), name) => {
+                            let (at, path) = ((instance, name), self.path_behind(used));
+                            let waits = self.walk.waits_in(at, lane, path);
+                            if waits || self.starts(at, lane, path) == Ok(true) {
+                                nodes.push(*start);
+                            }
+                            let begun = self.held((body, *start)).filter(|_| waits);
+                            let at = (instance, name, lane, path);
+                            asks |= begun.is_some_and(|begun| self.converts(at, &begun));
+                        }
+                        _ => nodes.push(*start),
+                    },
+                    Target::Expression(of) | Target::Unsaid(of) => nodes.extend([of, *start]),
+                }
+                nodes.extend(how.filter(|_| asks));
+                here(&nodes)
+            }
             _ => Vec::new(),
         }
     }
@@ -1410,7 +1427,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The cell of this name in an instance outside the delegate, where it holds a value in this lane.
-    fn cell(&self, instance: usize, name: usize, lane: usize) -> Option<&'w Column> {
+    pub(super) fn cell(&self, instance: usize, name: usize, lane: usize) -> Option<&'w Column> {
         let cell = self
             .walk
             .cells
@@ -1423,7 +1440,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// Whether a `prev` that reads this cell behind this path needs its start value: where it holds nothing in this lane
     /// (PREV-06), or a part of what is read was never finite in it (FINITE-13).
-    fn starts(&self, at: At, lane: usize, path: &str) -> Result<bool, &'static str> {
+    pub(super) fn starts(&self, at: At, lane: usize, path: &str) -> Result<bool, &'static str> {
         let (instance, name) = at;
         match self.cell(instance, name, lane) {
             None => Ok(true),
@@ -1437,9 +1454,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// What such a cell holds, or the field that this path reads of it, of this type; none where it
     /// holds nothing.
-    fn in_the_cell(
+    pub(super) fn in_the_cell(
         &mut self,
-        at @ (instance, name, lane, path): (usize, usize, usize, &'t str),
+        at @ (instance, name, lane, path): Place<'t>,
         of: Type<'t>,
     ) -> Result<Option<Held>, &'static str> {
         if let Some(held) = self.cells.get(&at) {
@@ -1851,36 +1868,47 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 target,
                 start: Some(start),
                 delay: None,
-            } => match *target {
-                Target::Name(used) => match self.cell_owner(body, used) {
-                    (Around::Body(owner), name) => {
-                        let start = self.given((body, *start));
-                        self.looks_back((owner, name), self.path_behind(used), &start)?
-                    }
-                    (Around::Outside(instance, lane), name) => {
-                        let at = (instance, name, lane, self.path_behind(used));
-                        // What a swap gives another size, no kernel reads.
-                        if self.walk.waits_in((instance, name), lane, at.3) {
-                            return Err(NO_KERNEL);
+            } => {
+                let how = self.walk.resize_of(node);
+                let runs = how.is_some_and(|how| self.walk.scoped.eager[how]);
+                let how = how.and_then(|how| self.held((body, how)));
+                let read = match *target {
+                    Target::Name(used) => match self.cell_owner(body, used) {
+                        (Around::Body(owner), name) => {
+                            let start = self.given((body, *start));
+                            self.looks_back((owner, name), self.path_behind(used), &start)?
                         }
-                        let waits = self.starts((instance, name), lane, at.3)?;
-                        let start = waits.then(|| self.given((body, *start)));
-                        match (self.in_the_cell(at, self.type_of(node))?, start) {
-                            (Some(held), Some(start)) => self.filled(&held, &start)?,
-                            (Some(held), None) => held,
-                            (None, start) => {
-                                let start = start.expect("else the cell holds a value");
-                                self.as_the_guard_has_it(&start)?
+                        (Around::Outside(instance, lane), name) => {
+                            let at = (instance, name, lane, self.path_behind(used));
+                            if self.walk.waits_in((instance, name), lane, at.3) {
+                                let start = self.given((body, *start));
+                                let of = self.type_of(node);
+                                let given = (&start, how.as_ref());
+                                let read = self.reads_after_a_swap(node, at, of, given)?;
+                                self.with(read, start.step)?
+                            } else {
+                                let waits = self.starts((instance, name), lane, at.3)?;
+                                let start = waits.then(|| self.given((body, *start)));
+                                match (self.in_the_cell(at, self.type_of(node))?, start) {
+                                    (Some(held), Some(start)) => self.filled(&held, &start)?,
+                                    (Some(held), None) => held,
+                                    (None, start) => {
+                                        let start = start.expect("else the cell holds a value");
+                                        self.as_the_guard_has_it(&start)?
+                                    }
+                                }
                             }
                         }
+                    },
+                    Target::Expression(of) | Target::Unsaid(of) => {
+                        let [of, start] = [of, *start].map(|k| self.given((body, k)));
+                        let last = self.looks_back(at, "", &start)?;
+                        self.with(last, of.step)?
                     }
-                },
-                Target::Expression(of) | Target::Unsaid(of) => {
-                    let [of, start] = [of, *start].map(|k| self.given((body, k)));
-                    let last = self.looks_back(at, "", &start)?;
-                    self.with(last, of.step)?
-                }
-            },
+                };
+                let also = how.filter(|_| runs).and_then(|how| how.step);
+                self.with(read, also)?
+            }
             Role::EveryWhen {
                 condition,
                 body: last,
