@@ -6,7 +6,8 @@ use std::sync::Arc;
 use wgpu::BufferUsages;
 
 use crate::card::{Card, Lent};
-use crate::gpu::{Error, groups};
+use crate::gpu::Error;
+use crate::pass::groups;
 use crate::wgsl::WORKGROUP;
 
 /// The bits of binary32 for those of binary16. WGSL has a function for it, but lets a GPU take the smallest numbers as
@@ -40,11 +41,7 @@ fn unpack(@builtin(global_invocation_id) at: vec3u, @builtin(num_workgroups) gro
 ";
 
 /// The words of these numbers, on the card.
-pub(crate) fn unpacked(
-    card: &Arc<Card>,
-    unpacks: &mut Option<wgpu::ComputePipeline>,
-    numbers: &[u16],
-) -> Result<Lent, Error> {
+pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Lent, Error> {
     let device = &card.device;
     // They come two by two.
     let pairs = numbers.len().div_ceil(2);
@@ -53,7 +50,7 @@ pub(crate) fn unpacked(
     let halves = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_DST, bytes / 2)?;
     card.write_halves(&halves, numbers);
     let words = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
-    let pipeline = unpacks.get_or_insert_with(|| compiled(device));
+    let pipeline = card.unpacks(compiled);
     let entries = [(&halves, bytes / 2), (&words, bytes)];
     let entries = [0, 1].map(|k| wgpu::BindGroupEntry {
         binding: k as u32,
@@ -71,7 +68,7 @@ pub(crate) fn unpacked(
     let mut work = device.create_command_encoder(&Default::default());
     {
         let mut pass = work.begin_compute_pass(&Default::default());
-        pass.set_pipeline(pipeline);
+        pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(across, down, 1);
     }

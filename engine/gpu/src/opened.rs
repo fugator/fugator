@@ -7,7 +7,9 @@ use std::sync::Arc;
 use fugator::Texels;
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Computed, Device, Given, Kept, Kernel, Kind, Outside, Refusal, There};
+use fugator::kernel::{
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Parts, Refusal, There,
+};
 use fugator::line::aside;
 
 use crate::Gpu;
@@ -51,13 +53,14 @@ impl Teller {
     fn hears_of(&self, texels: &mut [Computed]) {
         for of in texels {
             if let Computed::There(there) = of {
-                let there = ToldThere {
-                    there: Rc::clone(there),
-                    teller: self.clone(),
-                };
-                *of = Computed::There(Rc::new(there));
+                *of = Computed::There(self.told(Rc::clone(there)));
             }
         }
+    }
+
+    fn told(&self, there: Rc<dyn There>) -> Rc<dyn There> {
+        let teller = self.clone();
+        Rc::new(ToldThere { there, teller })
     }
 }
 
@@ -129,6 +132,20 @@ impl There for ToldThere {
 
     fn read(&self) -> Result<Texels, String> {
         self.there.read().inspect_err(|why| self.teller.lost(why))
+    }
+
+    fn beyond(&self) -> Beyond {
+        self.there.beyond()
+    }
+
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+        let settled = self.there.settled(parts)?;
+        let settled = settled.inspect_err(|why| self.teller.lost(why));
+        Some(settled.map(|all| {
+            all.into_iter()
+                .map(|there| self.teller.told(there))
+                .collect()
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {
