@@ -1,6 +1,8 @@
 //! Relations between what the expressions of a program are said to cost and what stands in it, where a GPU computes some of
 //! them. How long something takes hangs on the GPU, so only which part takes far longer than another is looked at.
 
+use std::time::Duration;
+
 use fugator::cost::{Cost, Costs};
 use fugator::play::play;
 use fugator::{Outcome, Program};
@@ -16,9 +18,9 @@ use gpus::gpus;
 
 const TEXT: &str = "(defop wave [(x Float)] -> Float (sin (* 9.0 (cos (* 3.0 (sin x))))))
 (let [t (fract (+ (prev t 0.0) 0.01))
-      dots (generate (pixels 256 256) (fn [p] (rgb (fract (+ t p.uv.x)) 0.3 p.uv.y)))
+      dots (generate (pixels 256 256) (fn [p] (rgb (fract (+ t p.uv.x)) 0.3 (fold p.uv.y (range 2) (fn [y i] y)))))
       heavy (generate (pixels 256 256) (fn [p] (rgb (wave p.uv.x) (wave (wave (wave (+ t p.uv.y)))) 0.0)))]
-  (generate (pixels 256 256) (fn [p] (mix (texel dots p.px) (texel heavy p.px) 0.5))))";
+  (* 0.5 (mix dots heavy 0.5)))";
 
 fn plays(gpu: &mut Gpu, asks: Asks) -> Asks {
     let mut host = asks;
@@ -64,6 +66,13 @@ fn a_gpu_says_what_it_computes_for_what() {
         assert!(
             heavy > light && light + heavy <= all + all / 50,
             "{light:?} {heavy:?} {all:?}"
+        );
+        // The picture comes of one pass, which two expressions share, each by its steps.
+        let [whole, inside] = ["(* 0.5 (mix dots heavy 0.5))", "(mix dots heavy 0.5)"]
+            .map(|at| of(&costs, at).own.gpu);
+        assert!(
+            whole > Duration::ZERO && inside > whole,
+            "{whole:?} {inside:?}"
         );
         // The definition has the time of all its calls, and each call its own.
         let calls = ["(wave p.uv.x)", "(wave (wave (wave (+ t p.uv.y))))"]

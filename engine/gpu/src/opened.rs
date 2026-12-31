@@ -207,7 +207,8 @@ fn it_tells_why_a_gpu_is_gone() {
             assert!(!lines.is_empty() && lines.iter().all(is_told), "{lines:?}");
         }
     };
-    let texels = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    // With a loop, so that it does not wait for whoever reads it ([`crate::light`]).
+    let texels = "(generate (rel 1.0) (fn [p] (fold p.uv.x (range 2) (fn [s i] (* 0.5 s)))))";
     ends(texels, finds_no_memory);
     let nobody_reads = format!("(let [r {texels}] (size-of r))");
     ends(&nobody_reads, Gpu::destroy);

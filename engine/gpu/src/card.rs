@@ -5,7 +5,7 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -14,8 +14,10 @@ use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed, narrowed, widen
 use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
+use crate::known::Known;
 use crate::lanes::{Kind, Lanes};
 use crate::lately::Lately;
+use crate::light::Light;
 use crate::own::{self, Put};
 use crate::pass::OF_EACH;
 use crate::standing::Standing;
@@ -34,6 +36,12 @@ pub(crate) struct Card {
     waiting: Mutex<Waiting>,
     standing: Mutex<Standing>,
     stamps: Mutex<Stamps>,
+    /// How many ticks have ended.
+    ticks: AtomicU64,
+    /// Shaders that would save a pass, had someone compiled them ([`Card::is_ready`]).
+    asked: Mutex<Vec<Shader>>,
+    /// Whether it waits for such a one in place of asking.
+    pub(crate) waits: AtomicBool,
 }
 
 /// When passes began and ended on the device, for whoever asks how long they took. Without a number for them it takes no
@@ -42,14 +50,19 @@ pub(crate) struct Card {
 struct Stamps {
     /// The number for which the passes count that come now ([`fugator::kernel::Device::times`]).
     number: Option<u64>,
-    /// Where the device writes them, once there was one, and the number of each pass of the work that waits.
+    /// Those that share them, where these are more than one.
+    shares: Option<Shares>,
+    /// Where the device writes them, once there was one, and who shares each pass of the work that waits.
     set: Option<wgpu::QuerySet>,
-    of: Vec<u64>,
-    /// Those of work that went already, each with the numbers of its passes.
-    gone: Vec<(Lent, Vec<u64>)>,
+    of: Vec<Shares>,
+    /// Those of work that went already, each with who shares its passes.
+    gone: Vec<(Lent, Vec<Shares>)>,
     /// What is known.
     known: Vec<Timed>,
 }
+
+/// The numbers for which a pass counts, each with how much of it does.
+pub(crate) type Shares = Vec<(u64, usize)>;
 
 /// How many passes of the work that waits have stamps at most: each has two of them, as eight bytes each.
 const MOST_STAMPED: usize = 1 << 11;
@@ -119,8 +132,9 @@ struct Made {
 struct Counts {
     /// How many times something came back from there, so that each can tell it from what came before.
     answers: u32,
-    /// How many times work went there.
+    /// How many times work went there, and how many passes it had with those that still wait.
     handed_over: u64,
+    passes: u64,
     travelled: Travelled,
     /// How many bytes the device copied so that a pass can read them beside others.
     copied: u64,
@@ -231,6 +245,9 @@ impl Card {
             waiting: Mutex::default(),
             standing: Mutex::default(),
             stamps: Mutex::default(),
+            ticks: AtomicU64::new(0),
+            asked: Mutex::default(),
+            waits: AtomicBool::new(false),
         })
     }
 
@@ -299,6 +316,32 @@ impl Card {
         })
     }
 
+    /// Whether this kernel can be computed without waiting for the compiler. If not, it may ask for that: then its shader is
+    /// there some ticks later.
+    pub(crate) fn is_ready(&self, known: &Known, asks: bool) -> bool {
+        if self.waits.load(Relaxed) || self.knows(&known.shader) {
+            return true;
+        }
+        if asks {
+            let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            if !asked.contains(&known.shader) {
+                asked.push(known.shader.clone());
+            }
+        }
+        false
+    }
+
+    /// The shaders that someone has asked for since the last time.
+    pub(crate) fn asked(&self) -> Vec<Shader> {
+        let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *asked)
+    }
+
+    /// How many ticks have ended.
+    pub(crate) fn ticks(&self) -> u64 {
+        self.ticks.load(Relaxed)
+    }
+
     /// Waits until all work is done, or says why the device is gone.
     pub(crate) fn catch_up(self: &Arc<Card>) -> Result<(), String> {
         let is_done = {
@@ -316,6 +359,7 @@ impl Card {
     /// is free as too much is.
     pub(crate) fn end_a_tick(self: &Arc<Card>) -> Result<(), String> {
         self.made().pipelines.end_a_tick();
+        self.ticks.fetch_add(1, Relaxed);
         self.catch_up()?;
         let old = {
             let mut standing = self.standing();
@@ -395,6 +439,22 @@ impl Card {
             .extend(number.map(|number| Timed { number, took }));
     }
 
+    /// The number for which the passes count that come now.
+    pub(crate) fn number(&self) -> Option<u64> {
+        self.stamps().number
+    }
+
+    /// Lets those share the passes of this work, if there are some.
+    pub(crate) fn counts_for<T>(&self, shares: &[(u64, usize)], work: impl FnOnce() -> T) -> T {
+        if shares.is_empty() {
+            return work();
+        }
+        let before = self.stamps().shares.replace(shares.to_vec());
+        let done = work();
+        self.stamps().shares = before;
+        done
+    }
+
     /// Of all numbers how long their passes took, unless some of them are still to come.
     pub(crate) fn timed(&self) -> Vec<Timed> {
         let mut stamps = self.stamps();
@@ -420,12 +480,13 @@ impl Card {
     /// Where the next pass is to write when it begins and ends, if that is asked for.
     fn stamp(&self) -> Option<(wgpu::QuerySet, u32)> {
         let mut stamps = self.stamps();
-        let number = stamps.number?;
+        let alone = || stamps.number.map(|number| vec![(number, 1)]);
+        let shares = stamps.shares.clone().or_else(alone)?;
         let place = stamps.of.len();
         if place >= MOST_STAMPED {
             return None;
         }
-        stamps.of.push(number);
+        stamps.of.push(shares);
         let new = || {
             self.device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("stamps"),
@@ -451,7 +512,13 @@ impl Card {
         else {
             // They say nothing of the values, so that nothing stops for them. Of these numbers nobody hears anything.
             let known = &mut self.stamps().known;
-            known.retain(|of| !numbers.contains(&of.number));
+            let is_lost = |of: &Timed| {
+                numbers
+                    .iter()
+                    .flatten()
+                    .any(|&(number, _)| number == of.number)
+            };
+            known.retain(|of| !is_lost(of));
             return;
         };
         work.resolve_query_set(&set, 0..2 * numbers.len() as u32, &resolved, 0);
@@ -462,6 +529,11 @@ impl Card {
     /// How many times work went to the device.
     pub(crate) fn handed_over(&self) -> u64 {
         self.counts().handed_over
+    }
+
+    /// How many passes it has been asked for.
+    pub(crate) fn passes(&self) -> u64 {
+        self.counts().passes
     }
 
     fn counts(&self) -> MutexGuard<'_, Counts> {
@@ -709,6 +781,7 @@ impl Card {
             words: OnceLock::new(),
             is_gone: AtomicBool::new(false),
         });
+        self.counts().passes += 1;
         let mut waiting = self.waiting();
         waiting.passes += 1;
         waiting.said.push(Told {
@@ -834,7 +907,7 @@ impl Card {
     }
 
     /// How long the passes of work that is done took.
-    fn reads_the_stamps(&self, stamped: &[(Lent, Vec<u64>)]) {
+    fn reads_the_stamps(&self, stamped: &[(Lent, Vec<Shares>)]) {
         let one = f64::from(self.queue.get_timestamp_period());
         for (there, numbers) in stamped {
             let known = read((16 * numbers.len() as u64, there), |words| {
@@ -843,11 +916,15 @@ impl Card {
                     .map(|&word| u64::from(u32::from_le_bytes(word)));
                 let words: Vec<u64> = words.collect();
                 let passes = words.as_chunks().0.iter().zip(numbers);
-                let passes = passes.map(|(&[a, b, c, d], &number)| {
+                let passes = passes.flat_map(|(&[a, b, c, d], shares)| {
                     let (begins, ends) = (a | b << 32, c | d << 32);
                     let took = ends.saturating_sub(begins) as f64 * one;
-                    let took = Duration::from_nanos(took as u64);
-                    Timed { number, took }
+                    let all: usize = shares.iter().map(|(_, share)| share).sum();
+                    shares.iter().map(move |&(number, share)| {
+                        let took = took * share as f64 / all as f64;
+                        let took = Duration::from_nanos(took as u64);
+                        Timed { number, took }
+                    })
                 });
                 passes.collect::<Vec<_>>()
             });
@@ -1013,29 +1090,89 @@ fn texels_of(lanes: Lanes) -> Texels {
 /// Words that a pass gives, on the device.
 #[derive(Debug)]
 pub(crate) struct Words {
-    pub(crate) there: Lent,
-    pub(crate) said: Arc<Said>,
+    made: OnceLock<Written>,
+    /// The pass that gives them, as long as it waits.
+    light: Mutex<Option<Arc<Light>>>,
+}
+
+/// Where the words of a pass lie that the device was asked for, and what it says of them.
+#[derive(Debug)]
+struct Written {
+    there: Lent,
+    said: Arc<Said>,
 }
 
 impl Words {
+    pub(crate) fn new((there, said): (Lent, Arc<Said>)) -> Words {
+        Words {
+            made: Written { there, said }.into(),
+            light: Mutex::default(),
+        }
+    }
+
+    /// Those that this pass gives once someone needs them.
+    pub(crate) fn later(light: Arc<Light>) -> Words {
+        Words {
+            made: OnceLock::new(),
+            light: Mutex::new(Some(light)),
+        }
+    }
+
+    /// The pass that gives them, where it waits.
+    pub(crate) fn light(&self) -> Option<Arc<Light>> {
+        match self.made.get() {
+            Some(_) => None,
+            None => self.waiting().clone(),
+        }
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, Option<Arc<Light>>> {
+        self.light.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn made(&self, asks: bool) -> Result<&Written, Error> {
+        if self.made.get().is_none() {
+            let mut waiting = self.waiting();
+            if let Some(light) = waiting.take() {
+                let (there, said) = light.computed(asks)?;
+                let _ = self.made.set(Written { there, said });
+            }
+        }
+        let made = self.made.get().filter(|_| !self.are_gone());
+        let gone = || Error::Lost("there was no memory for the work that gives them".to_string());
+        made.ok_or_else(gone)
+    }
+
+    /// Lets the device compute them, if it does not yet. This says whether to ask for a shader that would do that in fewer
+    /// passes ([`Light::computed`]).
+    pub(crate) fn are_computed(&self, asks: bool) -> Result<(), Error> {
+        self.made(asks).map(|_| ())
+    }
+
     /// Whether they lie on this device and are not gone.
     pub(crate) fn are_on(&self, card: &Arc<Card>) -> bool {
-        self.there.is_on(card) && !self.are_gone()
+        match self.made.get() {
+            Some(made) => made.there.is_on(card) && !self.are_gone(),
+            None => self.light().is_some_and(|light| light.is_on(card)),
+        }
     }
 
     /// Whether they went with the device, or never came as it found no memory.
     pub(crate) fn are_gone(&self) -> bool {
-        self.said.is_gone.load(Relaxed)
+        match self.made.get() {
+            Some(made) => made.said.is_gone.load(Relaxed),
+            None => self.waiting().is_none() && self.made.get().is_none(),
+        }
     }
 
     /// Where they lie, for work that reads them; or that they are gone.
     pub(crate) fn buffer(&self) -> Result<&wgpu::Buffer, Error> {
-        match self.are_gone() {
-            true => Err(Error::Lost(
-                "there was no memory for the work that gives them".to_string(),
-            )),
-            false => Ok(&self.there),
-        }
+        self.made(true).map(|made| &*made.there)
+    }
+
+    /// What the pass says that gives them.
+    pub(crate) fn said(&self) -> Result<&Arc<Said>, Error> {
+        self.made(true).map(|made| &made.said)
     }
 }
 
@@ -1179,14 +1316,16 @@ impl There for OnTheCard {
 
     /// The CPU waits for it where the device has not said it yet.
     fn beyond(&self) -> Beyond {
-        let said = &self.result.said;
+        // They are gone. So whoever asks looks at them, and hears it.
+        let Ok(said) = self.result.said() else {
+            return Beyond::Never;
+        };
         if said.words.get().is_none() {
             let _ = self.card.catch_up();
         }
         match said.words.get().and_then(|words| words.first()) {
             Some(0) => Beyond::Nothing,
             Some(1) => Beyond::Some,
-            // They are gone. So whoever asks looks at them, and hears it.
             None | Some(_) => Beyond::Never,
         }
     }
