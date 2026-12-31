@@ -73,8 +73,8 @@ once the device has said that some are not finite. Where a name shows what its c
 has to wait for that: the kernel of its raster takes from the cell itself what is not finite in what it gives
 (`src/compute/settling.rs`). That is so where the name stands for the `generate`, the operator, the `select` or the `mix` itself.
 Where an `if`, a `let`, a call or another form of state stands between them, the device puts it there in a pass more, which nobody
-asks for its outcome either (`goes_unasked` in `src/compute/taken.rs`). A cell that holds rasters in a list, an `Option` or
-another enum still asks.
+asks for its outcome either (`goes_unasked` in `src/compute/taken.rs`), and so it goes for each raster of a record in a cell,
+such as the state of a fluid. A cell that holds rasters in a list, an `Option` or another enum still asks.
 
 **Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
 of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a
