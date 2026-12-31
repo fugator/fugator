@@ -442,7 +442,8 @@ impl Folder {
         self.performed_by(None, text, ticks, hears)
     }
 
-    /// The same where this device computes the rasters.
+    /// The same where this device computes the rasters. Then the performance keeps up with the time, so the others go on beside
+    /// a picture that takes long.
     fn performed_by(
         &self,
         device: Option<&mut (dyn Device + 'static)>,
@@ -454,7 +455,7 @@ impl Folder {
         let (change, changes) = channel();
         let performance = Performance {
             size: SIZE,
-            keeps_up: false,
+            keeps_up: device.is_some(),
             ticks: Some(ticks),
             lines: &lines,
             writes: false,

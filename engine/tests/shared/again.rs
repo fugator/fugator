@@ -1,5 +1,5 @@
-//! Tests of programs that play in real time, once more where the computer has stood still meanwhile: a show leaves out ticks
-//! for that (LAG-08), and what a test says of one tick after another holds for a show that has them all.
+//! Tests of programs that play in real time, once more where the computer has stood still meanwhile: what a test says of one
+//! tick after another holds for a show whose ticks come in their time.
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -8,13 +8,13 @@ use std::time::{Duration, Instant};
 use fugator::command::Told;
 
 thread_local! {
-    /// Whether a tick has taken long since the test has begun, so that others were left out.
+    /// Whether a tick was late or has taken long since the test has begun.
     static IS_LATE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Every test that may be tried again shows this what is told.
 pub fn hears(of: &Told) {
-    if matches!(of, Told::Lasted { .. }) {
+    if matches!(of, Told::Lasted { .. } | Told::Tick { late: Some(_), .. }) {
         IS_LATE.set(true);
     }
 }
