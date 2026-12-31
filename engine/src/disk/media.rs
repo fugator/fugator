@@ -2,7 +2,8 @@
 //! ([`Media`]), and read anew when they change.
 
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{self, ErrorKind, Read as _, Seek, SeekFrom};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +24,10 @@ const LOOK_AT_ALL: Duration = Duration::from_millis(100);
 /// After how long a file that could not be read is tried again, though it looks the same.
 const AGAIN: Duration = Duration::from_secs(10);
 
+/// How many bytes of a file tell it from another one, and in how many pieces.
+const PIECE: u64 = 1 << 16;
+const PIECES: u64 = 16;
+
 /// Whether a source is loaded only when the program reads it, or before the cue that needs it (FILE-40). No rule says yet
 /// what a cue is that needs one, so that is the same.
 pub(super) fn is_for_later(of: &Peripheral) -> bool {
@@ -31,8 +36,27 @@ pub(super) fn is_for_later(of: &Peripheral) -> bool {
 }
 
 /// Whether a source of this kind is read by [`Media`].
-pub(super) fn is_one(kind: &str) -> bool {
+pub(crate) fn is_one(kind: &str) -> bool {
     matches!(kind, "Image" | "Images" | "Video" | "Sound" | "Font")
+}
+
+/// Takes the length of a file and so many pieces of it: the first, the last and others between them at the same distance.
+fn pieces(mut file: File, many: u64, sum: &mut DefaultHasher) -> io::Result<()> {
+    let length = file.metadata()?.len();
+    length.hash(sum);
+    let last = length.saturating_sub(PIECE);
+    let mut piece = Vec::new();
+    for k in 0..many {
+        let at = (u128::from(last) * u128::from(k) / u128::from(many - 1)) as u64;
+        file.seek(SeekFrom::Start(at))?;
+        piece.clear();
+        (&mut file).take(PIECE).read_to_end(&mut piece)?;
+        piece.hash(sum);
+        if length <= PIECE {
+            break;
+        }
+    }
+    Ok(())
 }
 
 impl Lies for Place {
@@ -68,6 +92,8 @@ pub(super) struct Reader {
     is_again: bool,
     /// Whether it is read anew when it changes.
     is_watched: bool,
+    /// Whether it says what tells the bytes of its files from others.
+    sums: bool,
 }
 
 impl Reader {
@@ -96,7 +122,27 @@ impl Reader {
             was_read: true,
             is_again: false,
             is_watched: is_watched(of, mode),
+            sums: false,
         }
+    }
+
+    pub(super) fn with_sums(self) -> Reader {
+        Reader { sums: true, ..self }
+    }
+
+    /// A number for the bytes of these files, or of the one that it reads. A film is too long to read all of it: with the
+    /// length and pieces from everywhere in it another file is as good as sure to have another number.
+    fn sum(&self, files: &[String]) -> Option<u64> {
+        let mut sum = DefaultHasher::new();
+        match self.kind {
+            "Images" => {
+                for name in files {
+                    pieces(self.place.opens(Some(name)).ok()?, 2, &mut sum).ok()?;
+                }
+            }
+            _ => pieces(self.place.opens(None).ok()?, PIECES, &mut sum).ok()?,
+        }
+        Some(sum.finish())
     }
 
     /// The files of a folder that count, under the names that they have there.
@@ -137,12 +183,16 @@ impl Reads for Reader {
             show: is_by_the_clock.then_some(&self.show),
             is_again: self.is_again,
         };
+        let sum = self.sums.then(|| self.sum(&files)).flatten();
         // What decodes a file comes from outside, and a broken file may find a fault in it.
         let read = catch_unwind(AssertUnwindSafe(|| self.media.opens(&opening)));
         let read = read.unwrap_or_else(|_| Err("what reads it broke off".to_string()));
         Some(
             read.and_then(|opened| match opened.medium.kind() == self.kind {
-                true => Ok(opened),
+                true => Ok(Opened {
+                    medium: opened.medium.with_sum(sum),
+                    ..opened
+                }),
                 false => Err(format!("it is no {}", self.kind)),
             }),
         )
