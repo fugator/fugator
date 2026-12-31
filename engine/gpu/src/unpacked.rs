@@ -32,12 +32,17 @@ const ROWS: usize = 5;
 
 /// The curve that lies on a card: all films have the same one.
 #[derive(Default)]
-pub(crate) struct Curves(Mutex<Option<(Arc<[f32]>, Arc<Words>)>>);
+pub(crate) struct Curves(Mutex<Option<Curve>>);
+
+struct Curve {
+    of: Arc<[f32]>,
+    words: Arc<Words>,
+}
 
 impl Curves {
     fn on(&self, card: &Arc<Card>, curve: &Arc<[f32]>) -> Result<Arc<Words>, Error> {
         let mut there = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((of, words)) = &*there
+        if let Some(Curve { of, words }) = &*there
             && Arc::ptr_eq(of, curve)
             && words.are_on(card)
         {
@@ -49,7 +54,10 @@ impl Curves {
                 copy(&curve, f32::to_bits, there);
             });
         })?;
-        *there = Some((Arc::clone(curve), Arc::clone(&words)));
+        *there = Some(Curve {
+            of: Arc::clone(curve),
+            words: Arc::clone(&words),
+        });
         Ok(words)
     }
 }

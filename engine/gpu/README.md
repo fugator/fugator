@@ -226,9 +226,12 @@ shows more than 4096 of the picture (that before the tick needs it), where more 
 the blocks or the four channels find no room in one buffer.
 
 A picture of a film in H.264 goes up as the brightness of each texel and the two differences of colour that two or four
-texels share, 3 MB for one of 1920 × 1080 texels in place of 17. A shader mixes the differences and makes the colours in the
+texels share, 3 MB for one of 1920 × 1080 texels, which takes 17 on a raster of that size. All of them go up also where the
+raster is much smaller, which then takes less than they do. A shader mixes the differences and makes the colours in the
 same steps as the CPU (`Planes` in `../src/planes.rs`), and finds the same bits. The curve that makes linear numbers of them,
 256 KB, lies on the card once for all films. The CPU does it where it does so for HAP.
+
+Nobody waits for the compiler: until a thread has compiled the shader for such pictures, the CPU makes their texels.
 
 So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
 with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:
