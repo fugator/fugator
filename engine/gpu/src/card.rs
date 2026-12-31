@@ -5,7 +5,6 @@ use std::any::Any;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -904,7 +903,7 @@ impl Words {
 #[derive(Debug)]
 pub(crate) struct OnTheCard {
     pub(crate) card: Arc<Card>,
-    pub(crate) result: Rc<Words>,
+    pub(crate) result: Arc<Words>,
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,
@@ -954,7 +953,7 @@ impl There for OnTheCard {
     }
 
     /// In one go, where all of them lie on this card and one buffer takes them.
-    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+    fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
         let these = all.iter().map(|of| of.as_any().downcast_ref::<OnTheCard>());
         let these: Vec<&OnTheCard> = these.flatten().filter(|of| of.is_on(&self.card)).collect();
         let bytes: u64 = these.iter().map(|of| 4 * of.len as u64).sum();
@@ -978,7 +977,7 @@ impl There for OnTheCard {
         }
     }
 
-    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         self.card.settled(parts)
     }
 

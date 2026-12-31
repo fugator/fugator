@@ -8,8 +8,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::beside::Beside;
+use super::hands::Hands;
 use super::leaves::Leaves;
 use super::left::{GoesOn, NOT_TOGETHER, UNKEPT};
+use super::together::{Lent, Together};
 use super::{Given, Out, Running, Session, Ticked, Told, Version};
 use super::{again, swap};
 use crate::behind::{Says, Watch};
@@ -268,7 +270,7 @@ fn begins_again<'v>(
             anew: Vec::new(),
         }
     });
-    let ahead = session.computed(of, now, by.again())?;
+    let ahead = session.computed(of, now, by.again(), None)?;
     let ahead = of.goes_out(ahead.out.unwrap_or_default(), now, now);
     let files = kept.takes(&of.scoped.outside.stored, &mut session.post.store);
     let mut findings = crate::renamed([of, version]);
@@ -326,15 +328,22 @@ pub(crate) fn play<'v>(
     let loads = Mutex::new(loads);
     thread::scope(|scope| {
         let loads = Beside::new(scope, &loads);
-        plays((Box::new(version), findings), by, host, loads, takes)
+        let around = (loads, Hands::new(scope));
+        plays((Box::new(version), findings), by, host, around, takes)
     })
 }
+
+/// What computes the islands of this version beside each other.
+type Around<'h, 's, 'e> = (&'h mut Hands<'s, 'e>, &'h Arc<Version<'s>>);
+
+/// Another thread that reads and checks a version.
+type Loader<'s, 'e, 'l, 'v> = Beside<'s, 'e, Loads<'l, 'v>, Result<Box<Waiting<'v>>, NotLoaded>>;
 
 fn plays<'s, 'v: 's, 'l: 's>(
     (mut version, findings): (Box<Version<'v>>, &mut Vec<Finding>),
     mut by: By<'_>,
     host: &mut dyn Host,
-    mut loads: Beside<'s, '_, Loads<'l, 'v>, Result<Box<Waiting<'v>>, NotLoaded>>,
+    (mut loads, mut hands): (Loader<'s, '_, 'l, 'v>, Hands<'s, '_>),
     takes: Takes<'_>,
 ) -> Result<(), Stopped> {
     let at_once = |text: String, after: After<'_, 'v>| loads.here(|loads| loads(text, after));
@@ -533,7 +542,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 let judged = session.takes_in(&version, from + k, &come, takes);
                 tells_of_what_came(k, &come, judged, host);
                 session.listens(&version, [begins, now], &HashSet::new(), host);
-                let computed = session.computed(&version, now, by.again());
+                let together = Some((&mut hands, &version));
+                let computed = session.computed(&version, now, by.again(), together);
                 // Without a tick of `main` there is nothing to look at.
                 let Given { out, .. } = computed.map_err(|reason| version.stopped(reason))?;
                 let files = kept.takes(&version.scoped.outside.stored, &mut session.post.store);
@@ -640,7 +650,7 @@ fn plays<'s, 'v: 's, 'l: 's>(
                     after.show.has_loaded();
                 }
                 after.listens(&new.version, [begins, end], &anew, host);
-                let given = after.computed(&new.version, end, by.again())?;
+                let given = after.computed(&new.version, end, by.again(), None)?;
                 Ok(Some((after, judged, given, found)))
             });
             match swapped {
@@ -685,7 +695,8 @@ fn plays<'s, 'v: 's, 'l: 's>(
                 let judged = session.takes_in(&version, from + k, &incoming, takes);
                 tells_of_what_came(k, &incoming, judged, host);
                 session.listens(&version, [begins, end], &HashSet::new(), host);
-                let computed = session.computed(&version, end, by.again());
+                let together = Some((&mut hands, &version));
+                let computed = session.computed(&version, end, by.again(), together);
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
@@ -1313,10 +1324,10 @@ impl Session {
     /// late.
     fn tells_of_media(&mut self, version: &Version<'_>, k: u64, host: &mut dyn Host) {
         let devices = &version.scoped.outside.sources.devices;
-        let mut asked: Vec<_> = self.post.asked.get_mut().drain().collect();
+        let mut asked: Vec<_> = self.post.asked.get_mut().unwrap().drain().collect();
         asked.sort_unstable();
         host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
-        for (of, late) in self.post.stands.get_mut().told() {
+        for (of, late) in self.post.stands.get_mut().unwrap().told() {
             host.lacks(k, &format!("{} {}", devices[of].name, late.line()));
         }
     }
@@ -1362,18 +1373,23 @@ impl Session {
 
     /// Computes every tick that is due before the end, and gives those of `main` and what they all send to
     /// devices.
-    fn computed(
+    fn computed<'s>(
         &mut self,
         version: &Version<'_>,
         end: i128,
         mut by: By<'_>,
+        mut together: Option<Around<'_, 's, '_>>,
     ) -> Result<Given, &'static str> {
         let mut given = Given {
             out: Some(Out::default()),
             ..Given::default()
         };
         while let Some(now) = self.next_before(Some(end)) {
-            let computed = self.compute(version, now, &mut given, by.again());
+            let together = together.as_mut().map(|(hands, version)| Together {
+                hands,
+                version: Lent::Shared(Arc::clone(version)),
+            });
+            let computed = self.compute(version, now, &mut given, by.again(), together);
             computed.map_err(|halt| halt.reason)?;
             self.forget(Some(SLOWEST));
         }

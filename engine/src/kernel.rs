@@ -17,8 +17,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
 use std::ops::Range;
-use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread::available_parallelism;
 use std::time::Duration;
 
@@ -543,7 +542,7 @@ pub enum Slice<'a> {
     Bool(&'a [bool]),
     /// Those that a device has computed and kept ([`Device::keep`]), or a [`Channel`] of a picture that came from
     /// outside.
-    There(&'a Rc<dyn There>),
+    There(&'a Arc<dyn There>),
 }
 
 impl Slice<'_> {
@@ -572,7 +571,7 @@ impl Slice<'_> {
 
 /// Texels that lie where a device computed them, or as they came from outside ([`Channel`]), as long as someone has this.
 /// Whoever reads them later has them by this alone, so that no others can be taken for them.
-pub trait There: fmt::Debug {
+pub trait There: fmt::Debug + Send + Sync {
     fn kind(&self) -> Kind;
 
     /// How many they are.
@@ -586,7 +585,7 @@ pub trait There: fmt::Debug {
     fn read(&self) -> Result<Texels, String>;
 
     /// The same for all of these, of which it is one. A device can bring them in one go.
-    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+    fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
         all.iter().map(|of| of.read()).collect()
     }
 
@@ -596,7 +595,7 @@ pub trait There: fmt::Debug {
 
     /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
     /// device is gone. None where the CPU has to do it, for which it reads them.
-    fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+    fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         None
     }
 
@@ -721,7 +720,7 @@ pub enum Computed {
     /// On the CPU.
     Here(Texels),
     /// Where they were computed.
-    There(Rc<dyn There>),
+    There(Arc<dyn There>),
 }
 
 /// Why there are no texels.
@@ -851,6 +850,9 @@ pub struct Blocks {
     /// Whether a tick of `main` and of any other island computes the numbers in it ahead, all of them as one list of steps.
     /// Beside a device it always does.
     pub ahead: bool,
+    /// From how long a tick of an island on it is worth a thread of its own beside another one that begins at the same
+    /// time (ISLAND-04).
+    pub beside: Duration,
 }
 
 impl Blocks {
@@ -863,6 +865,7 @@ impl Blocks {
         stands: false,
         samples: false,
         ahead: false,
+        beside: Duration::MAX,
     };
 }
 
@@ -879,6 +882,7 @@ impl Default for Blocks {
             stands: true,
             samples: true,
             ahead: true,
+            beside: Duration::from_micros(200),
         }
     }
 }

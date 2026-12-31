@@ -1753,6 +1753,41 @@ fn messages_go_out_over_the_network() {
     assert!(arrived(&receiver).len() >= 10);
 }
 
+/// ISLAND-04, ISLAND-22: islands whose ticks begin at one time send in the order of their names, each all of its block, also
+/// where they compute beside each other: each tick here takes long enough for a thread of its own.
+#[test]
+fn islands_beside_each_other_send_one_after_the_other() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = receiver.local_addr().unwrap().port();
+    let wait = Duration::from_millis(100);
+    receiver.set_read_timeout(Some(wait)).unwrap();
+    for (clock, block) in [("60", 1), ("240 :block 4", 4)] {
+        let mut text = format!("(OscOut q :address \"127.0.0.1\" :port {port})\n");
+        for name in ["c", "a", "b"] {
+            text += &format!(
+                "(defisland {name} :tick {clock} :out [(o (Events OscMessage) :to q)]\n\
+                 \u{20} (let [n (+ (prev n -1) 1)\n\
+                 \u{20}       x (fold n (range 9000) (fn [a k] (mod (+ (* a 7) k) 1009)))]\n\
+                 \u{20}   (send (osc \"/{name}\" n x) -> o)))\n"
+            );
+        }
+        performed(&text, 10, Vec::new(), |_| {});
+        let messages = arrived(&receiver);
+        let of_one = |of: &Message| (of.address.clone(), of.arguments[0].clone());
+        let sent: Vec<_> = messages.iter().map(of_one).collect();
+        let blocks = sent.len() / (3 * block);
+        assert!(blocks >= 9, "{sent:?}");
+        let expected = (0..blocks).flat_map(|k| {
+            let ticks = move |name: &'static str| {
+                (k * block..(k + 1) * block)
+                    .map(move |n| (name.to_string(), Argument::Whole(n as i64)))
+            };
+            ["/a", "/b", "/c"].into_iter().flat_map(ticks)
+        });
+        assert_eq!(sent, expected.collect::<Vec<_>>());
+    }
+}
+
 /// DEVICE-75: a message to a device that is not there is lost, and the program goes on.
 #[test]
 fn a_message_to_a_device_that_is_not_there_is_lost() {

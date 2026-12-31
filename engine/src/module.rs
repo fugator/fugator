@@ -21,8 +21,7 @@ pub mod links;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use crate::desk::{Board, is_of_the_desk};
 use crate::leaf::{self, Kind};
@@ -1791,15 +1790,15 @@ struct Within<'v, 't, 'a> {
 /// The names that stand for something else than their form in a part of the program (LET-08).
 struct Bound<'a> {
     names: Vec<&'a str>,
-    around: Option<Rc<Bound<'a>>>,
+    around: Option<Arc<Bound<'a>>>,
 }
 
 impl<'a> Bound<'a> {
     /// These names inside those around.
-    fn within(names: Vec<&'a str>, around: Option<Rc<Bound<'a>>>) -> Option<Rc<Bound<'a>>> {
+    fn within(names: Vec<&'a str>, around: Option<Arc<Bound<'a>>>) -> Option<Arc<Bound<'a>>> {
         match names.is_empty() {
             true => around,
-            false => Some(Rc::new(Bound { names, around })),
+            false => Some(Arc::new(Bound { names, around })),
         }
     }
 
@@ -1818,9 +1817,9 @@ impl<'a> Bound<'a> {
 /// A form where the words get their names in the program.
 struct Place<'a> {
     node: usize,
-    bound: Option<Rc<Bound<'a>>>,
+    bound: Option<Arc<Bound<'a>>>,
     /// The entries of the island around, which a `send` there names first (PORT-36).
-    own: Rc<HashSet<&'a str>>,
+    own: Arc<HashSet<&'a str>>,
     /// Its words stay as they are.
     stays: bool,
 }
@@ -1834,7 +1833,7 @@ impl<'a> Within<'_, '_, 'a> {
         let mut todo = vec![Place {
             node: form,
             bound: None,
-            own: Rc::default(),
+            own: Arc::default(),
             stays: false,
         }];
         // What names no definition of a module.
@@ -1867,7 +1866,7 @@ impl<'a> Within<'_, '_, 'a> {
                     binders.extend(names_of_entries(tree, children, ":in"));
                     let entries = entries(tree, children).into_iter();
                     let names = entries.filter_map(|entry| tree.children(entry).first());
-                    own = Rc::new(names.map(|&name| self.view.text(name)).collect());
+                    own = Arc::new(names.map(|&name| self.view.text(name)).collect());
                 }
                 let goals = self.view.goals(children);
                 let mut names = Vec::new();
@@ -1921,7 +1920,7 @@ impl<'a> Within<'_, '_, 'a> {
                 Place {
                     node,
                     bound,
-                    own: Rc::clone(&own),
+                    own: Arc::clone(&own),
                     stays,
                 }
             }));

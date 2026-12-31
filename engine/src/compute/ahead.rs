@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Cells;
 use super::costs::of_small;
@@ -60,7 +60,7 @@ pub(super) struct Beside {
     /// These expressions of the body and of its names.
     left: BTreeSet<usize>,
     /// Those that read nothing but the time.
-    of_the_time: Rc<BTreeSet<usize>>,
+    of_the_time: Arc<BTreeSet<usize>>,
     /// Whether it leaves all loops to it.
     without_loops: bool,
     /// Of what may stand, or moves, and has begun how many steps a tick made before it, and how many of them in what moves.
@@ -72,7 +72,7 @@ pub(super) struct Beside {
     written: usize,
     most_written: usize,
     /// How many nodes the code up to each node takes with those of the operators that it calls ([`Walk::sizes`]).
-    sizes: Rc<Vec<usize>>,
+    sizes: Arc<Vec<usize>>,
     tried: Tried,
     /// Whether the expression that it goes through had a kernel in the try before.
     had_one: bool,
@@ -91,7 +91,7 @@ struct Tried {
 /// The way of an island, and when it is made.
 #[derive(Default)]
 pub(super) struct Ahead {
-    way: Option<Rc<OfATick>>,
+    way: Option<Arc<OfATick>>,
     /// Before this tick it is not taken, and none is made.
     from: u64,
     /// How often in a row there was none, or it had to be left alone.
@@ -120,7 +120,7 @@ struct OfATick {
 /// row behind the last one, and how many ticks there were before the first.
 #[derive(Clone)]
 pub(super) struct Open {
-    of: Rc<OfATick>,
+    of: Arc<OfATick>,
     row: Row,
     before: u64,
 }
@@ -145,7 +145,7 @@ impl Cells {
 
 /// The same in the tick that is computed.
 pub(super) struct Computed {
-    of: Rc<OfATick>,
+    of: Arc<OfATick>,
     row: Row,
     before: u64,
     /// Which of the values that it gives the walk has asked for.
@@ -385,9 +385,9 @@ impl Walk<'_, '_, '_> {
             return Ok(());
         }
         let way = match &ahead.way {
-            Some(way) => Rc::clone(way),
+            Some(way) => Arc::clone(way),
             None => match self.way_of_a_tick(code, roots) {
-                Ok(way) => Rc::clone(ahead.way.insert(Rc::new(way))),
+                Ok(way) => Arc::clone(ahead.way.insert(Arc::new(way))),
                 Err(_) => {
                     ahead.waits(now);
                     return Ok(());
@@ -447,9 +447,9 @@ impl Walk<'_, '_, '_> {
 
     /// The row before this tick, and how many ticks there were before those that it has seen: that behind the last tick, if
     /// it was this way, else one of what the cells hold. None where the way does not fit any more.
-    fn row_for(&mut self, way: &Rc<OfATick>) -> Option<(Row, u64)> {
+    fn row_for(&mut self, way: &Arc<OfATick>) -> Option<(Row, u64)> {
         match self.cells.open.take() {
-            Some(mut open) if Rc::ptr_eq(&open.of, way) => {
+            Some(mut open) if Arc::ptr_eq(&open.of, way) => {
                 match self.goes_on_with(&mut open.row, &way.way) {
                     Some(()) => Some((open.row, open.before)),
                     None => {
@@ -476,7 +476,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn what_is_ahead(
         &mut self,
         (instance, node): super::cells::Key,
-    ) -> Option<Rc<Column>> {
+    ) -> Option<Arc<Column>> {
         let ahead = self.ahead.as_mut().filter(|_| instance == TOP)?;
         let number = ahead.number(node)?;
         ahead.asked[number] = true;
@@ -484,7 +484,7 @@ impl Walk<'_, '_, '_> {
         tests::note(1);
         let data = ahead.of.way.given()[number].made.data(&ahead.row);
         self.is_computed_in_one_go((instance, node));
-        Some(Rc::new(Column::new(data, vec![true])))
+        Some(Arc::new(Column::new(data, vec![true])))
     }
 
     /// Takes over all that every tick needs before a kernel is made: what that reads from outside and is not there yet
@@ -494,7 +494,7 @@ impl Walk<'_, '_, '_> {
             return;
         };
         ahead.is_brought = true;
-        let of = Rc::clone(&ahead.of);
+        let of = Arc::clone(&ahead.of);
         for given in of.way.given().iter().filter(|given| given.is_needed()) {
             let at = (TOP, given.node);
             if self.column(at).is_none()
@@ -529,7 +529,7 @@ impl Walk<'_, '_, '_> {
         roots: &[usize],
     ) -> Result<OfATick, &'static str> {
         let of_the_time = self.what_reads_the_time_alone(&code)?;
-        let way = self.way_beside(&code, roots, &Rc::new(of_the_time.clone()));
+        let way = self.way_beside(&code, roots, &Arc::new(of_the_time.clone()));
         of_the_time.into_iter().for_each(|node| self.forget(node));
         way
     }
@@ -629,20 +629,20 @@ impl Walk<'_, '_, '_> {
         &mut self,
         code: &Range<usize>,
         roots: &[usize],
-        of_the_time: &Rc<BTreeSet<usize>>,
+        of_the_time: &Arc<BTreeSet<usize>>,
     ) -> Result<OfATick, &'static str> {
         let mut left = BTreeSet::new();
         let mut without_loops = false;
-        let sizes = Rc::new(self.sizes());
+        let sizes = Arc::new(self.sizes());
         let mut tried = Tried::default();
         loop {
             let all = self.can_be_ahead(roots, &left);
             let beside = || Beside {
                 left: left.clone(),
-                of_the_time: Rc::clone(of_the_time),
+                of_the_time: Arc::clone(of_the_time),
                 without_loops,
                 most_written: MOST_WRITTEN_OUT + WRITTEN_FOR_A_NODE * self.tree.nodes().len(),
-                sizes: Rc::clone(&sizes),
+                sizes: Arc::clone(&sizes),
                 tried: tried.clone(),
                 ..Beside::default()
             };

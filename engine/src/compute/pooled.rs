@@ -22,7 +22,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Cells, Element, ElementKey, Key, is_new};
 use super::collections::MOST_ELEMENTS;
@@ -72,7 +72,7 @@ struct OfElements {
 
 impl OfElements {
     /// Whether a cell of one of the elements would get a number that is not finite.
-    fn leaves_the_finite(&self, texels: &[Rc<Data>]) -> bool {
+    fn leaves_the_finite(&self, texels: &[Arc<Data>]) -> bool {
         let holds = |k: usize| match &*texels[k] {
             Data::Bool(holds) => &holds[..],
             _ => unreachable!("a condition is a Bool"),
@@ -277,7 +277,7 @@ pub(super) struct OnTheDevice {
     /// Where the blocks compute it, what they are at.
     in_blocks: Option<Blocked>,
     /// What the body gives for the elements so far, those of the lanes around one after another.
-    values: Vec<Rc<Data>>,
+    values: Vec<Arc<Data>>,
     /// How many of these lanes are done.
     done: usize,
     /// What the kernel needs from outside, as far as it is not computed yet.
@@ -297,7 +297,7 @@ pub(super) struct Blocked {
 }
 
 /// The kernel of a body and what it gives for the elements of one lane around.
-type OfABody = (Box<OfElements>, Vec<Rc<Data>>);
+type OfABody = (Box<OfElements>, Vec<Arc<Data>>);
 
 /// How the walk computes the body where the blocks do not.
 pub(super) enum Otherwise {
@@ -359,7 +359,7 @@ impl OnTheDevice {
     pub(super) fn values(mut self) -> Data {
         if self.values.len() == 1 {
             let of = self.values.pop().expect("there is one");
-            return Rc::try_unwrap(of).unwrap_or_else(|of| Data::clone(&of));
+            return Arc::try_unwrap(of).unwrap_or_else(|of| Data::clone(&of));
         }
         let pieces = self.values.iter().map(|of| (&**of, 0, of.len()));
         Data::joined(&pieces.collect::<Vec<_>>())
@@ -398,7 +398,7 @@ impl Walk<'_, '_, '_> {
                 let row = u32::try_from(length).map_err(|_| raster::LARGE)?;
                 let texels = self.all_of_the_device(&of.ready, Extent::of(&[row, 1]))?;
                 let value = self.write_down(at, of, texels, (lanes, device.new.len(), false))?;
-                device.values.push(Rc::new(value));
+                device.values.push(Arc::new(value));
             }
             device.done += 1;
         }
@@ -460,7 +460,7 @@ impl Walk<'_, '_, '_> {
                 let many = device.new.len();
                 let of_all = in_order && length == many;
                 let value = self.write_down(at, of, texels, (lanes, many, of_all))?;
-                device.values.push(Rc::new(value));
+                device.values.push(Arc::new(value));
             }
             first += length;
         }
@@ -560,7 +560,7 @@ impl Walk<'_, '_, '_> {
         let slower = self.slower(instance, id);
         let of = Callee {
             base: id,
-            types: Rc::new(Types::default()),
+            types: Arc::new(Types::default()),
             around: Around::Outside(instance, device.done),
             entered: Entered::Inside,
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
@@ -608,7 +608,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         of: Box<OfElements>,
-        texels: Vec<Rc<Data>>,
+        texels: Vec<Arc<Data>>,
         (lanes, many, of_all): (&[usize], usize, bool),
     ) -> Result<Data, &'static str> {
         let (_, notes) = of.ready.kernel.gives();
@@ -621,7 +621,7 @@ impl Walk<'_, '_, '_> {
             .iter()
             .map(|note| {
                 let needed = texels.next().expect("the kernel gives it");
-                let given: Vec<Rc<Data>> = texels.by_ref().take(note.gives.len()).collect();
+                let given: Vec<Arc<Data>> = texels.by_ref().take(note.gives.len()).collect();
                 (needed, given.into_iter())
             })
             .collect();
@@ -673,11 +673,11 @@ impl Walk<'_, '_, '_> {
                 let of_lanes = of_lanes.map(|(lane, &ran)| element(if ran { lane } else { some }));
                 elements = of_lanes.collect();
             }
-            let mut of_the_lanes = |parts: usize| -> Vec<Rc<Data>> {
+            let mut of_the_lanes = |parts: usize| -> Vec<Arc<Data>> {
                 let texels = (0..parts).map(|_| next());
                 match as_they_lie {
                     true => texels.collect(),
-                    false => texels.map(|of| Rc::new(of.pick(&elements))).collect(),
+                    false => texels.map(|of| Arc::new(of.pick(&elements))).collect(),
                 }
             };
             let (mut held, mut cases) = (None, Vec::new());

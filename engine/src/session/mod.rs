@@ -14,12 +14,16 @@
 mod again;
 mod beside;
 mod gap;
+mod hands;
 mod leaves;
 mod left;
 mod live;
 mod swap;
+mod together;
 
 use std::ops::ControlFlow;
+use std::panic::resume_unwind;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::behind::{Took, Watch};
@@ -48,8 +52,10 @@ use crate::{Effect, Input, Size, Tick, Value};
 
 use again::Screen;
 use gap::Gap;
+use hands::Hands;
 use left::Rest;
 pub(crate) use live::{After, Judged, Loaded, play};
+use together::{Lent, Together};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -140,6 +146,8 @@ struct Running {
     resumed: bool,
     /// It lags, and its next tick says which expression takes longest (LAG-31).
     lags: bool,
+    /// How long it computed its last tick, as far as someone asked for that; nothing before its first one ([`together`]).
+    takes: Duration,
     /// What it was before the last swap.
     before: Before,
     cells: Cells,
@@ -277,97 +285,106 @@ pub(crate) fn run<'v>(
         anew,
     } = block;
     let read_again = Shelf::new();
-    let (mut version, mut number) = (&versions[0], 0);
-    let computer = Computer::of(computer);
-    let mut session = Session::begin(version, 0, 0, !stages.is_empty(), &computer)?;
-    let show = &mut session.show;
-    show.follow(script, version)?;
-    let (mut stages, mut gap) = (stages, Gap::default());
-    // Where a swap was refused the next one comes after another version than the one before it in the text.
-    let mut reads = |stage: &Stage, version: &Version<'v>| {
-        let to = &versions[stage.version];
-        match version.has_what_wanders_to(to) {
-            true => Ok(read_again.keep(anew(stage.version, version)?)),
-            false => Ok(to),
-        }
-    };
-    let mut given = Given::default();
-    let (mut wanted, mut computed) = (0, 0);
-    for input in inputs.map(Some).chain([None]) {
-        match input {
-            Some(Input::Tick) => wanted += 1,
-            Some(Input::Script { .. }) => continue,
-            // Whether what has run in a gap was to run hangs on the next version, so a run does not end before that.
-            None if gap.is_tried() => {}
-            None => break,
-        }
-        // Until `main` has computed so many ticks: every tick that begins before its next one.
-        loop {
-            // A tick that is due before the next version comes belongs to this one, however late it begins (LAG-12).
-            let end = stages.first().map(|stage| session.comes_at(stage));
-            let next = session.next_before(end);
-            if let Some(end) = end
-                && next.is_none_or(|next| next.begins >= end)
-                && gap.is_open(&session, end)
-            {
-                if computed == wanted {
+    thread::scope(|scope| {
+        let mut hands = Hands::new(scope);
+        let (mut version, mut number) = (&versions[0], 0);
+        let computer = Computer::of(computer);
+        let mut session = Session::begin(version, 0, 0, !stages.is_empty(), &computer)?;
+        let show = &mut session.show;
+        show.follow(script, version)?;
+        let (mut stages, mut gap) = (stages, Gap::default());
+        // Where a swap was refused the next one comes after another version than the one before it in the text.
+        let mut reads = |stage: &Stage, version: &Version<'v>| {
+            let to = &versions[stage.version];
+            match version.has_what_wanders_to(to) {
+                true => Ok(read_again.keep(anew(stage.version, version)?)),
+                false => Ok(to),
+            }
+        };
+        let mut given = Given::default();
+        let (mut wanted, mut computed) = (0, 0);
+        for input in inputs.map(Some).chain([None]) {
+            match input {
+                Some(Input::Tick) => wanted += 1,
+                Some(Input::Script { .. }) => continue,
+                // Whether what has run in a gap was to run hangs on the next version, so a run does not end before that.
+                None if gap.is_tried() => {}
+                None => break,
+            }
+            // Until `main` has computed so many ticks: every tick that begins before its next one.
+            loop {
+                // A tick that is due before the next version comes belongs to this one, however late it begins (LAG-12).
+                let end = stages.first().map(|stage| session.comes_at(stage));
+                let next = session.next_before(end);
+                if let Some(end) = end
+                    && next.is_none_or(|next| next.begins >= end)
+                    && gap.is_open(&session, end)
+                {
+                    if computed == wanted {
+                        break;
+                    }
+                    gap.tries(&mut session, version, stages, end, &mut reads)?;
+                    continue;
+                }
+                let is_done = computed == wanted;
+                let goes_on = is_done && input.is_none() && gap.is_tried();
+                let is_over = |now: &Moment| is_done && *now >= session.main().moment();
+                if next.as_ref().is_some_and(is_over) && !goes_on {
                     break;
                 }
-                gap.tries(&mut session, version, stages, end, &mut reads)?;
-                continue;
-            }
-            let is_done = computed == wanted;
-            let goes_on = is_done && input.is_none() && gap.is_tried();
-            let is_over = |now: &Moment| is_done && *now >= session.main().moment();
-            if next.as_ref().is_some_and(is_over) && !goes_on {
-                break;
-            }
-            if let Some(now) = next.filter(|now| !is_over(now)) {
-                session.compute(version, now, &mut given, by.again())?;
-                // A version to come may have an island that reads what no one here reads again.
-                if end.is_none() {
-                    session.forget(None);
+                if let Some(now) = next.filter(|now| !is_over(now)) {
+                    let together = Some(Together {
+                        hands: &mut hands,
+                        version: Lent::For(version),
+                    });
+                    session.compute(version, now, &mut given, by.again(), together)?;
+                    // A version to come may have an island that reads what no one here reads again.
+                    if end.is_none() {
+                        session.forget(None);
+                    }
+                    computed += given.ticks.len();
+                    let mut ticks = given.ticks.drain(..);
+                    if ticks.try_for_each(&mut *each).is_break() {
+                        return Ok(());
+                    }
+                    continue;
                 }
-                computed += given.ticks.len();
-                let mut ticks = given.ticks.drain(..);
-                if ticks.try_for_each(&mut *each).is_break() {
-                    return Ok(());
+                if is_done && !goes_on {
+                    break;
                 }
-                continue;
-            }
-            if is_done && !goes_on {
-                break;
-            }
-            let (stage, to_come) = stages
-                .split_first()
-                .expect("without one a tick always comes");
-            stages = to_come;
-            found.push(number);
-            session.leaves_out(end.expect("it comes at a time"));
-            let to = &versions[stage.version];
-            let changes = match stage.kind {
-                Kind::Swap => true,
-                // Then a swap leads to the version the host starts with, if it is another one
-                // (STORE-29).
-                Kind::Restart => {
-                    session = session.restarted(version)?;
-                    !version.is_the_same(to)
+                let (stage, to_come) = stages
+                    .split_first()
+                    .expect("without one a tick always comes");
+                stages = to_come;
+                found.push(number);
+                session.leaves_out(end.expect("it comes at a time"));
+                let to = &versions[stage.version];
+                let changes = match stage.kind {
+                    Kind::Swap => true,
+                    // Then a swap leads to the version the host starts with, if it is another one
+                    // (STORE-29).
+                    Kind::Restart => {
+                        session = session.restarted(version)?;
+                        !version.is_the_same(to)
+                    }
+                };
+                let mut has_led = stage.kind == Kind::Restart;
+                if changes {
+                    let to = reads(stage, version)?;
+                    // As where a program plays, so that this shows what comes of it there.
+                    let mut ahead = swap::ahead([version, to]);
+                    if let Some(after) =
+                        session.swapped([version, to], stage.confirm, &mut ahead)?
+                    {
+                        (session, version, number) = (after, to, stage.version);
+                        has_led = true;
+                    }
                 }
-            };
-            let mut has_led = stage.kind == Kind::Restart;
-            if changes {
-                let to = reads(stage, version)?;
-                // As where a program plays, so that this shows what comes of it there.
-                let mut ahead = swap::ahead([version, to]);
-                if let Some(after) = session.swapped([version, to], stage.confirm, &mut ahead)? {
-                    (session, version, number) = (after, to, stage.version);
-                    has_led = true;
-                }
+                gap.passes(has_led)?;
             }
-            gap.passes(has_led)?;
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 impl Session {
@@ -404,6 +421,7 @@ impl Session {
             ticks: 0,
             resumed: false,
             lags: false,
+            takes: Duration::ZERO,
             before: Before::Nothing,
             cells: Cells::new(keeps),
             ways: Ways::default(),
@@ -429,6 +447,7 @@ impl Session {
                 ticks: 0,
                 resumed: false,
                 lags: false,
+                takes: Duration::ZERO,
                 before: Before::Nothing,
                 cells: Cells::new(keeps),
                 ways: Ways::default(),
@@ -546,6 +565,7 @@ impl Session {
         now: Moment,
         given: &mut Given,
         mut by: By<'_>,
+        together: Option<Together<'_, '_, '_, '_>>,
     ) -> Result<(), Halt> {
         let Session {
             number,
@@ -583,24 +603,42 @@ impl Session {
                 }
             }
         }
+        let is_timed = given.out.is_some() || together.is_some();
         let mut is_of_main = false;
+        let mut tells = |island: &mut Running, begun: &Begun, reckoned, post: &mut Post| {
+            let out = given.out.as_mut().map(|out| (&mut *sounds, out));
+            let out = (post, &mut *lights, out);
+            let tick = island.tells(version, *number, begun, reckoned, out, show.is_dark())?;
+            if island.owner == Owner::Main {
+                given.ticks.push(tick);
+                given.lie.push([now.begins, island.moment().begins]);
+                is_of_main = true;
+            }
+            Ok::<(), &'static str>(())
+        };
+        let together = together.zip(together::shares(running, now, &by));
+        let mut ahead = Vec::new();
+        if let Some((together, shares)) = together {
+            let begun = running.iter_mut().zip(&shares);
+            let begun = begun.map(|(island, share)| share.is_ahead().then(|| island.begins(post)));
+            let begun: Vec<Option<Begun>> = begun.collect();
+            let given = together.reckon(*number, running, &begun, &shares, (post, by.again()));
+            ahead = begun.into_iter().zip(given).collect();
+        }
+        let mut ahead = ahead.into_iter();
         for island in running {
+            if let Some((Some(begun), Some(given))) = ahead.next() {
+                let given = given.unwrap_or_else(|fault| resume_unwind(fault));
+                tells(island, &begun, given?, post)?;
+            }
+            // The ticks of a block begin together, and each reads what the island has sent in the one before (ISLAND-22).
             while island.moment() == now {
-                let out = given.out.as_mut().map(|out| (&mut *sounds, out));
-                let out = (&mut *post, &mut *lights, out);
-                let (out, are_there) = samples(version, *number, island, out, by.again())?;
-                if are_there {
-                    continue;
-                }
-                let tick = turn(version, *number, island, out, by.again(), show.is_dark())?;
-                if island.owner == Owner::Main {
-                    given.ticks.push(tick);
-                    given.lie.push([now.begins, island.moment().begins]);
-                    is_of_main = true;
-                }
+                let begun = island.begins(post);
+                let given = island.reckons(version, *number, &begun, post, by.again(), is_timed);
+                tells(island, &begun, given?, post)?;
             }
         }
-        post.pictures.get_mut().forget(now.begins);
+        post.pictures.get_mut().unwrap().forget(now.begins);
         // An island can have a far quicker clock, and `main` needs its memory in its next tick again.
         if is_of_main {
             row::a_tick_is_over();
@@ -642,102 +680,35 @@ impl Session {
     }
 }
 
-/// Where goes what a tick sends.
-type WaysOut<'o> = (
-    &'o mut Post,
-    &'o mut Lights,
-    Option<(&'o mut Sounds, &'o mut Out)>,
-);
+/// A tick that has begun.
+#[derive(Clone, Copy)]
+struct Begun {
+    k: u64,
+    /// When it begins, and with it leaves what it sends.
+    leaves: Moment,
+    /// How many ticks of the island are left out right before it.
+    left_out: u64,
+    /// The time of the one that the island computed before.
+    last: Option<i128>,
+    /// How many of the island in this run come before it.
+    since: u64,
+}
 
-/// The next ticks of an island in the clock of samples, all that can be computed at once, and their messages on their
-/// way; whether there are any.
-fn samples<'o>(
-    version: &Version<'_>,
-    run: u64,
-    island: &mut Running,
-    (post, lights, mut out): WaysOut<'o>,
-    by: By<'_>,
-) -> Result<(WaysOut<'o>, bool), &'static str> {
-    let Version {
-        tree,
-        scoped,
-        checked,
-        ..
-    } = version;
-    let (Owner::Island(index), By::Cpu(blocks)) = (island.owner, &by) else {
-        return Ok(((post, lights, out), false));
-    };
-    let outside = &scoped.outside;
-    // An instrument asks of each tick to which outputs nothing went.
-    if !island.samples || !blocks.samples || outside.has_instruments() {
-        return Ok(((post, lights, out), false));
-    }
-    let (k, leaves, clock) = (
-        island.pulse.next(),
-        island.pulse.moment(),
-        island.pulse.clock(),
-    );
-    let since = out.is_some().then(Instant::now);
-    // Behind a gap one sample counts more than the others.
-    if clock.lapse(k, island.last, island.limit).gap() > 0 {
-        return Ok(((post, lights, out), false));
-    }
-    let own = island.lags.then(Costs::of_one_tick);
-    let mut turn = Turn {
-        owner: island.owner,
-        name: &island.name,
-        k,
-        since: island.ticks,
-        run,
-        clock,
-        samples: true,
-        before: &island.before,
-        last: island.last,
-        limit: island.limit,
-        elements: &checked.elements,
-        post,
-        by,
-        glances: None,
-        costs: own
-            .as_ref()
-            .or(island.costs.as_ref().filter(|of| of.is_on())),
-    };
-    let program = (tree, scoped, &checked.typed);
-    let body = (outside.islands[index].node, &island.roots[..]);
-    let most = clock.block() - k % clock.block();
-    let cells = &mut island.cells;
-    let sent = compute::block(program, body, cells, &mut turn, &mut island.ways, most)?;
-    let Some(compute::Sent { mut all, ends }) = sent else {
-        return Ok(((post, lights, out), false));
-    };
-    let many = ends.len() as u64;
-    let mut begin = 0;
-    for (k, &end) in (k..).zip(&ends) {
-        let sent = &mut all[begin..end];
-        begin = end;
-        if let Some((sounds, out)) = &mut out {
-            sounds.takes_samples(outside, (island.owner, k, clock), sent, &mut out.sampled);
-        }
-        // They all lie in one block, and so they are due at once.
-        let of = (&*island.name, clock.sends(k), leaves);
-        tells(version, of, (post, lights, &mut out), sent)?;
-    }
-    if let Some(((_, out), since)) = out.as_mut().zip(since) {
-        let of_a_sample = |time: Duration| time / u32::try_from(many).unwrap_or(u32::MAX);
-        let dearest = own.as_ref().and_then(Costs::dearest);
-        let took = Took {
-            left_out: 0,
-            begins_a_block: k.is_multiple_of(clock.block()),
-            time: since.elapsed(),
-            dearest: dearest.map(|(node, time)| (node, of_a_sample(time))),
-        };
-        out.took.push((island.owner, took));
-    }
-    island.lags &= own.is_none();
-    island.last = Some(clock.time(k + many - 1));
-    island.pulse.goes_to(k + many);
-    island.ticks += many;
-    Ok(((post, lights, out), true))
+/// What a tick has given, before anyone hears of it.
+struct Reckoned {
+    of: compute::Given,
+    /// Of several samples that were computed at once where among all messages those of each end; none of a single tick.
+    ends: Vec<usize>,
+    /// The expression that took most of it, where someone asked for that.
+    dearest: Option<(usize, Duration)>,
+}
+
+/// What an island keeps from tick to tick.
+struct Memory {
+    cells: Cells,
+    ways: Ways,
+    costs: Option<Costs>,
+    glances: Option<Glances>,
 }
 
 /// The next tick of an island, and its messages on their way.
@@ -745,111 +716,289 @@ fn turn(
     version: &Version<'_>,
     run: u64,
     island: &mut Running,
-    (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
+    (post, lights): (&mut Post, &mut Lights),
     by: By<'_>,
-    is_dark: bool,
 ) -> Result<Tick, &'static str> {
-    let Version {
-        tree,
-        scoped,
-        checked,
-        ..
-    } = version;
-    let since = out.is_some().then(Instant::now);
-    let (k, leaves) = (island.pulse.next(), island.pulse.moment());
-    let left_out = k - island.pulse.begun();
-    island.counts(left_out);
-    island.pulse.goes_to(k + 1);
-    let last = island.last.replace(island.pulse.clock().time(k));
-    post.book.begins(island.owner);
-    // A tick is looked at or measured. Of an island whose ticks are all due for a look they take turns.
-    // For whoever watches over an island that lags one is measured apart from that (LAG-31): of samples none right behind a
-    // gap, which costs more than those that follow.
-    let is_due = island.lags && (left_out == 0 || !island.samples);
-    let own = is_due.then(Costs::of_one_tick);
-    island.lags &= !is_due;
-    let is_measured = own.is_none()
-        && island.costs.as_ref().is_some_and(Costs::is_on)
-        && (!island.is_looked_at || island.was_looked_at);
-    island.was_looked_at = island.is_looked_at && !is_measured;
-    if let Some(glances) = &mut island.glances {
-        glances.look(island.was_looked_at);
-    }
-    let mut turn = Turn {
-        owner: island.owner,
-        name: &island.name,
-        k,
-        since: island.ticks,
-        run,
-        clock: island.pulse.clock(),
-        last,
-        samples: island.samples,
-        before: &island.before,
-        limit: island.limit,
-        elements: &checked.elements,
-        post,
-        by,
-        glances: island.glances.as_mut(),
-        costs: match &own {
-            Some(own) => Some(own),
-            None => island.costs.as_ref().filter(|_| is_measured),
-        },
-    };
-    island.ticks += 1;
-    let cells = &mut island.cells;
-    let typed = &checked.typed;
-    let (value, sent, unsent) = {
-        let state = (cells, Some(&mut island.ways));
-        compute::tick(tree, scoped, typed, &island.roots, state, &mut turn)?
-    };
-    // What was due and is measured instead is looked at next.
-    island.is_looked_at &= is_measured;
-    if let Some((sounds, out)) = &mut out {
-        match turn.samples {
-            true => {
-                let of = (turn.owner, turn.k, turn.clock);
-                sounds.takes_samples(&scoped.outside, of, &sent, &mut out.sampled);
-            }
-            false => out.heard.extend(sounds.hear((tree, scoped), &turn, &sent)),
+    let begun = island.begins(post);
+    let given = island.reckons(version, run, &begun, post, by, false)?;
+    island.tells(version, run, &begun, given, (post, lights, None), false)
+}
+
+impl Running {
+    /// Its next tick begins.
+    fn begins(&mut self, post: &mut Post) -> Begun {
+        let (k, leaves) = (self.pulse.next(), self.pulse.moment());
+        let left_out = k - self.pulse.begun();
+        self.counts(left_out);
+        self.pulse.goes_to(k + 1);
+        let last = self.last.replace(self.pulse.clock().time(k));
+        post.book.begins(self.owner);
+        let since = self.ticks;
+        self.ticks += 1;
+        Begun {
+            k,
+            leaves,
+            left_out,
+            last,
+            since,
         }
     }
-    let dearest = own.as_ref().and_then(Costs::dearest);
-    let outside = &scoped.outside;
-    if let Some((_, out)) = &mut out
-        && outside.has_instruments()
-    {
-        let lacks = unsent.into_iter().filter_map(|goal| match goal {
-            Goal::Main(output) | Goal::Own(output) => outside.outputs[output].to,
-            Goal::Told(sink) => Some(sink),
-            Goal::Shown(_) | Goal::Stored(_) | Goal::None => None,
-        });
-        out.ticked.push(Ticked {
-            island: island.name.clone(),
-            lacks: lacks.collect(),
-        });
+
+    fn turn<'r>(
+        &'r self,
+        version: &'r Version<'_>,
+        run: u64,
+        begun: &Begun,
+        post: &'r Post,
+        by: By<'r>,
+    ) -> Turn<'r> {
+        Turn {
+            owner: self.owner,
+            name: &self.name,
+            k: begun.k,
+            since: begun.since,
+            run,
+            clock: self.pulse.clock(),
+            last: begun.last,
+            samples: self.samples,
+            before: &self.before,
+            limit: self.limit,
+            elements: &version.checked.elements,
+            post,
+            by,
+            glances: None,
+            costs: None,
+        }
     }
-    let of = (&*island.name, island.pulse.clock().sends(k), leaves);
-    tells(version, of, (&mut *post, &mut *lights, &mut out), &sent)?;
-    let effects = sent.into_iter().map(|(_, effect)| effect).collect();
-    if let Some(((_, out), since)) = out.zip(since) {
-        let took = Took {
-            left_out,
-            begins_a_block: k.is_multiple_of(island.pulse.clock().block()),
-            time: since.elapsed(),
-            dearest,
+
+    /// Computes a tick that has begun; of an island in the clock of samples also the next ones, as far as they can be
+    /// computed at once.
+    fn reckons(
+        &mut self,
+        version: &Version<'_>,
+        run: u64,
+        begun: &Begun,
+        post: &Post,
+        mut by: By<'_>,
+        is_timed: bool,
+    ) -> Result<Reckoned, &'static str> {
+        let since = is_timed.then(Instant::now);
+        let mut memory = Memory {
+            cells: std::mem::take(&mut self.cells),
+            ways: std::mem::take(&mut self.ways),
+            costs: self.costs.take(),
+            glances: self.glances.take(),
         };
-        out.took.push((island.owner, took));
+        let mut given = self.samples(version, run, begun, (post, by.again()), &mut memory);
+        if let Ok(None) = given {
+            let given_alone = self.computes(version, run, begun, (post, by), &mut memory);
+            given = given_alone.map(Some);
+        }
+        (self.cells, self.ways) = (memory.cells, memory.ways);
+        (self.costs, self.glances) = (memory.costs, memory.glances);
+        if let Some(since) = since {
+            self.takes = since.elapsed();
+        }
+        Ok(given?.expect("it was computed alone then"))
     }
-    let (value, lack) = match value {
-        Some(Err(lack)) => (None, Some(lack)),
-        value => (value.and_then(Result::ok), None),
-    };
-    Ok(Tick {
-        value,
-        lack,
-        effects,
-        is_dark,
-    })
+
+    /// All the samples from this one on that can be computed at once, if there are any.
+    fn samples(
+        &mut self,
+        version: &Version<'_>,
+        run: u64,
+        begun: &Begun,
+        (post, by): (&Post, By<'_>),
+        memory: &mut Memory,
+    ) -> Result<Option<Reckoned>, &'static str> {
+        let Version {
+            tree,
+            scoped,
+            checked,
+            ..
+        } = version;
+        let (Owner::Island(index), By::Cpu(blocks)) = (self.owner, &by) else {
+            return Ok(None);
+        };
+        let outside = &scoped.outside;
+        // An instrument asks of each tick to which outputs nothing went.
+        if !self.samples || !blocks.samples || outside.has_instruments() {
+            return Ok(None);
+        }
+        let (k, clock) = (begun.k, self.pulse.clock());
+        // Behind a gap one sample counts more than the others.
+        if clock.lapse(k, begun.last, self.limit).gap() > 0 {
+            return Ok(None);
+        }
+        let own = self.lags.then(Costs::of_one_tick);
+        let costs = memory.costs.as_ref().filter(|of| of.is_on());
+        let mut turn = Turn {
+            costs: own.as_ref().or(costs),
+            ..self.turn(version, run, begun, post, by)
+        };
+        let program = (tree, scoped, &checked.typed);
+        let body = (outside.islands[index].node, &self.roots[..]);
+        let most = clock.block() - k % clock.block();
+        let Memory { cells, ways, .. } = memory;
+        let sent = compute::block(program, body, cells, &mut turn, ways, most)?;
+        let Some(compute::Sent { all, ends }) = sent else {
+            return Ok(None);
+        };
+        let many = ends.len() as u64;
+        let of_a_sample = |time: Duration| time / u32::try_from(many).unwrap_or(u32::MAX);
+        let dearest = own.as_ref().and_then(Costs::dearest);
+        self.lags &= own.is_none();
+        // The first of them has begun already.
+        self.last = Some(clock.time(k + many - 1));
+        self.pulse.goes_to(k + many);
+        self.ticks += many - 1;
+        Ok(Some(Reckoned {
+            of: (None, all, Vec::new()),
+            ends,
+            dearest: dearest.map(|(node, time)| (node, of_a_sample(time))),
+        }))
+    }
+
+    /// This tick alone.
+    fn computes(
+        &mut self,
+        version: &Version<'_>,
+        run: u64,
+        begun: &Begun,
+        (post, by): (&Post, By<'_>),
+        memory: &mut Memory,
+    ) -> Result<Reckoned, &'static str> {
+        let Version {
+            tree,
+            scoped,
+            checked,
+            ..
+        } = version;
+        let Memory {
+            cells,
+            ways,
+            costs,
+            glances,
+        } = memory;
+        // A tick is looked at or measured. Of an island whose ticks are all due for a look they take turns.
+        // For whoever watches over an island that lags one is measured apart from that (LAG-31): of samples none right behind a
+        // gap, which costs more than those that follow.
+        let is_due = self.lags && (begun.left_out == 0 || !self.samples);
+        let own = is_due.then(Costs::of_one_tick);
+        self.lags &= !is_due;
+        let is_measured = own.is_none()
+            && costs.as_ref().is_some_and(Costs::is_on)
+            && (!self.is_looked_at || self.was_looked_at);
+        self.was_looked_at = self.is_looked_at && !is_measured;
+        if let Some(glances) = glances {
+            glances.look(self.was_looked_at);
+        }
+        let mut turn = Turn {
+            glances: glances.as_mut(),
+            costs: match &own {
+                Some(own) => Some(own),
+                None => costs.as_ref().filter(|_| is_measured),
+            },
+            ..self.turn(version, run, begun, post, by)
+        };
+        let typed = &checked.typed;
+        let of = compute::tick(
+            tree,
+            scoped,
+            typed,
+            &self.roots,
+            (cells, Some(ways)),
+            &mut turn,
+        )?;
+        // What was due and is measured instead is looked at next.
+        self.is_looked_at &= is_measured;
+        Ok(Reckoned {
+            of,
+            ends: Vec::new(),
+            dearest: own.as_ref().and_then(Costs::dearest),
+        })
+    }
+
+    /// Its messages go on their way.
+    fn tells(
+        &self,
+        version: &Version<'_>,
+        run: u64,
+        begun: &Begun,
+        reckoned: Reckoned,
+        (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
+        is_dark: bool,
+    ) -> Result<Tick, &'static str> {
+        let Version { tree, scoped, .. } = version;
+        let &Begun {
+            k,
+            leaves,
+            left_out,
+            ..
+        } = begun;
+        let Reckoned {
+            of: (value, sent, unsent),
+            ends,
+            dearest,
+        } = reckoned;
+        let outside = &scoped.outside;
+        if let Some((_, out)) = &mut out
+            && outside.has_instruments()
+        {
+            let lacks = unsent.into_iter().filter_map(|goal| match goal {
+                Goal::Main(output) | Goal::Own(output) => outside.outputs[output].to,
+                Goal::Told(sink) => Some(sink),
+                Goal::Shown(_) | Goal::Stored(_) | Goal::None => None,
+            });
+            out.ticked.push(Ticked {
+                island: self.name.clone(),
+                lacks: lacks.collect(),
+            });
+        }
+        let clock = self.pulse.clock();
+        let alone = [sent.len()];
+        let ends = if ends.is_empty() { &alone[..] } else { &ends };
+        let mut begin = 0;
+        // Those that were computed at once lie in one block, and so they are due at once.
+        for (k, &end) in (k..).zip(ends) {
+            let sent = &sent[begin..end];
+            begin = end;
+            if let Some((sounds, out)) = &mut out {
+                match self.samples {
+                    true => {
+                        let of = (self.owner, k, clock);
+                        sounds.takes_samples(outside, of, sent, &mut out.sampled);
+                    }
+                    false => {
+                        let turn = self.turn(version, run, begun, post, By::of(None));
+                        out.heard.extend(sounds.hear((tree, scoped), &turn, sent));
+                    }
+                }
+            }
+            let of = (&*self.name, clock.sends(k), leaves);
+            tells(version, of, (&mut *post, &mut *lights, &mut out), sent)?;
+        }
+        let effects = sent.into_iter().map(|(_, effect)| effect).collect();
+        if let Some((_, out)) = out {
+            let took = Took {
+                left_out,
+                begins_a_block: k.is_multiple_of(self.pulse.clock().block()),
+                time: self.takes,
+                dearest,
+            };
+            out.took.push((self.owner, took));
+        }
+        let (value, lack) = match value {
+            Some(Err(lack)) => (None, Some(lack)),
+            value => (value.and_then(Result::ok), None),
+        };
+        Ok(Tick {
+            value,
+            lack,
+            effects,
+            is_dark,
+        })
+    }
 }
 
 /// Brings what a tick has sent on its way.
@@ -923,8 +1072,8 @@ mod tests {
             let island = islands.find(|island| island.name != "main");
             let island = island.expect("it has one");
             for _ in 0..ticks {
-                let around = (&mut *post, &mut *lights, None);
-                let tick = turn(&versions[0], 0, island, around, By::of(None), false)?;
+                let around = (&mut *post, &mut *lights);
+                let tick = turn(&versions[0], 0, island, around, By::of(None))?;
                 computed.push(tick);
             }
             Ok(())

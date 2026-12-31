@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
 
 use fugator::kernel::Blocks;
 use fugator::{Finding, Outcome, Program, Recording, run_in_blocks, run_on};
@@ -22,6 +23,7 @@ const IN_BLOCKS: Blocks = Blocks {
     stands: true,
     samples: true,
     ahead: true,
+    beside: Duration::ZERO,
 };
 
 /// What the comparison counted.

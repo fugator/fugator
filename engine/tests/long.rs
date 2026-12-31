@@ -9,6 +9,7 @@ mod long;
 use device::StepByStep;
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, run_in_blocks, run_on};
+use std::time::Duration;
 
 /// The bits of an outcome: two that look alike are the same, also 0.0 and -0.0.
 fn shown(outcome: &Outcome) -> String {
@@ -30,6 +31,7 @@ fn both_ways(text: &str, ticks: usize, rounds: usize) -> Outcome {
                 stands: true,
                 samples: true,
                 ahead: true,
+                beside: Duration::ZERO,
             };
             let with = run_in_blocks(&program, &recording, blocks);
             assert_eq!(shown(&with), shown(&without), "{text}");

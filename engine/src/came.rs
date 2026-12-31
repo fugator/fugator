@@ -3,9 +3,7 @@
 //! ([`crate::blocks`]), and the CPU makes `Float` of a channel only where it reads one.
 
 use std::any::Any;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::Texels;
 use crate::kernel::{Beyond, Kind, There};
@@ -20,20 +18,20 @@ pub struct Channel {
     number: usize,
     /// What a device has made of it, and of all four.
     there: Kept,
-    all: Rc<Kept>,
+    all: Arc<Kept>,
 }
 
-type Kept = RefCell<Option<Rc<dyn Any>>>;
+type Kept = Mutex<Option<Arc<dyn Any + Send + Sync>>>;
 
 impl Channel {
     /// The reds, the greens, the blues and the opacities of a picture.
     pub(crate) fn all_of(placed: &Arc<Placed>) -> [Channel; 4] {
-        let all = Rc::new(Kept::default());
+        let all = Arc::new(Kept::default());
         [0, 1, 2, 3].map(|number| Channel {
             placed: Arc::clone(placed),
             number,
             there: Kept::default(),
-            all: Rc::clone(&all),
+            all: Arc::clone(&all),
         })
     }
 
@@ -53,23 +51,23 @@ impl Channel {
     }
 
     /// What a device left here with [`Channel::keep`].
-    pub fn kept(&self) -> Option<Rc<dyn Any>> {
-        self.there.borrow().clone()
+    pub fn kept(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.there.lock().unwrap().clone()
     }
 
     /// Leaves here what a device has made of it, for the next kernel that reads it. It goes with the channel.
-    pub fn keep(&self, there: Rc<dyn Any>) {
-        *self.there.borrow_mut() = Some(there);
+    pub fn keep(&self, there: Arc<dyn Any + Send + Sync>) {
+        *self.there.lock().unwrap() = Some(there);
     }
 
     /// What a device left at one of the four channels of the picture with [`Channel::keep_all`].
-    pub fn all_kept(&self) -> Option<Rc<dyn Any>> {
-        self.all.borrow().clone()
+    pub fn all_kept(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.all.lock().unwrap().clone()
     }
 
     /// The same as [`Channel::keep`] with what it has made of all four at once.
-    pub fn keep_all(&self, there: Rc<dyn Any>) {
-        *self.all.borrow_mut() = Some(there);
+    pub fn keep_all(&self, there: Arc<dyn Any + Send + Sync>) {
+        *self.all.lock().unwrap() = Some(there);
     }
 }
 

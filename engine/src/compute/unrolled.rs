@@ -9,7 +9,7 @@
 //! the elements of a `for-each` are the same in all samples of a kernel: they come and go only in the walk.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Cells, Element, ElementKey};
 use super::collections::MOST_ELEMENTS;
@@ -50,7 +50,7 @@ enum Then {
     /// They are the keys of these elements.
     Keys(Vec<Vec<Held>>, Vec<usize>),
     /// They say which of these elements stay.
-    Filter(Rc<Items>),
+    Filter(Arc<Items>),
     /// It is the value so far, and these elements are still to come, the next one last.
     Fold(Vec<Held>, Held),
 }
@@ -105,14 +105,14 @@ impl Cells {
 
 /// The list that this is; none where that is not computed yet. No sample of a kernel has an event, so a list of
 /// them has none.
-fn items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
+fn items_of(held: &Held) -> Result<Option<Arc<Items>>, &'static str> {
     match &held.what {
-        What::Items(items) => Ok(Some(Rc::clone(items))),
+        What::Items(items) => Ok(Some(Arc::clone(items))),
         What::Unknown => Ok(None),
         What::Same(data) => match &**data {
             Data::Events(of) if of.iter().all(|of| of.values.is_empty()) => {
                 let elements = Vec::new();
-                Ok(Some(Rc::new(Items { elements })))
+                Ok(Some(Arc::new(Items { elements })))
             }
             Data::Events(_) => Err(NOT_NOW),
             _ => Err(NO_KERNEL),
@@ -122,7 +122,7 @@ fn items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
 }
 
 /// The same of a list over whose elements something goes that is written out for each of them.
-fn short_items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
+fn short_items_of(held: &Held) -> Result<Option<Arc<Items>>, &'static str> {
     match items_of(held)? {
         Some(items) if items.elements.len() > MOST_ITEMS => Err(NO_KERNEL),
         items => Ok(items),
@@ -149,7 +149,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn list_of(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
         self.more_parts(1 + elements.len())?;
         let steps: Vec<usize> = elements.iter().filter_map(|of| of.step).collect();
-        self.with(What::Items(Rc::new(Items { elements })).into(), steps)
+        self.with(What::Items(Arc::new(Items { elements })).into(), steps)
     }
 
     /// The mark of a sample that can be computed only as long as these steps say what they do now; none where they

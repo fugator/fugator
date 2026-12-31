@@ -662,7 +662,7 @@ impl Taken {
         if from.elements.keys().any(|&of| from.are_untold(of)) {
             return Err(NO_KERNEL);
         }
-        let keys: Rc<[Option<ElementKey>]> = keys.iter().map(ElementKey::named).collect();
+        let keys: Arc<[Option<ElementKey>]> = keys.iter().map(ElementKey::named).collect();
         let nodes = between.sides.map(|side| side.scoped.roles.len());
         let from = from.with_these_alone(&keys, nodes[OLD]);
         let to = Alone::with(&keys, nodes[NEW]);
@@ -1214,7 +1214,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         // `Timeline`, whatever that is now (LINE-21, LINE-26).
         if let (Role::Look { .. } | Role::Reads(_), Some(column)) = (&here.roles[node], column) {
             let at = self.moved(key, at);
-            self.to.values.insert(at, Rc::clone(column));
+            self.to.values.insert(at, Arc::clone(column));
             return Ok(true);
         }
         if let Role::Fade { value: old, .. } = here.roles[node] {

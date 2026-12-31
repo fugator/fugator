@@ -6,7 +6,6 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Walk;
@@ -144,7 +143,7 @@ impl Walk<'_, '_, '_> {
         let mut given = Lists::of_lengths(entries.iter().map(Vec::len), record);
         let kept = Lists {
             spans: given.spans.clone(),
-            of: Rc::new(kept.unwrap_or(taken)),
+            of: Arc::new(kept.unwrap_or(taken)),
         };
         for (span, _) in given.spans.iter_mut().zip(&*active).filter(|(_, on)| !**on) {
             *span = (0, 0);

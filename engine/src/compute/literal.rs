@@ -1,6 +1,6 @@
 //! Leaves that are values (NUM-10, READ-05, READ-10, READ-20).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use crate::civil::{self, Civil};
@@ -37,17 +37,17 @@ fn civil(of: Civil, value: Option<i64>, lanes: usize) -> Data {
 
 impl Walk<'_, '_, '_> {
     /// The value of a literal under one lane, which is read from the text once.
-    pub(super) fn known_literal(&mut self, node: usize) -> Option<Rc<Column>> {
+    pub(super) fn known_literal(&mut self, node: usize) -> Option<Arc<Column>> {
         let Role::Literal = self.scoped.roles[node] else {
             return None;
         };
         if let Some(value) = &self.cells.literals[node] {
-            return Some(Rc::clone(value));
+            return Some(Arc::clone(value));
         }
         match &self.tree.nodes()[node].item {
             Item::Leaf(text) if !self.typed.gpu_values.contains_key(&node) => {
-                let value = Rc::new(literal(text, self.typed.floats[node], [true].into()));
-                self.cells.literals[node] = Some(Rc::clone(&value));
+                let value = Arc::new(literal(text, self.typed.floats[node], [true].into()));
+                self.cells.literals[node] = Some(Arc::clone(&value));
                 Some(value)
             }
             _ => None,
