@@ -14,10 +14,11 @@ use super::corners;
 use super::fragment::{Fragment, Hits, Learns, Made};
 use super::lifted::one_of;
 use super::limits::Aside;
+use super::painting::{self, Painting};
 use super::raster::{AT_ONCE, InBlocks};
 use super::slots::AtOnce;
 use super::strokes::{self, Strokes};
-use super::target::{Holds, Painting, Target};
+use super::target::{Holds, Target};
 use super::texts::{self, Texts};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
@@ -40,6 +41,15 @@ const BANDS_OF_A_THREAD: usize = 4;
 /// How many bands there are ahead at most: what covers one counts only when its values are computed, and takes some
 /// megabytes until then.
 const MOST_BANDS: usize = 32;
+
+/// How many hits the bands have together at most whose values are computed at once, if they are more than one.
+const MOST_HITS: usize = 1 << 18;
+
+/// How many plain values the probes of the bands hold together at most that mix at once, if they are more than one.
+const MOST_PROBES: usize = 1 << 24;
+
+/// From so many hits in a band on several threads are worth the next bands, also where these are covered quickly.
+const HITS_OF_A_BAND: usize = 1 << 11;
 
 /// So many corners at least of the triangles of a mesh a device computes also where neither the mesh nor its instances lie
 /// there: for fewer the CPU takes less time than the way there.
@@ -68,8 +78,12 @@ struct Current {
     shapes: Vec<Shape>,
     /// The bands that are painted, once there are shapes: the first one now, the others after it.
     bands: VecDeque<Painting>,
-    /// On how many threads the shapes cover them, and which of these reach which of them.
+    /// How many of the first bands get the values of their hits at once, and whether the last ones had many.
+    together: usize,
+    is_dense: bool,
+    /// How many threads there are for them, how many of these are worth the shapes, and which shapes reach which band.
     threads: usize,
+    covering: usize,
     by_rows: Option<ByRows>,
     /// How many of the elements of the tick it holds, and how many of these until all its shapes are drawn.
     elements: usize,
@@ -157,12 +171,12 @@ impl Scene {
         }
     }
 
-    /// The value of each hit without `:fragment`.
-    fn colors(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Data {
+    /// The value of each hit of these bands without `:fragment`. So many threads share them.
+    fn colors(&self, bands: &[&Band], shapes: &[Shape], rays: &Rays, threads: usize) -> Data {
         match self {
-            Scene::Mesh(of) => Triangles::without_a_slot(&of.fragments(band, shapes, rays)),
-            Scene::Strokes(_) => Strokes::without_a_slot(band, shapes),
-            Scene::Texts(of) => of.colors(&band.hits),
+            Scene::Mesh(of) => of.without_a_slot(bands, shapes, rays, threads),
+            Scene::Strokes(_) => Strokes::without_a_slot(bands, shapes, threads),
+            Scene::Texts(of) => of.colors(bands),
         }
     }
 
@@ -212,15 +226,16 @@ impl Scene {
         target.bring()?;
         let mut row = 0;
         while let Some(mut painting) = target.paint_from(row) {
-            while painting.band.shapes < shapes.len() {
+            while !painting.is_done {
                 let band = vec![&mut painting.band];
                 draw::cover(band, (rays, shapes, None), usize::MAX, 1);
                 let values = match fragment {
-                    Some(of) => of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?,
-                    None => self.colors(&painting.band, shapes, rays),
+                    _ if painting.band.hits.is_empty() => None,
+                    Some(of) => Some(of.on_the_cpu(&self.hits(&painting.band, shapes, rays))?),
+                    None => Some(self.colors(&[&painting.band], shapes, rays, 1)),
                 };
-                let hits = painting.band.take_hits();
-                target.mix(&mut painting, &hits, &values);
+                let bands = std::slice::from_mut(&mut painting);
+                target.mix(bands, values.as_ref(), (shapes.len(), 1));
             }
             row = painting.band.rows.end;
             target.take(painting);
@@ -232,17 +247,17 @@ impl Scene {
 impl Current {
     /// What a slot gets.
     fn asks(&self, says: Says) -> Call {
-        let (given, lanes) = match (&self.scene, self.bands.front()) {
-            (Scene::Mesh(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes, &self.rays);
-                (given, painting.band.hits.len())
-            }
-            (Scene::Strokes(of), Some(painting)) => {
-                let given = of.fragments(&painting.band, &self.shapes);
-                (given, painting.band.hits.len())
-            }
-            (Scene::Mesh(of), None) => of.asks(says),
-            (Scene::Strokes(of), None) => of.asks(says),
+        let bands = self.bands_together();
+        let lanes = bands.iter().map(|band| band.hits.len()).sum();
+        let threads = painting::worth(lanes, self.threads);
+        let (given, lanes) = match (&self.scene, &bands[..]) {
+            (Scene::Mesh(of), []) => of.asks(says),
+            (Scene::Strokes(of), []) => of.asks(says),
+            (Scene::Mesh(of), bands) => (
+                of.fragments(bands, &self.shapes, &self.rays, threads),
+                lanes,
+            ),
+            (Scene::Strokes(of), bands) => (of.fragments(bands, &self.shapes, threads), lanes),
             (Scene::Texts(of), _) => of.asks(),
         };
         Call {
@@ -306,10 +321,15 @@ impl Current {
         true
     }
 
-    /// Adds the bands behind the first one that several threads cover with it.
+    /// Adds the bands behind the first one that go with it, where several threads are worth it.
     fn look_ahead(&mut self) {
-        let many = if self.threads > 1 {
-            (BANDS_OF_A_THREAD * self.threads).min(MOST_BANDS)
+        let threads = if self.is_dense {
+            self.threads
+        } else {
+            self.covering
+        };
+        let many = if threads > 1 {
+            (BANDS_OF_A_THREAD * threads).min(MOST_BANDS)
         } else {
             1
         };
@@ -322,28 +342,38 @@ impl Current {
         }
     }
 
-    /// Mixes the values of the hits; whether the whole target is painted then.
-    fn painted(&mut self, values: Option<Data>) -> Result<bool, &'static str> {
+    /// The first bands, which get the values of their hits at once.
+    fn bands_together(&self) -> Vec<&Band> {
+        let bands = self.bands.iter().take(self.together);
+        bands.map(|painting| &painting.band).collect()
+    }
+
+    /// Mixes the values of the hits of the first bands; whether the whole target is painted then.
+    fn painted(&mut self, values: Option<Data>) -> bool {
         if self.is_drawn {
-            return Ok(true);
+            return true;
         }
-        let mut painting = self.bands.pop_front().expect("it paints");
-        if !painting.band.hits.is_empty() {
-            let (band, shapes, rays) = (&painting.band, &self.shapes, &self.rays);
-            let values = values.unwrap_or_else(|| self.scene.colors(band, shapes, rays));
-            let hits = painting.band.take_hits();
-            self.target.mix(&mut painting, &hits, &values);
+        let bands = self.bands_together();
+        let hits = bands.iter().map(|band| band.hits.len()).sum::<usize>();
+        let values = values.or_else(|| {
+            let threads = painting::worth(hits, self.threads);
+            let colors = || (self.scene).colors(&bands, &self.shapes, &self.rays, threads);
+            (hits > 0).then(colors)
+        });
+        let together = std::mem::take(&mut self.together);
+        self.is_dense = hits > together * HITS_OF_A_BAND;
+        let bands = &mut self.bands.make_contiguous()[..together];
+        let how = (self.shapes.len(), self.threads);
+        self.target.mix(bands, values.as_ref(), how);
+        // They come into the target in their order, also one that is done before another.
+        while let Some(painting) = self.bands.pop_front_if(|painting| painting.is_done) {
+            let next = painting.band.rows.end;
+            self.target.take(painting);
+            if self.bands.is_empty() {
+                self.bands.extend(self.target.paint_from(next));
+            }
         }
-        if painting.band.shapes < self.shapes.len() {
-            self.bands.push_front(painting);
-            return Ok(false);
-        }
-        let next = painting.band.rows.end;
-        self.target.take(painting);
-        if self.bands.is_empty() {
-            self.bands.extend(self.target.paint_from(next));
-        }
-        Ok(self.bands.is_empty())
+        self.bands.is_empty()
     }
 }
 
@@ -517,7 +547,10 @@ impl<'t> Walk<'t, '_, '_> {
             call: None,
             shapes: Vec::new(),
             bands: VecDeque::new(),
+            together: 0,
+            is_dense: false,
             threads: 1,
+            covering: 1,
             by_rows: None,
             elements,
             lasting: 0,
@@ -534,7 +567,12 @@ impl<'t> Walk<'t, '_, '_> {
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
             current.slots = current.scene.slots().len();
-            while !current.painted(None)? {}
+            loop {
+                current.together = current.bands.len();
+                if current.painted(None) {
+                    break;
+                }
+            }
         }
         Ok(current)
     }
@@ -556,7 +594,10 @@ impl<'t> Walk<'t, '_, '_> {
             call: None,
             shapes: Vec::new(),
             bands: VecDeque::new(),
+            together: 0,
+            is_dense: false,
             threads: 1,
+            covering: 1,
             by_rows: None,
             elements,
             lasting: 0,
@@ -572,7 +613,7 @@ impl<'t> Walk<'t, '_, '_> {
         loop {
             let covers = self.shapes_cover(&mut current, None)?;
             assert!(covers, "without a slot nothing must be computed before");
-            if current.painted(None)? {
+            if current.painted(None) {
                 break;
             }
         }
@@ -740,7 +781,7 @@ impl<'t> Walk<'t, '_, '_> {
                     // What the texels of these hits had is gone with them.
                     self.elements -= current.elements - current.lasting;
                     current.elements = current.lasting;
-                    current.painted(answer)?
+                    current.painted(answer)
                 }
                 (Scene::Mesh(of), _) => {
                     of.answered(says, answer);
@@ -899,7 +940,8 @@ impl<'t> Walk<'t, '_, '_> {
             }
             current.target.bring()?;
             current.bands.extend(current.target.paint_from(0));
-            current.threads = self.threads_for(current);
+            current.threads = self.threads();
+            current.covering = self.threads_for(current);
             current.by_rows = ByRows::of(&current.shapes, &current.rays, self.threads());
         }
         let Some(painting) = current.bands.front() else {
@@ -909,15 +951,36 @@ impl<'t> Walk<'t, '_, '_> {
             if painting.band.shapes == 0 {
                 current.look_ahead();
             }
-            let bands = current.bands.iter_mut().map(|painting| &mut painting.band);
+            let bands = current
+                .bands
+                .iter_mut()
+                .filter(|painting| !painting.is_done);
+            let bands = bands.map(|painting| &mut painting.band);
             let by_rows = current.by_rows.as_ref();
             let what = (&current.rays, &current.shapes[..], by_rows);
-            draw::cover(bands.collect(), what, self.steps_left(), current.threads);
+            draw::cover(bands.collect(), what, self.steps_left(), current.covering);
         }
-        let painting = &current.bands[0];
-        self.more_steps(painting.band.covered.expect("it is covered"))?;
-        let hits = painting.band.hits.len();
-        self.hold(current, hits.saturating_mul(current.scene.of_a_hit()))?;
+        let of_a_hit = current.scene.of_a_hit();
+        let with_its_value = of_a_hit + current.target.of_a_value();
+        let with_probes = (MOST_PROBES / current.target.probes()).max(1);
+        let mut hits = 0;
+        for painting in current.bands.iter().take(with_probes) {
+            let steps = match painting.band.covered {
+                Some(steps) => steps,
+                None if painting.is_done => 0,
+                None => break,
+            };
+            let with_these = hits + painting.band.hits.len();
+            let is_little = with_these <= MOST_HITS
+                && with_these.saturating_mul(with_its_value) <= self.elements_left() / 4;
+            if current.together > 0 && !is_little {
+                break;
+            }
+            self.more_steps(steps)?;
+            hits = with_these;
+            current.together += 1;
+        }
+        self.hold(current, hits.saturating_mul(of_a_hit))?;
         Ok(true)
     }
 
