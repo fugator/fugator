@@ -30,6 +30,7 @@ src/steps.wgsl      the single ones of these, with places and directions, which 
 src/corners.rs      triangles whose corners lie on the GPU: the shaders that make of them what the one that draws reads
 src/corners.wgsl    what a texel needs to know of each of these triangles, and in which tiles it can cover something
 src/order.wgsl      these in the order of the tiles, as one list for each
+src/doubts.rs       drawings of which nobody has asked yet whether the CPU has to do them
 src/watch.rs        where the shader looks what a texel needs that is not there
 src/pass.rs         one pass of a shader over its lanes, and what comes of it
 src/light.rs        light passes, which the pass that reads them computes itself
@@ -54,6 +55,7 @@ tests/operators.rs  the same computations on the GPU and on the CPU, compared bi
 tests/rasters.rs    the same for whole programs with rasters
 tests/near.rs       the search for neighbours that the simulations in ../package/nodes rest on, against a look at every pair
 tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on the GPU of them
+tests/doubts.rs     that a drawing lets nobody wait, and what comes where the CPU has to do it after all
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
@@ -132,8 +134,8 @@ one share the time of that, each by how many steps it has. `Gpu::passes` counts 
 
 All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
 work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: what
-it needs of a raster itself, such as for a `sum` or a `texel`, what a pass for a pool gives, whether a drawing or a mark
-of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16), as long as
+it needs of a raster itself, such as for a `sum` or a `texel`, what a pass for a pool gives, whether a mark
+of the program needs the CPU, whether a drawing does ("A drawing lets nobody wait" says when), and whether a number is not finite in a cell whose name the tick reads (FINITE-16), as long as
 that cell holds one that is not, and for a cell that holds rasters in a list or in an enum such as `Option`. Else the shader
 itself gives what the cell holds where a number is not finite, or a pass more does it, where another form stands behind the
 name, such as an `if` or a call; what the CPU has heard already to be finite needs neither. So a chain of rasters goes over
@@ -150,8 +152,20 @@ do. A kernel gives the vertices of all instances, and eight small shaders make o
 cuts each triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something, which are those
 of the rectangle around it; the others sort these places by their tiles, four bits at a time, and those of one tile stay in the
 order in which the triangles are drawn. How many there are shows only then. So the GPU gets the room that they took in the last
-tick and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
+ticks and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
 rectangle is the whole target: of some thousand such ones there are too many places, and then the CPU draws.
+
+**A drawing lets nobody wait.** Whether the CPU has to draw after all, as a number is not finite or loses digits, the shader
+says only once the GPU has drawn, and so does how much room those lists needed. The answer is nearly always that the picture is
+right. So the tick goes on with it and hears of all its drawings together where the CPU waits anyway, at the latest at its end
+(`src/doubts.rs`). For that the engine keeps the state with which the tick began (`Device::draws`, `../src/compute/mod.rs`). Where a
+drawing was wrong, the tick begins again from that state, and what the first go gave is dropped: no effect has gone out by
+then. In the second go each drawing says at once whether the CPU has to do it, and from then on all with the same shader
+do. How much room the lists of a drawing needed at the most is forgotten only slowly, over some ten seconds, so
+that one that beats does not need a second go at each beat. A program whose
+ticks begin again and again asks at once for a while, first for one tick, then for two, four and up to 512. The CPU waits for
+each drawing as before in the first tick that draws, in a tick that a tool looks at, and with lists for which the last tick
+had none. `Gpu::begun_again` counts the ticks that were computed twice.
 
 A colour takes 8 bytes for each texel, in a raster as in the field of a record: its channels are numbers of binary16
 (RASTER-50), and two of them share a word, first the reds and the greens of all texels and behind these the blues and the

@@ -9,6 +9,7 @@ use std::any::Any;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use fugator::drawing::Drawing;
 use fugator::kernel::{
     Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Parts, Refusal, There,
 };
@@ -566,7 +567,38 @@ fn what_is_known_to_be_finite_costs_no_pass() {
     }
 }
 
-/// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and nothing is left for
+/// A GPU that has to say of each drawing at once whether the CPU has to do it: no tick begins again.
+struct Asks(Gpu);
+
+impl Device for Asks {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.0.texels(kernel, sides, outside)
+    }
+
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        self.0.keep(kernel, sides, outside)
+    }
+
+    fn draw(&mut self, drawing: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
+        self.0.draw(drawing)
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.0.end_a_tick()
+    }
+}
+
+/// So they do where the CPU waits for a drawing: then the light passes run, too, that nobody has taken in, and nothing is left for
 /// the end of the tick.
 #[test]
 fn who_waits_for_a_drawing_waits_for_all() {
@@ -579,13 +611,13 @@ fn who_waits_for_a_drawing_waits_for_all() {
           [(size-of z) (size-of y) (size-of d)])";
     let program = of_size(text, [96, 64]);
     for gpu in gpus() {
-        let mut gpu = gpu.that_waits();
+        let mut gpu = Asks(gpu.that_waits());
         let mut in_ticks = |ticks| {
-            let begun = gpu.handed_over();
+            let begun = gpu.0.handed_over();
             let recording = Recording::ticks(ticks);
             let outcome = run_on(&program, &recording, &mut gpu);
             assert_eq!(outcome, run(&program, &recording));
-            gpu.handed_over() - begun
+            gpu.0.handed_over() - begun
         };
         let [four, five] = [in_ticks(4), in_ticks(5)];
         assert_eq!(five - four, 1);

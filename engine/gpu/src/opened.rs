@@ -13,6 +13,7 @@ use fugator::kernel::{
 use fugator::line::aside;
 
 use crate::Gpu;
+use crate::doubts::DRAWN_WRONG;
 
 /// The GPU, told on standard error. Without one nothing computes in its place (GPU-09).
 pub fn open() -> Result<Opened, String> {
@@ -46,6 +47,10 @@ struct Teller {
 
 impl Teller {
     fn lost(&self, why: &str) {
+        // The tick is computed once more, and nothing is gone.
+        if why == DRAWN_WRONG {
+            return;
+        }
         (self.tell)(&format!("lost     {}: {why}", self.name));
     }
 
@@ -111,6 +116,18 @@ impl Device for Told {
 
     fn takes_channels(&self) -> bool {
         self.gpu.takes_channels()
+    }
+
+    fn draws(&self) -> bool {
+        self.gpu.draws()
+    }
+
+    fn begins_a_tick(&mut self, can_begin_again: bool) {
+        self.gpu.begins_a_tick(can_begin_again);
+    }
+
+    fn was_wrong(&mut self) -> bool {
+        self.gpu.was_wrong()
     }
 
     fn end_a_tick(&mut self) -> Result<(), String> {

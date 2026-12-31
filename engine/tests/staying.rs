@@ -10,6 +10,10 @@ mod not_finite;
 mod pools;
 #[path = "shared/rasters.rs"]
 mod rasters;
+#[path = "shared/specs.rs"]
+mod specs;
+#[path = "shared/trusts.rs"]
+mod trusts;
 
 use std::any::Any;
 use std::ops::ControlFlow;
@@ -1142,4 +1146,47 @@ fn a_raster_in_many_lists_is_brought_once() {
     assert_eq!(shown(&with), shown(&run(&program, &recording)));
     let counts = [&device.counts.kept, &device.counts.read].map(|of| of.load(Ordering::Relaxed));
     assert_eq!(counts, [1, 1]);
+}
+
+/// Every form that holds something, with the messages that go out and with swaps: a tick that is computed twice gives what one
+/// gives that is computed once, and so do those after it.
+fn begins_again(programs: impl Iterator<Item = String>) {
+    let (mut again, mut with_values) = (0, 0);
+    for text in programs {
+        let program = rasters::program(&text);
+        let recording = Recording::of_block(&text, 4);
+        let once = run_on(&program, &recording, &mut device::StepByStep::default());
+        let mut device = trusts::Trusts::new(true, None);
+        let twice = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&twice), shown(&once), "{text}");
+        assert!(2 * device.again <= device.begun, "{text}");
+        again += device.again;
+        with_values += usize::from(matches!(twice, Outcome::Values { .. }));
+    }
+    assert!(
+        again > 400 && with_values > 100,
+        "{again} ticks of {with_values} programs"
+    );
+}
+
+#[test]
+fn a_tick_that_begins_again_leaves_nothing_behind() {
+    let specs = specs::programs().into_iter();
+    begins_again(specs.filter_map(|(number, text)| (number % 2 == 0).then_some(text)));
+}
+
+#[test]
+fn nor_does_one_of_the_other_half() {
+    let specs = specs::programs().into_iter();
+    begins_again(specs.filter_map(|(number, text)| (number % 2 == 1).then_some(text)));
+}
+
+#[test]
+fn nor_does_one_with_rasters_and_pools() {
+    let of_pools = ["", ":domain :gpu"].into_iter().flat_map(|side| {
+        let read = pools::programs(side).chain(pools::heard(side));
+        read.chain(pools::swapped(side))
+    });
+    let others = rasters::all_programs().chain(not_finite::programs());
+    begins_again(of_pools.chain(others));
 }

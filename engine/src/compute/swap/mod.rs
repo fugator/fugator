@@ -2259,7 +2259,8 @@ impl Cells {
         if let Some((_, there)) = self.is_alone(instance) {
             return (there.iter().enumerate()).any(|(lane, &is_there)| is_there && !came(lane));
         }
-        let elements = self.elements.get(&instance).into_iter().flatten();
+        let elements = self.elements.get(&instance).into_iter();
+        let elements = elements.flat_map(|of| of.iter());
         (elements.enumerate()).any(|(lane, of)| of.is_some() && !came(lane))
     }
 }

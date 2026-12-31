@@ -16,6 +16,7 @@ use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed, narrowed, widen
 use wgpu::BufferUsages;
 
 use crate::bound::{Bound, For, Wish};
+use crate::doubts::Doubts;
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
 use crate::lately::Lately;
@@ -38,6 +39,8 @@ pub(crate) struct Card {
     waiting: Mutex<Waiting>,
     standing: Mutex<Standing>,
     bound: Mutex<Bound>,
+    /// The drawings of which nobody has asked yet whether they are right.
+    doubts: Mutex<Doubts>,
     stamps: Mutex<Stamps>,
     /// Shaders that would save a pass, had someone compiled them ([`Card::is_ready`]).
     asked: Mutex<Vec<Shader>>,
@@ -292,6 +295,7 @@ impl Card {
             stamps: Mutex::default(),
             asked: Mutex::default(),
             bound: Mutex::default(),
+            doubts: Mutex::default(),
             light: Mutex::default(),
             waits: AtomicBool::new(false),
         })
@@ -734,6 +738,10 @@ impl Card {
         self.bound().forgets(gone.into_iter().map(|of| of.buffer));
     }
 
+    pub(crate) fn doubts(&self) -> MutexGuard<'_, Doubts> {
+        self.doubts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// What passes were bound to lately. Who has this asks for nothing else.
     pub(crate) fn bound(&self) -> MutexGuard<'_, Bound> {
         self.bound.lock().unwrap_or_else(PoisonError::into_inner)
@@ -1040,6 +1048,7 @@ impl Card {
         self.reads_the_stamps(&stamped);
         let taken = read(back, take);
         self.has_travelled(0, beside.0 - 4 + back.0);
+        self.doubts().hear()?;
         Ok(taken)
     }
 

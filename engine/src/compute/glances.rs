@@ -252,6 +252,11 @@ impl Account {
 }
 
 impl Glances {
+    /// Whether the tick that is computed is looked at.
+    pub(super) fn looks(&self) -> bool {
+        self.looks
+    }
+
     /// Those of an island at which nobody has looked yet; none where nobody wants to.
     pub(crate) fn new(watching: Watching) -> Option<Glances> {
         (watching != Watching::Not).then(|| Glances {

@@ -293,8 +293,9 @@ pub(crate) struct Holding {
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     pub(super) ways: BTreeMap<Way, usize>,
-    /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
-    pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
+    /// For the instance of a `for-each`, the element in each of its lanes; none in a free one. Of many ticks they are the same, also
+    /// for the state with which one begins ([`Cells::as_a_tick_begins`]).
+    pub(super) elements: BTreeMap<usize, Arc<Vec<Option<Element>>>>,
     /// Of the elements that a swap gave to a `for-each` with a value that it found by its content the lanes: to the new
     /// version they were not there, so each is new to it when it runs next (SWAP-60, EACH-14).
     pub(super) came: BTreeMap<usize, Vec<bool>>,
@@ -414,6 +415,46 @@ pub(super) fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
 }
 
 impl Cells {
+    /// What a tick begins with, to begin it once more: the state, and nothing that the ticks have only found out.
+    pub(super) fn as_a_tick_begins(&self) -> Cells {
+        Cells {
+            ways: self.ways.clone(),
+            elements: self.elements.clone(),
+            came: self.came.clone(),
+            arranged: self.arranged.clone(),
+            values: self.values.clone(),
+            readbacks: self.readbacks.clone(),
+            counts: self.counts.clone(),
+            sums: self.sums.clone(),
+            branches: self.branches.clone(),
+            fades: self.fades.clone(),
+            retained: self.retained.clone(),
+            steps: self.steps.clone(),
+            automata: self.automata.clone(),
+            taken: self.taken.clone(),
+            seen: self.seen.clone(),
+            ticks: self.ticks,
+            keeps: self.keeps,
+            forced: self.forced.clone(),
+            partly: self.partly.clone(),
+            computed: self.computed.clone(),
+            unread: self.unread.clone(),
+            resized: self.resized.clone(),
+            open: self.open.clone(),
+            alone: self.alone.clone(),
+            ..Cells::default()
+        }
+    }
+
+    /// The tick begins again with this. What was found out of the program alone stays.
+    pub(super) fn begin_again(&mut self, with: Cells) {
+        let gone = std::mem::replace(self, with);
+        self.kernels = gone.kernels;
+        self.settling = gone.settling;
+        self.folds = gone.folds;
+        self.literals = gone.literals;
+    }
+
     /// No state yet; whether another version of the program may take over what comes.
     pub(crate) fn new(keeps: bool) -> Cells {
         Cells {
@@ -823,7 +864,7 @@ impl Cells {
                         let gone = |of: &mut Option<Element>| {
                             of.take_if(|element| lanes[element.around]).is_some()
                         };
-                        (elements.iter_mut().map(gone).collect(), true)
+                        (Arc::make_mut(elements).iter_mut().map(gone).collect(), true)
                     }
                 };
                 if there.contains(&true) {
@@ -894,7 +935,8 @@ impl Cells {
 
     /// Whether a kernel had the elements of this `for-each`, and so has not told which ones they are.
     pub(super) fn are_untold(&self, instance: usize) -> bool {
-        let mut elements = self.elements.get(&instance).into_iter().flatten().flatten();
+        let elements = self.elements.get(&instance).into_iter();
+        let mut elements = elements.flat_map(|of| of.iter()).flatten();
         elements.any(|element| element.key == ElementKey::Some)
     }
 
@@ -943,7 +985,8 @@ impl Cells {
         #[cfg(test)]
         tests::LOOKS.set(tests::LOOKS.get() + 1);
         self.arranged.remove(&instance);
-        let mut held = self.elements.remove(&instance).unwrap_or_default();
+        let held = self.elements.remove(&instance).unwrap_or_default();
+        let mut held = Arc::unwrap_or_clone(held);
         // Most elements come in the order of their lanes, as in the run before: those need no map.
         let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
         let mut stays = vec![false; held.len()];
@@ -1012,7 +1055,7 @@ impl Cells {
                 })
             })
             .collect();
-        self.elements.insert(instance, held);
+        self.elements.insert(instance, Arc::new(held));
         self.grow(instance, new.len());
         (lanes, new)
     }
@@ -1033,7 +1076,7 @@ impl Cells {
                     continue;
                 };
                 self.arranged.remove(&callee);
-                for element in elements.iter_mut().flatten() {
+                for element in Arc::make_mut(elements).iter_mut().flatten() {
                     element.around = to[element.around];
                 }
             }
@@ -1075,6 +1118,7 @@ impl Cells {
     /// Each element of this instance of a `for-each` goes to its lane there, a new one to the next.
     fn gives_lanes(&mut self, instance: usize, known: &mut HashMap<Element, usize>) {
         let elements = self.elements.remove(&instance).unwrap_or_default();
+        let elements = Arc::unwrap_or_clone(elements);
         let free = elements.len();
         let mut from = Vec::new();
         let mut there = Vec::new();
@@ -1093,7 +1137,7 @@ impl Cells {
         // One lane more, which is free, for all of which it has none.
         self.grow(instance, free + 1);
         self.take_lanes(instance, &from);
-        self.elements.insert(instance, there);
+        self.elements.insert(instance, Arc::new(there));
     }
 
     /// Each lane of this instance of a `for-each`, and of all that is called from there, is now the one that had this
@@ -1189,7 +1233,7 @@ impl Cells {
     /// the same element. What comes was not there to the new version. False where two lie in the same lane, or one in
     /// two.
     pub(super) fn come_to(&mut self, instance: usize, elements: &[Option<Element>]) -> bool {
-        let there = self.elements.entry(instance).or_default();
+        let there = Arc::make_mut(self.elements.entry(instance).or_default());
         let lanes = there.len().max(elements.len());
         there.resize(lanes, None);
         let known: HashMap<&Element, usize> = (there.iter().enumerate())

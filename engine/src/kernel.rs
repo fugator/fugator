@@ -1001,9 +1001,26 @@ pub trait Device: Send {
     }
 
     /// Draws shapes onto a raster of colours (ADR-0184) and gives it as a raster of `Float` for each part of them, which
-    /// may stay on the device. Where it refuses and is not gone, the CPU draws, as it does for a device that does not draw.
+    /// may stay on the device. Each number of them is finite: where one would not be it refuses ([`Refusal::NotFinite`]). Where it
+    /// refuses and is not gone, the CPU draws, as it does for a device that does not draw.
     fn draw(&mut self, _: &Drawing<'_>) -> Result<Vec<Computed>, Refusal> {
         Err(Refusal::TooLarge)
+    }
+
+    /// Whether it has drawn lately and could go on without saying of each drawing at once whether the CPU has to do it: whoever
+    /// computes ticks then keeps the state with which one begins.
+    fn draws(&self) -> bool {
+        false
+    }
+
+    /// A tick begins. Where it can begin again, the device may take for granted that it can draw what it is given, and say only
+    /// later that it could not ([`Device::was_wrong`]); else it says so at once.
+    fn begins_a_tick(&mut self, _can_begin_again: bool) {}
+
+    /// Whether something that it has drawn in this tick has to be drawn by the CPU. It may have failed as if it were gone, also
+    /// where nobody has heard that. What the tick gave does not count then: it has to begin again, and it says so once.
+    fn was_wrong(&mut self) -> bool {
+        false
     }
 
     /// The passes from now on count for this number, until the next call of this: [`Device::timed`] says how long they took.
@@ -1202,6 +1219,14 @@ impl<'d> By<'d> {
         match self {
             By::Device(device) => device.borrow_mut(),
             By::Cpu(_) => unreachable!("a device computes it"),
+        }
+    }
+
+    /// Whether there is a device that has drawn lately ([`Device::draws`]).
+    pub(crate) fn draws(&self) -> bool {
+        match self {
+            By::Cpu(_) => false,
+            By::Device(device) => device.borrow().draws(),
         }
     }
 
