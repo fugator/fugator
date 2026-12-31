@@ -1028,7 +1028,8 @@ impl<'t> Walk<'t, '_, '_> {
     fn weigh(&mut self, (instance, id): Key, column: &Column) -> Result<(), &'static str> {
         let makes_one = match &self.scoped.roles[id] {
             Role::Record { .. } | Role::Case { .. } | Role::With { .. } => true,
-            Role::Generic { of, .. } => of.gives_an_option() || *of == Generic::Pair,
+            Role::Generic { of, .. } => *of == Generic::Pair,
+            // An `Option` has a single part, and a step pays for each.
             _ => false,
         };
         if makes_one {

@@ -63,7 +63,7 @@ impl Outputs {
         let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
         let given = Given::new(Program { text, size });
-        let version = version(given, &read, &written, None).ok()?;
+        let version = version(given, &read, &written, false).ok()?;
         let has_an_error = version.checked.findings.iter().any(Finding::is_error);
         if has_an_error {
             return None;
