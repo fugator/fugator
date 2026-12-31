@@ -695,12 +695,28 @@ impl Draft<'_, '_> {
             }
         };
         let whole = self.whole(node);
-        let other = through.is_none().then(|| self.other_home(whole)).flatten();
+        let lets = match through {
+            None => self.lets_that_go(whole),
+            Some(_) => Vec::new(),
+        };
+        let gone = lets.last().copied().unwrap_or(whole);
+        let is_beside_others = through.is_none() && self.body_of(gone).len() > 1;
+        let other = is_beside_others.then(|| self.other_home(gone)).flatten();
+        if let Some(home) = other {
+            for &form in lets.iter().rev() {
+                for (name, value) in self.pairs(form) {
+                    let [name, value] = [name, value].map(|of| Piece::Old(self.range(of)));
+                    self.bind(home, name, vec![value])?;
+                }
+            }
+        }
+        let home = other.or_else(|| self.meanings.home(whole));
         if stage {
             let chain = self.tree.around(node).ok_or(Refusal::Chain)?;
             let before = self.tree.children(chain)[self.tree.number(node) - 1];
             if self.holds_a_node(before) {
-                match other {
+                let is_gone = is_beside_others && self.is_an_effect(gone);
+                match home.filter(|_| is_gone || other.is_some()) {
                     Some(home) => self.name_at(home, before, None, None)?,
                     None => self.name(before, None, None)?,
                 };
@@ -708,7 +724,6 @@ impl Draft<'_, '_> {
         }
         let nested = self.tree.children(node).iter().copied();
         let others = nested.filter(|&child| Some(child) != through);
-        let home = other.or_else(|| self.meanings.home(whole));
         self.leave(&others.collect::<Vec<_>>(), home)?;
         if let Some(kept) = through {
             self.cut(self.range(node), self.value(kept));
@@ -718,31 +733,27 @@ impl Draft<'_, '_> {
                 self.cut(self.range(reader), vec![Piece::new("_")]);
             }
             self.unbind(form, number);
-        } else if !self.is_an_effect(whole) || !self.stop(whole) {
+        } else if !self.is_an_effect(gone) || !self.stop(gone) {
             self.cut(self.wire(whole), vec![Piece::new("_")]);
         }
         Ok(())
     }
 
-    /// The body for what is nested in an expression that goes as a whole and is a body itself, as a step of a `sequence` is
-    /// (STEP-05), and each expression on the top level (TICK-06): there it is the last one that stays.
-    fn other_home(&self, whole: usize) -> Option<Home> {
-        let body = self.body_of(whole);
-        if body.len() < 2 {
-            return None;
-        }
-        if let Some(steps) = self.tree.around(whole).filter(|&k| self.holds_steps(k)) {
+    /// The body for what is nested in an expression that goes from beside others, where that is a body itself: a step of a
+    /// `sequence` (STEP-05), and each expression on the top level (TICK-06). There it is the last one that stays.
+    fn other_home(&self, gone: usize) -> Option<Home> {
+        if let Some(steps) = self.tree.around(gone).filter(|&k| self.holds_steps(k)) {
             return self.meanings.home(steps);
         }
-        if self.meanings.slot(whole) != Slot::Top || !self.is_an_effect(whole) {
+        if self.meanings.slot(gone) != Slot::Top || !self.is_an_effect(gone) {
             return None;
         }
-        let last = *body.iter().rfind(|&&k| k != whole)?;
+        let last = self.last_beside(gone)?;
         let hides = |node: usize| {
             let name = self.tree.leaf(node).map(before_the_point);
             name.is_some_and(|name| self.binds(last, name))
         };
-        let is_free = self.meanings.is_a_let(last) && !(whole..self.tree.end(whole)).any(hides);
+        let is_free = self.meanings.is_a_let(last) && !(gone..self.tree.end(gone)).any(hides);
         Some(match is_free {
             true => Home::Let {
                 form: last,
@@ -750,6 +761,46 @@ impl Draft<'_, '_> {
             },
             false => Home::Body { first: last, last },
         })
+    }
+
+    fn last_beside(&self, gone: usize) -> Option<usize> {
+        self.body_of(gone).into_iter().rfind(|&k| k != gone)
+    }
+
+    /// The `let`s in which an expression is all there is, from the inside out, where they stand on the top level beside others
+    /// and nobody reads what they give. They go with it, and what they bind goes to the last one of the others. None where one
+    /// of their names is another one's there.
+    fn lets_that_go(&self, whole: usize) -> Vec<usize> {
+        let mut lets = Vec::new();
+        let mut gone = whole;
+        while self.meanings.slot(gone) == Slot::Result
+            && self.body_of(gone).len() == 1
+            && let Some(form) = self.tree.around(gone)
+        {
+            lets.push(form);
+            gone = form;
+        }
+        let is_on_the_top_level = self.meanings.slot(gone) == Slot::Top && self.is_an_effect(gone);
+        let Some(last) = self.last_beside(gone).filter(|_| is_on_the_top_level) else {
+            return Vec::new();
+        };
+        let pairs = lets.iter().flat_map(|&form| self.pairs(form));
+        let binders = pairs.flat_map(|(of, _)| self.meanings.names_in(of).collect::<Vec<_>>());
+        let names = binders.filter_map(|of| self.tree.name(of));
+        let names: Vec<&str> = names.collect();
+        let is_twice = |k: usize| names[..k].contains(&names[k]);
+        let there = last..self.tree.end(last);
+        let means_another = |node: usize| {
+            let name = self.tree.leaf(node).map(before_the_point);
+            let is_from_there =
+                matches!(self.meanings.means(node), Meaning::Bound(of) if there.contains(&of));
+            let is_bound = self.meanings.slot(node) == Slot::Binder;
+            name.is_some_and(|name| names.contains(&name)) && !is_from_there && !is_bound
+        };
+        match (0..names.len()).any(is_twice) || there.clone().any(means_another) {
+            true => Vec::new(),
+            false => lets,
+        }
     }
 
     /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, an

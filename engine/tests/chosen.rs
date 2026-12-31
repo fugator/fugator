@@ -109,6 +109,10 @@ fn what_is_chosen_goes() {
             "(sequence (|> t (+ 1) «(wait)») (stay 2))",
             "(let [add1 (|> t (+ 1))] (sequence (stay 2)))",
         ),
+        (
+            "(sequence (do (|> t (+ 1) «(send -> p)») (stay 3)) (stay 2))",
+            "(let [add1 (|> t (+ 1))] (sequence (do (stay 3)) (stay 2)))",
+        ),
     ] {
         assert_eq!(deleted(marked, false).as_deref(), Ok(after), "{marked}");
     }
@@ -144,8 +148,45 @@ fn what_is_nested_on_the_top_level_stays() {
         ),
         // One of them would hide what is meant.
         (
-            "(def a 1)\n«(* 2 (+ 1 a))»\n(let [a 2] a)",
-            "(def a 1)\n(let [add1 (+ 1 a)] (let [a 2] a))",
+            "(defop f [(x Int)] -> Int x)\n«(* 2 (f 1))»\n(let [f 2] f)",
+            "(defop f [(x Int)] -> Int x)\n(let [f1 (f 1)] (let [f 2] f))",
+        ),
+        // Of several that go none takes up what was nested in another one.
+        (
+            "(output decke a)\n«(output wand (blur a))»\n«(output boden (tint a))»",
+            "(let [tint1 (tint a) blur1 (blur a)] (output decke a))",
+        ),
+        (
+            "«(output decke a)»\n«(output wand (blur a))»",
+            "(let [blur1 (blur a)] _)",
+        ),
+        // So a `let` goes in which one of several was all there was.
+        (
+            "(output decke a)\n(let [b (blur a)\n      c (tint b)]\n  «(output wand (fade b c))»)",
+            "(let [b (blur a) c (tint b) fade1 (fade b c)] (output decke a))",
+        ),
+        (
+            "(let [b (blur a)] (let [c (tint b)] «(output wand c)»))\n(let [b 1] (output decke b))",
+            "(let [b (blur a) c (tint b)] (let [b 1] (output decke b)))",
+        ),
+        ("(let [b 1] «(* b 2)»)\n3", "(let [b 1] 3)"),
+        // Not where its names mean something else there, and not where nothing stays beside it.
+        (
+            "(let [b (blur a)] «(output wand b)»)\n(output decke b)",
+            "(let [b (blur a)] _)\n(output decke b)",
+        ),
+        (
+            "(let [b (blur a)] «(output wand b)»)",
+            "(let [b (blur a)] _)",
+        ),
+        // A declaration that is written as a chain is none of the expressions.
+        (
+            "(output decke hell)\n«(output wand (blur a))»\n(|> hell (Control :default 1))",
+            "(let [blur1 (blur a)] (output decke hell))\n(|> hell (Control :default 1))",
+        ),
+        (
+            "«(output wand (blur a))»\n(|> hell (Control :default 1))",
+            "(let [blur1 (blur a)] _)\n(|> hell (Control :default 1))",
         ),
         // Without another one a hole stays in its place.
         ("«(* 2 (+ 1 1))»", "(let [add1 (+ 1 1)] _)"),

@@ -115,7 +115,8 @@ fn a_field_stands_where_its_text_does() {
             assert!(is_seen, "{seen} is not in {node:?}\n{text}");
             let (same, _) = field.types(text, written).unwrap();
             assert!(same.text == *text && same.splices.is_empty());
-            let is_a_head = text[..range.start].ends_with('(');
+            let call = node.last.start;
+            let is_a_head = text[call..].starts_with('(') && call + 1 == range.start;
             // In a program with an error nobody can say whether that of a definition means the same.
             let (kind, typed, is_needed) = match field {
                 // At the head of a call one can type a word and no more.

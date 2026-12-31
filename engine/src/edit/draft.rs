@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+use super::without::declared_by_a_chain;
 use super::{Change, Kept, Refusal, Splice, ways};
 use crate::block::divides;
 use crate::leaf::{self, Kind};
@@ -603,7 +604,12 @@ impl<'t, 'a> Draft<'t, 'a> {
         }
         match slot {
             Slot::Result | Slot::Top => {
-                let alike = |&&k: &&usize| self.meanings.slot(k) == slot;
+                // MOD-25: a declaration can be written as a chain.
+                let declares = |k: usize| {
+                    let is_a_chain = slot == Slot::Top && self.tree.head(k) == Some("|>");
+                    is_a_chain && declared_by_a_chain(self.text, &self.range(k)).is_some()
+                };
+                let alike = |&&k: &&usize| self.meanings.slot(k) == slot && !declares(k);
                 around.iter().filter(alike).copied().collect()
             }
             Slot::Body { first, last } => around[first..=last].to_vec(),
