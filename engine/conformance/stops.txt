@@ -2,5 +2,4 @@ fault of the model #796
 what a compared value holds #694
 hint for a swap #1281
 side of a pool beside a hole #1053
-a clip with a function #1327
 a score as a value #1328

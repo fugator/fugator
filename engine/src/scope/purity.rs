@@ -229,10 +229,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// RASTER-14: the delegate of a `generate` computes for each texel and has no state.
+    /// RASTER-14: the delegate of a `generate` computes for each texel and has no state. PURE-13: nor has the `fn` of a clip.
     pub(super) fn state_in_delegates(&mut self) {
+        let timelines = self.out.outside.timelines.iter();
+        let clips = timelines.flat_map(|of| &of.tracks);
+        let clips = clips.flat_map(|track| track.functions().map(|of| ("E-REIN-03", of.1)));
+        let delegates = self.out.delegates.iter().map(|&of| ("E-LIFT-02", of));
+        let delegates: Vec<(&'static str, usize)> = delegates.chain(clips).collect();
         let mut found = Vec::new();
-        for &delegate in &self.out.delegates {
+        for (code, delegate) in delegates {
             if !matches!(
                 self.out.roles[delegate],
                 Role::Fn { .. } | Role::Bare { .. }
@@ -241,14 +246,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             for site in self.sites_in(delegate) {
                 let cells = self.cells_for(site, delegate);
-                found.extend(std::iter::repeat_n(self.line(site.node), cells));
+                found.extend(std::iter::repeat_n((code, self.line(site.node)), cells));
             }
             if found.len() > MOST_FINDINGS {
                 return self.unstated(MANY_FINDINGS);
             }
         }
-        for line in found {
-            self.found("E-LIFT-02", line);
+        for (code, line) in found {
+            self.found(code, line);
         }
     }
 

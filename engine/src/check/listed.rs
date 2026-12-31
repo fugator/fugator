@@ -81,12 +81,16 @@ pub(crate) fn unfinished(
     if checker.types.is_large() {
         return Err(LARGE_TYPES);
     }
+    // What is not there in the `fn` of a clip is missing where it is written, and not again beside each form that reads its
+    // track (LINE-40).
+    let is_written = |node: &&usize| !tree.is_beside(**node);
     let fields = scoped.blank_fields.difference(&scoped.blanks);
+    let fields = fields.filter(is_written);
     let fields = fields.map(|&hole| match scoped.is_a_size_of_an_island(hole) {
         true => (hole, Lacking::Expression(Expected::Size)),
         false => (hole, Lacking::Field),
     });
-    let holes = scoped.blanks.iter();
+    let holes = scoped.blanks.iter().filter(is_written);
     let mut holes: Vec<(usize, Lacking)> = holes
         .map(|&hole| (hole, checker.missing_at(hole, &listed.holes)))
         .chain(fields)
@@ -111,7 +115,8 @@ pub(crate) fn unfinished(
         what,
     });
     let mut found: Vec<Unfinished> = holes.collect();
-    for (form, cases) in listed.cases {
+    let cases = listed.cases.into_iter();
+    for (form, cases) in cases.filter(|(form, _)| is_written(&form)) {
         let name = tree.head(form).unwrap_or_default();
         found.push(Unfinished {
             line: checker.line(form),

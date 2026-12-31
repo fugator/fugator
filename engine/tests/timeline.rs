@@ -501,6 +501,99 @@ fn the_sound_of_a_track_is_the_sum_of_its_clips() {
     assert_eq!(of("(audio t.v k)"), of(&format!("(+ {first} {second})")));
 }
 
+/// LINE-40, LINE-43 to LINE-45, LINE-48: over clips that compute a track is what the `fn` of the clip that holds there
+/// gives at the time of its source, the later one over the earlier, with a `lerp` in a blend, and what stands behind
+/// `:else` where none holds.
+#[test]
+fn a_track_over_clips_that_compute_is_written_out() {
+    let of = |form: &str| {
+        ticks(&format!(
+            "(Control w :default 0.75)
+             (Timeline t (Track v (Clip (fn [x] (* (control w) (seconds x))) 0.03125 :from 0.5 :until 0.125)
+               (Clip (fn [x] (sin (* 40.0 (seconds x)))) 0:00.0625 :until 0.1875 :fade-in 0.03125 :fade-out 0.0625)))
+             (let [k (playhead t) at (seconds k) n (+ (prev n 0) 1) between (* 0.5 (float n))] {form})
+             ;; @ 5 w 0.25"
+        ))
+    };
+    let share = |from: &str| format!("(clamp {from} 0.0 1.0)");
+    let share = format!(
+        "(* {} {})",
+        share("(/ (seconds (- k (seconds 0.0625))) 0.03125)"),
+        share("(/ (seconds (- (seconds 0.1875) k)) 0.0625)")
+    );
+    let by_hand = format!(
+        "(let [x (seconds (- k (seconds 0.0625)))
+               below (if (and (>= at 0.03125) (< at 0.125)) (* (control w) (seconds (+ (- k (seconds 0.03125)) (seconds 0.5)))) between)]
+           (if (and (>= at 0.0625) (< at 0.1875)) (lerp below (sin (* 40.0 x)) {share}) below))"
+    );
+    assert_eq!(of("(track t.v k :else between)"), of(&by_hand));
+}
+
+/// LINE-51, LINE-52: where all that a clip does is to play its source, it is that source.
+#[test]
+fn a_clip_that_plays_a_source_is_that_source() {
+    let clips = |video: &str, sound: &str| {
+        format!(
+            "{FILES}(Timeline t (Track v (Clip {video} 0:00.03125 :from 0.5 :until 0.2 :fade-in 0.0625) (Clip i 0.15625 :until 0.21875 :fade-out 0.05))
+               (Track a (Clip {sound} 0 :until 0.125 :fade-out 0.0625) (Clip f 0:00.0625 :from 0.5 :fade-in 0.125)))
+             (let [k (playhead t)] FORM){SCRIPT}"
+        )
+    };
+    let written = clips("f", "s");
+    let computed = clips("(fn [x] (texture f x))", "(fn [x] (audio s x))");
+    let picture = |text: &str| ticks(&text.replace("FORM", "(texture t.v k)"));
+    assert_eq!(picture(&computed), picture(&written));
+    let sound = |text: &str| voices(&text.replace("FORM", "(output boxen (audio t.a k))"));
+    assert_eq!(sound(&computed), sound(&written));
+}
+
+/// LINE-54, LINE-55: what counts by its place in the text counts for each form that reads the track, and for each clip by
+/// its number: neither where the lines stand nor a further clip behind it nor another reader changes it.
+#[test]
+fn a_clip_has_random_numbers_of_its_own() {
+    let of = |clips: &str, forms: &str| {
+        let text = format!("(Timeline t (Track v {clips}))\n(let [k (seconds 0.5)] {forms})");
+        let values = ticks(&text).into_iter().map(|tick| tick.value);
+        values.collect::<Vec<_>>()
+    };
+    let (clip, read) = (
+        "(Clip (fn [x] (random)) 0 :until 1)",
+        "(track t.v k :else 0.0)",
+    );
+    let one = of(clip, read);
+    assert_eq!(of(&format!("\n\n  {clip}\n"), &format!("\n{read}")), one);
+    assert_eq!(of(&format!("{clip} {clip}"), read).len(), one.len());
+    assert_ne!(
+        of(&format!("{clip} {clip}"), read),
+        one,
+        "the later one holds"
+    );
+    let later = clip.replace("0 :until 1", "1 :until 2");
+    assert_eq!(of(&format!("{clip} {later}"), read), one);
+    for tick in of(clip, &format!("[{read} {read}]")) {
+        let Some(Value::List(both)) = tick else {
+            panic!("{tick:?}");
+        };
+        assert_ne!(both[0], both[1]);
+    }
+}
+
+/// LINE-41, LINE-42: the `fn` of a clip computes where the track is read, so that what it reads, another track among it, is
+/// that of this island and this tick, and what it would lack where its clip does not hold is missing nowhere (FAIL-01).
+#[test]
+fn a_clip_computes_only_where_it_holds() {
+    let of = |clip: &str| {
+        ticks(&format!(
+            "(Timeline u (Track a (Key 0 0.0) (Key 0.125 4.0 :ease :in)))
+             (Timeline t (Track v (Clip (fn [x] {clip}) 0.0625 :until 0.125)))
+             (let [k (playhead t)] (track t.v k :else -1.0))"
+        ))
+    };
+    let guarded = "(if (< (seconds x) 0.0625) (track u.a (+ x (seconds 0.0625))) 0.0)";
+    let bare = "(if (< (seconds x) 0.0625) (track u.a (+ x (seconds 0.0625))) (raise \"none\"))";
+    assert_eq!(of(bare), of(guarded));
+}
+
 /// LINE-09, LINE-17: what a body on the GPU reads of a timeline is the same in all its texels, as if it stood outside.
 #[test]
 fn a_body_on_the_gpu_reads_as_if_from_outside() {

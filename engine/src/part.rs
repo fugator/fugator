@@ -49,8 +49,6 @@ pub(crate) const FAULT: &str = "fault of the model";
 
 /// The score of a `Timeline` as a value: its clips and what changes, plays and records them (`95-timeline`, SCORE-01).
 pub(crate) const SCORE: &str = "a score as a value";
-/// A `Clip` whose source is a `fn` (`95-timeline`, LINE-40).
-pub(crate) const COMPUTED_CLIP: &str = "a clip with a function";
 
 /// Whether a name of the library is one of the score as a value. `Clip` is one where it stands in no `Timeline`.
 pub(crate) fn is_of_a_score(name: &str) -> bool {

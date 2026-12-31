@@ -589,6 +589,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Call { .. } | Role::Apply(_) | Role::Generic { .. } if needed.0 != instance => {
                 self.gives_the_value(needed)
             }
+            Role::Reads(reading) if !reading.clips.is_empty() && needed.0 != instance => {
+                self.gives_the_value(needed)
+            }
             _ => true,
         }
     }

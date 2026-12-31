@@ -19,7 +19,7 @@ use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
 
-impl<'a> Walk<'_, 'a> {
+impl<'t, 'a> Walk<'t, 'a> {
     /// What stands outside of `main`, before the walk begins: a reader may stand before what it reads. An
     /// island whose head has a fault is none, and what one reads of it is like a hole (FIND-12); whether an
     /// `:offset` in a head is a fault hangs on the outputs of all of them (PORT-23).
@@ -153,18 +153,7 @@ impl<'a> Walk<'_, 'a> {
         if !main.any(|main| (main..tree.end(main)).any(|node| self.is_a_hole(node))) {
             return;
         }
-        let read = (0..tree.nodes().len()).filter_map(|node| match *tree.children(node) {
-            [head, main, name, ..] if tree.leaf(head) == Some("port") => {
-                tree.name(name).filter(|_| tree.leaf(main) == Some("main"))
-            }
-            _ => None,
-        });
-        let mut read: Vec<&str> = read.collect();
-        for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
-            let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
-            let name = tree.name(entry.name).map(module::written);
-            read.extend(name.filter(|_| is_of_main));
-        }
+        let read = self.read_of_main();
         let outside = &mut self.out.outside;
         for name in read {
             let is_taken = BUILT_IN.contains(&name)
@@ -178,6 +167,24 @@ impl<'a> Walk<'_, 'a> {
                 outside.add("main", output);
             }
         }
+    }
+
+    /// The names behind each `(port main …)` and those of the inputs with `:from main`.
+    pub(super) fn read_of_main(&self) -> Vec<&'t str> {
+        let tree = self.tree;
+        let read = (0..tree.nodes().len()).filter_map(|node| match *tree.children(node) {
+            [head, main, name, ..] if tree.leaf(head) == Some("port") => {
+                tree.name(name).filter(|_| tree.leaf(main) == Some("main"))
+            }
+            _ => None,
+        });
+        let mut read: Vec<&str> = read.collect();
+        for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
+            let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
+            let name = tree.name(entry.name).map(module::written);
+            read.extend(name.filter(|_| is_of_main));
+        }
+        read
     }
 
     /// What is wrong in the head of an island that is written as one, each with the island and the line: another

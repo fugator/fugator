@@ -330,7 +330,6 @@ impl Walk<'_, '_, '_> {
         mut active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        let lanes = active.len();
         self.acts_alone(at, &active)?;
         let running = self.running(at);
         let running = running.filter(|(_, on)| both(on, &active).contains(&true));
@@ -349,18 +348,30 @@ impl Walk<'_, '_, '_> {
         }
         let portions = self.portions_of_the_branches(at, &active);
         let portions = portions.expect("the branches that run are computed");
+        self.mean_of(at, &portions, active)
+    }
+
+    /// The mean of these values: the first in each lane, and with each further one `(lerp m v share)`.
+    pub(super) fn mean_of(
+        &mut self,
+        at: Key,
+        portions: &[Portion],
+        active: Mask,
+    ) -> Result<Column, &'static str> {
+        let lanes = active.len();
         let mean = match self.all_mixed(at) {
             Some(mean) => mean,
             None if portions.iter().any(Portion::is_a_raster) => {
-                self.mean_of_rasters(at, &portions, &active)?
+                self.mean_of_rasters(at, portions, &active)?
             }
-            // Beside a hole the type of the branches may be one that does not fade (FADE-20, FIND-17).
+            // Beside a hole the type of the branches may be one that does not fade (FADE-20, FIND-17), and clips of any type
+            // may follow each other (LINE-50).
             None if !portions.iter().all(|of| fades(&of.value.data)) => {
-                return alone(&portions, &active);
+                return alone(portions, &active);
             }
             None => {
                 let parts: Vec<&Data> = portions.iter().map(|of| &of.value.data).collect();
-                mean(&portions, &parts, lanes)
+                mean(portions, &parts, lanes)
             }
         };
         Ok(Column::new(mean, active))

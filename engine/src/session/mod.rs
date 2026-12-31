@@ -23,6 +23,7 @@ mod swap;
 mod together;
 mod trial;
 
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 use std::panic::resume_unwind;
 use std::thread;
@@ -79,6 +80,8 @@ pub(crate) struct Version<'b> {
     pub(crate) written: Tree<'b>,
     pub(crate) modules: &'b Modules,
     pub(crate) tree: Tree<'b>,
+    /// What stands in its text once but runs beside several forms ([`Tree::same_as_the_first`]).
+    pub(crate) same: HashMap<usize, usize>,
     pub(crate) scoped: Scoped,
     pub(crate) checked: Checked,
 }

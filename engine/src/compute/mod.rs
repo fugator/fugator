@@ -71,6 +71,7 @@ mod branch;
 mod bytes;
 mod cells;
 mod civil;
+mod clips;
 mod collections;
 mod components;
 mod composed;
@@ -1109,8 +1110,12 @@ impl<'t> Walk<'t, '_, '_> {
             Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
             Some(_) => return self.advance(at),
         }
-        if matches!(role, Role::Fade { .. }) {
-            self.begin_to_mix_the_branches(at, active)?;
+        match role {
+            Role::Fade { .. } => self.begin_to_mix_the_branches(at, active)?,
+            Role::Reads(reading) if !reading.clips.is_empty() => {
+                self.begin_to_mix_the_branches(at, active)?;
+            }
+            _ => {}
         }
         let active: &Mask = &match self.frames[&at.0].begun(at.1) {
             Some(begun) => {
@@ -1170,6 +1175,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_generate(at, *size, *delegate, active)?
             }
             Role::Draw(drawing) => self.begin_draw(at, drawing, active)?,
+            Role::Reads(reading) => self.begin_the_clips(at, reading, active)?,
             Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             role if mixes(role) => self.begin_to_mix(at, active)?,

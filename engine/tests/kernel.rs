@@ -2,6 +2,8 @@
 //! a device (`src/kernel.rs`): computed step by step it gives what the engine gives without a device.
 //! What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/clips.rs"]
+mod clips;
 #[path = "shared/device.rs"]
 mod device;
 #[path = "shared/rasters.rs"]
@@ -711,6 +713,39 @@ fn pictures_to_choose_from_do_not_count_for_the_tick() {
     let program = rasters::program(text);
     let without = run(&program, &Recording::of_block(text, 1));
     assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+}
+
+/// LINE-41, LINE-44, LINE-45, LINE-48, GPU-09: what a clip computes has a kernel where a GPU body reads its track, for one
+/// value of all texels as for one of each, also in a blend and through an operator, and gives what it gives without a device.
+#[test]
+fn a_clip_that_computes_has_a_kernel() {
+    for text in clips::programs() {
+        let program = rasters::program(&text);
+        let recording = Recording::of_block(&text, clips::TICKS);
+        let outcome = run(&program, &recording);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+        let mut device = StepByStep::default();
+        let other = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&other), shown(&outcome), "{text}");
+        assert!(!device.kernels.is_empty(), "{text}");
+    }
+}
+
+/// GPU-13: where neither the place nor what is below a clip is that of a texel, the value of the track is one from outside,
+/// and a device has the same kernel whether a clip holds or none, in a blend or not.
+#[test]
+fn a_clip_that_comes_or_goes_has_no_new_kernel() {
+    for body in clips::OUTSIDE {
+        let text = clips::program(body);
+        let mut device = StepByStep::default();
+        let recording = Recording::of_block(&text, clips::TICKS);
+        run_on(&rasters::program(&text), &recording, &mut device);
+        let kernels = &device.kernels;
+        assert!(kernels.windows(2).all(|two| two[0] == two[1]), "{text}");
+    }
 }
 
 /// GPU-09: what has no kernel stops with a reason, and the CPU does not compute it instead. The

@@ -216,7 +216,10 @@ impl Walk<'_, '_> {
         let top = top_of(self.tree, node);
         // Under `:init` in the head of an island it acts where nothing may (PORT-22), and behind `:size` for no island.
         let is_in_a_head = self.out.is_in_a_head(node);
-        let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
+        // A clip sees what its `Timeline` sees, not the island that reads its track (LINE-40).
+        let is_of_a_clip = self.tree.is_beside(node);
+        let island = self.out.outside.island_at(top);
+        let island = island.filter(|_| !is_in_a_head && !is_of_a_clip);
         let takes_none = self.takes_no_message(name);
         if BUILT_IN.contains(&name) && !takes_none {
             self.open_at(node, TARGETS);
@@ -230,7 +233,7 @@ impl Walk<'_, '_> {
             }
             return Goal::Own(output);
         }
-        let is_in_an_operator = island.is_none() && head_of(self.tree, top) == Some("defop");
+        let is_in_an_operator = head_of(self.tree, top) == Some("defop");
         let is_brought = self.may_be_brought(target);
         let outside = &self.out.outside;
         let sink = outside.sink(name);

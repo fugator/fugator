@@ -281,7 +281,7 @@ impl Walk<'_, '_> {
             }
             Bare::WantsAWord { has_state } if is_untyped => {
                 if has_state {
-                    self.of_a_type("E-REIN-01", line);
+                    self.found("E-REIN-01", line);
                 }
                 return self.hole(node, part::LIBRARY);
             }
@@ -290,7 +290,7 @@ impl Walk<'_, '_> {
             Bare::WantsAWord { has_state } => {
                 self.of_a_type("E-TYP-09", line);
                 if has_state {
-                    self.of_a_type("E-REIN-01", line);
+                    self.found("E-REIN-01", line);
                 }
             }
             Bare::Form => self.of_a_type("E-FORM-03", line),

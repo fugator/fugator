@@ -177,13 +177,15 @@ pub(crate) fn of_senders(tree: &Tree<'_>, scoped: &Scoped) -> Vec<usize> {
 /// operator, as a text (RAND-02, RAND-11): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
 /// them. A binding that takes a pair apart has the name of both (DATA-45), and that of a `hold-when`, which no text
-/// writes, has none. A method makes nothing of its place, and neither its body nor a call of it has a site.
+/// writes, has none. A method makes nothing of its place, and neither its body nor a call of it has a site. What stands in the
+/// `fn` of a clip stands behind the site of the form that reads the track, for which all such forms are of one kind (LINE-55).
 fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, String> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
         Maker(Maker),
         Defop(usize),
+        Track,
     }
     let nodes = tree.nodes();
     let leaf = |node: usize| module::written(tree.leaf(node).expect("a name is a leaf"));
@@ -198,6 +200,8 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
         })
     };
     let mut at: Vec<Option<usize>> = vec![None; nodes.len()];
+    let timelines = scoped.outside.timelines.iter().map(|of| of.node);
+    let timelines: HashSet<usize> = timelines.collect();
     for &top in tree.tops() {
         let module = way(None, modules.name(modules.of(tree, top)).into());
         let module = Some(module);
@@ -206,6 +210,8 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
                 Some(way(module, leaf(children[1]).into()))
             }
             (Role::Definition, _) => None,
+            // What stands in a clip has no place there, but one where its track is read (LINE-55).
+            _ if timelines.contains(&top) => None,
             _ => Some(way(module, "main".into())),
         };
     }
@@ -253,6 +259,18 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
             at[expression] = Some(way(Some(here), case.into()));
         }
         let kind = match scoped.roles[id] {
+            Role::Reads(ref reading) if reading.by.reads_a_track() => {
+                let count = counts.entry((here, Kind::Track)).or_insert(0);
+                let number = format!("#{count}");
+                *count += 1;
+                if !reading.clips.is_empty() {
+                    let reader = way(Some(here), number.into());
+                    for (clip, function) in &reading.clips {
+                        at[*function] = Some(way(Some(reader), format!("clip:{clip}").into()));
+                    }
+                }
+                continue;
+            }
             Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker.numbered_with()),
             // A bare name stands for the `fn` that calls the operator at its place (RAND-11).
             Role::Call { defop, .. } | Role::Bare { defop, .. }
@@ -275,7 +293,9 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
             next = *last;
         }
         names.reverse();
-        (id, format!("{}#{number}", names.join("/")))
+        // The number of a form that reads a track belongs to the name before it, and no name begins like one.
+        let names = names.join("/").replace("/#", "#");
+        (id, format!("{names}#{number}"))
     };
     numbered.into_iter().map(text).collect()
 }

@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::cells::Key;
+use super::clips::Holds;
 use super::costs::{Origin, Origins};
 use super::held::{Held, InPlace, What, number_of};
 use super::instances::{TOP, Types};
@@ -348,6 +349,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) in_place: Vec<InPlace>,
     /// The functions that came from outside: the instance and the lane of what is around each.
     pub(super) functions: Vec<(usize, usize)>,
+    /// The clips that hold where a track is read, by the form that reads it.
+    pub(super) clips: BTreeMap<At, Vec<Holds>>,
     /// What it has asked the walk, each question once: a loop that is written again asks for the same raster.
     pub(super) asked: RefCell<Asked<'t>>,
     /// What a cell gives of those that a `prev` reads in another size since a swap, and whether a part of them waits for the start
@@ -697,6 +700,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             images: Vec::new(),
             in_place: Vec::new(),
             functions: Vec::new(),
+            clips: BTreeMap::new(),
             asked: RefCell::default(),
             anew: Vec::new(),
             fields: BTreeMap::new(),
@@ -1520,7 +1524,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
-            Role::Reads(reading) => here(&reading.args),
+            Role::Reads(reading) => self.before_a_track(at, reading),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1939,6 +1943,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Look { .. } => self.looked_at(at)?,
             Role::Silence => self.silent_in_a_sample()?,
+            Role::Reads(reading) if !reading.clips.is_empty() => {
+                return self.reads_the_clips(at, reading);
+            }
             Role::Reads(reading) => self.reads_a_timeline(at, reading)?,
             Role::Fired(read) => self.fired(at, *read)?,
             Role::Merge(args) => {
@@ -2383,7 +2390,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// A function that stands at this node, in this branch of an `if` and this `every-when` there.
-    fn inside(
+    pub(super) fn inside(
         &self,
         at: At,
         (base, types): (usize, Types),

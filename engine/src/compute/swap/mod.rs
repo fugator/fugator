@@ -2148,10 +2148,10 @@ impl<'v, 'c> Swap<'v, 'c> {
                 Role::EveryWhen { .. } => true,
                 _ => false,
             };
-            let parts = tree.children(node).iter().enumerate();
+            let parts = tree.inside(node).enumerate();
             let parts =
-                parts.filter(|&(k, &part)| !(is_slower && k > 1) && !self.is_a_context(node, part));
-            todo.extend(parts.map(|(_, &part)| part));
+                parts.filter(|&(k, part)| !(is_slower && k > 1) && !self.is_a_context(node, part));
+            todo.extend(parts.map(|(_, part)| part));
         }
         false
     }
