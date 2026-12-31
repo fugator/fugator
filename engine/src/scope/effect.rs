@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use super::device::is_an_output;
 use super::{Context, Given, Role, Step, Walk};
 use crate::collection::Operation;
-use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
+use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, fit_of, head_of};
 use crate::part::FAULT;
 use crate::read::Tree;
 use crate::{meant, module};
@@ -117,12 +117,7 @@ impl Walk<'_, '_> {
         let node = place.node;
         let parts = match *children {
             [_, target, value] => Some((target, value)),
-            [_, target, value, word, how]
-                if self.leaf(word) == Some(":fit")
-                    && matches!(self.leaf(how), Some(":stretch" | ":contain" | ":cover")) =>
-            {
-                Some((target, value))
-            }
+            [_, target, value, ..] if fit_of(self.tree, node).is_some() => Some((target, value)),
             _ => None,
         };
         let parts = parts.filter(|&(_, value)| self.keyword(value).is_none());

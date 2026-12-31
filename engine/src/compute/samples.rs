@@ -37,7 +37,7 @@ use crate::effect::Goal;
 use crate::island::{Lapse, SECOND};
 use crate::kernel::{Kind, Need, Scalar, Step, Words};
 use crate::library::{Generic, Head, Vector};
-use crate::medium::{Look, Medium};
+use crate::medium::{Fit, Look, Medium};
 use crate::op::Op;
 use crate::port::Turn;
 use crate::read::Tree;
@@ -2631,6 +2631,7 @@ impl Way {
                     target: String::new(),
                     value: of.value.value(row),
                     is_shown: false,
+                    fit: Fit::default(),
                 };
                 sent.all.push((of.goal, effect));
             }

@@ -23,7 +23,7 @@ use fugator::lighting::Lighting;
 use fugator::line::aside;
 use fugator::media::Media;
 use fugator::mode::Mode;
-use fugator::picture::Picture;
+use fugator::picture::{Format, Picture};
 use fugator::play::Seen;
 use fugator::project::Project;
 use fugator::refresh::Refresh;
@@ -31,7 +31,7 @@ use fugator::sight::Sight;
 use fugator::sight::beside::Offer;
 use fugator::together::{Follower, Leader, Together};
 use fugator::touch::{TouchScreen, Touched};
-use fugator::wall::{Outputs, Wall};
+use fugator::wall::{Look, Outputs, Wall};
 
 use crate::report;
 use crate::sheet::Over;
@@ -107,9 +107,9 @@ pub struct Latest {
     pub shown: Shown,
     /// None where its value is no picture. While `Panic` is on it is the one that would be seen without.
     pub picture: Option<Picture>,
-    /// How large the picture is that is to be seen with it: its own, or what the output for the picture shows without one.
-    /// None where its value is to be seen.
-    pub sees: Option<(u32, u32)>,
+    /// How large the picture is that is to be seen with it, and how it lies there: its own, or what the output for the
+    /// picture shows without one. None where its value is to be seen.
+    pub sees: Option<Format>,
     /// How many ticks have been late.
     pub late: usize,
     /// What there is to see behind it, and of which version of a program: that of so many as were told to begin or to
@@ -194,7 +194,9 @@ impl Walls {
 #[derive(Default)]
 struct Front {
     number: u64,
-    picture: Option<Picture>,
+    look: Option<Look>,
+    /// Its picture, for each place at which a window has it, where it is another one there.
+    made: Vec<(Option<[u32; 2]>, Picture)>,
 }
 
 impl View {
@@ -206,32 +208,41 @@ impl View {
 
     /// What the output shows now, if that is something else than what this window has seen: a picture of the program, or
     /// what stands behind its `:fallback`, also where the program hangs or has ended. A window keeps in `seen` how far
-    /// it has looked, from 0 on.
-    pub fn shows(&self, seen: &mut u64) -> Option<Picture> {
-        // Another window that looks just now waits for this picture and does not make it a second time. The program has
-        // nothing to do with this lock.
+    /// it has looked, from 0 on, and says how many pixels the place has where it shows it, if the picture lies there by
+    /// itself.
+    pub fn shows(&self, seen: &mut u64, place: Option<[u32; 2]>) -> Option<Picture> {
+        // Another window that looks just now waits, so that it does not make the same picture a second time; while something
+        // fades, each makes one for its place and its moment. The program has nothing to do with this lock.
         let mut front = held(&self.front);
         let look = held(&self.wall).looks(Instant::now());
         if let Some(look) = look {
             // The program goes on meanwhile.
-            let picture = look.picture();
-            held(&self.wall).is_seen(picture.clone());
+            let picture = look.picture(place);
+            held(&self.wall).is_seen(match look.hangs_on_the_place() {
+                true => look.clone(),
+                false => picture.clone().into(),
+            });
             front.number += 1;
-            front.picture = Some(picture);
+            (front.look, front.made) = (Some(look), vec![(place, picture)]);
         }
         if *seen == front.number {
             return None;
         }
         *seen = front.number;
-        front.picture.clone()
+        let Front { look, made, .. } = &mut *front;
+        let look = look.as_ref()?;
+        let fits = |of: &&(Option<[u32; 2]>, Picture)| of.0 == place || !look.hangs_on_the_place();
+        if let Some((_, picture)) = made.iter().find(fits) {
+            return Some(picture.clone());
+        }
+        let picture = look.picture(place);
+        made.push((place, picture.clone()));
+        Some(picture)
     }
 
-    /// How large the picture is that was seen last in any window, in texels.
-    pub fn size(&self) -> Option<[u32; 2]> {
-        held(&self.front)
-            .picture
-            .as_ref()
-            .map(|of| of.size().into())
+    /// How large the picture is that was seen last in any window, and how it lies there.
+    pub fn format(&self) -> Option<Format> {
+        held(&self.front).look.as_ref().map(Look::format)
     }
 
     /// After how long that is something else, though the program gives nothing new.
@@ -407,12 +418,18 @@ impl Performer {
         held(&self.latest).take()
     }
 
-    /// What the output for the picture shows now, if that is something else than the last time.
-    pub fn shows(&self) -> Option<Picture> {
+    /// What the output for the picture shows now at a place of so many pixels, if that is something else than the last time
+    /// ([`View::shows`]).
+    pub fn shows(&self, place: Option<[u32; 2]>) -> Option<Picture> {
         let mut seen = self.seen.get();
-        let picture = self.walls.desk().shows(&mut seen);
+        let picture = self.walls.desk().shows(&mut seen, place);
         self.seen.set(seen);
         picture
+    }
+
+    /// How large that picture is, or the one into which it goes over, and how it lies there.
+    pub fn format(&self) -> Option<Format> {
+        self.walls.desk().format()
     }
 
     /// After how long that is something else, though the program gives nothing new.

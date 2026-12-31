@@ -19,7 +19,7 @@ use super::taken::sent;
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
-use crate::effect::{Goal, target_of};
+use crate::effect::{Goal, fit_of, target_of};
 use crate::finite::is_finite;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 use crate::{Effect, Step, Value};
@@ -300,6 +300,7 @@ impl Walk<'_, '_, '_> {
         let target = target_of(self.tree, id).unwrap_or_default();
         let sinks = &self.scoped.outside.sinks;
         let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
+        let fit = fit_of(self.tree, id).unwrap_or_default();
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
         let acts = acts.map(|(lane, place)| {
@@ -311,6 +312,7 @@ impl Walk<'_, '_, '_> {
                     target: target.to_string(),
                     value: self.as_it_lies(value, given.value(lane))?,
                     is_shown,
+                    fit,
                 },
             })
         });

@@ -368,8 +368,9 @@ impl Shell {
             if let Some(latest) = performer.latest() {
                 desk.takes(&latest);
             }
-            if let Some(picture) = performer.shows() {
-                desk.shows(&picture);
+            if let Some(picture) = performer.shows(desk.place()) {
+                let into = performer.format().unwrap_or(picture.format());
+                desk.shows(&picture, into);
                 if let Err(problem) = drawing.canvas.painter.picture(&picture) {
                     desk.trouble(problem);
                 }

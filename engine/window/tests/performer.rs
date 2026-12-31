@@ -8,9 +8,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use device::StepByStep;
@@ -24,14 +24,16 @@ use fugator::media::{
     self, Camera, Input, Instruments, Media, Microphone, Midi, Opening, Output, Sight, Speaker,
     Synth,
 };
+use fugator::medium::Fit;
 use fugator::mode::Mode;
 use fugator::named::Named;
-use fugator::picture::Picture;
+use fugator::picture::{Format, Picture};
 use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader};
 use fugator::touch::{Place, Touched};
+use fugator::wall::Wall;
 use fugator::{Outcome, Program, Recording, run};
-use fugator::{Size, Value};
+use fugator::{Size, Texels, Value};
 use fugator_media::Files;
 use fugator_window::performer::{Call, Latest, News, Parts, Performer, View};
 
@@ -615,7 +617,7 @@ fn a_program_without_a_picture_shows_what_it_falls_back_to() {
     shown_until(&performance.performer, &still.rgba());
     for _ in 0..5 {
         let last = performance.until(|_, latest| latest.is_some()).unwrap();
-        assert_eq!((last.sees, last.picture), (Some(still.size()), None));
+        assert_eq!((last.sees, last.picture), (Some(still.format()), None));
     }
     performance.closed();
 
@@ -634,7 +636,7 @@ fn shown_until(performer: &Performer, last: &[u8]) -> Vec<(Instant, Vec<u8>)> {
     let mut shown: Vec<(Instant, Vec<u8>)> = Vec::new();
     while shown.last().is_none_or(|(_, of)| of != last) {
         assert!(Instant::now() < ends, "it did not come: {shown:?}");
-        let picture = performer.shows().map(|of| (Instant::now(), of.rgba()));
+        let picture = performer.shows(None).map(|of| (Instant::now(), of.rgba()));
         shown.extend(picture);
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -686,7 +688,8 @@ fn a_wall_without_new_pictures_falls_back() {
     shown_until(&performance.performer, &white);
     std::thread::sleep(Duration::from_millis(600));
     assert!(
-        performance.performer.shows().is_none() && performance.performer.shows_again().is_none()
+        performance.performer.shows(None).is_none()
+            && performance.performer.shows_again().is_none()
     );
     performance.closed();
 }
@@ -724,6 +727,42 @@ impl Drop for LetsGo {
     }
 }
 
+/// RASTER-27, DEVICE-71: a wall hears how the picture of its output is to lie there, and another version can say something
+/// else. The desk hears the same.
+#[test]
+fn a_wall_hears_how_its_picture_lies() {
+    let of = |fit| {
+        format!(
+            "(Venue saal (Output wand :display 1))\n(output wand (generate (rel 1.0) (fn [p] 1.0)) {fit})"
+        )
+    };
+    let mut performance = Performance::of("fit", &of(":fit :cover"));
+    for (text, fit) in [
+        (None, Fit::Cover),
+        (Some(":fit :stretch"), Fit::Stretch),
+        (Some(""), Fit::Contain),
+        (Some(":fit :cover"), Fit::Cover),
+        (Some(":fit :contain"), Fit::Contain),
+    ] {
+        if let Some(text) = text {
+            performance.saves(&of(text));
+        }
+        let sees = |of: &Latest| of.sees.is_some_and(|sees| sees.fit == fit);
+        performance.until(|_, latest| latest.is_some_and(sees));
+        let ends = Instant::now() + PATIENCE;
+        let view = performance.performer.view("wand");
+        while view
+            .shows(&mut 0, None)
+            .is_none_or(|picture| picture.format().fit != fit)
+        {
+            assert!(Instant::now() < ends, "it lies otherwise: {fit:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(view.format().map(|of| of.fit), Some(fit));
+    }
+    performance.closed();
+}
+
 /// CUE-49: whoever presses Panic while a picture computes for long does not wait for it. The walls are black at once, and
 /// behind that they show the picture again that they had.
 #[test]
@@ -738,7 +777,7 @@ fn panic_does_not_wait_for_a_picture() {
     let (view, mut seen) = (performance.performer.view("main"), 0);
     let ends = Instant::now() + PATIENCE;
     for _ in 0..2 {
-        while view.shows(&mut seen).is_none() {
+        while view.shows(&mut seen, None).is_none() {
             assert!(Instant::now() < ends, "no picture came");
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -752,11 +791,11 @@ fn panic_does_not_wait_for_a_picture() {
     // Time for the window to take the picture before that.
     std::thread::sleep(Duration::from_millis(50));
     let performer = &performance.performer;
-    let before = performer.view("main").shows(&mut 0).unwrap().rgba();
+    let before = performer.view("main").shows(&mut 0, None).unwrap().rgba();
     let black = rehearsed("(generate (rel 1.0) (fn [p] 0.0))", 1).remove(0);
     let black = black.unwrap().rgba();
     assert_ne!(before, black);
-    performer.shows();
+    performer.shows(None);
     for seen in [&black, &before] {
         performer.send("(Panic)".to_string());
         assert_eq!(shown_until(performer, seen).len(), 1);
@@ -792,7 +831,7 @@ fn a_slow_screen_holds_up_neither_the_other_nor_the_program() {
     let next = |view: &View, seen: &mut u64| {
         let ends = Instant::now() + PATIENCE;
         loop {
-            if let Some(picture) = view.shows(seen) {
+            if let Some(picture) = view.shows(seen, None) {
                 return light(picture);
             }
             assert!(Instant::now() < ends, "no picture came");
@@ -812,8 +851,70 @@ fn a_slow_screen_holds_up_neither_the_other_nor_the_program() {
         before = newest;
     }
     // One that opens later sees at once what is there, though it is nothing new to the others.
-    assert!(performer.view("main").shows(&mut 0).is_some());
+    assert!(performer.view("main").shows(&mut 0, None).is_some());
     performance.closed();
+}
+
+/// RASTER-27, FALLBACK-07: where a picture goes over into another one that lies otherwise, each stays where it lies, at each of
+/// two windows of other sides that show the same output. Here a show begins anew, so that a picture that covers the place goes
+/// over into black, and before that is there, the first picture of the new show cuts it short.
+#[test]
+fn a_fade_moves_no_picture() {
+    let picture = |size: [u32; 2], light: Vec<f32>, fit| {
+        let size = size.to_vec();
+        let texels = Texels::Float(light);
+        Picture::of(&Value::Raster { size, texels })
+            .unwrap()
+            .lying(fit)
+    };
+    let mut bar = vec![0.0; 32];
+    bar[10..13].fill(1.0);
+    let begin = Instant::now() - Duration::from_secs(1);
+    let mut wall = Wall::new(Mode::Show, Size::Unknown, begin);
+    wall.begins(begin);
+    wall.takes("wand", picture([8, 4], bar, Fit::Cover), begin);
+    let wall = Arc::new(Mutex::new(wall));
+    let view = View::of(Arc::clone(&wall));
+    let places = [[24, 24], [40, 12]];
+    let mut seen = [0; 2];
+    let mut look = || [0, 1].map(|k| view.shows(&mut seen[k], Some(places[k])));
+    assert!(
+        look()
+            .map(Option::unwrap)
+            .iter()
+            .all(|of| of.format().fit == Fit::Cover)
+    );
+    wall.lock().unwrap().begins(Instant::now());
+    let ends = Instant::now() + PATIENCE;
+    // Where at each place there is light of the old picture, as it was seen first while that fades.
+    let mut lit: [Option<Vec<bool>>; 2] = [None, None];
+    let mut fades = 0;
+    loop {
+        assert!(Instant::now() < ends, "it fades for ever");
+        for ((picture, place), lit) in look().into_iter().zip(places).zip(&mut lit) {
+            let is_lit =
+                |of: &Picture| of.light()[0].iter().map(|of| *of > 0.0).collect::<Vec<_>>();
+            let Some(now) = picture.filter(|of| is_lit(of).contains(&true)) else {
+                continue;
+            };
+            let fit = Fit::Stretch;
+            assert_eq!(now.format(), Format { size: place, fit });
+            let now = is_lit(&now);
+            assert!(now.contains(&false));
+            assert_eq!(&now, lit.get_or_insert(now.clone()));
+            fades += 1;
+        }
+        // What a finger is on is the picture into which it goes over.
+        assert_eq!(view.format().unwrap().fit, Fit::Contain);
+        if fades == 10 {
+            let dark = picture([3, 5], vec![0.0; 15], Fit::Contain);
+            wall.lock().unwrap().takes("wand", dark, Instant::now());
+        }
+        if view.shows_again().is_none() {
+            break;
+        }
+    }
+    assert!(fades > 20, "nothing was seen of the second fade");
 }
 
 /// DEVICE-63, DEVICE-73: each output of a `Venue` has a picture of its own, which stays where the program gives only the
@@ -832,22 +933,22 @@ fn each_output_has_its_own_picture() {
     let performer = &performance.performer;
     let once = rehearsed(PHOTO, 1).remove(0).unwrap().rgba();
     // Also for someone who looks for the first time only now.
-    let seen = performer.view("rechts").shows(&mut 0).unwrap();
+    let seen = performer.view("rechts").shows(&mut 0, None).unwrap();
     assert_eq!(seen.rgba(), once);
     let (links, mut looked) = (performer.view("links"), 0);
-    let first = links.shows(&mut looked).unwrap();
+    let first = links.shows(&mut looked, None).unwrap();
     assert_ne!(first.rgba(), once);
 
     assert_eq!(performer.output().as_deref(), Some("links"));
     performer.turns_to(Some("rechts"));
     shown_until(performer, &once);
     assert_eq!(performer.output().as_deref(), Some("rechts"));
-    assert!(performer.shows().is_none(), "its picture stands still");
+    assert!(performer.shows(None).is_none(), "its picture stands still");
     performer.turns_to(None);
     let ends = Instant::now() + PATIENCE;
     let light = |of: &Picture| of.light()[0][0];
     while performer
-        .shows()
+        .shows(None)
         .is_none_or(|of| light(&of) <= light(&first))
     {
         assert!(Instant::now() < ends, "the program does not go on");
@@ -860,7 +961,11 @@ fn each_output_has_its_own_picture() {
     performance.saves(bright);
     let bright = rehearsed(bright, 1).remove(0).unwrap().rgba();
     shown_until(&performance.performer, &bright);
-    let seen = performance.performer.view("main").shows(&mut 0).unwrap();
+    let seen = performance
+        .performer
+        .view("main")
+        .shows(&mut 0, None)
+        .unwrap();
     assert_eq!(seen.rgba(), bright);
     performance.closed();
 }
@@ -884,7 +989,10 @@ fn each_output_falls_back_by_itself() {
     for (output, expected) in [("seite", shown(PHOTO)), ("wand", white)] {
         let (view, mut seen) = (performer.view(output), 0);
         let ends = Instant::now() + PATIENCE;
-        while view.shows(&mut seen).is_none_or(|of| of.rgba() != expected) {
+        while view
+            .shows(&mut seen, None)
+            .is_none_or(|of| of.rgba() != expected)
+        {
             assert!(Instant::now() < ends, "{output}");
             std::thread::sleep(Duration::from_millis(2));
         }

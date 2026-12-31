@@ -291,13 +291,14 @@ impl Screen {
     /// them.
     fn is_given(&mut self, effects: Vec<Effect>, gives: &mut Option<Gives<'_>>) -> bool {
         let mut is_given = false;
-        for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
+        for of in effects.into_iter().filter(|of| of.is_shown) {
+            let (target, fit) = (of.target, of.fit);
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             let is_of_it = is_of_it || self.is_of_a_version_before;
             if !is_of_it && gives.is_none() {
                 continue;
             }
-            let picture = value.try_into();
+            let picture = Picture::try_from(of.value).map(|picture| picture.lying(fit));
             if let (Some(gives), Ok(picture)) = (gives.as_mut(), &picture) {
                 gives(&target, Picture::clone(picture));
             }
@@ -1830,6 +1831,7 @@ mod tests {
                 texels: crate::Texels::Float(vec![grey]),
             },
             is_shown,
+            fit: crate::medium::Fit::default(),
         };
         let mut screen = Screen::default();
         let mut then = |effects: Vec<Effect>| {
