@@ -126,8 +126,8 @@ def imports(program):
 
 def commands(folder, ticks=30):
     """Every program of the folder, computed by both commands."""
-    programs = sorted((folder / 'beispiele').glob('*.fuga'))
-    holds(programs, 'there is no program to compute')
+    programs = sorted(folder.glob('beispiele*/*.fuga'))
+    holds({program.parent.name for program in programs} == {'beispiele', 'beispiele-nodes'}, 'programs are missing')
     for command in ('fugator', 'fugator-gpu'):
         for program in programs:
             whose = f'{command} {program.name}'
