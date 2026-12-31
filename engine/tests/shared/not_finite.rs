@@ -64,10 +64,11 @@ const OF_PARTS: [&str; 5] = [
     "(let [s (generate (rel 1.0) (fn [q] 1.0))
            r (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev r s) p.px)) x)))] r)",
     // It stands for some ticks after the cell has kept a texel, and also where that begins anew.
-    "(reset-when (= (mod t 4) 3)
-       (let [r (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) (/ t 4)) BAD p.uv.x)))
-             s (prev r (generate (rel 1.0) (fn [q] 3.0)))]
-         (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel s p.px))))))",
+    "(let [k (/ t 4)]
+       (reset-when (= (mod t 4) 3)
+         (let [r (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) k) BAD p.uv.x)))
+               s (prev r (generate (rel 1.0) (fn [q] 3.0)))]
+           (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel s p.px)))))))",
 ];
 
 /// What the texel `p` reads of cells outside, where `x` is a number.

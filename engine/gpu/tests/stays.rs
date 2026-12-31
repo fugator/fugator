@@ -456,6 +456,11 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
             "(let [s (+ (prev s r) r) u (* 0.5 (+ s (prev u r)))] (- u s))",
             1,
         ),
+        (
+            "(let [c (generate (rel 1.0) (fn [p] (rgba (texel r p.px) p.uv.x 0.5 1.0))) s (+ (* 0.5 (prev s c)) c)
+                   u (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev u c) p.px)) (texel s p.px))))] (+ u s))",
+            1,
+        ),
     ];
     for mut gpu in gpus() {
         for (body, times) in bodies {
@@ -470,8 +475,8 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
     }
 }
 
-/// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and a cell whose name the
-/// tick reads knows what it takes.
+/// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and nothing is left for
+/// the end of the tick.
 #[test]
 fn who_waits_for_a_drawing_waits_for_all() {
     let text = "(defrecord V (pos Vec2) (color Color))
@@ -492,7 +497,7 @@ fn who_waits_for_a_drawing_waits_for_all() {
             gpu.handed_over() - begun
         };
         let [four, five] = [in_ticks(4), in_ticks(5)];
-        assert_eq!(five - four, 2);
+        assert_eq!(five - four, 1);
     }
 }
 
