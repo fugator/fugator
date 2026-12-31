@@ -296,7 +296,10 @@ var<private> further: u32;
 // The bits that the target has in this texel, of this of all its parts.
 fn before(part: u32, lane: u32) -> u32 {
   let at = given[12] + 2u * (part + further);
-  return given[given[at] + lane * given[at + 1u]];
+  let word = given[at] + lane * given[at + 1u];
+  if given[at + 1u] == 0u { return given[word]; }
+  if further == 0u { return raster0[word]; }
+  return raster1[word];
 }
 
 // A number that is not finite no step here computes with: the CPU draws then.

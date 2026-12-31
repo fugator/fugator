@@ -315,6 +315,7 @@ impl Chosen {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
+    pub(crate) wholes: Vec<Range<usize>>,
 }
 
 /// Who needs the value of a step, and under which condition: a step, in the texels in which it is
@@ -332,6 +333,12 @@ impl Kernel {
     /// The steps in the order in which they can be computed.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The numbers of those rasters from outside that are the parts of one, such as the channels of a picture. Most of the
+    /// time the same pass of a device has given all of them, and then they lie there side by side.
+    pub fn wholes(&self) -> &[Range<usize>] {
+        &self.wholes
     }
 
     /// The steps whose values it gives for a texel, and its notes.

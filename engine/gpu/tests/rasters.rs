@@ -268,14 +268,17 @@ fn every_place_is_the_same_on_the_gpu() {
     }
 }
 
-/// A raster that a kernel gets more than once goes to the GPU once: five of this size would not fit
+/// A raster of the CPU that a kernel gets more than once goes to the GPU once: five of this size would not fit
 /// into the largest buffer that every device has to take (`README.md`).
 #[test]
 fn a_raster_goes_up_once() {
     for mut gpu in gpus() {
-        let text = "(let [a (generate (vox 3840 2160 1) (fn [p] p.uvw.x))] (+ a a a a a))";
-        let outcome = run_on(&Program::new(text), &Recording::ticks(1), &mut gpu);
+        let text = "(let [a (fill (pixels 3840 2160) 0.5) s (+ a a a a a)] (texel s (ivec2 9 9)))";
+        let recording = Recording::ticks(1);
+        let outcome = run_on(&Program::new(text), &recording, &mut gpu);
         assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        let texels = 3840 * 2160;
+        assert_eq!(gpu.travelled().up / (4 * texels), 1);
     }
 }
 

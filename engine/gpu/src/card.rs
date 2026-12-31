@@ -15,7 +15,10 @@ use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
+use crate::own;
+use crate::pass::OF_EACH;
 use crate::standing::Standing;
+use crate::wgsl::Shader;
 
 /// Who asks the device for work, and every raster that lies there, share this.
 pub(crate) struct Card {
@@ -24,8 +27,8 @@ pub(crate) struct Card {
     /// Why the device is gone, once it is.
     lost: Arc<OnceLock<String>>,
     counts: Mutex<Counts>,
-    /// How the buffers of every kernel lie.
-    pub(crate) layout: wgpu::BindGroupLayout,
+    /// How the buffers of a shader lie that has none of its own for rasters, then of one with one, and so on.
+    pub(crate) layouts: Vec<wgpu::BindGroupLayout>,
     made: Mutex<Made>,
     waiting: Mutex<Waiting>,
     standing: Mutex<Standing>,
@@ -106,8 +109,8 @@ const MOST_AT_ONCE: u64 = 1 << 28;
 /// The shaders that are compiled.
 #[derive(Default)]
 struct Made {
-    /// Those that lie as `layout` says, each by its text.
-    pipelines: HashMap<String, wgpu::ComputePipeline>,
+    /// Those that lie as `layouts` says.
+    pipelines: HashMap<Shader, wgpu::ComputePipeline>,
     /// What makes words of a channel of a picture that came from outside, once there was one.
     unpacks: Option<wgpu::ComputePipeline>,
 }
@@ -211,16 +214,24 @@ impl Card {
             },
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("kernel"),
-            entries: &[buffer(0, true), buffer(1, false), buffer(2, false)],
+        let first: [_; OF_EACH] = [buffer(0, true), buffer(1, false), buffer(2, false)];
+        let most = device.limits().max_storage_buffers_per_shader_stage as usize;
+        let most = most.saturating_sub(first.len()).min(own::MOST);
+        let layouts = (0..=most).map(|own| {
+            let own = (first.len()..first.len() + own).map(|binding| buffer(binding as u32, true));
+            let entries: Vec<_> = first.into_iter().chain(own).collect();
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("kernel"),
+                entries: &entries,
+            })
         });
+        let layouts = layouts.collect();
         Arc::new(Card {
             device,
             queue,
             lost,
             counts: Mutex::default(),
-            layout,
+            layouts,
             made: Mutex::default(),
             waiting: Mutex::default(),
             standing: Mutex::default(),
@@ -228,25 +239,30 @@ impl Card {
         })
     }
 
+    /// How many buffers of its own a shader can have for rasters.
+    pub(crate) fn most_own(&self) -> usize {
+        self.layouts.len() - 1
+    }
+
     fn made(&self) -> MutexGuard<'_, Made> {
         self.made.lock().expect("nothing breaks down with it")
     }
 
     /// The pipeline of this shader, which is compiled where it is not yet.
-    pub(crate) fn pipeline(&self, shader: &str) -> wgpu::ComputePipeline {
+    pub(crate) fn pipeline(&self, shader: &Shader) -> wgpu::ComputePipeline {
         let known = self.made().pipelines.get(shader).cloned();
         known.unwrap_or_else(|| {
             let pipeline = self.compiled(shader);
-            self.has_compiled(shader.to_string(), pipeline.clone());
+            self.has_compiled(shader.clone(), pipeline.clone());
             pipeline
         })
     }
 
-    pub(crate) fn knows(&self, shader: &str) -> bool {
+    pub(crate) fn knows(&self, shader: &Shader) -> bool {
         self.made().pipelines.contains_key(shader)
     }
 
-    pub(crate) fn has_compiled(&self, shader: String, pipeline: wgpu::ComputePipeline) {
+    pub(crate) fn has_compiled(&self, shader: Shader, pipeline: wgpu::ComputePipeline) {
         let known = &mut self.made().pipelines;
         if known.len() >= MOST_PIPELINES {
             known.clear();
@@ -267,24 +283,35 @@ impl Card {
         })
     }
 
+    /// How many shaders are compiled.
+    #[cfg(test)]
+    pub(crate) fn shaders(&self) -> usize {
+        self.made().pipelines.len()
+    }
+
     /// Computes with other shaders in the place of those that it has compiled.
     #[cfg(test)]
     pub(crate) fn takes_instead(&self, other: impl Fn(&str) -> String) {
         for (shader, pipeline) in &mut self.made().pipelines {
-            *pipeline = self.compiled(&other(shader));
+            *pipeline = self.compiled(&Shader {
+                text: other(&shader.text),
+                ..*shader
+            });
         }
     }
 
     /// The pipeline of a shader.
-    pub(crate) fn compiled(&self, shader: &str) -> wgpu::ComputePipeline {
-        let Card { device, layout, .. } = self;
+    pub(crate) fn compiled(&self, shader: &Shader) -> wgpu::ComputePipeline {
+        let Card {
+            device, layouts, ..
+        } = self;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("kernel"),
-            source: wgpu::ShaderSource::Wgsl(shader.into()),
+            source: wgpu::ShaderSource::Wgsl(shader.text.as_str().into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("kernel"),
-            bind_group_layouts: &[Some(layout)],
+            bind_group_layouts: &[Some(&layouts[shader.own])],
             immediate_size: 0,
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -597,8 +624,8 @@ impl Card {
         self.has_travelled(bytes.len() as u64, 0);
     }
 
-    /// Writes these numbers of binary16 there, two to a word, from its beginning on, before the next work begins.
-    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, numbers: &[u16]) {
+    /// Writes these numbers of binary16 there, two to a word, from this word on, before the next work begins.
+    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, first: usize, numbers: &[u16]) {
         let (pairs, last) = numbers.as_chunks();
         let last = last.first().map(|&last| [last, 0]);
         let of = |[one, other]: [u16; 2]| u32::from(one) | u32::from(other) << 16;
@@ -607,7 +634,7 @@ impl Card {
         let Some(size) = wgpu::BufferSize::new(all as u64) else {
             return;
         };
-        let there = self.queue.write_buffer_with(to, 0, size);
+        let there = self.queue.write_buffer_with(to, 4 * first as u64, size);
         let mut there = there.expect("the buffer takes them");
         copy(pairs, |pair| of(pair).to_le_bytes(), there.slice(..bytes));
         copy(
@@ -991,8 +1018,9 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
-        self.there.is_on(card)
+    /// Whether they lie on this device and are not gone.
+    pub(crate) fn are_on(&self, card: &Arc<Card>) -> bool {
+        self.there.is_on(card) && !self.are_gone()
     }
 
     /// Whether they went with the device, or never came as it found no memory.

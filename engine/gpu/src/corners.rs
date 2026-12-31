@@ -9,7 +9,7 @@ use fugator::kernel::{Kind, Refusal};
 
 use crate::card::{Card, OnTheCard, Words};
 use crate::pass::{Stage, refused, slice_of};
-use crate::wgsl;
+use crate::wgsl::{self, Shader};
 
 /// How many numbers a lane goes through that adds up or sorts: `SOME` in `order.wgsl`.
 const SOME: usize = 256;
@@ -27,7 +27,7 @@ const STAGES: [&str; 8] = [
 ];
 
 /// All shaders that it needs.
-pub(crate) fn shaders() -> impl Iterator<Item = String> {
+pub(crate) fn shaders() -> impl Iterator<Item = Shader> {
     STAGES.iter().map(|stage| wgsl::stage(stage))
 }
 
@@ -183,7 +183,7 @@ pub(crate) fn made(
     stages.push(alone("begin_lists", tiles + 1, sorted, of_digits));
     stages.push(alone("write_lists", room, sorted, of_digits));
 
-    let brought = card.brought(&rasters)?;
+    let brought = card.brought(rasters.iter().map(|&(of, _)| of))?;
     let mut rasters = rasters;
     for (place, texels) in &brought {
         rasters[*place].0 = slice_of(texels);
