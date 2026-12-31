@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::containers::menu::{MenuButton, MenuConfig};
@@ -36,6 +36,7 @@ use crate::sheet::{Over, Sheet};
 use crate::text::{Text, called};
 use crate::texts::{self, Words, plain, written};
 use crate::thrown::Thrown;
+use crate::versions::Versions;
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -161,6 +162,8 @@ pub struct Desk {
     sheet: Sheet,
     /// Its text.
     text: Text,
+    /// What it was before.
+    before: Versions,
     /// Where its picture goes on the wall.
     mapper: Mapper,
     /// What was told of it until now.
@@ -388,6 +391,7 @@ impl Desk {
             size,
             sheet,
             text: Text::default(),
+            before: Versions::default(),
             mapper: Mapper::default(),
             log: Log::new(),
             versions: 0,
@@ -459,6 +463,16 @@ impl Desk {
     /// Which part of its picture goes where on the wall is kept in this file.
     pub fn keeps_mapping_in(&mut self, file: PathBuf) {
         self.mapper.keeps_in(file);
+    }
+
+    /// Versions of this program are kept beside it, each of which has performed for so long.
+    pub fn keeps_versions(&mut self, program: &Path, stands: Duration) {
+        self.before = Versions::of(program, stands);
+    }
+
+    /// Whether something of these versions is still to be read or written.
+    pub fn reads_versions(&self) -> bool {
+        self.before.is_busy()
     }
 
     /// The picture is that of this output; none before the program gave one.
@@ -601,6 +615,7 @@ impl Desk {
         if latest.version == self.versions {
             self.sheet.runs(latest.seen.clone());
             self.cues.stand(&latest.seen.cues);
+            self.before.sees(latest.picture.as_ref());
         }
         self.cues.sees(latest.number);
         self.latest = Some(Seen {
@@ -779,6 +794,8 @@ impl Desk {
             }
             Told::Kept { reason, findings } => {
                 (self.findings, self.kept) = (findings, Some(reason));
+                // Its files stand there though it does not perform.
+                self.before.compares();
             }
             Told::Stops(reason) => {
                 let mut says = format!("the engine stops: {}", in_words(&reason));
@@ -830,6 +847,7 @@ impl Desk {
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
     fn has(&mut self, project: &Project) {
         self.text.has(project);
+        self.before.performs(project);
         let (text, size) = (project.text(), self.size);
         let faces = Faces::from(project.font());
         // What breaks down in here breaks down in the performance, too, which says so.
@@ -877,6 +895,7 @@ impl Desk {
             self.is_alone = !self.is_alone;
         }
         self.learning.begins();
+        self.before.hears(ui.ctx());
         let asked = self.shows_all(areas, ui);
         self.learning.ends();
         asked
@@ -910,6 +929,7 @@ impl Desk {
         let moves_nothing = self.faders.is_empty() && presses_nothing;
         let mut seen = Area::ALL.to_vec();
         seen.retain(|area| *area != Area::Controls || !moves_nothing);
+        seen.retain(|area| *area != Area::Versions || self.before.is_there());
         seen.retain(|area| *area != Area::Cues || !self.cues.is_empty());
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
         let mut goes = None;
@@ -936,6 +956,7 @@ impl Desk {
                         ui.ctx().request_repaint();
                     }
                 }
+                Area::Versions => self.before.show(self.picture, ui),
                 Area::Picture => self.sees(ui),
                 Area::Mapping => {
                     let wall = self.wall();

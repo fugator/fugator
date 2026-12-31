@@ -1045,6 +1045,7 @@ src/bytes.rs          values as bytes, for what an island leaves to the next sta
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
 src/learn.rs          which control of a MIDI device someone turns, for a window in which one says what it moves
+src/versions.rs       what a program was before, beside it on the disk, and the way back
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
 src/play.rs           a program that runs on while values and new versions come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out

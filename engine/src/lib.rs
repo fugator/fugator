@@ -130,6 +130,7 @@ pub mod touch;
 pub mod typeface;
 pub mod unfinished;
 mod unicode;
+pub mod versions;
 pub mod wall;
 mod zone;
 
