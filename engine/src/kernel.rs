@@ -13,6 +13,7 @@
 //! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
 
 use std::any::Any;
+use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
@@ -923,15 +924,16 @@ impl Default for Blocks {
 pub(crate) enum By<'d> {
     /// The CPU, some of them in blocks.
     Cpu(Blocks),
-    /// A device, and what a program has on the GPU beside them.
-    Device(&'d mut (dyn Device + 'static)),
+    /// A device, and what a program has on the GPU beside them. Who makes a kernel for it may have it compute another one
+    /// before.
+    Device(RefCell<&'d mut (dyn Device + 'static)>),
 }
 
 impl<'d> By<'d> {
     /// This device, or the CPU where there is none.
     pub(crate) fn of(device: Option<&'d mut (dyn Device + 'static)>) -> Self {
         match device {
-            Some(device) => By::Device(device),
+            Some(device) => By::Device(RefCell::new(device)),
             None => By::Cpu(Blocks::default()),
         }
     }
@@ -940,7 +942,18 @@ impl<'d> By<'d> {
     pub(crate) fn again(&mut self) -> By<'_> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
-            By::Device(device) => By::Device(*device),
+            By::Device(device) => By::Device(RefCell::new(&mut **device.get_mut())),
+        }
+    }
+
+    /// The same for whoever has it for a shorter time, such as the threads of a scope.
+    pub(crate) fn shorter<'s>(self) -> By<'s>
+    where
+        'd: 's,
+    {
+        match self {
+            By::Cpu(blocks) => By::Cpu(blocks),
+            By::Device(device) => By::Device(RefCell::new(device.into_inner())),
         }
     }
 
@@ -948,7 +961,7 @@ impl<'d> By<'d> {
     pub(crate) fn timed(&mut self) -> Vec<Timed> {
         match self {
             By::Cpu(_) => Vec::new(),
-            By::Device(device) => device.timed(),
+            By::Device(device) => device.get_mut().timed(),
         }
     }
 
@@ -956,14 +969,14 @@ impl<'d> By<'d> {
     pub(crate) fn tells_time(&self) -> bool {
         match self {
             By::Cpu(_) => false,
-            By::Device(device) => device.tells_time(),
+            By::Device(device) => device.borrow().tells_time(),
         }
     }
 
     pub(crate) fn meter(&self) -> Meter {
         match self {
             By::Cpu(_) => Meter::default(),
-            By::Device(device) => device.meter(),
+            By::Device(device) => device.borrow().meter(),
         }
     }
 
@@ -971,11 +984,19 @@ impl<'d> By<'d> {
         matches!(self, By::Device(_))
     }
 
+    /// The device for whoever knows that there is one.
+    pub(crate) fn device(&self) -> RefMut<'_, &'d mut (dyn Device + 'static)> {
+        match self {
+            By::Device(device) => device.borrow_mut(),
+            By::Cpu(_) => unreachable!("a device computes it"),
+        }
+    }
+
     /// Whether the pictures of files and cameras stay as they came ([`Device::takes_channels`]).
     pub(crate) fn takes_channels(&self) -> bool {
         match self {
             By::Cpu(_) => false,
-            By::Device(device) => device.takes_channels(),
+            By::Device(device) => device.borrow().takes_channels(),
         }
     }
 

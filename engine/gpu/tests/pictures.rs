@@ -18,8 +18,8 @@ use fugator::{Finding, Outcome, Program, Size, Tick};
 use fugator_gpu::Compared;
 use gpus::gpus;
 
-/// More texels than there are finite numbers of binary16, and an odd count of them.
-const SIZE: [u32; 2] = [257, 249];
+/// More texels than there are finite numbers of binary16, and an odd count of them: so many that the GPU adds them together.
+const SIZE: [u32; 2] = [257, 257];
 
 /// A picture in which every finite number of binary16 stands, in each channel and in each picture of a film elsewhere.
 struct Every(usize);
@@ -203,6 +203,10 @@ const BODIES: &[(&str, u64)] = &[
     ),
     // The CPU alone reads it.
     ("(texel c (ivec2 256 248))", 0),
+    ("(+ (texel c (ivec2 256 248)) (sample c (vec2 0.3 0.6)))", 0),
+    // For it alone the GPU takes them together.
+    ("(mean c.g :else 0.0)", 2),
+    ("(+ (mean c :else (rgba 0.0 0.0 0.0 0.0)) (sum c))", 4),
 ];
 
 /// FILE-28, RASTER-50, GPU-09: a GPU reads in a picture what the CPU reads there, to the bit. Of a picture that stays it

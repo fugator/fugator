@@ -193,7 +193,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    fn int(&mut self, n: usize) -> Result<usize, &'static str> {
+    pub(super) fn int(&mut self, n: usize) -> Result<usize, &'static str> {
         let n = i32::try_from(n).expect("far fewer elements");
         self.push(Step::Literal(Scalar::Int(n)))
     }
