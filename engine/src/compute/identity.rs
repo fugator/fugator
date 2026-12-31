@@ -93,6 +93,22 @@ impl Walk<'_, '_, '_> {
         before_the_salts(bits_of(site), self.turn.since)
     }
 
+    /// The call site of the first of these calls, each of which lies in the next one, the last one in this instance.
+    fn site_of_the_first(&self, calls: &[usize], instance: usize) -> Result<String, &'static str> {
+        let parts = calls.iter().map(|&call| self.site(call));
+        self.site_behind(instance, parts.collect::<Result<_, _>>()?)
+    }
+
+    /// What is mixed before the arguments of the call that has this site ([`Walk::site_of_the_first`]).
+    pub(super) fn before_the_salts_of(
+        &self,
+        calls: &[usize],
+        instance: usize,
+    ) -> Result<Hash, &'static str> {
+        let site = self.site_of_the_first(calls, instance)?;
+        Ok(self.before_the_salts(&site))
+    }
+
     /// What is mixed before the arguments of this call; nothing for a `hash`.
     pub(super) fn before_its_salts(
         &self,
@@ -116,9 +132,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let nodes = self.arguments(id);
-        if let Some(rasters) =
-            self.over_rasters(&Texel::Made(maker, at), (instance, nodes), &active)?
-        {
+        if let Some(rasters) = self.over_rasters(&Texel::Made(maker, at), (at, nodes), &active)? {
             return Ok(rasters);
         }
         // An `Id` holds its arguments, and the others go through each byte of a text.
@@ -188,24 +202,31 @@ impl Walk<'_, '_, '_> {
 
 impl Builder<'_, '_, '_, '_> {
     /// The call site of a call in a body, as [`Walk::call_site`].
-    fn call_site(&self, (mut body, id): At) -> Result<String, &'static str> {
-        let mut parts = vec![self.walk.site(id)?];
-        let instance = loop {
+    fn call_site(&self, at: At) -> Result<String, &'static str> {
+        let (calls, instance) = self.way_out(at)?;
+        self.walk.now().site_of_the_first(&calls, instance)
+    }
+
+    /// The way from a call in a body to the call site of what is around the delegate, as [`Walk::call_site`] goes it: the
+    /// calls, and the instance there.
+    fn way_out(&self, (mut body, id): At) -> Result<(Vec<usize>, usize), &'static str> {
+        let mut calls = vec![id];
+        loop {
             let of = &self.bodies[body];
             match (of.call, of.around) {
                 (Some(Caller::Body((caller, call))), _) => {
-                    parts.push(self.walk.site(call)?);
+                    calls.push(call);
                     body = caller;
                 }
                 (Some(Caller::Outside((instance, call))), _) => {
-                    parts.push(self.walk.site(call)?);
-                    break instance;
+                    calls.push(call);
+                    self.walk.now();
+                    return Ok((calls, instance));
                 }
                 (None, Around::Body(around)) => body = around,
-                (None, Around::Outside(instance, _)) => break instance,
+                (None, Around::Outside(instance, _)) => return Ok((calls, instance)),
             }
-        };
-        self.walk.site_behind(instance, parts)
+        }
     }
 
     /// `random`, `random2`, `random3`, `hash` or `hash-float` over these arguments. What the first three have
@@ -218,13 +239,14 @@ impl Builder<'_, '_, '_, '_> {
     ) -> Result<Held, &'static str> {
         let before = match maker {
             Maker::Random | Maker::RandomVector(_) if self.fed.is_some() => {
-                let site = bits_of(&self.call_site(at)?);
-                let before = self.walk.before_the_salts(&self.call_site(at)?);
-                let hash = self.salts_of_a_sample(site, before.int())?;
+                let site = self.call_site(at)?;
+                let before = self.walk.now().before_the_salts(&site);
+                let hash = self.salts_of_a_sample(bits_of(&site), before.int())?;
                 return self.mixed_after(hash, maker, args);
             }
             Maker::Random | Maker::RandomVector(_) => {
-                Some(self.walk.before_the_salts(&self.call_site(at)?))
+                let (calls, instance) = self.way_out(at)?;
+                Some(self.ask_for_salts(at.0, calls, instance)?)
             }
             _ => None,
         };
@@ -234,7 +256,7 @@ impl Builder<'_, '_, '_, '_> {
     /// The same behind what is mixed before the arguments.
     pub(super) fn mixed_behind(
         &mut self,
-        before: Option<Hash>,
+        before: Option<Held>,
         maker: Maker,
         args: &[Held],
     ) -> Result<Held, &'static str> {
@@ -242,10 +264,7 @@ impl Builder<'_, '_, '_, '_> {
             return Err(NO_KERNEL);
         }
         let hash = match before {
-            Some(before) => {
-                let before = self.outside(Scalar::Int(before.int()))?;
-                self.number(&before)?
-            }
+            Some(before) => self.number(&before)?,
             None => self.push(Step::Literal(Scalar::Int(0)))?,
         };
         self.mixed_after(hash, maker, args)

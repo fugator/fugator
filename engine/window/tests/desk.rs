@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
 use fugator::mapping::{Beam, Mapping, Side, Surface, beside};
+use fugator::medium::Fit;
 use fugator::mode::Mode;
-use fugator::picture::Picture;
+use fugator::picture::{Format, Picture};
 use fugator::play::{Held, Host, Incoming, OnCue, Seen, play};
 use fugator::project::{File, Project};
 use fugator::shown::shown_value;
@@ -61,6 +62,8 @@ struct Table {
     areas: Areas,
     texts: Vec<(String, Rect)>,
     pictures: Vec<Rect>,
+    /// Where one sees something of the last of them.
+    sees: Rect,
     /// The words of its graph.
     graph: Vec<(String, Rect)>,
     /// The number of the last tick.
@@ -73,25 +76,7 @@ impl Table {
         context.set_fonts(fugator_window::of_this_computer().unwrap());
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
         desk.hears(News::Begins(project(program)));
-        let texels = Texels::Float(vec![0.5; 32]);
-        let size = vec![8, 4];
-        let picture = Picture::of(&Value::Raster { size, texels }).unwrap();
-        desk.takes(&Latest {
-            number: 1,
-            shown: Shown {
-                value: None,
-                effects: Vec::new(),
-                picture: None,
-                no_picture: None,
-                is_dark: false,
-                given: None,
-            },
-            sees: Some(picture.size()),
-            picture: Some(picture),
-            late: 0,
-            seen: Arc::default(),
-            version: 1,
-        });
+        desk.takes(&latest(1, Fit::Contain));
         let mut table = Table {
             number: 1,
             context,
@@ -99,6 +84,7 @@ impl Table {
             areas: Areas::default(),
             texts: Vec::new(),
             pictures: Vec::new(),
+            sees: Rect::NOTHING,
             graph: Vec::new(),
         };
         table.settles();
@@ -129,7 +115,11 @@ impl Table {
                 continue;
             }
             texts(&of.shape, &mut self.texts);
+            let count = self.pictures.len();
             pictures(&of.shape, &mut self.pictures);
+            if self.pictures.len() > count {
+                self.sees = of.clip_rect.intersect(self.pictures[count]);
+            }
         }
         output.drop_without_applying_deltas();
         asked
@@ -261,6 +251,30 @@ fn texts(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
         }
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|of| texts(of, into)),
         _ => {}
+    }
+}
+
+/// A tick whose picture has 8 times 4 texels and lies so on its output.
+fn latest(number: usize, fit: Fit) -> Latest {
+    let texels = Texels::Float(vec![0.5; 32]);
+    let size = vec![8, 4];
+    let picture = Picture::of(&Value::Raster { size, texels }).unwrap();
+    let picture = picture.lying(fit);
+    Latest {
+        number,
+        shown: Shown {
+            value: None,
+            effects: Vec::new(),
+            picture: None,
+            no_picture: None,
+            is_dark: false,
+            given: None,
+        },
+        sees: Some(picture.format()),
+        picture: Some(picture),
+        late: 0,
+        seen: Arc::default(),
+        version: 1,
     }
 }
 
@@ -1420,6 +1434,54 @@ fn a_finger_on_the_picture_is_for_the_program() {
     assert_eq!(table.touched(TouchPhase::Started, at), None);
 }
 
+/// RASTER-27, DEVICE-33: whether the picture lies in its area as a whole, over all of it or drawn out, a finger is on the texel
+/// that is seen there. What is cut off is not there for a finger, and lies over no other area. While another picture goes over
+/// into it, what the window draws fills the place, and the finger is on the same texel.
+#[test]
+fn a_finger_is_on_the_texel_that_is_seen_there() {
+    let mut table = Table::new(PROGRAM);
+    for is_alone in [false, true] {
+        if is_alone {
+            table.types(ALONE);
+        }
+        table.desk.takes(&latest(2, Fit::Stretch));
+        table.settles();
+        // That fills it.
+        let place = table.sees;
+        assert_eq!(table.picture(), place);
+        for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+            table.desk.takes(&latest(2, fit));
+            table.settles();
+            let (whole, sees) = (table.picture(), table.sees);
+            assert!(place.contains_rect(sees), "{fit:?}");
+            assert_eq!(sees == place, fit != Fit::Contain, "{fit:?}");
+            assert_eq!(whole == sees, fit != Fit::Cover, "{fit:?}");
+            let sides = whole.size() / Vec2::new(8.0, 4.0);
+            assert!(fit == Fit::Stretch || (sides.x - sides.y).abs() < 0.5);
+            let pixels = place.size().round();
+            assert_eq!(table.desk.place(), Some([pixels.x as u32, pixels.y as u32]));
+            for fades in [false, true] {
+                if fades {
+                    let fades = latest(2, Fit::Stretch).picture.unwrap();
+                    table.desk.shows(&fades, latest(2, fit).sees.unwrap());
+                    table.settles();
+                    assert_eq!(table.picture(), place);
+                }
+                for (x, y) in (0..32).map(|k| (k % 8, k / 8)) {
+                    let at = whole.min + sides * Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let on = table.touched(TouchPhase::Started, at);
+                    let on = on.map(|of| match of {
+                        Touched::Down { at, .. } => at.at.map(f64::floor),
+                        of => panic!("{of:?}"),
+                    });
+                    let there = sees.contains(at).then_some([x, y].map(f64::from));
+                    assert_eq!(on, there, "{fit:?}, alone: {is_alone}, fades: {fades}");
+                }
+            }
+        }
+    }
+}
+
 /// The picture goes to another screen, to a window of its own, and comes back; the desk says where it is, how many
 /// pictures come there, and when that screen is gone.
 #[test]
@@ -1583,7 +1645,10 @@ impl Table {
                 is_dark,
             },
             picture: None,
-            sees: Some((8, 4)),
+            sees: Some(Format {
+                size: [8, 4],
+                fit: Fit::Contain,
+            }),
             late: 0,
             seen: Arc::new(Seen {
                 cues,

@@ -97,12 +97,10 @@ mod unknown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::sync::Arc;
 
 use crate::bare::Numbers;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
-use crate::column::Names;
 use crate::effect::Goal;
 use crate::healed::Named;
 use crate::identity::Maker;
@@ -1101,19 +1099,6 @@ impl Scoped {
         nodes.filter(|&node| wanted(&self.roles[node])).collect()
     }
 
-    /// Takes over the names of the types that the programs before it define alike, so that a value of
-    /// one is a value of the other, and adds those that none of them has.
-    pub(crate) fn name_as(&mut self, before: &mut Vec<Arc<Names>>) {
-        let mut own = Vec::new();
-        for of in &mut self.types {
-            match before.iter().find(|&names| *names == of.names) {
-                Some(names) => of.names = Arc::clone(names),
-                None => own.push(Arc::clone(&of.names)),
-            }
-        }
-        before.append(&mut own);
-    }
-
     /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and
     /// no declaration (TICK-05).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
@@ -1334,8 +1319,6 @@ enum Step {
     Group(usize, usize, Context),
     /// A line of a group of this `states`.
     Line(usize, usize, Context),
-    /// What stands in this Control is behind, and how often the walk had met something undetermined before.
-    Declared(usize, usize),
 }
 
 /// A form that binds names, while the walk is in it.
@@ -1486,7 +1469,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.pure -= 1;
                 }
                 Step::Elements(node, context) => self.elements(node, context),
-                Step::Declared(control, opened) => self.declared_control(control, opened),
                 Step::Group(node, states, context) => {
                     self.group_of_states(node, states, context);
                 }
@@ -1854,13 +1836,10 @@ pub(crate) fn resolve_beside(
     walk.through(&HashSet::new());
     // What the name of a definition means that the checker does not meet, only its uses say.
     let mut unmet = walk.unmet_definitions();
-    let unmet_instances = walk.unmet_instances();
-    if !unmet_instances.is_empty() || !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
-        unmet = &unmet | &unmet_instances;
+    unmet.extend(walk.unmet_instances());
+    if !unmet.is_empty() {
         walk = new(walk.definitions.in_patterns);
         walk.through(&unmet);
-    } else {
-        unmet.clear();
     }
     // What a step is for its sequence, only the whole program says.
     let sequences = walk.out.sequences(tree);

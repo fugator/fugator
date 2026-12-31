@@ -4,7 +4,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
-use super::{Change, Kept, Refusal, Splice, ways};
+use super::without::declared_by_a_chain;
+use super::{Change, Kept, Own, Refusal, Splice, ways};
 use crate::block::divides;
 use crate::leaf::{self, Kind};
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point, keeps_or_begins};
@@ -96,6 +97,8 @@ pub(super) struct Draft<'t, 'a> {
     pub(super) text: &'a str,
     pub(super) tree: &'t Tree<'a>,
     pub(super) meanings: &'t Meanings<'t, 'a>,
+    /// The words that a `use` brings into this module, in what is new, too.
+    pub(super) brought: &'t HashSet<String>,
     /// Every comment, without the end of its line.
     pub(super) comments: Vec<Range<usize>>,
     /// The comments that the gesture takes away.
@@ -104,6 +107,8 @@ pub(super) struct Draft<'t, 'a> {
     pub(super) words: HashSet<String>,
     /// The call that is dissolved: its state goes to the copy.
     pub(super) dissolved: Option<usize>,
+    /// Whether a `let` goes with the only expression in it, where that is deleted beside others.
+    pub(super) takes_along: bool,
     /// The `let` whose only binding goes.
     emptied: Option<usize>,
     cuts: Vec<Cut>,
@@ -128,16 +133,18 @@ pub(super) fn words(tree: &Tree<'_>) -> impl Iterator<Item = String> {
 }
 
 impl<'t, 'a> Draft<'t, 'a> {
-    pub(super) fn new(text: &'a str, meanings: &'t Meanings<'t, 'a>) -> Self {
-        let tree = meanings.tree();
+    pub(super) fn new(own: &'t Own<'a>, meanings: &'t Meanings<'t, 'a>) -> Self {
+        let (text, tree) = (own.text, meanings.tree());
         Draft {
             text,
             tree,
             meanings,
+            brought: &own.brought,
             comments: read::comments(text, tree),
             dropped: Vec::new(),
             words: words(tree).collect(),
             dissolved: None,
+            takes_along: false,
             emptied: None,
             cuts: Vec::new(),
             bindings: Vec::new(),
@@ -394,7 +401,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     }
 
     /// Whether a `let` binds this name.
-    fn binds(&self, form: usize, text: &str) -> bool {
+    pub(super) fn binds(&self, form: usize, text: &str) -> bool {
         let pairs = self.pairs(form);
         let mut names = pairs.iter().flat_map(|&(of, _)| self.meanings.names_in(of));
         names.any(|name| self.tree.leaf(name) == Some(text))
@@ -603,7 +610,13 @@ impl<'t, 'a> Draft<'t, 'a> {
         }
         match slot {
             Slot::Result | Slot::Top => {
-                let alike = |&&k: &&usize| self.meanings.slot(k) == slot;
+                // MOD-25: a declaration can be written as a chain, too.
+                let declares = |k: usize| {
+                    let is_a_chain = slot == Slot::Top && self.tree.head(k) == Some("|>");
+                    let is_one = || declared_by_a_chain(self.text, &self.range(k)).is_some();
+                    k != node && is_a_chain && is_one()
+                };
+                let alike = |&&k: &&usize| self.meanings.slot(k) == slot && !declares(k);
                 around.iter().filter(alike).copied().collect()
             }
             Slot::Body { first, last } => around[first..=last].to_vec(),
@@ -759,6 +772,8 @@ impl<'t, 'a> Draft<'t, 'a> {
                 definition
                     .is_some_and(|form| seen.insert(form) && self.hangs_on_its_context(form, seen))
             }
+            // MOD-11
+            Some((name, _)) if self.meanings.is_hidden(k, name) => false,
             // The others are since the last time that it ran (EVERY-07).
             Some((name, _)) => {
                 keeps_or_begins(name)
@@ -769,6 +784,14 @@ impl<'t, 'a> Draft<'t, 'a> {
             None => false,
         };
         (node..self.tree.end(node)).any(is_one)
+    }
+
+    /// Whether a node of this text does something and gives no value where it comes in and sees what this node sees.
+    pub(super) fn will_do_something(&self, text: &str, from: usize) -> bool {
+        read::read(&in_a_let(text)).is_ok_and(|tree| {
+            let meanings = self.meanings.coming_in(&tree, self.brought, Some(from));
+            does_something(&meanings, 0)
+        })
     }
 
     /// Whether a node is an effect and gives no value: a call of one of the forms that do nothing
@@ -855,6 +878,26 @@ impl<'t, 'a> Draft<'t, 'a> {
             self.cut(end..end, [vec![next], pieces].concat());
         }
         Ok(())
+    }
+
+    /// Puts what stands in a form around one expression in it around another expression.
+    pub(super) fn put_around(&mut self, node: usize, form: usize, inner: usize) {
+        let [own, form, inner] = [node, form, inner].map(|of| self.range(of));
+        let before = form.start..inner.start;
+        let mut pieces = match self.is_broken(own.clone()) && !self.is_broken(before.clone()) {
+            true => {
+                let end = before.start + self.text[before.clone()].trim_end().len();
+                let next = Piece::Line(self.column(own.start) + 2);
+                vec![Piece::Old(before.start..end), next]
+            }
+            false => vec![Piece::Old(before)],
+        };
+        pieces.extend([Piece::Around(own.clone()), Piece::Old(inner.end..form.end)]);
+        self.cuts.push(Cut {
+            range: own,
+            pieces,
+            around: true,
+        });
     }
 
     /// Takes an effect out of its body, where others stand beside it, and says whether it did.
@@ -1015,7 +1058,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             return Err(Refusal::Divides);
         }
         let tree = read::read(&drawn.text).map_err(|_| Refusal::Unread)?;
-        let meanings = Meanings::of(&tree);
+        let meanings = Meanings::among(&tree, self.brought);
         self.names_hold(&drawn, &meanings)?;
         let moved = ways::moved(&self, &drawn, &meanings);
         let splices = drawn.replaced.iter().map(|(range, new)| Splice {
@@ -1349,6 +1392,11 @@ impl Pen<'_> {
     }
 }
 
+/// A node as the value of a `let`: on the top level a word that a capital leads declares something.
+pub(super) fn in_a_let(node: &str) -> String {
+    format!("(let [] {node}\n)")
+}
+
 /// Whether a call is of a form that has an effect and gives no value (62-effects, 91-sequences), or
 /// of one whose value is that of its last expression, and that is one.
 pub(super) fn does_something(of: &Meanings<'_, '_>, mut node: usize) -> bool {
@@ -1413,5 +1461,42 @@ fn operator_of(tree: &Tree<'_>, node: usize) -> String {
     match leaf::kind(&word) {
         Kind::Name => word,
         _ => "node".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two new names of one gesture can be written alike. Where one takes away what the other should mean there, the gesture
+    /// comes to nothing.
+    #[test]
+    fn a_new_name_does_not_take_the_place_of_another() {
+        let text = "(let [a 1] (let [b 2] (+ (* a 3) (* b 4))))";
+        let tree = read::read(text).unwrap();
+        let meanings = Meanings::of(&tree);
+        let node = |of: &str| {
+            let at = text.find(of).unwrap();
+            let is_it = |&node: &usize| tree.nodes()[node].range() == (at..at + of.len());
+            (0..tree.size()).find(is_it).unwrap()
+        };
+        let [first, second] = ["(* a 3)", "(* b 4)"].map(node);
+        let outer = Home::Let {
+            form: node(text),
+            binding: 1,
+        };
+        let inner = Home::Let {
+            form: node(&text["(let [a 1] ".len()..text.len() - 1]),
+            binding: 1,
+        };
+        let changed = |names: [&str; 2]| {
+            let own = Own::of(text, 0..text.len());
+            let mut draft = Draft::new(&own, &meanings);
+            draft.name_at(outer, first, Some(names[0]), None).unwrap();
+            draft.name_at(inner, second, Some(names[1]), None).unwrap();
+            draft.change().map(|_| ())
+        };
+        assert_eq!(changed(["x", "y"]), Ok(()));
+        assert_eq!(changed(["x", "x"]), Err(Refusal::Taken("x".to_string())));
     }
 }

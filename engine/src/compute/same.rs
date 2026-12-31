@@ -69,7 +69,7 @@ impl Builder<'_, '_, '_, '_> {
             return self.with(held, steps);
         }
         let known = args.iter().map(|arg| match &arg.what {
-            What::Same(data) => Some(Arc::clone(data)),
+            What::Same(of) => Some(Arc::clone(of.read())),
             What::Value => self.known(arg.step?).map(Arc::new),
             _ => None,
         });
@@ -111,6 +111,8 @@ impl Builder<'_, '_, '_, '_> {
                 | Step::Next(..)
                 | Step::After(..)
                 | Step::Give(..) => return None,
+                Step::Outside(k) => self.is_exact(*k),
+                Step::Side(..) => _ = self.walk.now(),
                 of => todo.extend(of.takes().into_iter().map(|(step, _)| step)),
             }
         }
@@ -136,6 +138,7 @@ impl Builder<'_, '_, '_, '_> {
             wholes: Vec::new(),
             colors: Vec::new(),
             gives_colors: Vec::new(),
+            is_for_a_cell: false,
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
@@ -164,7 +167,7 @@ impl Builder<'_, '_, '_, '_> {
     /// it hangs on what is not computed yet.
     pub(super) fn alike(&mut self, held: &Held) -> Result<Option<Data>, &'static str> {
         match &held.what {
-            What::Same(data) => return Ok(Some(Data::clone(data))),
+            What::Same(of) => return Ok(Some(Data::clone(of.read()))),
             What::Place(_) => return Err(NO_KERNEL),
             _ => {}
         }
@@ -174,7 +177,9 @@ impl Builder<'_, '_, '_, '_> {
         let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Arc::new));
         let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
         let parts = &mut parts.into_iter();
-        Ok(Some(self.walk.data_of(held, parts, 1)))
+        // The number of a keyword that the text does not have stands for another one in another tick.
+        self.walk.strangers();
+        Ok(Some(self.walk.beside().data_of(held, parts, 1)))
     }
 
     /// Whether a mark was made on the way to this value.
@@ -231,7 +236,7 @@ impl Builder<'_, '_, '_, '_> {
             Some(Slower::Inside(_)) => None,
             Some(Slower::Outside(every, lane)) => Some((every, lane)),
         };
-        let value = self.walk.one_moment(at.1, moment, slower)?;
+        let value = self.walk.now().one_moment(at.1, moment, slower)?;
         self.held_outside(&value, 0, Type::Unknown)
     }
 
@@ -271,7 +276,7 @@ impl Builder<'_, '_, '_, '_> {
             // A time. It is another one in the next tick, and the kernel the same.
             What::Same(of) => {
                 let mut hash = hash;
-                for word in words(&of.value(0)) {
+                for word in words(&of.read().value(0)) {
                     let word = self.outside(Scalar::Int(word))?;
                     let word = self.number(&word)?;
                     hash = self.push(Step::Hash(hash, word))?;

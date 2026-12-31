@@ -25,6 +25,7 @@ use std::sync::{Arc, LazyLock};
 
 use crate::desk::{Board, is_of_the_desk};
 use crate::leaf::{self, Kind};
+use crate::meaning::defines_an_operator;
 use crate::native::DEFNATIVE;
 use crate::op::Op;
 use crate::part;
@@ -580,31 +581,6 @@ impl Modules {
         self.modules[self.of(tree, top)].number
     }
 
-    /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
-    pub(crate) fn only(&self, tree: &Tree<'_>, kept: &HashSet<usize>) -> Modules {
-        let tops = tree.tops().iter().filter(|top| kept.contains(top));
-        Modules {
-            of: tops.map(|&top| self.of(tree, top)).collect(),
-            modules: self.modules.clone(),
-            are_many: self.are_many,
-            called: self.called.clone(),
-            ..Modules::default()
-        }
-    }
-
-    /// The modules of a tree that has a form on the top level for each of these nodes, in the module of that one.
-    pub(crate) fn around(&self, tree: &Tree<'_>, nodes: impl Iterator<Item = usize>) -> Modules {
-        let tops = tree.tops();
-        let around = |node: usize| tops[tops.partition_point(|&top| top <= node) - 1];
-        Modules {
-            of: nodes.map(around).map(|top| self.of(tree, top)).collect(),
-            modules: self.modules.clone(),
-            are_many: self.are_many,
-            called: self.called.clone(),
-            ..Modules::default()
-        }
-    }
-
     /// The word that means this type of the program, or one of its cases, in a line that `play` writes on what stands in the
     /// form at this node; none where no line can name it.
     pub(crate) fn word_for(&self, tree: &Tree<'_>, node: usize, name: &str) -> Option<&str> {
@@ -835,35 +811,126 @@ pub(crate) fn in_a_file(text: &str) -> Option<InAFile> {
     })
 }
 
-/// The places in the text of a program where a word with the prefix of a module of the library means what that one
-/// holds (MOD-21, MOD-23, MOD-53), and the module sees no other thing by the name alone. None where the block does not
-/// say which modules it has.
-pub(crate) fn of_the_library_in(text: &str, tree: &Tree<'_>) -> HashSet<usize> {
-    let view = View { tree };
-    let block = view.pieces(text, tree.tops()).unwrap_or_default();
-    let all: Vec<&Module<'_>> = block.iter().collect();
-    let mut out = HashSet::new();
-    for m in &all {
-        let sight = view.sight(m, &all, all.len() > 1);
+/// The places of a text at which a word means what a `use` brings into its module.
+#[derive(Default)]
+pub(crate) struct Brought {
+    /// Here a word with the prefix of a module of the library means what that one holds (MOD-21, MOD-23, MOD-53).
+    pub of_the_library: HashSet<usize>,
+    /// Here stands the bare name of something that another module of the program brings (MOD-07), or that of a case of its
+    /// behind its prefix.
+    pub of_the_program: HashSet<usize>,
+    /// Where that is a case, the names of the fields of its payload, for each whether it has one (ENUM-01).
+    pub cases: HashMap<usize, Vec<Option<String>>>,
+}
+
+/// Adds the places of a program. There are none where the block does not say which modules it has.
+pub(crate) fn brought_in(text: &str, tree: &Tree<'_>, out: &mut Brought) {
+    what_they_see(text, tree, |tree, (m, all), sight, cases| {
+        let view = View { tree };
         let holds_it = |prefix: &str, name: &str| {
             let library = sight.library.get(prefix);
             library.is_some_and(|&of| stands_in(1 << of, name)) && sight.chooses(prefix, name)
         };
+        let case_behind = |prefix: &str, name: &str| {
+            let of = sight.prefixed.get(prefix).copied().flatten()?;
+            let of = all.iter().find(|u| u.index == of)?;
+            let mut public = of.all_public();
+            let case = public.find(|of| of.name == name && of.sort == Sort::Case)?;
+            sight.chooses(prefix, name).then_some(case.node)
+        };
         for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
-            let word = tree.leaf(node).filter(|word| is_prefixed(word));
-            let Some((word, (prefix, name))) = word.and_then(|w| Some((w, w.split_once('/')?)))
-            else {
+            let Some(word) = tree.leaf(node) else {
                 continue;
             };
-            let is_another = sight.own.contains_key(word)
-                || sight.own.contains_key(name)
-                || sight.brought.contains_key(name);
-            if holds_it(prefix, name) && !is_another {
-                out.insert(tree.nodes()[node].range().start);
+            let at = tree.nodes()[node].range().start;
+            // LET-07
+            let word = view.path(node).unwrap_or(word);
+            // MOD-11: what the module defines itself comes first.
+            if sight.own.contains_key(word) {
+                continue;
+            }
+            let mut case = None;
+            if let Some(names) = sight.brought.get(word) {
+                out.of_the_program.insert(at);
+                case = names.iter().find_map(|name| cases.get(name)).copied();
+            }
+            if let Some((prefix, name)) = word.split_once('/').filter(|_| is_prefixed(word)) {
+                if holds_it(prefix, name) {
+                    out.of_the_library.insert(at);
+                }
+                case = case_behind(prefix, name);
+            }
+            let form = case.and_then(|name| tree.parent(name));
+            if let Some(form) = form.filter(|&form| tree.children(form).first() == case.as_ref()) {
+                out.of_the_program.insert(at);
+                let payload = &tree.children(form)[1..];
+                out.cases.insert(at, names_of(tree, payload));
             }
         }
+    });
+}
+
+/// For each of these modules of a text the words that a `use` brings into it from others of the program, without a prefix.
+pub(crate) fn brought_to(text: &str, modules: &[Range<usize>]) -> Vec<HashSet<String>> {
+    let mut out = vec![HashSet::new(); modules.len()];
+    let can_use = |of: &Range<usize>| text[of.clone()].contains("use");
+    if crate::block::separators(text).is_empty() || !modules.iter().any(can_use) {
+        return out;
+    }
+    // Where another module cannot be read, nobody knows what comes from it.
+    if let Ok(tree) = read::read(text) {
+        what_they_see(text, &tree, |tree, (m, _), sight, _| {
+            let begin = m
+                .forms
+                .first()
+                .map(|&form| tree.nodes()[form].range().start);
+            let is_it = |of: &Range<usize>| begin.is_some_and(|at| of.contains(&at));
+            if let Some(k) = modules.iter().position(is_it) {
+                let brought = sight.brought.keys();
+                let brought = brought.filter(|&word| !sight.own.contains_key(word));
+                out[k].extend(brought.map(|word| word.to_string()));
+            }
+        });
     }
     out
+}
+
+/// Goes through the modules of a program with what each of them sees, and with where each case stands by its name in the
+/// program.
+fn what_they_see(
+    text: &str,
+    tree: &Tree<'_>,
+    mut of: impl FnMut(&Tree<'_>, (&Module<'_>, &[&Module<'_>]), &Sight<'_>, &HashMap<String, usize>),
+) {
+    // NATIVE-23
+    let as_an_operator = |node: usize| (tree.leaf(node) == Some(DEFNATIVE)).then_some("defop");
+    let tree = &tree.of_these(tree.tops(), |node| (as_an_operator(node), Marks::default()));
+    let view = View { tree };
+    let mut block = view.pieces(text, tree.tops()).unwrap_or_default();
+    let many = block.len() > 1;
+    let signs = view.signs(&block.iter().collect::<Vec<_>>(), many);
+    without_signs(&mut block, &signs);
+    let all: Vec<&Module<'_>> = block.iter().collect();
+    let carried = all
+        .iter()
+        .flat_map(|m| m.carried.iter().map(move |of| (m, of)));
+    let cases = carried.filter(|(_, of)| of.sort == Sort::Case);
+    let cases: HashMap<String, usize> = cases
+        .map(|(m, of)| (in_program(m, of.name, of.sort, many), of.node))
+        .collect();
+    for m in &all {
+        of(tree, (m, &all), &view.sight(m, &all, many), &cases);
+    }
+}
+
+/// The names of the entries `(name T)`; one that is a type has none, as `(List T)`.
+pub(crate) fn names_of(tree: &Tree<'_>, entries: &[usize]) -> Vec<Option<String>> {
+    let name = |&entry| {
+        let head = tree.head(entry);
+        head.filter(|name| !leaf::begins_with_a_capital(name))
+    };
+    let names = entries.iter().map(name);
+    names.map(|name| name.map(str::to_string)).collect()
 }
 
 /// Whether the library has a module of this name (LIB-01).
@@ -931,6 +998,14 @@ pub(crate) fn written_out<'a>(
     Ok(tree)
 }
 
+/// Takes the own signs away from what the modules define: they hide nothing (SIGN-02).
+fn without_signs(block: &mut [Module<'_>], signs: &HashSet<usize>) {
+    for m in block {
+        m.carried.retain(|of| !signs.contains(&of.node));
+        m.nested.retain(|of| !signs.contains(&of.node));
+    }
+}
+
 /// The modules of a text, with `every` also the expressions of those behind the root.
 fn read_with(
     text: &str,
@@ -943,10 +1018,7 @@ fn read_with(
     let (forms, behind) = tree.tops().split_at(tree.tops().len() - values);
     let mut block = view.pieces(text, forms)?;
     let signs = view.signs(&reached(&block), block.len() > 1);
-    for m in &mut block {
-        m.carried.retain(|of| !signs.contains(&of.node));
-        m.nested.retain(|of| !signs.contains(&of.node));
-    }
+    without_signs(&mut block, &signs);
     let program = reached(&block);
     let many = block.len() > 1;
     let mut out = Written {
@@ -2271,11 +2343,11 @@ pub(crate) fn is_a_definition(tree: &Tree<'_>, form: usize, names_derive: bool) 
     }
 }
 
-/// Whether a `defop` in one of these forms has the name `derive`.
+/// Whether an operator in one of these forms has the name `derive`.
 pub(crate) fn names_derive(tree: &Tree<'_>, forms: &[usize]) -> bool {
     let is_its_name = |node: usize| match tree.call_of(node) {
         Some(&[head, name, ..]) => {
-            tree.leaf(head) == Some("defop") && tree.name(name) == Some("derive")
+            tree.leaf(head).is_some_and(defines_an_operator) && tree.name(name) == Some("derive")
         }
         _ => false,
     };

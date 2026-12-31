@@ -291,13 +291,14 @@ impl Screen {
     /// them.
     fn is_given(&mut self, effects: Vec<Effect>, gives: &mut Option<Gives<'_>>) -> bool {
         let mut is_given = false;
-        for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
+        for of in effects.into_iter().filter(|of| of.is_shown) {
+            let (target, fit) = (of.target, of.fit);
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             let is_of_it = is_of_it || self.is_of_a_version_before;
             if !is_of_it && gives.is_none() {
                 continue;
             }
-            let picture = value.try_into();
+            let picture = Picture::try_from(of.value).map(|picture| picture.lying(fit));
             if let (Some(gives), Ok(picture)) = (gives.as_mut(), &picture) {
                 gives(&target, Picture::clone(picture));
             }
@@ -992,6 +993,20 @@ impl Stage<'_, '_, '_, '_> {
         self.disk.show.begins(now);
     }
 
+    /// Tick `k` of `show` is the next one: when it begins. None where someone has stopped listening.
+    fn begins_with(&mut self, k: u64) -> Option<Instant> {
+        if self.failed.is_some() {
+            return None;
+        }
+        if self.since.back().is_none_or(|last| last.1 < self.ticks) {
+            self.since.push_back((k, self.ticks));
+        }
+        while self.since.get(1).is_some_and(|of| of.0 + LASTS < k) {
+            self.since.pop_front();
+        }
+        Some(self.begun? + begins_at(k).saturating_sub(self.before))
+    }
+
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
     fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
@@ -1065,6 +1080,14 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn confirms(&self) -> bool {
         self.performance.confirm
+    }
+
+    fn wants(&self) -> Option<usize> {
+        let there = match self.project.together() {
+            Some(Together::Follows(joined)) => joined.wants(),
+            _ => None,
+        };
+        there.into_iter().chain(self.performance.ticks).min()
     }
 
     fn goes_on(&mut self, islands: &[String], at: Duration) {
@@ -1221,19 +1244,9 @@ impl Host for Stage<'_, '_, '_, '_> {
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
-        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
-        let is_over = |ticks| self.ticks >= ticks && begins_at(k) >= self.lies[1];
-        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
-            return None;
-        }
-        if self.since.back().is_none_or(|last| last.1 < self.ticks) {
-            self.since.push_back((k, self.ticks));
-        }
-        while self.since.get(1).is_some_and(|of| of.0 + LASTS < k) {
-            self.since.pop_front();
-        }
+        let begins = self.begins_with(k)?;
+        let lines = self.lines_until(begins)?;
         let begun = self.begun?;
-        let lines = self.lines_until(begun + begins_at(k).saturating_sub(self.before))?;
         let mut incoming = Vec::new();
         match self.clock.line(k + self.ahead, begun) {
             Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
@@ -1416,14 +1429,6 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         if self.failed.is_some() {
-            return ControlFlow::Break(());
-        }
-        if self
-            .performance
-            .ticks
-            .is_some_and(|ticks| self.ticks >= ticks)
-        {
-            // On a quick display it comes with the same tick of `show` as the last one that was asked for.
             return ControlFlow::Break(());
         }
         self.ticks += 1;
@@ -1831,6 +1836,7 @@ mod tests {
                 texels: crate::Texels::Float(vec![grey]),
             },
             is_shown,
+            fit: crate::medium::Fit::default(),
         };
         let mut screen = Screen::default();
         let mut then = |effects: Vec<Effect>| {

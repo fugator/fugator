@@ -3,14 +3,14 @@
 //! What was copied stands by itself: it holds the words of each node, and says of each name in them whether it is one of
 //! another node that was copied, too, or comes from outside. So the text can become another one before one puts it in.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use super::draft::{Draft, Key, Piece, does_something, words};
 use super::everywhere::{Given, Roots, What};
 use super::gestures::{declared, one};
 use super::without::STAY;
-use super::{Change, Place, Refusal, in_its_module};
+use super::{Change, Own, Place, Refusal, in_its_module};
 use crate::leaf::{self, Kind};
 use crate::links::links;
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point};
@@ -78,7 +78,9 @@ impl Clip {
                 (number, (within(of), named_at.collect()))
             });
             let own: Vec<(usize, Named)> = own.collect();
-            for (number, of) in of_a_module(&text[module.clone()], &own, &given.within(module))? {
+            for (number, of) in
+                of_a_module(&Own::of(text, module.clone()), &own, &given.within(module))?
+            {
                 order.push(number);
                 copied.push(of);
             }
@@ -138,8 +140,8 @@ impl Clip {
         };
         if forms().next().is_some() {
             // All at once: one can call another one behind it.
-            let next = in_its_module(text, module, |text| {
-                drafted(text, |draft| {
+            let next = in_its_module(text, module, |own| {
+                drafted(own, |draft| {
                     forms().try_for_each(|(k, of)| draft.puts_a_form(k, of, &names))
                 })
             })?;
@@ -170,7 +172,12 @@ impl Clip {
     fn names_in(&self, text: &str) -> Result<Vec<Vec<String>>, Refusal> {
         let tree = read::read(text).map_err(|_| Refusal::Unread)?;
         let meanings = Meanings::of(&tree);
-        let mut draft = Draft::new(text, &meanings);
+        // Of this draft only the names count that are there already.
+        let own = Own {
+            text,
+            brought: HashSet::new(),
+        };
+        let mut draft = Draft::new(&own, &meanings);
         let mut names: Vec<Vec<String>> = self.copied.iter().map(|of| of.names.clone()).collect();
         let forms = || self.copied.iter().zip(0..).filter(|(of, _)| of.is_a_form);
         // No new name may be one that stands in what comes in, unless that is this one.
@@ -194,7 +201,18 @@ impl Clip {
         names: &mut [Vec<String>],
     ) -> Result<Change, Refusal> {
         // First what gives a value, and then what does something, which can read that.
-        let is_an_effect = |of: &Copied| of.binder.is_empty() && of.does_something();
+        let at = place(&change, inside)?;
+        let module = super::module_at(&change.text, at.start)?;
+        let begins = module.start;
+        let own = Own::of(&change.text, module);
+        let tree = super::gestures::alone(own.text)?;
+        let meanings = Meanings::among(&tree, &own.brought);
+        let draft = Draft::new(&own, &meanings);
+        let at = draft.standing(&(at.start - begins..at.end - begins))?;
+        let body = draft.in_the_body_of(draft.home_at(&at)?)?;
+        let is_an_effect = |of: &Copied| {
+            of.binder.is_empty() && draft.will_do_something(&of.without_names(), body)
+        };
         let (effects, values): (Vec<usize>, Vec<usize>) = (0..self.copied.len())
             .filter(|&k| !self.copied[k].is_a_form)
             .partition(|&k| is_an_effect(&self.copied[k]));
@@ -202,10 +220,10 @@ impl Clip {
         for numbers in steps.filter(|of| !of.is_empty()) {
             let at = place(&change, inside)?;
             let mut given = Vec::new();
-            let next = in_its_module(&change.text, at.start, |text| {
+            let next = in_its_module(&change.text, at.start, |module| {
                 let by = super::module_at(&change.text, at.start)?.start;
                 let own = at.start - by..at.end - by;
-                drafted(text, |draft| {
+                drafted(module, |draft| {
                     let at = draft.standing(&own)?;
                     given = draft.puts(&at, &self.copied, &numbers, names)?;
                     Ok(())
@@ -303,25 +321,26 @@ fn place(change: &Change, of: &Range<usize>) -> Result<Range<usize>, Refusal> {
 
 /// A change of the text of a module.
 fn drafted(
-    text: &str,
+    own: &Own<'_>,
     draws: impl FnOnce(&mut Draft<'_, '_>) -> Result<(), Refusal>,
 ) -> Result<Change, Refusal> {
-    let tree = super::gestures::alone(text)?;
-    let meanings = Meanings::of(&tree);
-    let mut draft = Draft::new(text, &meanings);
+    let tree = super::gestures::alone(own.text)?;
+    let meanings = Meanings::among(&tree, &own.brought);
+    let mut draft = Draft::new(own, &meanings);
     draws(&mut draft)?;
     draft.change()
 }
 
 /// Copies what stands at these bytes of a module, each under its number.
 fn of_a_module(
-    text: &str,
+    own: &Own<'_>,
     ranges: &[(usize, Named)],
     given: &Known,
 ) -> Result<Vec<(usize, Copied)>, Refusal> {
+    let text = own.text;
     let tree = super::gestures::alone(text)?;
-    let meanings = Meanings::of(&tree);
-    let draft = Draft::new(text, &meanings);
+    let meanings = Meanings::among(&tree, &own.brought);
+    let draft = Draft::new(own, &meanings);
     // What stands in the words of another one goes with that, as a stage does with one behind it.
     let mut whole = Vec::new();
     for (number, (range, named_at)) in ranges {
@@ -443,15 +462,14 @@ fn words_of(parts: &[Part], names: &[Vec<String>], columns: usize) -> String {
 }
 
 impl Copied {
-    /// Whether it gives no value.
-    fn does_something(&self) -> bool {
+    /// Its text with a hole for each name of what is copied, too, and of what it reads.
+    fn without_names(&self) -> String {
         let part = |part: &Part| match part {
             Part::Text(text) => text.clone(),
             Part::Line(_) => "\n".to_string(),
             Part::Own { .. } | Part::Outside { .. } => "_".to_string(),
         };
-        let text: String = self.text.iter().map(part).collect();
-        one(&text).is_ok_and(|tree| does_something(&Meanings::of(&tree), 0))
+        self.text.iter().map(part).collect()
     }
 }
 
@@ -609,7 +627,7 @@ impl Draft<'_, '_> {
         for (&k, text) in numbers.iter().zip(&trees) {
             let of = &copied[k];
             let mut own: Vec<String> = of.names.iter().map(|name| self.name_again(name)).collect();
-            if own.is_empty() && !of.does_something() {
+            if own.is_empty() && !self.will_do_something(&of.without_names(), body) {
                 own.push(self.name_for(&one(text)?, 0));
             }
             given.push(own.into_iter().map(|name| (name, self.key())).collect());

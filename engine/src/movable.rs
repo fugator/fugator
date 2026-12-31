@@ -119,7 +119,7 @@ impl Movable {
         let pairs = apart::Names::of(&read);
         let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
-        let version = version(given, &read, &written, None).ok()?;
+        let version = version(given, &read, &written, false).ok()?;
         passed(
             std::slice::from_ref(&version),
             version.checked.findings.clone(),

@@ -49,7 +49,7 @@ impl Walk<'_, '_, '_> {
         };
         let mut left = self.fewer(of, row.size, |builder| {
             let image = builder.image(row.clone())?;
-            Ok(Arc::clone(&builder.image_of(image).shape))
+            Ok(builder.shape_of_image(image))
         })?;
         while let Some(all) = &left
             && all.len() > FEW
@@ -127,7 +127,7 @@ impl Walk<'_, '_, '_> {
         }
         self.given_there(lanes, stays, |builder| {
             let image = builder.image(raster.clone())?;
-            let shape = Arc::clone(&builder.image_of(image).shape);
+            let shape = builder.shape_of_image(image);
             let place = place.iter().map(|of| {
                 let row = builder.row(of.clone())?;
                 builder.push(Step::Texel(row))

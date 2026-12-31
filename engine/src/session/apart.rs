@@ -204,6 +204,7 @@ impl Running {
             roots: self.roots.clone(),
             last: self.last,
             ticks: self.ticks,
+            rests: self.rests,
             resumed: self.resumed,
             lags: std::mem::take(&mut self.lags),
             takes: self.takes,

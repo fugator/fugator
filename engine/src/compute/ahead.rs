@@ -205,7 +205,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     pub(super) fn of_the_time(&mut self, node: usize) -> Result<Held, &'static str> {
-        let now = self.walk.computed((TOP, node)).data.clone();
+        let now = self.walk.now().computed((TOP, node)).data.clone();
         self.fed_by(Feed::OfTheTime(node), now).map(Held::of_step)
     }
 
@@ -250,12 +250,12 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(());
         };
         if stay == Some(&Stay::Moves) {
-            beside.moves = moved + steps.saturating_sub(from);
+            beside.moves = moved.saturating_add(steps.saturating_sub(from));
             return Ok(());
         }
         let moves = beside.moves.saturating_sub(moved);
-        let anew = steps.saturating_sub(from + moves);
-        beside.anew += anew;
+        let anew = steps.saturating_sub(from.saturating_add(moves));
+        beside.anew = beside.anew.saturating_add(anew);
         match anew > MOST_ANEW || beside.anew > MOST_ANEW_IN_ALL {
             true => Err(NO_KERNEL),
             false => Ok(()),
@@ -828,7 +828,7 @@ impl Builder<'_, '_, '_, '_> {
         self.most = MOST_OF_A_TICK;
         self.elements = Some(Elements::one());
         let mut body = Body::of_an_island(code.clone(), State::of(Some(TOP)));
-        body.is_main = !matches!(self.walk.turn.owner, Owner::Island(_));
+        body.is_main = !matches!(self.walk.now().turn.owner, Owner::Island(_));
         self.bodies.push(body);
         let mut more = Vec::new();
         for &(node, is_needed) in all {
@@ -992,6 +992,22 @@ mod tests {
             let text = format!("{COUNT}(let [n (+ (prev n 0) 1)] {body})");
             let [ticks, asked] = ahead(&text, 40);
             assert!(ticks >= 38 && asked >= ticks, "{body}: {ticks}, {asked}");
+        }
+    }
+
+    /// A program may have far more expressions than one kernel on a device: its ticks are computed ahead all the same.
+    #[test]
+    fn a_long_program_is_computed_ahead() {
+        let names = (1..1500).map(|k| format!(" a{k} (+ a{} 1)", k - 1));
+        let names: String = names.collect();
+        let calls = (0..700).map(|k| format!(" (count-by {k})"));
+        let calls: String = calls.collect();
+        for text in [
+            format!("(let [a0 (mod (+ (prev a0 0) 1) 1000){names}] a1499)"),
+            format!("{COUNT}(+ 0{calls})"),
+        ] {
+            let [ticks, _] = ahead(&text, 8);
+            assert_eq!(ticks, 7, "{text}");
         }
     }
 

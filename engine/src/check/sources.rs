@@ -69,16 +69,11 @@ enum Stop {
 const AT_ONCE: usize = 16;
 
 /// Adds the findings on the numbers of the Controls.
-pub(super) fn add_findings(
-    tree: &Tree<'_>,
-    modules: &Modules,
-    scoped: &Scoped,
-    checked: &mut Checked,
-) {
+pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Checked) {
     if checked.unstated.is_some() {
         return;
     }
-    of_the_lamps(tree, modules, scoped, checked);
+    of_the_lamps(tree, scoped, checked);
     let controls = &scoped.outside.sources.controls;
     let has_numbers = |of: &&Control| of.default.is_some() && (of.has_range || of.slew.is_some());
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
@@ -90,7 +85,7 @@ pub(super) fn add_findings(
         }
         false => {
             let nodes = controls.iter().filter(has_numbers).map(|of| of.node);
-            beside_definitions(tree, modules, scoped, nodes, &numbers_of_controls)
+            beside_definitions(tree, scoped, nodes, &numbers_of_controls)
         }
     };
     for control in controls {
@@ -128,7 +123,7 @@ pub(super) fn add_findings(
                 line,
             }));
     }
-    of_the_desk(tree, modules, scoped, checked);
+    of_the_desk(tree, scoped, checked);
     checked
         .findings
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
@@ -157,7 +152,7 @@ type Found = Result<Vec<&'static str>, Stop>;
 
 /// Adds the findings on the values that a preset or a cue gives to a Control outside its `:range` (CUE-11). Such a
 /// value is looked at as if it stood as the `:default` of the Control, with the type of that one.
-fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mut Checked) {
+fn of_the_desk(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Checked) {
     let sources = &scoped.outside.sources;
     let control_of = |name: usize| {
         let control = &sources.controls[scoped.control_called(tree.leaf(name)?)?];
@@ -190,11 +185,8 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
         for some in of.chunks(AT_ONCE) {
             let controls = some.iter().map(|&k| (pairs[k].0, &*names[k], pairs[k].1));
             let (beside, controls) = tree.with_starts(definitions, controls);
-            let values = some.iter().map(|&k| pairs[k].1);
-            let modules = modules.around(tree, definitions.iter().copied().chain(values));
             let nodes = controls.iter().copied();
-            let mut found =
-                beside_definitions(&beside, &modules, scoped, nodes, &numbers_of_controls);
+            let mut found = beside_definitions(&beside, scoped, nodes, &numbers_of_controls);
             let found = some
                 .iter()
                 .zip(&controls)
@@ -232,7 +224,7 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
 }
 
 /// Adds the findings on what a lamp falls back to that is not finite (FALLBACK-15).
-fn of_the_lamps(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mut Checked) {
+fn of_the_lamps(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Checked) {
     let devices = scoped.outside.sources.devices.iter();
     let is_computed = |&value: &usize| !is_a_number(tree, value);
     let lamps: Vec<(usize, Vec<usize>)> = devices
@@ -254,7 +246,7 @@ fn of_the_lamps(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &m
         }
     } else {
         let nodes = lamps.iter().map(|&(device, _)| device);
-        found = beside_definitions(tree, modules, scoped, nodes, &codes_of_lamps);
+        found = beside_definitions(tree, scoped, nodes, &codes_of_lamps);
     }
     for &value in lamps.iter().flat_map(|(_, values)| values) {
         match found.remove(&value) {
@@ -401,7 +393,6 @@ fn numbers_of_controls(tree: &Tree<'_>, alone: &Alone<'_>) -> Vec<(usize, Found)
 /// program is so whatever is wrong in one, and only what is not is looked at with them.
 fn beside_definitions(
     tree: &Tree<'_>,
-    modules: &Modules,
     program: &Scoped,
     declarations: impl Iterator<Item = usize>,
     numbers: Looks<'_>,
@@ -430,9 +421,12 @@ fn beside_definitions(
     while let Some(look) = todo.pop() {
         let kept = look.definitions.iter().chain(&look.declarations);
         let kept = kept.copied().collect();
-        let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept).on_own_lines());
+        let tree = tree.only(&kept).on_own_lines();
         let size = program.size;
         let holes = holes_of(&tree, program).unwrap_or_default();
+        // The names in it say already of which module each is. That a `use` names a module that is not there changes only
+        // findings on names, and those come from the whole program.
+        let modules = Modules::default();
         let scoped = resolve_beside(&tree, &modules, size, &Default::default(), &holes);
         let (scoped, checked) = alone(&tree, &modules, scoped);
         let is_wrong = checked.unstated.or(checked.open).is_some()

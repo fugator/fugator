@@ -542,11 +542,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         unread.map(|(name, _)| name).collect()
     }
 
-    /// Whether the same names are like holes where these definitions are not met.
-    pub(super) fn has_the_holes_without(&self, unmet: &HashSet<usize>) -> bool {
-        self.names_like_holes(unmet).0 == self.definitions.holes
-    }
-
     /// The findings on the names of definitions: each begins as its rule says (DEFOP-12, REC-13, IFACE-10),
     /// none is defined twice (DEFOP-11, REC-14, MOD-17, MOD-18, IFACE-10, IFACE-13), and none is that of a
     /// core form (LET-10), one with a prefix (MOD-24) or a built-in one (MOD-31). A finding stands at the
