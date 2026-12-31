@@ -731,6 +731,7 @@ impl Session {
         Seen {
             states: held.collect(),
             heads: heads.collect(),
+            cues: self.show.on_cues(version),
         }
     }
 }
