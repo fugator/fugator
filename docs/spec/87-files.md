@@ -1106,7 +1106,7 @@ def log_file(text, ticks, name, before=None):
     tree = islands.heads.devices[name]
     files = begun({} if before is None else {path_of(tree): before}, tree, islands.trees)
     for at, record in islands.given.get(name, []):
-        files[path_of(tree)] += row_of(tree, record, islands, at)
+        files[path_of(tree)] += row_of(tree, record, islands, at) if GUARD['finite'](record) else ''        # DEVICE-99
     return files
 
 

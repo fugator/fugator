@@ -23,12 +23,21 @@ Satz N99 zu 6.5 Punkt 6 ([[ADR-0124]]). Ein Kanal bleibt bei seinem letzten Wert
 (False, False, True)
 ```
 
+Auch eine Zahl in einer `Option` zählt; `3.0` kommt an, das Unendlich davor nicht:
+
+```pycon
+>>> programm = '''(defrecord Wert (x (Option Float)))
+... (CsvLog buch :file "werte.csv" :type Wert)
+... (let [t (+ (prev t 0) 1)]
+...   (when true (send (Wert :x (if (= t 2) (Some (/ 1.0 0.0)) (Some (float t)))) -> buch)))'''
+>>> [show_value(m) for m in received(run_until(programm, 3), 'buch')]
+['(Wert :x (Some 1.0))', '(Wert :x (Some 3.0))']
+```
+
 ## Modell
 
 ```python
 def is_sent(message):
     """Does the host send this message: not one with a number that is not finite, nor one MIDI does not have (MIDI-01)."""
-    parts = message.arguments if isinstance(message, OscMessage) else message.payload if isinstance(message, Case) else [
-        v for f, v in message.fields] if isinstance(message, Record) else ()
-    return all(math.isfinite(x) for x in parts if isinstance(x, float)) and not off_midi(message)
+    return GUARD['finite'](message) and not off_midi(message)
 ```

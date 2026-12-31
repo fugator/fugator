@@ -43,6 +43,17 @@ Was über `far` hinausreicht, deckt nur, wo der Strahl die Röhre vor `far` trif
 '1x1[0.5]'
 ```
 
+Ist `near` oder `far` NaN, liegt keine Tiefe dazwischen ([[NUM-18]]). Dann deckt ein Strich nichts, wie auch ein Dreieck nichts deckt ([[DRAW-41]]):
+
+```pycon
+>>> kamera = ':camera (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 40.0 {} (/ 0.0 0.0))'
+>>> strich = '''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+... (draw-strokes [(Spur :curve (curve [(vec2 -3.0 0.0) (vec2 -3.0 0.0) (vec2 3.0 0.0) (vec2 3.0 0.0)]) :width 6.0 :color (rgb 1.0 1.0 1.0))] {})'''
+>>> dreieck = '(draw (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 -1.0 1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)) {})'
+>>> [picture(form.format(kamera.format(grenze)), 2, 2) for form in (strich, dreieck) for grenze in (':near', ':far')]
+['2x2[0.0;0.0|0.0;0.0]', '2x2[0.0;0.0|0.0;0.0]', '2x2[0.0;0.0|0.0;0.0]', '2x2[0.0;0.0|0.0;0.0]']
+```
+
 ## Modell
 
 ```python
@@ -54,7 +65,9 @@ def least(piece, view, e):
     """(the least gap, s, t) over s from 0 to 1 and t from near to far (P9): from the two linear equations where the
     gap has a hollow there and their solution lies in the range, else from the edges s = 0, s = 1, t = near, t = far,
     the first of equal ones. With A at most 0 the least of an edge t = near or t = far lies at a corner, which the
-    edges s = 0 and s = 1 have already."""
+    edges s = 0 and s = 1 have already. Between limits of which one is NaN lies no t, so the gap is without an end there."""
+    if not view.near < view.far:
+        return math.inf, 0.0, view.near
     A, B, C, D, E, F = coefficients(piece, view.eye, e)
     if A > 0.0:
         det = f_sub(f_mul(A, C), f_mul(B, B))
