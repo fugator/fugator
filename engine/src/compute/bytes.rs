@@ -87,6 +87,7 @@ impl InBytes for Cells {
             pictures: _,
             meshes: _,
             habits: _,
+            folds: _,
             literals: _,
             frames: _,
             // That is for whoever reads them to say.

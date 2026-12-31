@@ -24,6 +24,7 @@ use super::readback::Held;
 use super::renew::OUTERMOST;
 use super::resized::Unread;
 use super::stands::{Restless, Stood};
+use super::ways;
 use crate::Value;
 use crate::column::{Column, Data, Names};
 use crate::identity::Id;
@@ -341,6 +342,8 @@ pub(crate) struct Cells {
     pub(super) meshes: Meshes,
     /// What the ticks have found out of the body of each `for-each`. It is no state either.
     pub(super) habits: BTreeMap<Key, Habit>,
+    /// The way that each `fold` goes whose steps the walk can make at once. It is no state either.
+    pub(super) folds: BTreeMap<usize, ways::Way>,
     /// The value in one lane of each literal of the program that the ticks have read. It is no state either.
     pub(super) literals: Vec<Option<Rc<Column>>>,
     /// The memory of the instances of the tick before.

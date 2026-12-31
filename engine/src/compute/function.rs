@@ -87,6 +87,20 @@ impl Walk<'_, '_, '_> {
     ) -> Result<(), &'static str> {
         let given: Vec<Rc<Column>> = given.into_iter().map(Into::into).collect();
         let mut parts = self.applied.remove(&at).unwrap_or_default();
+        let done = self.apply_to(at, &mut parts, functions, &given, active);
+        // Also what has begun when it comes to an end, so one can take it away.
+        self.applied.insert(at, parts);
+        done
+    }
+
+    fn apply_to(
+        &mut self,
+        at: Key,
+        parts: &mut Vec<Applied>,
+        functions: &[Function],
+        given: &[Rc<Column>],
+        active: &[bool],
+    ) -> Result<(), &'static str> {
         let origins = parts.iter().map(|part| part.of).enumerate();
         let mut numbers: HashMap<Origin, usize> = origins.map(|(k, of)| (of, k)).collect();
         // Most often it is that of the lane before.
@@ -134,7 +148,6 @@ impl Walk<'_, '_, '_> {
             let given = given.chain(defaults.map(Rc::new));
             self.give(callee, given.collect::<Vec<_>>())?;
         }
-        self.applied.insert(at, parts);
         Ok(())
     }
 
