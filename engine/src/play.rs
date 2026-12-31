@@ -27,6 +27,7 @@ use std::time::Duration;
 use crate::bytes::ENGINE;
 use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
+use crate::cost::Gathered;
 use crate::desk;
 use crate::device::PICTURE;
 use crate::dmx::Levels;
@@ -189,6 +190,8 @@ pub struct Seen {
     /// What the expressions of the program give, in the order of the text: one before those that stand in it. It is taken
     /// some ten times a second, and is empty where nobody wants to see it ([`Host::watches`]).
     pub values: Arc<[Looked]>,
+    /// What they cost, as it was gathered last; none where nobody asks ([`Host::measures`]), and before something is known.
+    pub costs: Option<Arc<Gathered>>,
 }
 
 /// How a list of cues stands (`99-cues`).
@@ -417,6 +420,11 @@ pub trait Host {
     /// Whether someone who looks wants to see what the expressions give, too. In a show and in an installation
     /// ([`Host::mode`]) that is only what a tick computes anyway: nothing is computed or kept for a look.
     fn watches(&self) -> bool {
+        false
+    }
+
+    /// Whether someone who looks wants to see what the expressions cost. Only then the run measures it, in some of its ticks.
+    fn measures(&self) -> bool {
         false
     }
 

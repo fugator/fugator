@@ -25,6 +25,7 @@ use crate::mcp::{Apart, Server};
 use crate::media::Media;
 use crate::mode::Mode;
 use crate::project::{File, Project};
+use crate::sight::beside::windows;
 use crate::{Size, Value};
 
 /// How `fugator` is called; another program puts its own name there.
@@ -126,7 +127,8 @@ impl Engine {
         let mut server = Server::default()
             .named(self.name)
             .on(self.device)
-            .reading(self.media.map(|media| media()));
+            .reading(self.media.map(|media| media()))
+            .beside(windows());
         server = match folder {
             [] => server,
             [folder] if !folder.starts_with("--") => {

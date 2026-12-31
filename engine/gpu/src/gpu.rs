@@ -11,10 +11,10 @@ use std::thread::{self, JoinHandle, Thread};
 use fugator::Texels;
 use fugator::drawing::{Corners, Drawing, FOR_THE_DEVICE, MOST_ENTRIES, Sheet, TILE};
 use fugator::kernel::{
-    self, Computed, Device, Given, Kept, Outside, Raster, Refusal, Slice, There,
+    self, Computed, Device, Given, Kept, Meter, Outside, Raster, Refusal, Slice, There, Timed,
 };
 
-use crate::card::{Card, OnTheCard, Travelled};
+use crate::card::{Card, OnTheCard, TELLS_TIME, Travelled};
 use crate::corners;
 use crate::kernel::{Kernel, bits};
 use crate::lanes::{Kind, Lanes};
@@ -92,6 +92,8 @@ impl Gpu {
     fn on(adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
         let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: adapter.limits(),
+            // For whoever asks how long a pass takes, where there is that.
+            required_features: adapter.features() & TELLS_TIME,
             ..Default::default()
         }))
         .map_err(|reason| Error::NoDevice(reason.to_string()))?;
@@ -534,6 +536,22 @@ impl Device for Gpu {
 
     fn end_a_tick(&mut self) -> Result<(), String> {
         self.card.catch_up()
+    }
+
+    fn times(&mut self, number: Option<u64>) {
+        self.card.times(number);
+    }
+
+    fn timed(&mut self) -> Vec<Timed> {
+        self.card.timed()
+    }
+
+    fn tells_time(&self) -> bool {
+        self.card.tells_time()
+    }
+
+    fn meter(&self) -> Meter {
+        self.card.meter()
     }
 }
 

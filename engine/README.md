@@ -949,6 +949,9 @@ src/level.rs          how loud it is at a microphone in each tick of `show`
 src/heard.rs          the samples of a microphone for the islands in the clock of samples
 src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
 src/mcp.rs, src/mcp/  the commands for a client of MCP
+src/cost.rs           what the expressions of a program cost while it runs, below; `compute/costs.rs` measures it
+src/sight.rs          what all see who look into a program that performs, also from another process
+                      (src/sight/beside.rs), and what a client of MCP gets of it (src/sight/nodes.rs)
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
 src/module/links.rs   which word of a program means which name in it, for the tools that lead from the one to the other
@@ -1734,6 +1737,7 @@ output, and call the same things by the same names.
 | `send` | `lines` | gives the program that plays its lines, and says of each what became of it |
 | `swap` | `program` or `file`, `others`, `confirm` | gives the program that plays a new version, and says whether it goes on as that or why not |
 | `look` | | the last tick of the program that plays, with its picture |
+| `nodes` | `window`, `by`, `most`, `line` | what the expressions of the program that plays give and cost, those first that take longest; without one, or with `window`, those of the show in the window of this computer |
 | `stop` | | the same, and ends it |
 
 - The data of an answer are those of the command line with `--json`, as text and as `structuredContent`,
@@ -1748,6 +1752,13 @@ output, and call the same things by the same names.
   program goes on.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
   and `problem` what else ended it, such as a recording that cannot begin.
+- `nodes` gives the same that the graph in the window shows ("What the expressions cost", below), in milliseconds and
+  bytes in a tick of `main`. It waits about a second the first time, as nothing is measured before someone asks, and the
+  program goes on to measure for ten seconds behind the last question. The show in the window can only be read, and only
+  by programs of the same user on the same computer: the window listens at an address that no other computer reaches,
+  and writes how to find it, with a secret word, into a file that only this user can read (`src/sight/beside.rs`). Of
+  several windows the one answers that was opened last of those in which a program performs. A time that is an estimate
+  has `estimate` or `whole_estimate` beside it.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
   read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.
@@ -1818,6 +1829,22 @@ wires and places as data. Without it the page goes to standard output.
   look, so there one sees less. Where some places of an expression are not known, the entry says that there may be more.
   Of an island that ticks more than 1000 times in a second nothing is told, nor of what runs on the GPU.
   `src/graph/values.rs` makes a word beside the output of each node of it, and the lines that say more of one.
+- **What the expressions cost** such a host can ask, too (`Host::measures`). Then some ticks of each island are measured,
+  a few in a second, never one that is looked at for the values, and twice in a second it gets what they
+  took (`src/cost.rs`): of each expression how long it takes on the processor and on the graphics card and how long it
+  waits for that, by itself with what it calls, and with all that stands in it; how many bytes it hands on; and how many go
+  to the graphics card for it and back. All of it is a mean for a tick of `main` over the last second or so. The clock
+  is read where the walk goes from one expression to the next. A plan, a formula or a kernel is timed as a whole and
+  divided by how many of its steps come from which expression, where a function that is rounded once counts as sixteen:
+  that is an estimate, and each such time says so (`Takes::is_an_estimate`); that of the whole is none. A plan in which
+  loops run is gone through once more for that, beside the time that is told. What belongs to no expression, such as
+  beginning and ending a tick, stands by itself (`Costs::cpu_beside`), so that with it the parts are the whole. A measured
+  tick is computed as any other one: while someone looks at the values of a small program in `develop`, it is walked in each
+  tick, and then the times are those of the walk. A graphics card says itself how long each pass took, some ticks later, and the CPU does not wait
+  for that; one that cannot say it has no time. Measuring changes nothing of what the program gives, to the bit
+  (`tests/measuring.rs`). Where nobody asks, it costs no time that one could measure. With it, 1000 bindings in a chain took
+  21 instead of 16 µs in a tick here, and 1600 calls 98 instead of 71 µs; of programs whose time goes into rasters or
+  long lists nothing was to be seen. `src/graph/costs.rs` makes the words at the nodes of it.
 - A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`
   (`src/graph/prefixes.rs`): what it is and which wires it has is the same, and only its node is called as the text
   writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to

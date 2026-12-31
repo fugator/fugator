@@ -19,6 +19,7 @@ use super::ahead::{Ahead, Beside};
 use super::alone::{self, List};
 use super::cells::{Branch, Cells, ElementKey, Key, off};
 use super::collections::empty_lists;
+use super::costs::{OfSmall, of_small};
 use super::effect::Place;
 use super::held::{Held, What};
 use super::identity::before_the_salts;
@@ -63,7 +64,7 @@ pub(super) const LOOPS: &str = "no kernel with these loops";
 
 /// How many steps the loops of a tick, or of a sample, make at most. The walk computes those that make more, and
 /// counts them in its own way.
-const MOST_IN_LOOPS: u64 = 1 << 22;
+pub(super) const MOST_IN_LOOPS: u64 = 1 << 22;
 
 /// Where kernels end after few samples again and again, the walk computes at most as many samples before the next one as
 /// that takes to make, times two to the power of this.
@@ -1056,6 +1057,16 @@ impl Sampled<'_> {
     }
 }
 
+/// What such a step reads in a loop, where it stays among the others.
+fn read_at(places: &[Sampled<'_>], step: &Small, row: &[[u32; 1]]) -> u32 {
+    let [time @ .., source, side] = step.from;
+    let mut places = places.iter();
+    let there = places.find(|place| place.of.source == source as usize);
+    let words = time.map(|place| row[place as usize][0]);
+    let sample = there.and_then(|there| there.sample(words));
+    sample.map_or(0, |sample| sample[side as usize].to_bits())
+}
+
 /// `now` in the samples of a segment.
 struct Now {
     first: i128,
@@ -1148,6 +1159,8 @@ pub(crate) struct Way {
     values: usize,
     /// Whether some of the steps are a loop.
     has_loops: bool,
+    /// From which nodes the steps come.
+    origins: OfSmall,
     /// Of what it reads anew, what no sample leaves itself.
     anew: Vec<(Feed, u32, Kind)>,
     /// Whether some of that lies in cells.
@@ -1336,6 +1349,7 @@ impl Way {
             Ok(Some((list.place(bits_of(value)), kind_of(value), true)))
         })?;
         let values = list.each.len();
+        let origins = OfSmall::of(&ready.origins, &places, list.row.len());
         let has_loops = !ready.kernel.loops().is_empty();
         let mut writer = Writer {
             list,
@@ -1377,6 +1391,7 @@ impl Way {
             given: Vec::new(),
             values,
             has_loops,
+            origins,
             anew: Vec::new(),
             reads_other_cells: false,
         };
@@ -1859,9 +1874,16 @@ pub(crate) fn block(
     if !can_be {
         return Ok(None);
     }
+    if let Some(costs) = turn.costs {
+        costs.begins(&mut turn.by);
+    }
     let mut walk = Walk::new(tree, scoped, typed, cells, turn);
     let sent = walk.block(node, roots, ways, most);
     walk.cells.frames = std::mem::take(&mut walk.frames).at_the_end();
+    if let (Some(costs), Ok(Some(sent))) = (turn.costs, &sent) {
+        let many = sent.ends.len() as i128;
+        costs.ends(&mut turn.by, many * turn.clock.lasts(turn.k));
+    }
     sent
 }
 
@@ -1953,7 +1975,13 @@ impl Walk<'_, '_, '_> {
             places: way.places(self),
             now: way.now(self),
         };
-        let (sent, row, is_over) = way.go(row, &anew, self.turn.since, (end - k) as usize);
+        let (costs, by) = (self.turn.costs, &self.turn.by);
+        let (since, many) = (self.turn.since, (end - k) as usize);
+        let mut row = row;
+        let read = |step: &Small, row: &[[u32; 1]]| read_at(&anew.places, step, row);
+        let (sent, is_over) = of_small(costs, by, way.costs(), read, &mut row, |row| {
+            way.go(row, &anew, since, many)
+        });
         let many = sent.ends.len() as u64;
         if many > 0 {
             self.bring_back(way, &row, many);
@@ -2386,14 +2414,8 @@ impl Way {
     fn goes_through(&self, places: &[Sampled<'_>], row: &mut Row) -> bool {
         if self.has_loops {
             let mut left = MOST_IN_LOOPS;
-            return alone::run(&self.steps, row, &mut left, |step, row| {
-                let [time @ .., source, side] = step.from;
-                let mut places = places.iter();
-                let there = places.find(|place| place.of.source == source as usize);
-                let words = time.map(|place| row[place as usize][0]);
-                let sample = there.and_then(|there| there.sample(words));
-                sample.map_or(0, |sample| sample[side as usize].to_bits())
-            });
+            let read = |step: &Small, row: &[[u32; 1]]| read_at(places, step, row);
+            return alone::run(&self.steps, row, &mut left, read);
         }
         let mut from = 0;
         for place in places {
@@ -2404,6 +2426,11 @@ impl Way {
         }
         go::<1>(&self.steps[from..], row.as_chunks_mut().0);
         true
+    }
+
+    /// The steps, and whose they are, for whoever measures what they cost.
+    pub(super) fn costs(&self) -> (&[Small], &OfSmall, bool) {
+        (&self.steps, &self.origins, self.has_loops)
     }
 
     /// What a tick of `main` computes ahead: whether all numbers in it are finite that have to be.
@@ -2570,9 +2597,9 @@ impl Way {
     }
 
     /// Computes at most so many samples from this row on, up to one that brings a number which the walk has to look
-    /// at, or in which a list is another one than when this was made; what they have sent, the row behind them, and
+    /// at, or in which a list is another one than when this was made. The row is then as behind them. What they have sent, and
     /// whether no kernel but a new one can go on. The first one is of this number since the start of the island.
-    fn go(&self, mut row: Row, anew: &Anew<'_>, since: u64, many: usize) -> (Sent, Row, bool) {
+    fn go(&self, row: &mut Row, anew: &Anew<'_>, since: u64, many: usize) -> (Sent, bool) {
         let mut sent = Sent::default();
         let mut is_over = false;
         let salts = self.feeds.iter().filter_map(|&(feed, to, _)| match feed {
@@ -2590,10 +2617,10 @@ impl Way {
                 row[to as usize] = samples[t][side].to_bits();
             }
             for of in &anew.sounds {
-                of.feeds(t, &mut row);
+                of.feeds(t, row);
             }
-            anew.now.feeds(t, &mut row);
-            if !self.goes_through(&anew.places, &mut row) {
+            anew.now.feeds(t, row);
+            if !self.goes_through(&anew.places, row) {
                 break;
             }
             let is_so = |when: When| match when {
@@ -2612,7 +2639,7 @@ impl Way {
             for of in self.sends.iter().filter(|of| is_so(of.when)) {
                 let effect = Effect {
                     target: String::new(),
-                    value: of.value.value(&row),
+                    value: of.value.value(row),
                     is_shown: false,
                 };
                 sent.all.push((of.goal, effect));
@@ -2620,7 +2647,7 @@ impl Way {
             sent.ends.push(sent.all.len());
             go::<1>(&self.behind, row.as_chunks_mut().0);
         }
-        (sent, row, is_over)
+        (sent, is_over)
     }
 }
 

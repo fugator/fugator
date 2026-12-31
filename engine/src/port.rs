@@ -21,7 +21,7 @@ use crate::carried;
 use crate::check;
 use crate::civil::Setting;
 use crate::column::{Column, Data, Extent, Raster};
-use crate::compute::{self, Glances, Side};
+use crate::compute::{self, Costs, Glances, Side};
 use crate::device::{self, CAMERA_FILL, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
@@ -1296,6 +1296,8 @@ pub(crate) struct Turn<'r> {
     pub(crate) by: By<'r>,
     /// Who looks at what the expressions give in this tick; none where nobody does.
     pub(crate) glances: Option<&'r mut Glances>,
+    /// Who gathers what the expressions of this tick cost; none where nobody does.
+    pub(crate) costs: Option<&'r Costs>,
 }
 
 /// What a reader finds.
@@ -1333,6 +1335,7 @@ impl<'r> Turn<'r> {
             post,
             by: By::Cpu(Blocks::NONE),
             glances: None,
+            costs: None,
         }
     }
 }

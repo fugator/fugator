@@ -311,6 +311,20 @@ pub(super) fn of_a_missing_value() -> Letters {
     }
 }
 
+/// How long something takes, which is this part of the time that a tick may take: the more, the more it stands out.
+pub(super) fn of_a_time_it_takes(part: f64) -> Letters {
+    let colour = match part {
+        ..0.01 => QUIET,
+        ..0.05 => RUNS,
+        ..0.2 => KEEPS,
+        _ => OPEN,
+    };
+    Letters {
+        colour,
+        ..of_a_word(Role::Line, Kind::Form)
+    }
+}
+
 pub(super) fn of_the_place_of_a_value() -> Ink {
     Ink::fill(GROUND)
 }

@@ -25,7 +25,9 @@ use egui::{
     MouseWheelUnit, Painter, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape, Stroke,
     StrokeKind, Ui, Vec2,
 };
+use fugator::cost::{Costs, Gathered};
 use fugator::edit::{Change, Refusal};
+use fugator::graph::costs_in_a_line;
 use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
 use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK, WRONG};
 use fugator::graph::offers::Spot;
@@ -75,6 +77,10 @@ const THROUGH: &str =
 /// What the button for it does.
 const VALUES: &str =
     "beside each node what it gives just now; rest the mouse on a node to see more of it";
+const TIMES: &str = "beside each node how long it takes in a tick, itself and what it calls, and how much data it hands on \
+    where that is much; a region says what all in it takes. Rest the mouse on a node to see more of it. The program measures \
+    only while this is on";
+const TICK: &str = "how long a tick takes on the processor, of the time until the next one, and beside it on the graphics card";
 const SNAPS: &str = "what one moves in a score snaps to what stands beside it: markers, loops, Keys, Clips, \
     a playhead that stands still; Shift does the other one of the two";
 
@@ -132,8 +138,10 @@ pub struct Sheet {
     spans: Option<Spans>,
     /// Whether parts go past what stands beside them, and snap to it only with Shift.
     is_loose: bool,
-    /// Whether the nodes do not say what they give.
-    hides_values: bool,
+    /// What the nodes say while the program runs.
+    over: Over,
+    /// What the expressions cost, summed up from what the run has said last.
+    costs: Option<(Arc<Gathered>, Costs)>,
     /// The playheads that stand still.
     still: Vec<Head>,
     /// The part that the last gesture has put in, by the node before that gesture.
@@ -261,6 +269,17 @@ struct View {
     at: Vec2,
 }
 
+/// What stands beside the nodes while the program runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Over {
+    Nothing,
+    /// What each of them gives.
+    #[default]
+    Values,
+    /// How long each of them takes.
+    Times,
+}
+
 /// What one asks for with a button.
 enum Asked {
     Whole,
@@ -274,8 +293,8 @@ enum Asked {
     Gone,
     /// Parts of a score are to snap, or no longer.
     Snap,
-    /// The nodes are to say what they give, or no longer.
-    Values,
+    /// The nodes are to say this.
+    Over(Over),
 }
 
 /// The node that a gesture has put into the text. What a wire comes from can get its first name with this gesture, too. A
@@ -636,6 +655,14 @@ impl Sheet {
         let heads = seen.heads.iter();
         let is_still = |of: &&Head| self.seen.heads.contains(of);
         self.still = heads.filter(is_still).cloned().collect();
+        let is_known = |costs: &Arc<Gathered>| {
+            let known = self.costs.as_ref();
+            known.is_some_and(|(of, _)| Arc::ptr_eq(of, costs))
+        };
+        match &seen.costs {
+            Some(costs) if is_known(costs) => {}
+            costs => self.costs = costs.clone().map(|of| (Arc::clone(&of), Costs::of(&of))),
+        }
         self.seen = seen;
     }
 
@@ -688,9 +715,12 @@ impl Sheet {
         self.place = None;
     }
 
-    /// Whether one sees in it what the expressions of the program give.
-    pub fn watches(&self) -> bool {
-        self.place.is_some() && !self.hides_values
+    /// What one sees in it of the expressions of the program.
+    pub fn watches(&self) -> Over {
+        match self.place {
+            Some(_) => self.over,
+            None => Over::Nothing,
+        }
     }
 
     /// Where it stands in the window; none where it is not seen.
@@ -1165,9 +1195,22 @@ impl Sheet {
                     asked = Some(Asked::Before);
                 }
                 if drawn.is_some() {
-                    let values = egui::Button::selectable(!self.hides_values, "values").small();
-                    if ui.add(values).on_hover_text(VALUES).clicked() {
-                        asked = Some(Asked::Values);
+                    let of = [
+                        (Over::Times, "times", TIMES),
+                        (Over::Values, "values", VALUES),
+                    ];
+                    for (over, name, says) in of {
+                        let is_on = self.over == over;
+                        let button = egui::Button::selectable(is_on, name).small();
+                        if ui.add(button).on_hover_text(says).clicked() {
+                            asked = Some(Asked::Over(if is_on { Over::Nothing } else { over }));
+                        }
+                    }
+                    if let Some((_, costs)) =
+                        self.costs.as_ref().filter(|_| self.over == Over::Times)
+                    {
+                        let all = RichText::new(costs_in_a_line(costs)).small();
+                        ui.label(all).on_hover_text(TICK);
                     }
                 }
                 if drawn.is_some_and(score::is_open) {
@@ -1480,13 +1523,18 @@ impl Sheet {
                 &self.seen,
             );
             marks.iter().for_each(|mark| brush.draw(mark, None));
-            if !self.hides_values {
+            let shown = match (self.over, &self.costs) {
+                (Over::Values, _) => Some(looks::Shown::Values(&self.seen.values)),
+                (Over::Times, Some((_, costs))) => Some(looks::Shown::Costs(costs)),
+                _ => None,
+            };
+            if let Some(shown) = shown {
                 let layout = layout.unwrap_or(&drawn.layout.seen);
-                looks::draws(drawn, layout, &self.seen.values, &brush);
+                looks::draws(drawn, layout, shown, &brush);
                 let is_free = self.held.is_none() && self.drags.is_none() && self.list.is_none();
                 let over = hand.hover_pos().filter(|_| is_free);
                 if let Some(node) = over.and_then(|at| drawn.at(on_the_sheet(view, at))) {
-                    looks::says_more(drawn, (node, &self.seen.values), &brush, ui);
+                    looks::says_more(drawn, (node, shown), &brush, ui);
                 }
             }
         }
@@ -1530,7 +1578,7 @@ impl Sheet {
             Some(Asked::ByItself) => self.puts(Places::default(), None),
             Some(Asked::Before) => self.takes_back(),
             Some(Asked::Snap) => self.is_loose = !self.is_loose,
-            Some(Asked::Values) => self.hides_values = !self.hides_values,
+            Some(Asked::Over(over)) => self.over = over,
             Some(Asked::Gone) => {
                 self.takes_out();
                 ui.ctx().request_repaint();
