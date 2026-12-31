@@ -821,20 +821,17 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
   `src/compute/swap/mod.rs` and `src/check/`. So it is
-  - at a swap that brings back a port with another type which was gone; that takes over the cell of an operator whose type
-    variable stands for another type now (SWAP-11), or of a `for-each` or an `every-when` whose value the model finds by its
-    content where the rules do not; where the model loses the function on which it hangs whether the body of
-    an `every-when` runs again, as behind a `Some`, or counts one that the body only holds (EVERY-20, EVERY-25; all #837;
-    `src/compute/swap/called.rs` follows them as the rules say); where such a body calls an operator more than once and a hint
-    names something in it for one of these calls only: the model compares the first call alone, so the engine stops where
+  - at a swap that brings back a port with another type which was gone, or takes over the cell of a `for-each` or an
+    `every-when` whose value the model finds by its content where the rules do not; where a `fn` that a call hands on has only
+    got a name in the new version, which the model takes for a change of it (EVERY-20, EVERY-25, #1332;
+    `src/compute/swap/called.rs` follows it as the rules say); where the body of an `every-when` calls an operator more than
+    once and a hint names something in it for one of these calls only: the model compares the first call alone, so the engine stops where
     only another one differs (SWAP-46, #1332); where a hint through one element would lose a value without a word (SWAP-51,
     #1286); where, without `confirm`, fewer calls stand in a `fn` of an operator with a branch and an `(entered?)`
     (FN-02, SWAP-34, #940); and where several copies of an operator wander, not each of them can be each of the new ones,
     and that as many as can go on does not say which do: the model lets the alphabet decide it (SWAP-04, SWAP-71, #1332);
   - where two branches of an `xfade` run together that have no mean and that only a hole beside them keeps from being an
-    error (FADE-20, #940), where an entry of one keeps the weight 0 (FADE-33), where a value that is not finite goes
-    into the cell of a name in a pattern of a `states` (FINITE-05), and where the first argument of a `finite` is a hole
-    and the other one no `Float` (TYPE-35; all #937);
+    error (FADE-20, #940);
   - where a type parameter has the name of a type (TYPE-08), a method or a pattern the word of a definition (REC-16,
     MATCH-02), where a step of a `sequence` counts as a branch (ISLAND-37), and at a `cond` where what the model reads
     otherwise gives other findings: the engine checks the program once more as the model reads it. Behind a word in a `cond`
@@ -860,9 +857,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     MOD-30), an output of an island is called like an island that every program has (PORT-36), a Control is read beside an
     island called `show` (PORT-26), a finding stands at a name in a start value that a `:reset` repeats (PREV-15), or an own
     sign takes a type whose name ends with a `/` (MOD-24; all #1332);
-  - where what two holes stand for hangs on something else in the program (TYPE-35, #837);
-  - where the start value of an output of samples is `(silence)` and an island without samples needs it, and where a
-    reader of a microphone has a start value of its own that is not silent (FILE-19, PORT-09, #1026).
+  - where a function would heal a hole and its parameters need different types, for the model tries one type for all of them
+    (TYPE-35).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole.
