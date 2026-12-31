@@ -870,8 +870,9 @@ impl Walk<'_, '_, '_> {
     fn as_of_now(&self, kept: &Kept, begins: Place) -> Option<OfATexel> {
         let recorded = &kept.recorded;
         let takes_it = |(read, any): &(usize, Arc<Column>)| self.begins_with(*read, any).is_ok();
-        let knows_strangers = recorded.asks_for_strangers && !self.strangers().is_empty();
-        if knows_strangers || !recorded.begins.iter().all(takes_it) {
+        // One may come with each answer.
+        let knows_strangers = || recorded.asks_for_strangers && !self.strangers().is_empty();
+        if knows_strangers() || !recorded.begins.iter().all(takes_it) {
             return None;
         }
         let (mut before, mut after) = (kept.answers.iter(), Lengths::default());
@@ -880,7 +881,8 @@ impl Walk<'_, '_, '_> {
         let mut builder = Builder::new(self);
         builder.asks_again(recorded, begins, |builder, answer| {
             let (then, up_to) = before.next().expect("it asks the same questions");
-            if builder.lengths() != *up_to
+            if knows_strangers()
+                || builder.lengths() != *up_to
                 || !answer.is_like(then)
                 || !builder.goes_on_like(&kept.looks, after, *up_to)
             {
@@ -1061,7 +1063,9 @@ pub(super) mod tests {
         ("(+ (dice p.px) (half (dice p.px)))", 1),
         ("(let [c (texel (texture film) p.px :edge :wrap)] c.r)", 1),
         ("(+ (* (control c) p.uv.x) (port i n))", 2),
-        ("(hash-float (control word) p.px)", 2),
+        ("(hash-float (control word) p.px)", 3),
+        // From the tick on that brings a word which does not stand in the text, each has its own.
+        ("(+ h (hash-float (control word) p.px))", 11),
         ("(* (control w :init 0.5) (port i n :init 0.25) p.uv.x)", 3),
         ("(* (control w :init p.uv.x) (port i late :init p.uv.y))", 3),
         ("(if (fired? go) h (float (count (port i e))))", 7),
@@ -1170,7 +1174,7 @@ pub(super) mod tests {
                        s (generate (pixels (+ 2 (mod t 3)) 2) (fn [p] h)) \
                        f (fn [u] (* u h)) \
                        k (if (= (mod t 2) 0) :red :blue) o (if (= (mod t 2) 0) (Some h) (None))] {of})\n\
-                 ;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)\n;; @ 3 c 0.25\n;; @ 4 word :pink\n;; @ 5 go\n;; @ 7 w 0.125\n;; @ 9 c 0.75"
+                 ;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)\n;; @ 2 word :blue\n;; @ 3 c 0.25\n;; @ 4 word :pink\n;; @ 5 go\n;; @ 7 w 0.125\n;; @ 9 c 0.75"
             );
             let program = Program {
                 size: Size::Of(8, 6),
