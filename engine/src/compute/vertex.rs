@@ -2,6 +2,8 @@
 //! what their fields give between them (DRAW-12, DRAW-13, DRAW-36) and at the handles of `fit-curve` (DRAW-80,
 //! DRAW-81).
 
+use std::cell::{OnceCell, RefCell};
+
 use super::cells::Key;
 use super::{Walk, animation};
 use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece};
@@ -10,6 +12,9 @@ use crate::kernel::Kind;
 use crate::library::Vector;
 use crate::row::Row;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
+
+/// So many vertices between others are worth a thread.
+const FOR_A_THREAD: usize = 1 << 12;
 
 /// Whether values of this type mix: a `Float`, a vector of them or a colour, and no other type, such as a `Stereo`
 /// (LINE-12). They may lie on a device.
@@ -71,20 +76,52 @@ pub(super) fn by_fields(
 }
 
 /// The vertices between others: each row names the first of `N` in a row, with the weight of each. A value that
-/// does not mix comes from the first.
-pub(super) fn between<const N: usize>(vertices: &Data, rows: &[(usize, [f32; N])]) -> Data {
-    let firsts: Vec<usize> = rows.iter().map(|&(first, _)| first).collect();
+/// does not mix comes from the first. So many threads share them.
+pub(super) fn between<const N: usize>(
+    vertices: &Data,
+    rows: &[(usize, [f32; N])],
+    threads: usize,
+) -> Data {
+    let fields = match vertices {
+        Data::Record(_) if vertices.vector().is_none() => vertices.fields(),
+        vector => std::slice::from_ref(vector),
+    };
+    let numbers_of: Vec<&[f32]> = fields.iter().filter_map(numbers).flatten().collect();
+    let any = |_: &&[f32]| Row::any(0.0, rows.len());
+    let mut mixed: Vec<Row<f32>> = numbers_of.iter().map(any).collect();
+    let mut left: Vec<&mut [f32]> = mixed.iter_mut().map(|of| &mut of[..]).collect();
+    let parts = rows.chunks(FOR_A_THREAD).map(|rows| {
+        let these = left.iter_mut().map(|left| {
+            let (these, after) = std::mem::take(left).split_at_mut(rows.len());
+            *left = after;
+            these
+        });
+        (rows, these.collect::<Vec<_>>())
+    });
+    let done = draw::each(parts.collect(), threads, |(rows, mixed)| {
+        for (of, mixed) in numbers_of.iter().zip(mixed) {
+            for (mixed, &(first, weights)) in mixed.iter_mut().zip(rows) {
+                *mixed = draw::mixed(weights, std::array::from_fn(|n| of[first + n]));
+            }
+        }
+        Some(())
+    });
+    done.expect("each is mixed");
+    let firsts: OnceCell<Vec<usize>> = OnceCell::new();
+    let mixed = RefCell::new(mixed.into_iter());
     by_fields(vertices, rows.len(), |_, field| match numbers(field) {
         Some(numbers) => {
-            let mixed = numbers.into_iter().map(|of| {
-                let at = |&(first, weights): &(usize, [f32; N])| {
-                    draw::mixed(weights, std::array::from_fn(|n| of[first + n]))
-                };
-                rows.iter().map(at).collect()
-            });
-            with_numbers(field, mixed, rows.len())
+            let mixed = mixed
+                .borrow_mut()
+                .by_ref()
+                .take(numbers.len())
+                .collect::<Vec<_>>();
+            with_numbers(field, mixed.into_iter(), rows.len())
         }
-        None => field.pick(&firsts),
+        None => {
+            let firsts = firsts.get_or_init(|| rows.iter().map(|&(first, _)| first).collect());
+            field.pick(firsts)
+        }
     })
 }
 

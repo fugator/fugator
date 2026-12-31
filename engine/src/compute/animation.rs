@@ -61,7 +61,7 @@ impl Walk<'_, '_, '_> {
         let rows: Vec<_> = pieces.iter().map(|&(_, row)| row).collect();
         self.more_elements(on.len())?;
         self.more_steps(rows.len().saturating_mul(anims.of.size()))?;
-        let mixed = between(&anims.of, &rows);
+        let mixed = between(&anims.of, &rows, 1);
         let held_keys: Vec<usize> = held.iter().map(|&(_, key)| key).collect();
         let held_keys = anims.of.pick(&held_keys);
         let all: [Piece<'_>; 2] = [(&mixed, 0, pieces.len()), (&held_keys, 0, held.len())];

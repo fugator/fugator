@@ -10,6 +10,9 @@ use crate::scope::Says;
 /// The slots, in the order in which one needs what the others give; last that of a pixel.
 pub(super) const SLOTS: [Says; 3] = [Says::Order, Says::Vertex, Says::Fragment];
 
+/// The corners and the instances of some hits.
+type OfHits = (Vec<(usize, [f32; 3])>, Vec<usize>);
+
 /// So many triangles are worth a thread.
 const FOR_A_THREAD: usize = 256;
 
@@ -25,6 +28,21 @@ pub(super) struct Triangles {
     mesh: Option<Data>,
     /// Whether a device has the corners, or shall compute them: then these triangles have no shapes.
     are_there: bool,
+}
+
+/// For each hit of a band the first corner of its triangle with the shares of the three, and the instance, each of which
+/// has so many vertices.
+fn hits(band: &Band, (shapes, of_each): (&[Shape], usize), rays: &Rays) -> OfHits {
+    let of = |hit: &Hit| {
+        let shape = hit.shape as usize;
+        let Shape::Triangle(triangle) = &shapes[shape] else {
+            unreachable!("draw draws triangles")
+        };
+        let (instance, triangle_there) = (shape / (of_each / 3), shape % (of_each / 3));
+        let first = instance * of_each + 3 * triangle_there;
+        ((first, triangle.shares(band.texel(hit), rays)), instance)
+    };
+    band.hits.iter().map(of).unzip()
 }
 
 impl Triangles {
@@ -200,13 +218,50 @@ impl Triangles {
         shapes.into_iter().flatten().collect()
     }
 
-    /// What `:fragment` gets for these texels: the vertex there and the instance (DRAW-34, DRAW-35).
-    pub(super) fn fragments(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Vec<Data> {
-        let hits = self.hits(band, shapes, rays);
+    /// What `:fragment` gets for the texels of these bands: the vertex there and the instance (DRAW-34, DRAW-35). So many
+    /// threads share them.
+    pub(super) fn fragments(
+        &self,
+        bands: &[&Band],
+        shapes: &[Shape],
+        rays: &Rays,
+        threads: usize,
+    ) -> Vec<Data> {
+        let (corners, elements) = self.hits_of_all(bands, shapes, rays, threads);
         vec![
-            between(&self.vertices, &hits.corners),
-            self.instances.pick(&hits.elements),
+            between(&self.vertices, &corners, threads),
+            self.instances.pick(&elements),
         ]
+    }
+
+    /// The values of the texels of these bands without `:fragment` (DRAW-39). So many threads share them.
+    pub(super) fn without_a_slot(
+        &self,
+        bands: &[&Band],
+        shapes: &[Shape],
+        rays: &Rays,
+        threads: usize,
+    ) -> Data {
+        let color = self.vertices.field("color");
+        let color = color.expect("the checker sees it (DRAW-39)");
+        let (corners, _) = self.hits_of_all(bands, shapes, rays, threads);
+        between(color, &corners, threads)
+    }
+
+    fn hits_of_all(
+        &self,
+        bands: &[&Band],
+        shapes: &[Shape],
+        rays: &Rays,
+        threads: usize,
+    ) -> OfHits {
+        let shapes = (shapes, self.of_each);
+        let hits = draw::each(bands.to_vec(), threads, |band| {
+            Some(hits(band, shapes, rays))
+        });
+        let hits = hits.expect("each has its hits");
+        let (corners, elements): (Vec<_>, Vec<_>) = hits.into_iter().unzip();
+        (corners.concat(), elements.concat())
     }
 
     /// The vertices from which a device computes that, how many each instance has, and the instances.
@@ -219,21 +274,11 @@ impl Triangles {
     }
 
     pub(super) fn hits(&self, band: &Band, shapes: &[Shape], rays: &Rays) -> Hits {
-        let of_each = self.of_each / 3;
-        let shape = |hit: &Hit| hit.shape as usize;
-        let row = |hit: &Hit| {
-            let Shape::Triangle(triangle) = &shapes[shape(hit)] else {
-                unreachable!("draw draws triangles")
-            };
-            let (instance, triangle_there) = (shape(hit) / of_each, shape(hit) % of_each);
-            let first = instance * self.of_each + 3 * triangle_there;
-            (first, triangle.shares(band.texel(hit), rays))
-        };
-        let instances = band.hits.iter().map(|hit| shape(hit) / of_each);
+        let (corners, elements) = hits(band, (shapes, self.of_each), rays);
         Hits {
-            corners: band.hits.iter().map(row).collect(),
+            corners,
             points: Vec::new(),
-            elements: instances.collect(),
+            elements,
         }
     }
 
@@ -251,11 +296,5 @@ impl Triangles {
         let first = |begin| (0..self.of_each / 3).map(move |triangle| begin + 3 * triangle);
         let corners = |first| [first, first + 1, first + 2].map(color);
         instances.flat_map(first).map(corners).collect()
-    }
-
-    /// The value of a texel without `:fragment` (DRAW-39).
-    pub(super) fn without_a_slot(fragments: &[Data]) -> Data {
-        let color = fragments[0].field("color");
-        color.expect("the checker sees it (DRAW-39)").clone()
     }
 }
