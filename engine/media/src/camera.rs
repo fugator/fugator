@@ -363,9 +363,11 @@ impl Packed {
             fit: Fit::Cover,
         };
         Ok(match self.format {
-            FrameFormat::MJPEG => {
-                Placed::of(&still::unpacked(&with_tables(&self.bytes))?, onto, threads())
-            }
+            FrameFormat::MJPEG => Placed::of(
+                &still::unpacked(&with_tables(&self.bytes))?,
+                onto,
+                threads(),
+            ),
             _ => Placed::as_it_came(in_planes(self.planes()?, COLOURS)?, onto, threads()),
         })
     }

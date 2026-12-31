@@ -51,6 +51,9 @@ mod tests {
             assert!(readers.are_here());
             alone
         };
-        assert_eq!([alone(), alone(), alone()], [UNREAD[0], UNREAD[1], UNREAD[1]]);
+        assert_eq!(
+            [alone(), alone(), alone()],
+            [UNREAD[0], UNREAD[1], UNREAD[1]]
+        );
     }
 }
