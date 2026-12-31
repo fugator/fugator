@@ -714,7 +714,7 @@ impl Walk<'_, '_, '_> {
                 _ => {
                     let (texel, args) = portions.texel(lane, way);
                     if self.turn.by.is_a_device() || matches!(way, Way::Library) {
-                        done[lane] = self.raster_over(&texel, &args, lane)?;
+                        done[lane] = self.raster_over(&texel, None, &args, lane)?;
                         continue;
                     }
                     let size = common_size(&args, lane);

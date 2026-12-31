@@ -18,11 +18,12 @@ use super::costs::Origins;
 use super::held::{Fixed, Held, What};
 use super::instances::{TOP, Types};
 use super::kernel::{Around, Builder, Callee, OfATexel, Ready};
+use super::lifted::Lifted;
 use super::medium::Reads;
 use super::mixing::Mixer;
 use super::outside::{Shape, Type};
 use crate::check::Typed;
-use crate::column::{Column, Extent, Raster};
+use crate::column::{Column, Data, Extent, Raster};
 use crate::kernel::{Kernel, Kind, Scalar, Step};
 use crate::read::Tree;
 use crate::scope::{Declared, Scoped};
@@ -175,6 +176,8 @@ enum Asks {
     Picture(usize),
     /// What a `random` mixes before its arguments, whose calls these are ([`Asked::calls`]).
     Salts(usize),
+    /// What the argument of this number has, where the kernel is that of an operator over whole rasters.
+    Argument(usize),
 }
 
 impl Question {
@@ -201,6 +204,14 @@ impl Question {
     pub(super) fn clock(from: From, node: usize) -> Question {
         let of = Asks::Clock(node);
         Question { from, of }
+    }
+
+    pub(super) fn argument(k: usize) -> Question {
+        let of = Asks::Argument(k);
+        Question {
+            from: From::Here,
+            of,
+        }
     }
 
     pub(super) fn picture(node: usize) -> Question {
@@ -278,6 +289,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Asks::Message(node, _) => (6, (node, "")),
             Asks::AtThePort(node, _) => (7, (node, "")),
             Asks::Picture(node) => (8, (node, "")),
+            Asks::Argument(k) => (9, (k, "")),
         };
         (kind, question.from, of, path)
     }
@@ -350,6 +362,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let calls = Arc::clone(&self.asked.get_mut().calls[k]);
                 let before = self.walk.beside().before_the_salts_of(&calls, begins.0)?;
                 self.outside(Scalar::Int(before.int())).map(Some)
+            }
+            Asks::Argument(k) => {
+                let Given { of, lane } = self.given;
+                let Some(column) = of[k] else { return Ok(None) };
+                match &column.data {
+                    Data::Raster(rasters) => {
+                        let image = self.image(rasters[lane].clone())?;
+                        Ok(Some(What::Raster(image).into()))
+                    }
+                    data => self.held_outside(data, lane, Type::Unknown).map(Some),
+                }
             }
             Asks::Starts(_) | Asks::Waits(_) => unreachable!("that is no value"),
         }
@@ -718,13 +741,66 @@ impl Shape {
     }
 }
 
+/// What an operator over whole rasters has as arguments, and the lane in which its kernel takes them; nothing for a
+/// delegate. One is none that is a default or that a parameter `_` does not need.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Given<'k> {
+    pub(super) of: &'k [Option<&'k Column>],
+    pub(super) lane: usize,
+}
+
+/// What gives a kernel that may stay: a delegate, or an operator over whole rasters.
+pub(super) struct Giver<'k> {
+    /// The delegate and the directions of its raster; of an operator its node and no direction.
+    at: (usize, usize),
+    /// Where its code stands.
+    begins: Place,
+    hangs_on: HangsOn,
+    given: Given<'k>,
+}
+
+/// What a kernel hangs on besides the answers.
+#[derive(PartialEq)]
+enum HangsOn {
+    /// Of a delegate what its type variables stand for and those around it, and whether it stands in the body of an
+    /// `every-when`.
+    Delegate([Vec<Types>; 2], bool),
+    Operator(Lifted),
+    /// The same of the body of a `defop`, and which one it is.
+    Defop(usize, Types, bool),
+}
+
+impl<'k> Giver<'k> {
+    /// The operator of this node.
+    pub(super) fn operator(of: Lifted, node: usize, given: Given<'k>) -> Self {
+        Giver {
+            at: (node, 0),
+            begins: (TOP, 0),
+            hangs_on: HangsOn::Operator(of),
+            given,
+        }
+    }
+
+    /// The `defop` that this node calls.
+    pub(super) fn defop(of: &Callee, node: usize, given: Given<'k>) -> Self {
+        Giver {
+            at: (node, 0),
+            begins: (TOP, 0),
+            hangs_on: HangsOn::Defop(of.base, Types::clone(&of.types), of.slower.is_some()),
+            given,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_a_delegate(&self) -> bool {
+        matches!(self.hangs_on, HangsOn::Delegate(..))
+    }
+}
+
 /// A kernel that stays.
 struct Kept {
     recorded: Recorded,
-    /// What it hangs on besides the answers: what the type variables of the delegate stand for and those around it, and
-    /// whether it stands in the body of an `every-when`.
-    types: [Vec<Types>; 2],
-    is_slower: bool,
+    hangs_on: HangsOn,
     /// Each with how much there was once it had come.
     answers: Vec<(Answer, Lengths)>,
     looks: Looks,
@@ -745,7 +821,7 @@ fn taken<'s, T>(all: &mut &'s [T], is_so: impl Fn(&T) -> bool) -> &'s [T] {
     front
 }
 
-/// The kernels that stay, by the delegate and the directions of its raster. They are no state: without them the next tick
+/// The kernels that stay, by what gives them ([`Giver::at`]). They are no state: without them the next tick
 /// makes the same ones anew.
 #[derive(Default)]
 pub(super) struct Kernels(RefCell<BTreeMap<(usize, usize), Variants>>);
@@ -819,16 +895,23 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    fn types_of(&self, of: &Callee, instance: usize) -> [Vec<Types>; 2] {
-        [vec![Types::clone(&of.types)], self.types_around(instance)]
-    }
-
-    /// The kernel of this delegate that has stayed, if it is that of this tick.
-    pub(super) fn kept_kernel(&self, of: &Callee, directions: usize) -> Option<OfATexel> {
+    /// This delegate for a raster of so many directions.
+    pub(super) fn giver(&self, of: &Callee, directions: usize) -> Giver<'static> {
         let Around::Outside(instance, lane) = of.around else {
             unreachable!("a delegate stands outside")
         };
-        let at = (of.base, directions);
+        let types = [vec![Types::clone(&of.types)], self.types_around(instance)];
+        Giver {
+            at: (of.base, directions),
+            begins: (instance, lane),
+            hangs_on: HangsOn::Delegate(types, of.slower.is_some()),
+            given: Given::default(),
+        }
+    }
+
+    /// The kernel of this one that has stayed, if it is that of this tick.
+    pub(super) fn kept_kernel(&self, of: &Giver<'_>) -> Option<OfATexel> {
+        let at = of.at;
         let (known, first) = {
             let kernels = self.cells.kernels.0.borrow();
             let variants = kernels.get(&at)?;
@@ -836,11 +919,10 @@ impl Walk<'_, '_, '_> {
             let last = variants.all.get(variants.last);
             (known.collect::<Vec<_>>(), last.map_or(0, |last| last.next))
         };
-        let types = self.types_of(of, instance);
         let found = (first..known.len()).chain(0..first).find_map(|k| {
             let kept = &known[k];
-            let may_be = kept.types == types && kept.is_slower == of.slower.is_some();
-            let kernel = may_be.then(|| self.as_of_now(kept, (instance, lane)))??;
+            let may_be = kept.hangs_on == of.hangs_on;
+            let kernel = may_be.then(|| self.as_of_now(kept, of))??;
             Some((k, kernel))
         });
         let tick = self.cells.ticks;
@@ -862,7 +944,7 @@ impl Walk<'_, '_, '_> {
     ///
     /// It ends at the first answer that is another one. Up to there the builder would ask the same, so that asking has not
     /// noted anything, nor brought a picture, for which nobody asks in this tick.
-    fn as_of_now(&self, kept: &Kept, begins: Place) -> Option<OfATexel> {
+    fn as_of_now(&self, kept: &Kept, of: &Giver<'_>) -> Option<OfATexel> {
         let recorded = &kept.recorded;
         let takes_it = |(read, any): &(usize, Arc<Column>)| self.begins_with(*read, any).is_ok();
         // One may come with each answer.
@@ -872,8 +954,8 @@ impl Walk<'_, '_, '_> {
         }
         let (mut before, mut after) = (kept.answers.iter(), Lengths::default());
         let (mut exact, mut compared) = (&recorded.exact[..], &recorded.compared[..]);
-        let mut builder = Builder::new(self);
-        builder.asks_again(recorded, begins, |builder, answer| {
+        let mut builder = Builder::new(self, of.given);
+        builder.asks_again(recorded, of.begins, |builder, answer| {
             let (then, up_to) = before.next().expect("it asks the same questions");
             if knows_strangers()
                 || builder.lengths() != *up_to
@@ -934,15 +1016,13 @@ impl Walk<'_, '_, '_> {
         })
     }
 
-    /// From now on this kernel of the delegate stays, if it can.
-    pub(super) fn keep_kernel(&self, of: &Callee, directions: usize, kernel: &mut OfATexel) {
-        let (Some(recorded), Around::Outside(instance, lane)) =
-            (kernel.ready.recorded.take(), of.around)
-        else {
+    /// From now on this kernel stays, if it can.
+    pub(super) fn keep_kernel(&self, of: Giver<'_>, kernel: &mut OfATexel) {
+        let Some(recorded) = kernel.ready.recorded.take() else {
             return;
         };
         let mut kernels = self.cells.kernels.0.borrow_mut();
-        let (at, tick) = ((of.base, directions), self.cells.ticks);
+        let (at, tick) = (of.at, self.cells.ticks);
         let variants = kernels.entry(at).or_insert_with(|| Variants::since(tick));
         let Some(room) = variants.room(tick) else {
             return;
@@ -952,9 +1032,9 @@ impl Walk<'_, '_, '_> {
         if in_vain > IN_VAIN && !in_vain.is_power_of_two() {
             return;
         }
-        let mut builder = Builder::new(self);
+        let mut builder = Builder::new(self, of.given);
         let mut lengths = Vec::with_capacity(recorded.questions.len());
-        let answers = builder.asks_again(&recorded, (instance, lane), |builder, _| {
+        let answers = builder.asks_again(&recorded, of.begins, |builder, _| {
             lengths.push(builder.lengths());
             true
         });
@@ -975,8 +1055,7 @@ impl Walk<'_, '_, '_> {
             }
         }
         let kept = Kept {
-            types: self.types_of(of, instance),
-            is_slower: of.slower.is_some(),
+            hangs_on: of.hangs_on,
             answers: answers.into_iter().zip(lengths).collect(),
             looks: builder.looks(),
             kernel: Arc::clone(&ready.kernel),
@@ -1008,8 +1087,17 @@ pub(super) mod tests {
     use crate::{Outcome, Program, Recording, Size, run, run_on};
 
     thread_local! {
-        /// How many kernels of delegates have been made.
-        pub(crate) static MADE: Cell<usize> = const { Cell::new(0) };
+        /// How many kernels have been made: of delegates, and of operators over whole rasters.
+        static MADE: [Cell<usize>; 2] = const { [Cell::new(0), Cell::new(0)] };
+    }
+
+    /// One more is made for this.
+    pub(crate) fn made(of: &super::Giver<'_>) {
+        MADE.with(|made| made[usize::from(!of.is_a_delegate())].update(|count| count + 1));
+    }
+
+    fn all_made() -> [usize; 2] {
+        MADE.with(|made| [made[0].get(), made[1].get()])
     }
 
     /// It gives all texels at once.
@@ -1180,9 +1268,9 @@ pub(super) mod tests {
                 ..Program::new(&text)
             };
             let recording = Recording::of_block(&text, 12);
-            let before = MADE.get();
+            let [before, _] = all_made();
             let with = run_on(&program, &recording, &mut OneByOne);
-            let made = MADE.get() - before;
+            let made = all_made()[0] - before;
             assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
             assert_eq!(
                 format!("{with:?}"),
@@ -1191,6 +1279,83 @@ pub(super) mod tests {
             );
             if made != times {
                 others.push((body, made));
+            }
+        }
+        assert!(others.is_empty(), "{others:?}");
+    }
+
+    /// Expressions over the rasters `r` and `s` of numbers, `c` and `d` of colours and `m` of bits, which all move, and how many
+    /// kernels their operators get in twelve ticks.
+    const LIFTED: &[(&str, usize)] = &[
+        ("(+ r s)", 1),
+        ("(+ (* 0.9 r) (* h s))", 3),
+        ("(let [w (+ (* 0.9 (prev w r)) (* h s))] w)", 3),
+        ("(select m r s)", 1),
+        ("(mix c d h)", 1),
+        ("(* c h)", 1),
+        ("(rgba r s 0.5 h)", 1),
+        ("(smooth r 0.05)", 1),
+        ("(smooth r h)", 1),
+        // Two calls are two nodes, and the lanes of one share its kernel.
+        ("[(sin r) (sin s)]", 2),
+        ("(for-each [x (range 3)] (* r (float x)))", 1),
+        ("(for-each [x (range (mod t 4))] (+ s (float x)))", 1),
+        ("[(both r s) (both s r)]", 1),
+        ("(+ r (if (= (mod t 2) 0) r s))", 1),
+        ("(for-each [x (range 2)] (+ s (if (= x 0) s r)))", 1),
+        ("(+ r (if (= (mod t 2) 0) h (float t)))", 1),
+        // So does the body of a `defop`, which computes with numbers. It may read what stands around it as a delegate does.
+        ("(halved r)", 1),
+        ("(for-each [x (range 3)] (halved (* r (float x))))", 2),
+        ("(let [w (+ (halved (prev w r)) (halved h))] w)", 2),
+        ("(bent r :by h)", 1),
+        ("(bent (bent r :by h))", 2),
+        ("[(least r s) (green (least c d)) (least s r)]", 3),
+        // The argument of a parameter `_` has a value in some ticks only.
+        ("(first r (float (mod 1 (mod t 3))))", 1),
+        ("(every-when (= (mod t 2) 0) (bent r :by h))", 1),
+        ("(for-each [x (range 2)] (timed r (float x)))", 1),
+        // Where a `random` stands in it, it does not know the call.
+        ("(shaken r)", 12),
+        ("(let [w (+ r (prev w (/ s (- s s))))] (* 2.0 w))", 4),
+        // An argument of another form makes another kernel.
+        ("[(pick m r s) (green (pick m c d)) (pick m s r)]", 3),
+        // What `random` mixes into it is another number in each tick, which its kernel holds: so none of them can stay.
+        ("(random s)", 0),
+    ];
+
+    /// So it is for an operator over whole rasters.
+    #[test]
+    fn a_kernel_of_an_operator_is_made_once() {
+        let mut others = Vec::new();
+        for &(of, times) in LIFTED {
+            let text = format!(
+                "(defop both [(a (Texture Float)) (b (Texture Float))] -> (Texture Float) (- a b)) \
+                 (defop pick [(m (Texture Bool)) (a (Texture x)) (b (Texture x))] -> (Texture x) (select m a b)) \
+                 (defop first [(x Float) (_ Float)] -> Float (+ x 1.0)) \
+(defop halved [(x Float)] -> Float (* 0.5 x)) (defop least [(a x) (b x)] -> x :where [(Lerp x)] (mix a b 0.25)) \
+                 (defop bent [(x Float) :by (by Float :default 2.0)] -> Float (if (> x by) (pow x by) (* x by))) \
+                 (defop timed [(x Float) (k Float)] -> Float (+ x (* k (seconds now)))) \
+                 (defop shaken [(x Float)] -> Float (+ x (random x))) \
+                 (defop green [(x Color)] -> Float x.g) \
+                 (let [t (+ (prev t 0) 1) h (* 0.125 (float t)) r (generate (pixels 4 3) (fn [p] (* h p.uv.x))) \
+                       s (generate (pixels 4 3) (fn [p] (+ h p.uv.y))) c (generate (pixels 4 3) (fn [p] (rgba h p.uv.x 0.0 1.0))) \
+                       d (generate (pixels 4 3) (fn [p] (rgba 0.5 h p.uv.y 1.0))) \
+                       m (generate (pixels 4 3) (fn [p] (= (mod t 3) p.px.x)))] {of})"
+            );
+            let program = Program::new(&text);
+            let recording = Recording::ticks(12);
+            let [_, before] = all_made();
+            let with = run_on(&program, &recording, &mut OneByOne);
+            let made = all_made()[1] - before;
+            assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+            assert_eq!(
+                format!("{with:?}"),
+                format!("{:?}", run(&program, &recording)),
+                "{text}"
+            );
+            if made != times {
+                others.push((of, made));
             }
         }
         assert!(others.is_empty(), "{others:?}");

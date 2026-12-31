@@ -652,18 +652,20 @@ never finite (FINITE-13); a keyword that comes in and
 does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
 at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
-To make a kernel takes the CPU longer than to compute what comes from outside, so that of a delegate stays
-(`src/compute/kept.rs`). In the next tick the engine asks again only for what comes from outside. Where all of it
-has the form of before, it takes the kernel with the new values, and it makes another one where it has to: where a
-`prev` has its start value no more, where a function comes from another place in the program, or where a loop goes
-through a list of another length, as that says how many steps a texel makes at most. Up to eight stay for one
-delegate; what a loop needs beside them is made anew each time. A kernel for which the engine has asked for more
-than that is made anew in each tick, such as for a state of a cue, for the picture of a film at a time that the
-program computes, for a `cycle` whose length is no constant in the body, for a `control` with a start value that
-moves, or for a `hash` of keywords once one has come in that does not stand in the text. So are those of the
-elements of a pool, of a lifted operator and of a drawing. No value hangs on it, nor what stands. A build with
-debug assertions, as the tests are, makes each of them anew all the same and stops where the two differ or note
-something else for what may stand.
+To make a kernel takes the CPU longer than to compute what comes from outside, so on a device that of a delegate
+stays, and so does that of an operator over whole rasters, one of the library or a `defop`, which gets its arguments
+from outside (`src/compute/kept.rs`). In the next tick the engine asks again only for what comes from outside. Where
+all of it has the form of before, it takes the kernel with the new values, and it makes another one where it has to:
+where a `prev` has its start value no more, where a function comes from another place in the program, or where a loop
+goes through a list of another length, as that says how many steps a texel makes at most. Up to eight stay for one of
+them; what a loop needs beside them is made anew each time. A kernel for which the engine has asked for more than that
+is made anew in each tick, such as for a state of a cue, for the picture of a film at a time that the program
+computes, for a `cycle` whose length is no constant in the body, for a `control` with a start value that moves, or for
+a `hash` of keywords once one has come in that does not stand in the text. So are those of the elements of a pool, of
+a drawing, of a mean of several rasters, of the noise and of what `random` and `hash` make of a whole raster, and of a
+`mix` or `smooth` that the program itself says for its type. No value hangs on it, nor what stands. A build with debug
+assertions, as the tests are, makes each of them anew all the same and stops where the two differ or note something
+else for what may stand.
 
 A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what the
 device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a record, and
