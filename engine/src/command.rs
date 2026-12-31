@@ -1862,4 +1862,30 @@ mod tests {
         assert!(screen.is_worth(grey(0.8)).unwrap().is_ok());
         assert!(screen.is_worth(grey(0.9)).unwrap().is_ok());
     }
+
+    /// Of a message that is told, a short one is whole, and of a long one stands the begin, up to a whole sign.
+    #[test]
+    fn a_message_is_told_as_far_as_it_is_short() {
+        for sign in ["x", "ü", "€", "🎛"] {
+            for length in [
+                0,
+                1,
+                MESSAGE / 4,
+                MESSAGE - 1,
+                MESSAGE,
+                MESSAGE + 1,
+                5 * MESSAGE,
+            ] {
+                let message = sign.repeat(length);
+                let told = in_part(message.clone());
+                if message.len() <= MESSAGE {
+                    assert_eq!(told, message);
+                    continue;
+                }
+                let begin = told.strip_suffix('…').expect("it says that there is more");
+                assert!(message.starts_with(begin) && begin.len() <= MESSAGE);
+                assert!(begin.len() + sign.len() > MESSAGE, "more of it fits");
+            }
+        }
+    }
 }

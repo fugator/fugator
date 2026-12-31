@@ -8,6 +8,8 @@
 //! leaves them to the GPU.
 
 mod blocks;
+mod bound;
+mod brought;
 mod came;
 mod card;
 #[cfg(test)]
@@ -16,11 +18,16 @@ mod compared;
 mod corners;
 mod gpu;
 mod kernel;
+mod known;
 mod lanes;
+mod lately;
+mod light;
 mod near;
 mod opened;
+mod own;
 mod parts;
 mod pass;
+mod standing;
 mod trial;
 mod watch;
 mod wgsl;

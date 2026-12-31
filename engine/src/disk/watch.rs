@@ -384,4 +384,87 @@ mod tests {
         }
         std::fs::remove_dir_all(folder).unwrap();
     }
+
+    /// FILE-63: it is looked at often enough to see when it rests, and not without a pause between two looks.
+    #[test]
+    fn there_is_a_pause_between_two_looks() {
+        let place = Place {
+            folder: PathBuf::new(),
+            path: "a.csv".to_string(),
+            is_confined: false,
+        };
+        let every = Bytes(place, None).every();
+        assert!(!every.is_zero() && 2 * every < PAUSE, "{every:?}");
+    }
+
+    /// Only what is not as it was read last is something new.
+    #[test]
+    fn what_was_read_before_is_nothing_new() {
+        let place = Place {
+            folder: PathBuf::new(),
+            path: "a.csv".to_string(),
+            is_confined: false,
+        };
+        let [one, other] = [b"1".to_vec(), b"2".to_vec()];
+        let mut of = Bytes(place, Some(one.clone()));
+        for (read, is_as_before) in [
+            (Some(&one), true),
+            (Some(&other), false),
+            (Some(&other), true),
+            (None, false),
+            (None, true),
+            (Some(&other), false),
+            (Some(&one), false),
+        ] {
+            assert_eq!(of.is_as_before(read), is_as_before, "{read:?}");
+        }
+    }
+
+    /// Nobody looks at a file any more once nobody asks what stands there.
+    #[test]
+    fn who_is_not_asked_stops_looking() {
+        /// A file in which nothing ever changes.
+        struct Still {
+            /// It goes with the thread that looks.
+            _one: Arc<()>,
+        }
+
+        impl Reads for Still {
+            type Of = ();
+
+            fn look(&self) -> Look {
+                None
+            }
+
+            fn reads(&self) -> Option<Result<(), String>> {
+                None
+            }
+
+            fn every(&self) -> Duration {
+                Duration::from_millis(1)
+            }
+
+            fn again(&self, _: Option<bool>) -> Option<Duration> {
+                None
+            }
+
+            fn is_as_before(&mut self, _: Option<&()>) -> bool {
+                true
+            }
+        }
+
+        let one = Arc::new(());
+        let still = Still {
+            _one: Arc::clone(&one),
+        };
+        let watch = Watch::begins(still, None);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(Arc::strong_count(&one), 2, "it goes on until then");
+        drop(watch);
+        let begun = Instant::now();
+        while Arc::strong_count(&one) > 1 {
+            assert!(begun.elapsed() < Duration::from_secs(20), "it still looks");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }

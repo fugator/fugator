@@ -205,7 +205,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     pub(super) fn of_the_time(&mut self, node: usize) -> Result<Held, &'static str> {
-        let now = self.walk.computed((TOP, node)).data.clone();
+        let now = self.walk.now().computed((TOP, node)).data.clone();
         self.fed_by(Feed::OfTheTime(node), now).map(Held::of_step)
     }
 
@@ -828,7 +828,7 @@ impl Builder<'_, '_, '_, '_> {
         self.most = MOST_OF_A_TICK;
         self.elements = Some(Elements::one());
         let mut body = Body::of_an_island(code.clone(), State::of(Some(TOP)));
-        body.is_main = !matches!(self.walk.turn.owner, Owner::Island(_));
+        body.is_main = !matches!(self.walk.now().turn.owner, Owner::Island(_));
         self.bodies.push(body);
         let mut more = Vec::new();
         for &(node, is_needed) in all {

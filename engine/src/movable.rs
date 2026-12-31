@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::desk::Source;
+use crate::desk::{Does, Source};
 use crate::device::Shows;
 use crate::leaf::string_of;
 use crate::module::{as_written, without_a_mark};
@@ -63,6 +63,9 @@ pub struct Control {
     /// Every value it can take, in the order of the text, where the `:default` is an enum of the program of which no
     /// case holds anything (ENUM-02); otherwise none, also where a line cannot name one of its cases.
     pub choices: Vec<Choice>,
+    /// The numbers of the controls of a MIDI device that move it, in the order of the text; none where it is not one that
+    /// such a control can move (CUE-39, CUE-44).
+    pub turned_by: Option<Vec<u8>>,
 }
 
 /// One of the values that a Control can take.
@@ -144,11 +147,21 @@ impl Movable {
                 .as_ref()
                 .map(|of| Choice::all(&version, control.node, of));
             default.iter_mut().for_each(as_written);
+            let binds = sources.board.binds.iter();
+            let turned_by = binds.filter_map(|bind| match (&bind.source, &bind.does) {
+                (Source::Turns(number), Does::Else(does)) => {
+                    let is_it = tree.leaf(*does).map(without_a_mark)? == control.name;
+                    is_it.then_some(*number)
+                }
+                _ => None,
+            });
+            let can_be_turned = matches!(range, Some([Value::Float(_), Value::Float(_)]));
             Some(Control {
                 name: control.name.clone(),
                 default,
                 range,
                 choices: choices.unwrap_or_default(),
+                turned_by: can_be_turned.then(|| turned_by.collect()),
             })
         });
         let controls = controls.collect::<Option<_>>()?;

@@ -29,6 +29,7 @@ use std::sync::Arc;
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::instances::{Lanes, TOP, lasts};
+use super::late::Late;
 use super::limits::ForALook;
 use super::{Task, Walk, both, within};
 use crate::column::{Column, Counts, Data, Mask, Raster};
@@ -100,6 +101,37 @@ pub(super) struct Stood {
     own: Option<u64>,
     /// How many ticks had been computed when it was, and not only in a few of its lanes.
     computed: u64,
+    /// Whether it hangs also on what the cell of its name held ([`super::settling`]), and so stands only as long as that holds
+    /// what it gives.
+    is_settled: bool,
+}
+
+/// What stands once the tick has ended: some of its values come late, and till then nothing is in their place.
+#[derive(Clone)]
+pub(super) struct Coming {
+    stood: Stood,
+    /// What it gives, where that is one of them.
+    value: Option<Arc<Late>>,
+    /// Those that it has read, by their place in the list of all.
+    read: Vec<(usize, Arc<Late>)>,
+}
+
+impl Coming {
+    fn has_come(self) -> Stood {
+        let mut stood = self.stood;
+        if let Some(late) = self.value {
+            stood.value = Arc::clone(late.column());
+        }
+        for (k, late) in self.read {
+            stood.read[k].value = Arc::clone(late.column());
+        }
+        stood
+    }
+
+    /// The same as [`Stood::ends_in`].
+    pub(super) fn ends_in(&mut self, lanes: &[bool]) -> bool {
+        self.stood.ends_in(lanes)
+    }
 }
 
 /// What an element or a function has read that no place of the program holds.
@@ -136,6 +168,7 @@ enum Found {
 }
 
 /// What the walk reads at a place for an expression that may stand.
+#[derive(Clone)]
 struct Noted {
     at: Key,
     there: Mask,
@@ -143,6 +176,7 @@ struct Noted {
 }
 
 /// An expression that may stand, from the first look at it up to its value.
+#[derive(Clone)]
 struct Open {
     at: Key,
     number: usize,
@@ -172,6 +206,7 @@ struct Open {
     for_a_look: Option<(ForALook, Option<Stood>)>,
 }
 
+#[derive(Clone)]
 enum Stage {
     /// So many of what it read are compared; it may stand in these lanes. Whether the next one was asked for.
     Compares(usize, Vec<bool>, bool),
@@ -202,6 +237,28 @@ pub(super) struct Opens {
     compared: RefCell<HashMap<[*const Column; 2], (Compared, bool)>>,
 }
 
+/// What is noted for the expressions that are begun, to compare it.
+pub(super) struct Notes(Vec<Open>);
+
+impl Notes {
+    /// Whether these hold whatever those of the same expressions hold.
+    pub(super) fn cover(&self, others: &Notes) -> bool {
+        let covers = |(of, other): (&Open, &Open)| {
+            let is_there = |(at, lanes): (&Key, &Vec<bool>)| {
+                let lanes_here = of.needed.get(at);
+                lanes_here.is_some_and(|here| within(lanes, here))
+            };
+            let hangs_on = |it: &OfTheTick| of.of_the_tick.iter().any(|of| of.is_of_the_same(it));
+            // One that moves notes nothing more.
+            of.moves
+                || !other.moves
+                    && other.needed.iter().all(is_there)
+                    && other.of_the_tick.iter().all(hangs_on)
+        };
+        self.0.iter().zip(&others.0).all(covers)
+    }
+}
+
 /// Two values that were compared. As long as they are held here, no other one can lie where they do.
 type Compared = [Arc<Column>; 2];
 
@@ -213,6 +270,15 @@ impl Opens {
 
     pub(super) fn now(&self) -> usize {
         self.now.get()
+    }
+
+    pub(super) fn notes(&self) -> Notes {
+        Notes(self.of.borrow().clone())
+    }
+
+    /// Puts these in the place of those of now, which it gives.
+    pub(super) fn exchange(&self, notes: Notes) -> Notes {
+        Notes(self.of.replace(notes.0))
     }
 
     /// Whether the first one is the second or lies in it.
@@ -307,6 +373,7 @@ impl Walk<'_, '_, '_> {
                 self.ends_for_a_look(before);
             }
             self.cells.stood.remove(&at);
+            self.cells.coming.remove(&at);
             self.does_not_stand(at);
         }
     }
@@ -394,8 +461,10 @@ impl Walk<'_, '_, '_> {
         numbers.push(around);
         drop(numbers);
         let stood = self.cells.stood.get(&at).map(|stood| {
-            let is_as_then = stood.of_the_tick.iter().all(|of| self.is_as_then(of));
-            (of_both(active, &stood.lanes), is_as_then)
+            let stands = of_both(active, &stood.lanes);
+            let is_as_then = stood.of_the_tick.iter().all(|of| self.is_as_then(of))
+                && (!stood.is_settled || self.is_still_held(at, &stood.value, &stands));
+            (stands, is_as_then)
         });
         let (stage, rests) = match stood.filter(|(stands, _)| stands.contains(&true)) {
             Some((stands, true)) => (Stage::Compares(0, stands, false), false),
@@ -590,7 +659,7 @@ impl Walk<'_, '_, '_> {
         if stands.contains(&true) {
             self.is_seen_to_stand(at, stands);
             let frame = self.frames.get_mut(&instance).expect("it computes");
-            if frame.column(id).is_none() && value.active[..] == *stands {
+            if frame.computed(id).is_none() && value.active[..] == *stands {
                 frame.share(id, value);
             } else {
                 let mut value = Column::clone(&value);
@@ -652,6 +721,7 @@ impl Walk<'_, '_, '_> {
             return;
         }
         let steps = self.steps + self.looks - open.before;
+        self.cells.coming.remove(&at);
         let mut own = (!open.does_more).then(|| steps.saturating_sub(open.of_others));
         let stood = self.cells.stood.remove(&at);
         if let Some(stood) = stood.as_ref().filter(|_| open.stands) {
@@ -668,11 +738,35 @@ impl Walk<'_, '_, '_> {
             Some(stood) if open.stands && !is_in_vain => stood.computed,
             _ => self.cells.ticks,
         };
-        let stood = self.all_that_stands(at, (open, steps, own, computed), stood);
-        if (is_in_vain || stood.is_none()) && self.does_not_stand(at) {
+        let stands = self.all_that_stands(at, (open, steps, own, computed), stood);
+        if (is_in_vain || stands.is_none()) && self.does_not_stand(at) {
             return;
         }
-        self.cells.stood.extend(stood.map(|stood| (at, stood)));
+        match stands {
+            Some(coming) if coming.value.is_some() || !coming.read.is_empty() => {
+                self.cells.coming.insert(at, coming);
+            }
+            of_now => self.cells.stood.extend(of_now.map(|of| (at, of.stood))),
+        }
+    }
+
+    /// What comes late has come: so all of this stands from now on.
+    pub(super) fn stand_with_what_came(&mut self) {
+        let coming = std::mem::take(&mut self.cells.coming).into_iter();
+        let come = coming.map(|(at, coming)| (at, coming.has_come()));
+        self.cells.stood.extend(come);
+    }
+
+    /// The column of this node, or one that says nothing where its value comes late, and that value.
+    fn shared_or_late(&self, (instance, id): Key) -> Option<(Arc<Column>, Option<Arc<Late>>)> {
+        let frame = &self.frames[&instance];
+        match frame.late(id) {
+            Some(late) => {
+                let nothing = Column::new(Data::Unit(vec![()]), [true]);
+                Some((nothing.into(), Some(Arc::clone(late))))
+            }
+            None => Some((Arc::clone(frame.shared(id)?), None)),
+        }
     }
 
     /// What was computed now, with what stood before in other lanes; none where it does not stand.
@@ -681,9 +775,9 @@ impl Walk<'_, '_, '_> {
         at: Key,
         (mut open, steps, own, computed): (Open, u64, Option<u64>, u64),
         before: Option<Stood>,
-    ) -> Option<Stood> {
-        let (instance, id) = at;
-        let value = Arc::clone(self.frames[&instance].shared(id)?);
+    ) -> Option<Coming> {
+        let instance = at.0;
+        let (value, late) = self.shared_or_late(at)?;
         if open.moves || !can_stand(&value.data) || self.strays.contains(&at) {
             return None;
         }
@@ -696,8 +790,11 @@ impl Walk<'_, '_, '_> {
             }
         }
         let mut read = Vec::with_capacity(open.noted.len());
+        let mut late_ones = Vec::new();
         for noted in open.noted {
             let sees = self.sees(instance, noted.at).ok()?;
+            let (value, late) = self.shared_or_late(noted.at)?;
+            late_ones.extend(late.map(|late| (read.len(), late)));
             read.push(Read {
                 at: noted.at,
                 lanes: match sees {
@@ -706,11 +803,11 @@ impl Walk<'_, '_, '_> {
                 },
                 there: noted.there,
                 sees,
-                value: Arc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
+                value,
                 needed: noted.needed,
             });
         }
-        let now = Stood {
+        let stood = Stood {
             lanes: open.lanes,
             value,
             read,
@@ -718,17 +815,25 @@ impl Walk<'_, '_, '_> {
             steps,
             own,
             computed,
+            is_settled: self.settles.contains(&at),
         };
-        let Some(mut before) = before else {
+        let mut now = Coming {
+            stood,
+            value: late,
+            read: late_ones,
+        };
+        // What comes late has one lane.
+        let is_of_now = now.value.is_none() && now.read.is_empty();
+        let Some(mut before) = before.filter(|_| is_of_now) else {
             return Some(now);
         };
-        before.lanes = without(&before.lanes, &now.lanes);
+        before.lanes = without(&before.lanes, &now.stood.lanes);
         // Lanes that this tick has not come to have not looked at it.
         let is_as_then = before.of_the_tick.iter().all(|of| self.is_as_then(of));
-        match before.lanes.contains(&true) && is_as_then {
-            true => Some(now.beside(before)),
-            false => Some(now),
+        if before.lanes.contains(&true) && is_as_then {
+            now.stood = now.stood.beside(before);
         }
+        Some(now)
     }
 
     /// Notes that what the walk computes now needs this, which a node of this instance asks for: it is then a part of
@@ -963,6 +1068,7 @@ impl Stood {
     /// The same with what stood before in other lanes.
     fn beside(mut self, mut before: Stood) -> Stood {
         let stands = either(&self.lanes, &before.lanes);
+        let is_settled = self.is_settled || before.is_settled;
         // Both have found the same: what is there now.
         let mut of_the_tick = std::mem::take(&mut self.of_the_tick);
         before
@@ -1004,11 +1110,13 @@ impl Stood {
                 steps: self.steps,
                 own: self.own,
                 computed: self.computed,
+                is_settled,
             };
         }
         if before.read.len() > MOST_READ + self.read.len() {
             return Stood {
                 of_the_tick,
+                is_settled,
                 ..self
             };
         }
@@ -1032,6 +1140,7 @@ impl Stood {
             steps: self.steps,
             own: self.own,
             computed: self.computed,
+            is_settled,
         }
     }
 }

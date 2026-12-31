@@ -13,8 +13,10 @@
 //! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::cell::{RefCell, RefMut};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::num::NonZero;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -28,14 +30,15 @@ use crate::op::Op;
 
 pub use crate::came::Channel;
 pub use crate::compute::Traced;
+pub use crate::half::{narrowed, widened, widened_in};
 pub use crate::reading::Edge;
 
 /// One of the functions whose exact result the CPU rounds (NUM-20), as a device computes it: near to that
 /// (AN-03). One that takes one number passes over the second.
 pub type Near = fn(Head, f32, f32) -> f32;
 
-/// One value that a kernel computes with.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One value that a kernel computes with. Two are the same where their bits are, so 0.0 is not -0.0.
+#[derive(Clone, Copy, Debug)]
 pub enum Scalar {
     /// An `Int`.
     Int(i32),
@@ -45,8 +48,41 @@ pub enum Scalar {
     Bool(bool),
 }
 
+impl Scalar {
+    pub fn kind(self) -> Kind {
+        match self {
+            Scalar::Int(_) => Kind::Int,
+            Scalar::Float(_) => Kind::Float,
+            Scalar::Bool(_) => Kind::Bool,
+        }
+    }
+
+    /// Its bits, 1 or 0 for a `Bool`.
+    pub fn bits(self) -> u32 {
+        match self {
+            Scalar::Int(x) => x.cast_unsigned(),
+            Scalar::Float(x) => x.to_bits(),
+            Scalar::Bool(x) => x.into(),
+        }
+    }
+}
+
+impl PartialEq for Scalar {
+    fn eq(&self, other: &Scalar) -> bool {
+        (self.kind(), self.bits()) == (other.kind(), other.bits())
+    }
+}
+
+impl Eq for Scalar {}
+
+impl Hash for Scalar {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.kind(), self.bits()).hash(state);
+    }
+}
+
 /// A field of the place `p` of a texel (RASTER-10, RASTER-11).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Field {
     /// `p.px`: which texel it is, counted from 0.
     Px,
@@ -80,7 +116,7 @@ impl Field {
 }
 
 /// What a step gives. A number of a step means one before it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
     /// A value written in the text.
     Literal(Scalar),
@@ -144,7 +180,7 @@ pub enum Step {
 
 /// What a step computes with times, each in words of 32 bits, the lowest first: a `ShowTime` has four of them and a
 /// `Duration` two (TIME-02). Only the kernel of a sample of sound has such steps, and that the CPU computes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Words {
     /// 1 where the sum of two words and of a third one, which is 0 or 1, is more than a word holds, else 0.
     Carry,
@@ -168,7 +204,7 @@ pub enum Words {
 /// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
 /// then the values of these steps, where it does; elsewhere a 0 or a `false` stands for each. A note
 /// needs no step itself, so it stops nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Note {
     pub mark: usize,
     pub gives: Vec<usize>,
@@ -239,6 +275,16 @@ impl Step {
         first..first + chosen.map_or(1, |chosen| chosen.count)
     }
 
+    /// Takes what comes from outside from places that are so many further behind.
+    fn moves_outside(&mut self, values: usize, rasters: usize) {
+        match self {
+            Step::Outside(value) => *value += values,
+            Step::Texel(raster) | Step::Side(raster, ..) => *raster += rasters,
+            Step::Read(read) => read.raster += rasters,
+            _ => {}
+        }
+    }
+
     /// Puts for the number of each step that this one names the one that stands here at it.
     pub(crate) fn renumber(&mut self, place: &[usize]) {
         let of = |step: &mut usize| *step = place[*step];
@@ -281,7 +327,7 @@ impl Step {
 
 /// Which texel of a raster from outside is read (RASTER-42). A filter over several of them is several
 /// such steps, and others that mix what they give (RASTER-49).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Read {
     /// The number of the raster.
     pub raster: usize,
@@ -296,7 +342,7 @@ pub struct Read {
 
 /// Which one of several rasters from outside is meant, whose numbers follow each other: their texels are of one type, and
 /// each has its own size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Chosen {
     /// The step of its place among them, an `Int` from 0 on.
     pub place: usize,
@@ -312,10 +358,29 @@ impl Chosen {
 }
 
 /// The steps of a kernel. The last one is its [`Step::Give`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
+    pub(crate) wholes: Vec<Range<usize>>,
+    pub(crate) colors: Vec<[usize; 4]>,
+    pub(crate) gives_colors: Vec<usize>,
+    /// See [`Kernel::is_for_a_cell`].
+    pub(crate) is_for_a_cell: bool,
 }
+
+/// A kernel that gives another one some of its rasters, each of the size that this other one computes.
+#[derive(Clone, Copy, Debug)]
+pub struct Inner<'k> {
+    pub kernel: &'k Kernel,
+    /// How many values it takes from outside, and how many rasters.
+    pub takes: [usize; 2],
+    /// The numbers of these rasters, each with which of its values are the texels.
+    pub gives: &'k [(usize, usize)],
+}
+
+/// Values that a kernel gives for a texel and that count as one, such as the channels of a colour, each with the number of a
+/// raster from outside.
+pub(crate) type Part = Vec<(usize, usize)>;
 
 /// Who needs the value of a step, and under which condition: a step, in the texels in which it is
 /// needed itself and, where a condition stands here, the step of that number is as named. In a loop
@@ -334,6 +399,23 @@ impl Kernel {
         &self.steps
     }
 
+    /// The numbers of those rasters from outside that are the parts of one, such as the channels of a picture. Most of the
+    /// time the same pass of a device has given all of them, and then they lie there side by side.
+    pub fn wholes(&self) -> &[Range<usize>] {
+        &self.wholes
+    }
+
+    /// The numbers of those rasters from outside that hold the reds, the greens, the blues and the opacities of colours, for
+    /// each colour that a raster has. All of these are numbers of binary16 (RASTER-50), or no finite ones.
+    pub fn colors(&self) -> &[[usize; 4]] {
+        &self.colors
+    }
+
+    /// At which of the values that it gives for a texel the four channels of a colour begin that are such numbers.
+    pub fn gives_colors(&self) -> &[usize] {
+        &self.gives_colors
+    }
+
     /// The steps whose values it gives for a texel, and its notes.
     pub fn gives(&self) -> (&[usize], &[Note]) {
         match self.steps.last() {
@@ -348,6 +430,152 @@ impl Kernel {
             Some(Step::Give(.., asked)) => asked,
             _ => unreachable!("a kernel ends with what it gives"),
         }
+    }
+
+    /// The raster of which this step reads the texel at the place of the one that is computed, where that raster has the same
+    /// size.
+    fn reads_its_place(&self, step: &Step) -> Option<usize> {
+        match step {
+            Step::Texel(raster) => Some(*raster),
+            Step::Read(read) if read.chosen.is_none() => {
+                let is_its = |(direction, &(step, next)): (usize, &(usize, bool))| {
+                    !next && self.steps[step] == Step::Place(Field::Px, direction)
+                };
+                let is_its = read.at.iter().enumerate().all(is_its);
+                is_its.then_some(read.raster)
+            }
+            _ => None,
+        }
+    }
+
+    /// The numbers of those rasters of which it reads only the texel at the place of the one that it computes, but no other one,
+    /// where they have the same size.
+    pub fn at_its_place(&self) -> Vec<usize> {
+        let (mut there, mut elsewhere) = (BTreeSet::new(), BTreeSet::new());
+        for step in &self.steps {
+            match self.reads_its_place(step) {
+                Some(raster) => {
+                    there.insert(raster);
+                }
+                None if matches!(step, Step::Read(_)) => elsewhere.extend(step.reads()),
+                None => {}
+            }
+        }
+        there.difference(&elsewhere).copied().collect()
+    }
+
+    /// Whether a cell takes what it gives when the tick ends, so that somebody has it until the next one at least. Whoever computes
+    /// it can do so at once: that cannot be left out.
+    pub fn is_for_a_cell(&self) -> bool {
+        self.is_for_a_cell
+    }
+
+    /// The same kernel, but it computes itself what these ones give it, of which it reads only the texel at the place of its own
+    /// ([`Kernel::at_its_place`]). No step reads those rasters any more, but they keep their numbers. From outside it takes so many
+    /// values and rasters as before, and behind them those of each of these, one after the other.
+    ///
+    /// None of these has notes, nor asks for a mark, nor is it one of a sample of sound.
+    pub fn with_inner(&self, [values, rasters]: [usize; 2], inner: &[Inner<'_>]) -> Kernel {
+        let mut whole = Kernel {
+            steps: Vec::new(),
+            wholes: self.wholes.clone(),
+            colors: self.colors.clone(),
+            gives_colors: self.gives_colors.clone(),
+            is_for_a_cell: self.is_for_a_cell,
+        };
+        // Which step stands for the texel of a raster.
+        let mut texels = BTreeMap::new();
+        let (mut values, mut rasters) = (values, rasters);
+        for of in inner {
+            let first = whole.steps.len();
+            let place: Vec<usize> = (first..first + of.kernel.steps.len()).collect();
+            let (given, _) = of.kernel.gives();
+            texels.extend(
+                of.gives
+                    .iter()
+                    .map(|&(raster, k)| (raster, first + given[k])),
+            );
+            let steps = &of.kernel.steps[..of.kernel.steps.len() - 1];
+            whole.steps.extend(steps.iter().map(|step| {
+                let mut step = step.clone();
+                step.renumber(&place);
+                step.moves_outside(values, rasters);
+                step
+            }));
+            let wholes = of.kernel.wholes.iter();
+            whole
+                .wholes
+                .extend(wholes.map(|of| of.start + rasters..of.end + rasters));
+            let colors = of.kernel.colors.iter();
+            whole
+                .colors
+                .extend(colors.map(|of| of.map(|raster| raster + rasters)));
+            values += of.takes[0];
+            rasters += of.takes[1];
+        }
+        let mut place = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            if let Some(raster) = self.reads_its_place(step)
+                && let Some(&step) = texels.get(&raster)
+            {
+                place.push(step);
+                continue;
+            }
+            place.push(whole.steps.len());
+            let mut step = step.clone();
+            step.renumber(&place);
+            whole.steps.push(step);
+        }
+        whole
+    }
+
+    /// The same kernel, but where a value of one of these parts is not finite, each of that part is the texel at the same place in the
+    /// raster that is named beside it. These rasters come behind the others from outside, are numbers of `Float` and as large as the
+    /// one that it computes, and in their format as what it gives is ([`Kernel::gives_colors`]). That holds only where the `Bool` of
+    /// this number does, which comes behind the other values from outside; else nothing needs these rasters.
+    pub(crate) fn or_else(&self, parts: &[Part], holds: usize) -> Kernel {
+        let mut kernel = self.clone();
+        kernel.is_for_a_cell = true;
+        let Some(Step::Give(mut gives, notes, asked)) = kernel.steps.pop() else {
+            unreachable!("a kernel ends with what it gives")
+        };
+        let mut push = |step| {
+            kernel.steps.push(step);
+            kernel.steps.len() - 1
+        };
+        let holds = push(Step::Outside(holds));
+        let always = push(Step::Literal(Scalar::Bool(true)));
+        for part in parts {
+            // What is taken from itself leaves zero, and NaN where it is not finite (NUM-22), which stays in every sum.
+            let left = part
+                .iter()
+                .map(|&(k, _)| Step::Call(Op::Subtract, vec![gives[k]; 2]));
+            let left: Vec<usize> = left.map(&mut push).collect();
+            let sum = left
+                .into_iter()
+                .reduce(|sum, x| push(Step::Call(Op::Add, vec![sum, x])));
+            let Some(sum) = sum else { continue };
+            let are_finite = push(Step::Call(Op::Equal, vec![sum, sum]));
+            let stays = push(Step::If(holds, are_finite, always));
+            for &(k, raster) in part {
+                let there = push(Step::Texel(raster));
+                gives[k] = push(Step::If(stays, gives[k], there));
+            }
+        }
+        kernel.steps.push(Step::Give(gives, notes, asked));
+        let mut rasters = parts.iter().flatten().map(|&(_, raster)| raster);
+        if let Some(first) = rasters.next() {
+            let last = rasters.next_back().unwrap_or(first);
+            kernel.wholes.push(first..last + 1);
+        }
+        for part in parts {
+            if let [(r, red), (_, green), (_, blue), (_, alpha)] = part[..]
+                && kernel.gives_colors.contains(&r)
+            {
+                kernel.colors.push([red, green, blue, alpha]);
+            }
+        }
+        kernel
     }
 
     /// How many values it gives for a texel, with all that its notes give.
@@ -545,7 +773,7 @@ pub struct Raster<'a> {
 }
 
 /// The type of a texel, as a kernel reads and gives one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Int,
     Float,
@@ -614,6 +842,11 @@ pub trait There: fmt::Debug + Send + Sync {
     /// are gone it takes for [`Beyond::Never`], so that whoever asks looks at them and hears that.
     fn beyond(&self) -> Beyond;
 
+    /// Whether it is known by now that every number among them is finite. Nobody waits for that.
+    fn are_known_as_finite(&self) -> bool {
+        false
+    }
+
     /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
     /// device is gone. None where the CPU has to do it, for which it reads them.
     fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
@@ -648,8 +881,8 @@ impl Beyond {
     }
 }
 
-/// The bits of a number in a cell that was never finite there: a NaN that no computation gives.
-pub const NEVER: u32 = 0x7FED_5EAF;
+/// The bits of a number in a cell that was never finite there: a NaN that no computation gives, and that binary16 has too.
+pub const NEVER: u32 = 0x7FED_4000;
 
 /// So many texels that were on a device and went with it before they were computed.
 #[derive(Debug)]
@@ -694,6 +927,9 @@ pub struct Parts<'a> {
     pub others: Option<&'a [Slice<'a>]>,
     /// Else each of its numbers is this one.
     pub instead: f32,
+    /// Whether they are the reds, the greens, the blues and the opacities of colours, whose numbers are those of binary16
+    /// (RASTER-50).
+    pub are_colors: bool,
 }
 
 /// Which parts go.
@@ -828,6 +1064,8 @@ pub trait Device: Send {
 pub struct Timed {
     pub number: u64,
     pub took: Duration,
+    /// Whether that is its part of work that several numbers share, and so an estimate.
+    pub is_a_part: bool,
 }
 
 /// How long the CPU has waited for a device since its beginning, and how many bytes went there and came back.
@@ -920,15 +1158,16 @@ impl Default for Blocks {
 pub(crate) enum By<'d> {
     /// The CPU, some of them in blocks.
     Cpu(Blocks),
-    /// A device, and what a program has on the GPU beside them.
-    Device(&'d mut (dyn Device + 'static)),
+    /// A device, and what a program has on the GPU beside them. Who makes a kernel for it may have it compute another one
+    /// before.
+    Device(RefCell<&'d mut (dyn Device + 'static)>),
 }
 
 impl<'d> By<'d> {
     /// This device, or the CPU where there is none.
     pub(crate) fn of(device: Option<&'d mut (dyn Device + 'static)>) -> Self {
         match device {
-            Some(device) => By::Device(device),
+            Some(device) => By::Device(RefCell::new(device)),
             None => By::Cpu(Blocks::default()),
         }
     }
@@ -937,7 +1176,18 @@ impl<'d> By<'d> {
     pub(crate) fn again(&mut self) -> By<'_> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
-            By::Device(device) => By::Device(*device),
+            By::Device(device) => By::Device(RefCell::new(&mut **device.get_mut())),
+        }
+    }
+
+    /// The same for whoever has it for a shorter time, such as the threads of a scope.
+    pub(crate) fn shorter<'s>(self) -> By<'s>
+    where
+        'd: 's,
+    {
+        match self {
+            By::Cpu(blocks) => By::Cpu(blocks),
+            By::Device(device) => By::Device(RefCell::new(device.into_inner())),
         }
     }
 
@@ -945,7 +1195,7 @@ impl<'d> By<'d> {
     pub(crate) fn timed(&mut self) -> Vec<Timed> {
         match self {
             By::Cpu(_) => Vec::new(),
-            By::Device(device) => device.timed(),
+            By::Device(device) => device.get_mut().timed(),
         }
     }
 
@@ -953,14 +1203,14 @@ impl<'d> By<'d> {
     pub(crate) fn tells_time(&self) -> bool {
         match self {
             By::Cpu(_) => false,
-            By::Device(device) => device.tells_time(),
+            By::Device(device) => device.borrow().tells_time(),
         }
     }
 
     pub(crate) fn meter(&self) -> Meter {
         match self {
             By::Cpu(_) => Meter::default(),
-            By::Device(device) => device.meter(),
+            By::Device(device) => device.borrow().meter(),
         }
     }
 
@@ -968,11 +1218,19 @@ impl<'d> By<'d> {
         matches!(self, By::Device(_))
     }
 
+    /// The device for whoever knows that there is one.
+    pub(crate) fn device(&self) -> RefMut<'_, &'d mut (dyn Device + 'static)> {
+        match self {
+            By::Device(device) => device.borrow_mut(),
+            By::Cpu(_) => unreachable!("a device computes it"),
+        }
+    }
+
     /// Whether the pictures of files and cameras stay as they came ([`Device::takes_channels`]).
     pub(crate) fn takes_channels(&self) -> bool {
         match self {
             By::Cpu(_) => false,
-            By::Device(device) => device.takes_channels(),
+            By::Device(device) => device.borrow().takes_channels(),
         }
     }
 

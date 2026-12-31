@@ -69,6 +69,30 @@ Eine Zelle, deren Typ kein Startwert sagt, etwa die eines `every-when`, hat übe
   x.a)
 ```
 
+Ebenso die Antwort eines Warteschritts auf ein Loch ([[STEP-14]]). Ist seine Frist um, ist sie falsch; erst in der neuen Fassung wäre sie eine `Option`:
+
+```fuga clean open=shapes ticks=5 unfinished=2,3,6
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    _))
+;; === swap 3
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (or-else e 3) -> p)))
+```
+
+Bleibt sie ein `Bool`, geht der Ablauf mit ihr weiter:
+
+```fuga clean value=(),(),(),(),() effects=-,-,-,3->p,- unfinished=2,3,6
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    _))
+;; === swap 3
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (send (if e 1 3) -> p)))
+```
+
 Es zählt der Typ der Zelle, nicht der der Form, die ihren Namen bindet. Hier gibt das `let` nach dem Swap ein Float statt eines Bool, `t` bleibt ein Int und zählt weiter:
 
 ```fuga clean value=true,true,true,5.0,7.0,9.0
@@ -145,6 +169,26 @@ Und der Name eines Elements, den ein `prev` liest ([[EACH-13]]):
 (for-each [x [1 2]] (+ x (prev x 0)))
 ;; === swap 3
 (for-each [x [1.0 2.0]] (+ x (prev x 0.0)))
+```
+
+Steht in einem Operator eine Typvariable, zählt, wofür sie an diesem Aufruf steht ([[TYPE-18]]). Hier hält die Zelle einen Int, und nach dem Swap soll sie einen Float halten:
+
+```fuga clean open=shapes ticks=4
+(defop halte [(x t)] -> t (prev x x))
+(halte 1)
+;; === swap 2
+(defop halte [(x t)] -> t (prev x x))
+(halte 1.0)
+```
+
+Bleibt es ein Int, geht es mit dem Wert weiter, auch wo der Operator den Typ anders schreibt:
+
+```fuga clean value=1,1,1,2
+(defop halte [(x t)] -> t (prev x x))
+(halte 1)
+;; === swap 2
+(defop halte [(x Int)] -> Int (prev x x))
+(halte 2)
 ```
 
 Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swap ihn, liest `main` sie nach dem Swap unter dem neuen; was dann gilt, sagt E17, und das Modell hält an ([[69-swap]]):

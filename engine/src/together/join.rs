@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -352,7 +352,7 @@ impl Show {
     fn is_left(&self) {
         self.ends.store(true, Ordering::Relaxed);
         if let Some(stream) = held(&self.says).take() {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            let _ = stream.shutdown(Shutdown::Both);
         }
     }
 
@@ -394,6 +394,8 @@ impl Show {
             };
             held(&self.come).gone = Some(why);
             *held(&self.says) = None;
+            // A leader that has ended the show waits for that.
+            let _ = stream.shutdown(Shutdown::Both);
             self.grows.notify_all();
             stream = loop {
                 if self.has_ended() {

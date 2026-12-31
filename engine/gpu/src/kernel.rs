@@ -3,10 +3,11 @@
 //! ([`fugator::kernel`]), and here each texel of its raster is a lane.
 
 use fugator::Op;
-use fugator::drawing::Fragment;
-use fugator::kernel::{self, Loop, Need, Note, Outside, Scalar};
+use fugator::drawing::Takes;
+use fugator::kernel::{self, Loop, Need, Note};
 
-use crate::lanes::{Kind, Lanes};
+use crate::lanes::Kind;
+use crate::own::Own;
 use crate::wgsl;
 
 /// The steps of a computation, each with the type of its value. The last one is the result, or says which
@@ -30,6 +31,15 @@ pub(crate) struct OfARaster {
     /// For each step whether anything asks for it, a note among them.
     pub(crate) used: Vec<bool>,
     pub(crate) loops: Vec<Loop>,
+    /// Where among its results the four channels of a colour begin.
+    colors: Vec<usize>,
+}
+
+/// A word that the shader writes for a lane.
+pub(crate) enum Word {
+    One(Gives, Kind),
+    /// Two channels of a colour, by the steps that give them, or give them before they are rounded to binary16.
+    Two([usize; 2]),
 }
 
 /// What a lane gives for each result.
@@ -56,6 +66,10 @@ pub(crate) enum What {
     Same(usize),
     /// WGSL over the steps before.
     Computed(String),
+    /// That step rounded to binary16.
+    Half(usize),
+    /// The value of that step.
+    With(usize),
     /// Begins a loop with the first value of each state. This and the next two give no value.
     Loop(Vec<usize>),
     /// Ends the loop that begins at the first step where the second one does not hold.
@@ -73,32 +87,36 @@ impl Kernel {
         Kernel::default()
     }
 
-    /// The kernel of a raster: step by step the one the part for the CPU gives, with what comes from
-    /// outside of these types. Its inputs are the rasters.
-    pub(crate) fn of_a_raster(kernel: &kernel::Kernel, outside: Outside<'_>) -> Kernel {
-        let texel = |raster| What::Word(wgsl::texel_of_the_lane(raster));
-        Kernel::with_texels(kernel, outside, &texel)
+    /// The kernel of a raster: step by step the one the part for the CPU gives, with values and rasters from outside of these
+    /// types. Its inputs are the rasters.
+    pub(crate) fn of_a_raster(kernel: &kernel::Kernel, kinds: [&[Kind]; 2], own: &Own) -> Kernel {
+        let texel = |raster| What::Word(wgsl::texel_of_the_lane(raster, own));
+        Kernel::with_texels(kernel, kinds, own, &texel)
     }
 
     /// The kernel of `:fragment` in the shader that draws.
-    pub(crate) fn of_a_fragment(fragment: &Fragment<'_>) -> Kernel {
+    pub(crate) fn of_a_fragment(
+        kernel: &kernel::Kernel,
+        kinds: [&[Kind]; 2],
+        takes: &[Option<Takes>],
+        own: &Own,
+    ) -> Kernel {
         let texel = |raster: usize| {
-            let takes = fragment.takes[raster].expect("a step reads it");
+            let takes = takes[raster].expect("a step reads it");
             wgsl::taken(raster, takes)
         };
-        Kernel::with_texels(fragment.kernel, fragment.outside, &texel)
+        Kernel::with_texels(kernel, kinds, own, &texel)
     }
 
     /// The same, where this stands for the texel of a raster in a lane.
     fn with_texels(
         kernel: &kernel::Kernel,
-        outside: Outside<'_>,
+        [values, rasters]: [&[Kind]; 2],
+        own: &Own,
         texel: &dyn Fn(usize) -> What,
     ) -> Kernel {
         let mut of = Kernel::new();
-        of.inputs = (outside.rasters.iter())
-            .map(|raster| raster.texels.kind())
-            .collect();
+        of.inputs = rasters.to_vec();
         for step in kernel.steps() {
             match step {
                 kernel::Step::Literal(value) => {
@@ -106,7 +124,7 @@ impl Kernel {
                     of.push(What::Computed(text), kind);
                 }
                 kernel::Step::Outside(k) => {
-                    of.push(What::Same(*k), kind(outside.values[*k]));
+                    of.push(What::Same(*k), values[*k]);
                 }
                 kernel::Step::Texel(k) => {
                     of.push(texel(*k), of.inputs[*k]);
@@ -118,7 +136,7 @@ impl Kernel {
                 kernel::Step::Read(read) => {
                     of.reads = true;
                     let is_whole = |step: usize| of.steps[step].1 == Kind::Float;
-                    let word = What::Word(wgsl::read(read, is_whole));
+                    let word = What::Word(wgsl::read(read, own, is_whole));
                     of.push(word, of.inputs[read.raster]);
                 }
                 kernel::Step::Place(field, direction) => {
@@ -147,7 +165,7 @@ impl Kernel {
                     );
                 }
                 kernel::Step::Half(value) => {
-                    of.push(What::Computed(wgsl::half(*value)), Kind::Float);
+                    of.push(What::Half(*value), Kind::Float);
                 }
                 kernel::Step::If(condition, then, otherwise) => {
                     let [condition, a, b] = [condition, then, otherwise].map(|&k| wgsl::name(k));
@@ -155,7 +173,7 @@ impl Kernel {
                     of.push(What::Computed(text), of.steps[*then].1);
                 }
                 kernel::Step::With(value, _) => {
-                    of.push(What::Computed(wgsl::name(*value)), of.steps[*value].1);
+                    of.push(What::With(*value), of.steps[*value].1);
                 }
                 // Only the kernel of a sample of sound has one, and no device computes that.
                 kernel::Step::Words(..) => unreachable!("only a sample has a time in words"),
@@ -188,6 +206,7 @@ impl Kernel {
             needs: kernel.needs(),
             used: kernel.used(),
             loops: kernel.loops(),
+            colors: kernel.gives_colors().to_vec(),
         });
         of
     }
@@ -231,6 +250,36 @@ impl Kernel {
             .collect()
     }
 
+    /// The same, a word for each or for two of them.
+    pub(crate) fn words(&self) -> Vec<Word> {
+        let colors = self.raster.as_ref().map_or(&[][..], |of| &of.colors);
+        let mut words = Vec::new();
+        let mut results = self.results().into_iter().enumerate();
+        while let Some((at, (result, kind))) = results.next() {
+            match result {
+                Gives::Of(k) if colors.contains(&at) => {
+                    let mut channel = || match results.next() {
+                        Some((_, (Gives::Of(k), _))) => self.unrounded(k),
+                        _ => unreachable!("a colour has four channels"),
+                    };
+                    words.push(Word::Two([self.unrounded(k), channel()]));
+                    words.push(Word::Two([channel(), channel()]));
+                }
+                _ => words.push(Word::One(result, kind)),
+            }
+        }
+        words
+    }
+
+    /// The step of which this one is the number of binary16.
+    fn unrounded(&self, step: usize) -> usize {
+        match self.steps[step].0 {
+            What::Half(of) => of,
+            What::With(of) => self.unrounded(of),
+            _ => step,
+        }
+    }
+
     /// The marks of which it says whether any lane needs them.
     pub(crate) fn asks(&self) -> &[usize] {
         match self.steps.last() {
@@ -243,22 +292,4 @@ impl Kernel {
         self.steps.push((what, kind));
         Step(self.steps.len() - 1)
     }
-}
-
-fn kind(value: Scalar) -> Kind {
-    match value {
-        Scalar::Int(_) => Kind::Int,
-        Scalar::Float(_) => Kind::Float,
-        Scalar::Bool(_) => Kind::Bool,
-    }
-}
-
-/// The 32 bits of a value, as those of a lane.
-pub(crate) fn bits(value: Scalar) -> u32 {
-    let one = match value {
-        Scalar::Int(x) => Lanes::Int(vec![x]),
-        Scalar::Float(x) => Lanes::Float(vec![x]),
-        Scalar::Bool(x) => Lanes::Bool(vec![x]),
-    };
-    one.bits()[0]
 }

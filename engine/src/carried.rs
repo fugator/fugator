@@ -642,4 +642,31 @@ mod tests {
             values = deeper.collect();
         }
     }
+
+    /// INCR-10: two rasters are the same where each texel is, to the bit, whatever a texel is made of.
+    #[test]
+    fn rasters_are_the_same_where_each_bit_is() {
+        let raster = |texels: Texels| Value::Raster {
+            size: vec![2, 1],
+            texels,
+        };
+        let floats = |a: f32, b: f32| Texels::Float(vec![a, b]);
+        let rasters = [
+            floats(0.0, 1.0),
+            floats(-0.0, 1.0),
+            floats(f32::NAN, 1.0),
+            floats(0.0, 2.0),
+            Texels::Vector(vec![floats(0.0, 1.0), floats(0.0, 1.0)]),
+            Texels::Vector(vec![floats(0.0, 1.0), floats(-0.0, 1.0)]),
+            Texels::Vector(vec![floats(0.0, 1.0)]),
+            Texels::Others(vec![Value::Float(0.0), Value::Float(1.0)]),
+            Texels::Others(vec![Value::Float(-0.0), Value::Float(1.0)]),
+        ];
+        for (k, one) in rasters.iter().enumerate() {
+            for (l, other) in rasters.iter().enumerate() {
+                let [one, other] = [one, other].map(|of| raster(of.clone()));
+                assert_eq!(same(&one, &other), k == l, "{one:?} and {other:?}");
+            }
+        }
+    }
 }

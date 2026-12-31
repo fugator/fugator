@@ -68,7 +68,13 @@ hold such a part, so that it is looked for only there. In an island with `:nan-g
 with these numbers like the walk. One for the CPU knows nothing of what a cell takes: where one would get such a number or
 holds a part that was never finite, the walk computes the raster, the elements or the loop. One for a device knows it, as
 nothing takes its place there: `src/compute/filled.rs` puts into its steps what the start value has for such a part and
-what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`).
+what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`),
+once the device has said that some are not finite. Where a name shows what its cell holds, and that is finite everywhere, nobody
+has to wait for that: the kernel of its raster takes from the cell itself what is not finite in what it gives
+(`src/compute/settling.rs`). That is so where the name stands for the `generate`, the operator, the `select` or the `mix` itself.
+Where an `if`, a `let`, a call or another form of state stands between them, the device puts it there in a pass more, which nobody
+asks for its outcome either (`goes_unasked` in `src/compute/taken.rs`). A cell that holds rasters in a list, an `Option` or
+another enum still asks.
 
 **Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
 of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a
@@ -316,10 +322,14 @@ name goes away, it goes to the cell with the same expression, if each version ha
 into a step that a sequence comes to only later, as that begins anew (STEP-37). A cell there whose type changes begins
 anew (SWAP-63), and so does a pool that goes to the CPU (SWAP-65). A `readback` takes along what it still waits for.
 Where the new version writes another size for a raster in a start value, a `prev` reads the one in the cell in that
-size, converted when it reads it (SWAP-64; `src/compute/resized.rs`). Only the raster that lay there at the swap: one
-that is computed later is another, also where it has the same texels, but one that is passed on is the same (SWAP-69).
-Where a pool in a cell changes from the CPU to the GPU or back without a swap, the engine stops as the model does
-(NR-247; `src/compute/sides.rs`). A `(Moved [old] [new])` in the new version tells a swap what a place of the old one is
+size, converted when it reads it (SWAP-64; `src/compute/resized.rs`). In a GPU body it does the same: the CPU converts
+the raster in the tick in which a body first asks for it, and the kernel takes the new one, which stays while the old
+one lies in the cell, up to four of other sizes or ways, and goes to the device in each tick like every raster that
+the CPU has made. Only the raster that lay there at the swap: one that is computed later is another, also where it has
+the same texels, but one that is passed on is the same (SWAP-69). Where a pool in a cell changes from the CPU to the
+GPU or back without a swap, the engine stops as the model does (NR-247; `src/compute/sides.rs`).
+
+A `(Moved [old] [new])` in the new version tells a swap what a place of the old one is
 now (SWAP-35 to SWAP-52). That goes before all of this: what it names goes there with all that stands in it, also into
 an operator and out of it, in each element or in the one with a key (SWAP-42), and in each instance, and what an input of
 such an operator held goes to the wire that it reads (SWAP-56); of several values the one that was computed last, of those of one tick that for which a hint names just this place, and
@@ -490,7 +500,9 @@ stay with the others however long they take:
   would take that one;
 - a tick with which others would go on after a standstill while this island has more to catch up with (box `lag-order`).
 
-A swap and the end of the program wait until all of them have ended.
+A swap and the end of the program wait until all of them have ended. At the end an island that was busy until then still has
+its ticks that are due before it, as a rehearsal has them, but nobody waits for one that has much to catch up with: after a
+tenth of a second none begins any more (`waits_at_the_end` of `Host`), and only a rehearsal has the rest.
 
 **Pictures that take long.** `main` goes on beside the others, too, and the device with it: however long a picture takes, the
 sound goes on (LAG-10). That begins once a tick of `main` has taken eight milliseconds, about a tick of `show`: nobody is late
@@ -641,14 +653,46 @@ never finite (FINITE-13); a keyword that comes in and
 does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
 at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
-A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what
-the device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a
-record, and the next kernel gets just that, in this tick or in a later one. So one raster is never taken for
-another by where it lies. The CPU asks for the texels once it reads one of them, all of that raster together
-and only once: for the value of `main`, for what is sent or an event carries, at a `texel`, a `sample` or an
-aggregate outside a GPU body, so also for a `readback` of one, and in the body of a `for-each` for each
-element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether one of
-them is not finite the device says at once (`There::beyond`), so a cell asks for no texel to know that it takes all.
+To make a kernel takes the CPU longer than to compute what comes from outside, so on a device that of a delegate
+stays, and so does that of an operator over whole rasters, one of the library or a `defop`, which gets its arguments
+from outside (`src/compute/kept.rs`). In the next tick the engine asks again only for what comes from outside. Where
+all of it has the form of before, it takes the kernel with the new values, and it makes another one where it has to:
+where a `prev` has its start value no more, where a function comes from another place in the program, or where a loop
+goes through a list of another length, as that says how many steps a texel makes at most. Up to eight stay for one of
+them; what a loop needs beside them is made anew each time. A kernel for which the engine has asked for more than that
+is made anew in each tick, such as for a state of a cue, for the picture of a film at a time that the program
+computes, for a `cycle` whose length is no constant in the body, for a `control` with a start value that moves, or for
+a `hash` of keywords once one has come in that does not stand in the text. So are those of the elements of a pool, of
+a drawing, of a mean of several rasters, of the noise and of what `random` and `hash` make of a whole raster, and of a
+`mix` or `smooth` that the program itself says for its type. No value hangs on it, nor what stands. A build with debug
+assertions, as the tests are, makes each of them anew all the same and stops where the two differ or note something
+else for what may stand.
+
+A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what the
+device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a record, and
+the next kernel gets just that, in this tick or in a later one. So one raster is never taken for another by
+where it lies. The CPU asks for the texels once it needs them, all of that raster together and only once: for
+the value of `main`, for what is sent or an event carries, and in the body of a `for-each` for each element
+that it computes itself. Of a raster over which it needs an aggregate, and for a `texel` or a `sample` outside
+a GPU body, the device computes that (`src/compute/gathered.rs`), so also for a `readback` of one. `sum` and
+`mean` add neighbours in pairs, step by step (COLL-52): in one pass each lane takes sixteen texels that lie
+side by side, which is four of these steps, the next pass goes on with what they gave, and the last 256 at
+most come to the CPU, which takes the steps that are left. The other aggregates go the same way. A place that
+is read becomes a lane of a small kernel. From the ninth read of one raster on, in this tick or a later one,
+with more than 256 places at once or with places in several rasters, all its texels come instead, and so they
+do from a raster of fewer than 65,536, where a pass costs more than it saves.
+
+For such a value in one lane the CPU does not ask at once (`src/compute/late.rs`): it notes what is to be
+computed of it, also by operators, an `if`, a field of a vector or a call. Once an expression needs the number,
+the CPU asks for all that has not come yet in one go, and waits. What only a cell or a `readback` holds comes
+when the tick ends, where the CPU waits for the device anyway. So a picture that depends on its own brightness
+of the tick before makes nobody wait (GPU-53). The number is needed at once in several lanes, as for the
+elements of a `for-each`, in the body of a `reset-when` or an `every-when`, in a record or a list, of texels
+of an `enum`, and where a `prev` looks back at its name (FINITE-16).
+
+A picture of a file or a camera that only a `texel` or a `sample` reads the CPU reads itself, as it
+has it. What nobody reads stays there and is gone with its last reader. Whether one of them is not finite the
+device says at once (`There::beyond`), so a cell asks for no texel to know that it takes all.
 What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
@@ -682,7 +726,9 @@ needs it:
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
   at a list in a cell with a part that was never finite, where the start value beside it is computed in the body or one
-  of the two comes of a pool; at a raster in a cell to which a swap gives another size;
+  of the two comes of a pool; where a swap gives a raster in a cell another size, at a `prev` of which the model does not
+  know in which size it reads, as the text did not show how large the start value was, or a record holds the raster, also
+  where no texel comes to it, and at a start value that has a list or a case in which a raster can lie;
   in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
   that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
   branches they came, and where the pool goes over to the CPU, which ones they were; and at a reading with an
@@ -698,7 +744,8 @@ needs it:
   programs that a device computes, also for `more elements than the engine counts`; what compares them
   is the same kernel over fewer texels;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
-  it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
+  it takes each raster that one kernel gets, but not all those together that have to lie in one buffer
+  (`gpu/README.md`);
 - for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
   after a crash of its driver, or where it has no memory left: nothing moves to the CPU in its place
   (GPU-09);
@@ -1021,6 +1068,8 @@ src/bytes.rs          values as bytes, for what an island leaves to the next sta
                       `compute/bytes.rs` have the columns and the cells, `session/left.rs` puts it together
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
+src/learn.rs          which control of a MIDI device someone turns, for a window in which one says what it moves
+src/versions.rs       what a program was before, beside it on the disk, and the way back
 src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
 src/play.rs           a program that runs on while values and new versions come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
@@ -1059,7 +1108,8 @@ src/together/         one show on several computers: `log.rs` what the leader wr
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
-                      tests/shared/ programs that the tests of gpu/ use too
+                      tests/shared/ programs that the tests of gpu/ use too, and `again.rs`, which does a test
+                      in real time once more where the computer has stood still
 benches/              how long a tick takes, as a report and no check; its programs in benches/programs/
 speed/                what the engine needs for the programs of benches/programs/, counted each night (ADR-0194)
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
@@ -1136,7 +1186,8 @@ Beside them:
   tick at once.
 - `check/starts.rs` finds a start value that the text gives as an infinite number (FINITE-19).
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
-  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and
+  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, with
+  `compute/settling.rs` for kernels that do so themselves, and
   `compute/swap/` what another version takes over of it, in `steps.rs` where a sequence goes on there, in
   `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads that, in
   `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
@@ -1149,12 +1200,12 @@ Beside them:
   `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
   order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.
-- `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
-  `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`, which of several rasters a texel reads in `compute/picked.rs`, and what orders records and
-  enums in `compute/ordered.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel
-  on the CPU for many values, `compute/alone.rs` for one, `compute/long.rs` long loops with that, and
-  `compute/trace.rs` one step by step, to compare with.
+- `compute/kernel.rs` builds kernels, and `compute/kept.rs` keeps them for the next tick, with loops and lists in
+  `compute/loops.rs`, what comes from outside in `compute/outside.rs`, the elements of a pool and their state in
+  `compute/pooled.rs` and what all texels share in `compute/same.rs`, which of several rasters a texel reads in
+  `compute/picked.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
+  node gives there, `compute/blocks/` computes a kernel on the CPU for many values, `compute/alone.rs` for one,
+  `compute/long.rs` long loops with that, and `compute/trace.rs` one step by step, to compare with.
 - `compute/small.rs` is the machine for the small steps of samples, ticks and blocks: `compute/samples.rs` and
   `compute/ahead.rs` write them down from the kernel of a body, `compute/unrolled.rs` writes its lists out, and
   `compute/alone.rs` those of a kernel for one value.
@@ -1192,6 +1243,13 @@ stand that it chose itself. `src/edit/mod.rs` lists the gestures and why one is 
   a name is enough to refuse. It refuses a `module`, a `use` and an `instance`, and `Graph::delete` a declaration that is
   written as a chain, of which nothing says who needs them. The comments in a form go with it, and so do those in the
   lines directly above, unless the file begins with them.
+- `edit::turned_by` writes which control of MIDI moves a Control (CUE-39), or that none does. The two then belong only to
+  each other: another `Bind` with one of them goes. The one that names the Control gets the number, or the one with the
+  number the name, or else a new one stands behind the last in a `Bindings`: in one of the module of the Control first,
+  then in one of another module that sees the Control, which can be behind a prefix, and where there is none, in a new
+  `Bindings` behind its Controls. Only the modules that belong to the program count (MOD-33). It refuses what a line of a
+  script plays (`;; @`), a comment that would divide the text, and what brings another error. A comment beside a `Bind`
+  that goes stays.
 - `Graph::delete` takes out several nodes at once (`src/graph/chosen.rs`): the last in the text first, one gesture after
   the other, and `src/edit/series.rs` makes one change of them.
 - `edit::Clip` holds what one has copied, several nodes of any modules, also definitions and declarations, and writes it

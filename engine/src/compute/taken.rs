@@ -6,6 +6,7 @@
 //! gives. Whoever reads the cell puts there what the start value has at that place, and the neutral value of the type
 //! where that is not finite either (FINITE-13, FINITE-14). So no such part leaves this file and [`super::cells`].
 
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ use super::resized::in_size;
 use crate::column::{Cases, Column, Data, Lists, Of, Pools, Raster, covered};
 use crate::finite::{self, has_a_finite_part};
 use crate::kernel::{Beyond, Computed, Goes, Gone, Kind, NEVER, Parts, Slice};
+use crate::library::Vector;
 use crate::row::Row;
 use crate::scope::{Declared, Defined, Dimensions, Role, Scoped};
 use crate::stateful::Stateful;
@@ -33,6 +35,8 @@ fn was_never(x: f32) -> bool {
 enum How {
     /// A cell that holds the other value takes it.
     Taken,
+    /// The same of texels on a device that has not said whether all of them are finite, and nobody waits for that.
+    Unasked,
     /// It was never finite in a cell: then it is the other one.
     Filled,
     /// The same, and where nothing stands there it is the neutral one.
@@ -44,7 +48,7 @@ enum How {
 impl How {
     fn stays(self, part: &[f32]) -> bool {
         match self {
-            How::Taken | How::Begun => part.iter().all(|x| x.is_finite()),
+            How::Taken | How::Unasked | How::Begun => part.iter().all(|x| x.is_finite()),
             How::Filled | How::Settled => !part.iter().copied().any(was_never),
         }
     }
@@ -52,7 +56,7 @@ impl How {
     /// Which of the texels on a device go.
     fn goes(self) -> Goes {
         match self {
-            How::Taken | How::Begun => Goes::NotFinite,
+            How::Taken | How::Unasked | How::Begun => Goes::NotFinite,
             How::Filled | How::Settled => Goes::Never,
         }
     }
@@ -60,7 +64,7 @@ impl How {
     /// What stands there where neither the part stays nor the other value has one.
     fn else_is(self) -> f32 {
         match self {
-            How::Taken | How::Filled => never(),
+            How::Taken | How::Unasked | How::Filled => never(),
             How::Settled | How::Begun => 0.0,
         }
     }
@@ -124,13 +128,15 @@ fn parted(how: How, data: &Data, other: Option<&Data>, pairs: &Pairs<'_>) -> Dat
     let other = pairs.other(other);
     match data {
         Data::Float(_) | Data::Away(_) => {
-            let mut all = whole(how, &[data], other.map(|of| vec![of]), pairs);
+            let mut all = whole(how, (&[data], false), other.map(|of| vec![of]), pairs);
             all.pop().expect("there is one")
         }
         Data::Record(of) if of.names().of == Of::Vector => {
             let parts: Vec<&Data> = data.fields().iter().collect();
             let other = other.map(|of| of.fields().iter().collect());
-            Data::record(of.names(), whole(how, &parts, other, pairs), pairs.len())
+            let are_colors = *of.names() == Vector::COLOR.names();
+            let parts = whole(how, (&parts, are_colors), other, pairs);
+            Data::record(of.names(), parts, pairs.len())
         }
         Data::Record(of) if of.names().of == Of::Map => {
             let others = other.map(Data::entries_of_maps);
@@ -171,10 +177,15 @@ fn parted(how: How, data: &Data, other: Option<&Data>, pairs: &Pairs<'_>) -> Dat
     }
 }
 
-/// Parts that count as a whole: each of the rows has one component of all of them.
-fn whole(how: How, parts: &[&Data], other: Option<Vec<&Data>>, pairs: &Pairs<'_>) -> Vec<Data> {
+/// Parts that count as a whole: each of the rows has one component of all of them. Beside them stands whether they are colours.
+fn whole(
+    how: How,
+    (parts, are_colors): (&[&Data], bool),
+    other: Option<Vec<&Data>>,
+    pairs: &Pairs<'_>,
+) -> Vec<Data> {
     if parts.iter().any(|part| matches!(part, Data::Away(_))) {
-        return on_a_device(how, parts, other.as_deref());
+        return on_a_device(how, (parts, are_colors), other.as_deref());
     }
     let Some(rows) = numbers(parts) else {
         // Numbers of another kind are all finite.
@@ -226,7 +237,11 @@ fn slices<'d>(of: &[&'d Data]) -> Vec<Slice<'d>> {
 }
 
 /// The same where some of them are texels on a device, which lie in the other value as they do here. So they stay there.
-fn on_a_device(how: How, parts: &[&Data], other: Option<&[&Data]>) -> Vec<Data> {
+fn on_a_device(
+    how: How,
+    (parts, are_colors): (&[&Data], bool),
+    other: Option<&[&Data]>,
+) -> Vec<Data> {
     if !parts.iter().any(|part| has_one(how, part, None)) {
         return parts.iter().copied().cloned().collect();
     }
@@ -236,6 +251,7 @@ fn on_a_device(how: How, parts: &[&Data], other: Option<&[&Data]>) -> Vec<Data> 
         goes: how.goes(),
         others: others.as_deref(),
         instead: how.else_is(),
+        are_colors,
     };
     let settled = of.iter().find_map(|part| match part {
         Slice::There(there) => there.settled(all),
@@ -256,11 +272,17 @@ fn on_a_device(how: How, parts: &[&Data], other: Option<&[&Data]>) -> Vec<Data> 
                 Some(_) => Pairs::AsTheyLie(of[0].len()),
                 None => Pairs::Alone(of[0].len()),
             };
-            return whole(how, &here(parts), other.map(here), &pairs);
+            return whole(how, (&here(parts), are_colors), other.map(here), &pairs);
         }
     };
     let given = given.into_iter().map(Computed::There);
-    given.map(Data::computed).collect()
+    // In place of what is not finite stands what is.
+    let are_finite = matches!(how, How::Taken | How::Unasked)
+        && other.is_some_and(|of| of.iter().all(|part| is_known_as_finite(part)));
+    match are_finite {
+        true => given.map(Data::computed_as_finite).collect(),
+        false => given.map(Data::computed).collect(),
+    }
 }
 
 /// What stands for texels that went with their device: whoever reads them hears of it.
@@ -285,6 +307,10 @@ fn without(texels: &Data) -> Data {
 fn of_the_cases(how: How, of: &Cases, other: Option<&Data>, pairs: &Pairs<'_>) -> Data {
     let cases = pairs.all().map(|(k, _)| of.numbers()[k]).collect();
     let payloads = of.payloads().iter().map(|(case, payload)| {
+        // So it is in every raster (E-TYP-09), and there the cases of the other value can lie on a device.
+        if payload.is_empty() {
+            return (*case, Vec::new());
+        }
         let (others, there) = match other {
             Some(other) => other.payload(*case),
             None => (&[][..], &[][..]),
@@ -445,6 +471,17 @@ fn of_the_rasters(
     let each = pairs.all().map(|(k, there)| {
         let raster = &rasters[k];
         let texels = raster.texels();
+        let other = other.zip(there).map(|(of, there)| &of[there]);
+        let how = match how {
+            How::Taken if other.is_some_and(|of| goes_unasked(raster, of)) => How::Unasked,
+            how => how,
+        };
+        // Of a raster that comes again and again, as it stands, the cell holds already what it takes.
+        if let (How::Unasked, Some(held)) = (how, other)
+            && raster.known().gave(held)
+        {
+            return held.computed_again();
+        }
         if !lies_in(how, raster) {
             return raster.clone();
         }
@@ -453,7 +490,6 @@ fn of_the_rasters(
             let anew = || begun(raster);
             return raster.known().start.get_or_init(anew).clone();
         }
-        let other = other.zip(there).map(|(of, there)| &of[there]);
         let key = [
             std::ptr::from_ref(texels),
             other.map_or(std::ptr::null(), |of| std::ptr::from_ref(of.texels())),
@@ -470,7 +506,11 @@ fn of_the_rasters(
                 Some(_) => Pairs::AsTheyLie(texels.len()),
                 None => Pairs::Alone(texels.len()),
             };
-            Raster::new(raster.size, Arc::new(parted(how, texels, other, &pairs)))
+            let anew = Raster::new(raster.size, Arc::new(parted(how, texels, other, &pairs)));
+            if let How::Unasked = how {
+                raster.known().gives(&anew);
+            }
+            anew
         });
         anew.clone()
     });
@@ -512,7 +552,9 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
     match data {
         Data::Float(row) => {
             let any = |part: &[f32]| match how {
-                How::Taken | How::Begun => part.iter().fold(false, |any, x| any | !x.is_finite()),
+                How::Taken | How::Unasked | How::Begun => {
+                    part.iter().fold(false, |any, x| any | !x.is_finite())
+                }
                 How::Filled | How::Settled => part.iter().fold(false, |any, &x| any | was_never(x)),
             };
             match lanes {
@@ -552,14 +594,61 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
             }
         }
         Data::Away(of) => {
-            let least = match how {
-                How::Taken | How::Begun => Beyond::Some,
-                How::Filled | How::Settled => Beyond::Never,
-            };
-            of.there().kind() == Kind::Float && of.there().beyond() >= least
+            !of.are_known_as_finite()
+                && match how {
+                    How::Unasked => true,
+                    How::Taken | How::Begun => !of.are_finite(),
+                    How::Filled | How::Settled => of.there().beyond() >= Beyond::Never,
+                }
         }
         _ => false,
     }
+}
+
+/// Whether it is known that each of these texels is finite, so that nobody has to wait for a device to tell.
+fn is_known_as_finite(texels: &Data) -> bool {
+    match texels {
+        Data::Away(of) => of.are_known_as_finite(),
+        Data::Record(of) => of.fields().iter().all(is_known_as_finite),
+        texels => !has_one(How::Taken, texels, None),
+    }
+}
+
+/// Whether only a device can say that of these texels.
+fn is_to_tell(texels: &Data) -> bool {
+    match texels {
+        Data::Away(of) => !of.are_known_as_finite(),
+        Data::Record(of) => of.fields().iter().any(is_to_tell),
+        _ => false,
+    }
+}
+
+/// Whether it is known that each number of this raster is finite.
+pub(super) fn is_a_finite_raster(raster: &Raster) -> bool {
+    !is_to_tell(raster.texels()) && !lies_in(How::Taken, raster)
+}
+
+/// Whether a cell that holds the other raster takes this one without a question to the device: what stands there in place of a
+/// number that is not finite lies there, too, so that the device does it by itself, in a pass more.
+fn goes_unasked(raster: &Raster, held: &Raster) -> bool {
+    raster.size == held.size && is_to_tell(raster.texels()) && is_a_finite_raster(held)
+}
+
+/// Whether some of these values are such rasters, and of no other one that computes only a device can say whether it is finite.
+fn go_unasked(new: &Column, held: Option<&Column>) -> bool {
+    let (Data::Raster(rasters), Some(held)) = (&new.data, held) else {
+        return false;
+    };
+    let Data::Raster(others) = &held.data else {
+        return false;
+    };
+    let mut lanes = (0..rasters.len())
+        .filter(|&lane| new.active[lane] && is_to_tell(rasters[lane].texels()))
+        .peekable();
+    let goes = |lane: usize| {
+        held.active.get(lane) == Some(&true) && goes_unasked(&rasters[lane], &others[lane])
+    };
+    lanes.peek().is_some() && lanes.all(goes)
 }
 
 /// Whether one lies in a raster. A body asks this of the same raster for each part of its texels, so that they are looked
@@ -567,12 +656,15 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
 fn lies_in(how: How, raster: &Raster) -> bool {
     let known = raster.known();
     let has = |how: How| has_one(how, raster.texels(), None);
+    if let How::Unasked = how {
+        return has(how);
+    }
     if *known.is_finite.get_or_init(|| !has(How::Taken)) {
         // A part that was never finite is none that is finite either.
         return false;
     }
     match how {
-        How::Taken | How::Begun => true,
+        How::Taken | How::Unasked | How::Begun => true,
         How::Filled | How::Settled => *known.has_never.get_or_init(|| has(how)),
     }
 }
@@ -589,6 +681,16 @@ fn some_of(active: &[bool]) -> Option<Vec<usize>> {
 /// Whether every number is finite that these values have in the lanes that compute.
 pub(super) fn is_finite(data: &Data, active: &[bool]) -> bool {
     !has_one(How::Taken, data, some_of(active).as_deref())
+}
+
+/// Whether a number that is not finite can lie in these lanes: it says so, too, where only a device knows it, so that nobody waits
+/// for that.
+pub(super) fn can_have_others(data: &Data, active: &[bool]) -> bool {
+    let is_away = |rasters: &Vec<Raster>| {
+        let mut on = rasters.iter().zip(active).filter(|&(_, &on)| on);
+        on.any(|(of, _)| is_to_tell(of.texels()))
+    };
+    matches!(data, Data::Raster(of) if is_away(of)) || !is_finite(data, active)
 }
 
 /// Whether a part lies in the lanes of a cell that was never finite there.
@@ -639,10 +741,13 @@ pub(super) fn holds_nothing(data: &Data, lane: usize) -> bool {
 
 /// What a cell with a guard takes of these values, where it holds the others; none where it takes them as they are.
 pub(super) fn taken<'c>(new: &Column, old: impl FnOnce() -> Option<&'c Column>) -> Option<Data> {
-    if is_finite(&new.data, &new.active) {
+    let old = LazyCell::new(old);
+    let is_away =
+        matches!(&new.data, Data::Raster(of) if of.iter().any(|of| is_to_tell(of.texels())));
+    if !(is_away && go_unasked(new, *old)) && is_finite(&new.data, &new.active) {
         return None;
     }
-    let Some(old) = old() else {
+    let Some(old) = *old else {
         return Some(as_the_first(new.data.clone()));
     };
     let lanes = 0..new.active.len();
@@ -843,6 +948,11 @@ impl Cells {
 }
 
 impl Walk<'_, '_, '_> {
+    /// Whether the name of this expression shows what a cell holds, as a `prev` looks back at it (FINITE-16).
+    pub(super) fn shows_a_cell(&self, (_, node): Key) -> bool {
+        self.is_guarded && self.scoped.shown_cell_of(node).is_some()
+    }
+
     /// What the name of this expression shows in this tick, where a `prev` looks back at it: not what the expression
     /// gives, but what its cell holds after the tick (FINITE-16).
     pub(super) fn shows(&mut self, at @ (instance, node): Key, column: Arc<Column>) -> Arc<Column> {
@@ -853,7 +963,11 @@ impl Walk<'_, '_, '_> {
         let Some(data) = taken(&column, held) else {
             return column;
         };
-        self.strays.insert(at);
+        match &data {
+            // It stands as long as the cell holds it.
+            Data::Raster(_) => self.settles.insert(at),
+            _ => self.strays.insert(at),
+        };
         Arc::new(Column {
             data: shown(data, &column),
             active: column.active.clone(),

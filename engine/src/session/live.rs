@@ -443,7 +443,13 @@ pub(crate) fn play<'v>(
     thread::scope(|scope| {
         let loads = Beside::new(scope, &loads);
         let around = (loads, Hands::new(scope), Apart::new(scope));
-        plays((Box::new(version), findings), by, host, around, takes)
+        plays(
+            (Box::new(version), findings),
+            by.shorter(),
+            host,
+            around,
+            takes,
+        )
     })
 }
 
@@ -635,6 +641,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     let mut k = 0;
     // The tick of `main` with which the last version has come.
     let mut came_with = None;
+    // When the tick of `main` has begun that nobody wants any more: the run ends before it.
+    let mut refused = None;
     let (mut watch, mut screens) = (Watch::default(), Screens::default());
     // What those have sent that others have waited for before a change. An island that has not kept up beside them can still
     // send something that leaves before that.
@@ -675,7 +683,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             goes_on = session.tells_between(&version, given, (from, times), whom);
             held.leaves_before(lasts(times[1] - begins), false, host);
         }
-        if goes_on.is_break() {
+        if let ControlFlow::Break(at) = goes_on {
+            refused = Some(at);
             break;
         }
         // Where the engine cannot go on with it, it does not come, and nobody has waited for that.
@@ -716,7 +725,9 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             let times = [begins, Clock::SHOW.time(from + k)];
             let whom = (&mut *host, &mut kept, &mut watch, &mut held);
             let beside = (&mut apart, &mut by);
-            if (session.takes_all_back(&version, beside, (from, times), whom)?).is_break() {
+            let goes_on = session.takes_all_back(&version, beside, (from, times), whom)?;
+            if let ControlFlow::Break(at) = goes_on {
+                refused = Some(at);
                 break;
             }
         }
@@ -763,7 +774,9 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         if comes {
             let whom = (&mut *host, &mut kept, &mut watch, &mut held);
             let beside = (&mut apart, &mut by);
-            if (session.takes_all_back(&version, beside, (from, times), whom)?).is_break() {
+            let goes_on = session.takes_all_back(&version, beside, (from, times), whom)?;
+            if let ControlFlow::Break(at) = goes_on {
+                refused = Some(at);
                 break;
             }
         }
@@ -1009,7 +1022,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
         let is_now = lie.partition_point(|&[at, _]| at <= start);
         let mut ticks = ticks.into_iter().zip(lie);
         let mut now = ticks.by_ref().take(is_now);
-        if now.try_for_each(|of| gives(of, begins, host)).is_break() {
+        if let ControlFlow::Break(at) = now.try_for_each(|of| gives(of, begins, host)) {
+            refused = Some(at);
             break;
         }
         session.tells_of_media(&version, from, host);
@@ -1025,7 +1039,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
             host.waits(lasts(of.1[0] - begins));
             gives(of, begins, host)
         });
-        if goes_on.is_break() {
+        if let ControlFlow::Break(at) = goes_on {
+            refused = Some(at);
             break;
         }
         if let Some(new) = waiting.as_mut().filter(|_| is_ready) {
@@ -1090,7 +1105,39 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     // What goes on beside the others has begun before the end, and with it what it saves.
     let whom = (&mut *host, &mut kept, &mut watch, &mut held);
     let times = [begins, Clock::SHOW.time(done)];
-    let _ = session.takes_all_back(&version, (&mut apart, &mut by), (from, times), whom)?;
+    let goes_on = session.takes_all_back(&version, (&mut apart, &mut by), (from, times), whom)?;
+    // An island that was busy until now has not begun yet what is due before the end behind that; a rehearsal has it. It ends
+    // with the first tick of `main` that nobody wants any more. For an island that has much to catch up with nobody waits.
+    let end = match refused.or(goes_on.break_value()) {
+        Some(at) => at,
+        None => session.main().moment().begins,
+    };
+    let end = end.min(Clock::SHOW.due(done));
+    let (over, longest) = (Instant::now(), host.waits_at_the_end());
+    let next = |session: &Session| {
+        let next = session.next_before(None).map(|next| next.begins);
+        next.filter(|&begins| begins < end && over.elapsed() < longest)
+    };
+    if next(&session).is_some() {
+        session.listens(&version, [begins, end], &HashSet::new(), host);
+    }
+    while let Some(first) = next(&session) {
+        let together = Around {
+            version: &version,
+            hands: &mut hands,
+            apart: None,
+            tries: None,
+        };
+        let until = Until::Begins(first + 1);
+        let computed = session.computed(&version, until, &mut by, Some(together));
+        let given = computed.map_err(|of| {
+            held.leaves(false, host);
+            let whom = (from, begins, &mut *host);
+            session.stops(&version, (&mut apart, &mut by), of, whom)
+        })?;
+        let whom = (&mut *host, &mut kept, &mut watch, &mut held);
+        let _ = session.tells_between(&version, given, (from, times), whom);
+    }
     held.leaves(false, host);
     if host.keeps_snapshots() && done > from {
         leaves.ends(host, (&mut session, &version), &kept, done);
@@ -1098,11 +1145,12 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
     Ok(())
 }
 
-/// Gives the host a tick of `main` that lies between these times, in a run that has begun at that one.
-fn gives((tick, lies): (Tick, [i128; 2]), begins: i128, host: &mut dyn Host) -> ControlFlow<()> {
+/// Gives the host a tick of `main` that lies between these times, in a run that has begun at that one. Where it does not want
+/// it any more, this says when that tick has begun.
+fn gives((tick, lies): (Tick, [i128; 2]), begins: i128, host: &mut dyn Host) -> ControlFlow<i128> {
     let [at, next] = lies.map(|time| lasts(time - begins));
     host.lies(at, next);
-    host.gives(crate::as_written(tick))
+    host.gives(crate::as_written(tick)).map_break(|()| lies[0])
 }
 
 /// What the host has said last of the screen on which each output is seen.
@@ -1733,6 +1781,7 @@ impl Version<'_> {
                 device: self.takes_messages(of.sink)?.to_string(),
                 island: of.island,
                 // What was still to compute from before the begin goes with it.
+                begins: play::lasts((of.begins - begins).max(0)),
                 at: play::lasts((of.leaves - begins).max(0)),
                 wall_clock: of.wall_clock,
                 message: of.message,
@@ -1920,7 +1969,7 @@ impl Session {
         (apart, by): (&mut Apart<'s, '_>, &mut By<'s>),
         (from, times): (u64, [i128; 2]),
         (host, kept, watch, held): (&mut (dyn Host + '_), &mut Kept, &mut Watch, &mut GoesOut),
-    ) -> Result<ControlFlow<()>, Stopped> {
+    ) -> Result<ControlFlow<i128>, Stopped> {
         if !self.is_any_away() {
             return Ok(ControlFlow::Continue(()));
         }
@@ -1941,7 +1990,7 @@ impl Session {
         given: Given,
         begins: i128,
         host: &mut dyn Host,
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<i128> {
         if !given.ticks.is_empty() {
             self.tells_with_main(version, host);
         }
@@ -1957,7 +2006,7 @@ impl Session {
         mut given: Given,
         (from, [begins, at]): (u64, [i128; 2]),
         (host, kept, watch, held): (&mut (dyn Host + '_), &mut Kept, &mut Watch, &mut GoesOut),
-    ) -> ControlFlow<()> {
+    ) -> ControlFlow<i128> {
         self.tells_how_long(from, host);
         let files = kept.takes(&version.scoped.outside.stored, &mut self.post.store);
         if !files.is_empty() {

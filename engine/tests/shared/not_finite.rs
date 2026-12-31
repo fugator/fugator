@@ -9,6 +9,7 @@ const NOT_FINITE: [&str; 3] = ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"];
 
 const DEFINED: &str = "(defrecord P (a Float) (v Vec2) (n Int))
 (defenum Light (Lamp Float) (Pair Float Vec2) (Dark))
+(defop trails [(x (GpuValue Float))] -> (GpuValue Float) (+ x (prev x x)))
 ";
 
 /// Numbers that are not finite now and then, or in the first ticks.
@@ -35,7 +36,7 @@ const STARTS: [&str; 9] = [
 ];
 
 /// What reads such a raster, and `s`, its start value.
-const READ: [&str; 8] = [
+const READ: [&str; 11] = [
     "(+ r (prev r s))",
     "(generate (rel 1.0) (fn [p] (+ (texel r p.px) (* 0.5 (texel (prev r s) p.px)))))",
     "(sample (prev r s) (vec2 0.3 0.6))",
@@ -43,11 +44,17 @@ const READ: [&str; 8] = [
     "(every-when (= (mod t 2) 0) r)",
     "(hold-when (< (mod t 3) 1) r :init s)",
     "(readback (mean r :else 0.0) (float t) :delay 2)",
+    // The name of a name, at which a `prev` looks back.
+    "(let [a (mean r :else 0.0) x a] (+ x (prev x a)))",
+    // A parameter, which has a cell of its own.
+    "(trails (mean r :else 0.0))",
     "(+ r (delay r 0.02))",
+    // A cell that takes what another one holds, which is not finite everywhere.
+    "(prev (prev r s) (fill (size-of r) 5.0))",
 ];
 
 /// Rasters whose texels are more than a number, `x`.
-const OF_PARTS: [&str; 4] = [
+const OF_PARTS: [&str; 5] = [
     "(let [r (generate (rel 1.0) (fn [p] (vec2 x p.uv.x)))]
        (+ r (prev r (generate (rel 1.0) (fn [q] (vec2 3.0 4.0))))))",
     "(let [r (generate (rel 1.0) (fn [p] (rgb x 0.5 p.uv.x)))
@@ -58,6 +65,12 @@ const OF_PARTS: [&str; 4] = [
        (generate (rel 1.0) (fn [p] (let [o (texel s p.px)] (+ (+ o.a o.v.x) (+ o.v.y (float o.n)))))))",
     "(let [s (generate (rel 1.0) (fn [q] 1.0))
            r (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev r s) p.px)) x)))] r)",
+    // It stands for some ticks after the cell has kept a texel, and also where that begins anew.
+    "(let [k (/ t 4)]
+       (reset-when (= (mod t 4) 3)
+         (let [r (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) k) BAD p.uv.x)))
+               s (prev r (generate (rel 1.0) (fn [q] 3.0)))]
+           (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel s p.px)))))))",
 ];
 
 /// What the texel `p` reads of cells outside, where `x` is a number.

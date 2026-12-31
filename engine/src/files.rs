@@ -474,6 +474,32 @@ pub fn rewrite(path: &Path, shown: &str, splices: &[Splice]) -> Result<(String, 
     Ok((before, after))
 }
 
+/// What stands in the file that has this text in a program: the same, unless a line of it would divide a block, which stands
+/// in the program with another sign. Where the file holds another text by now, or none, it is the text of the program.
+pub(crate) fn as_it_stands(path: &Path, shown: &str) -> String {
+    let text = text_of(path).ok();
+    let text = text.filter(|text| block::undivided(text) == shown);
+    text.unwrap_or_else(|| shown.to_string())
+}
+
+/// What stands in a file. Nothing else is read, such as a pipe, of which nobody knows when it ends.
+pub(crate) fn text_of(path: &Path) -> io::Result<String> {
+    is_a_file(path)?;
+    std::fs::read_to_string(path)
+}
+
+pub(crate) fn bytes_of(path: &Path) -> io::Result<Vec<u8>> {
+    is_a_file(path)?;
+    std::fs::read(path)
+}
+
+fn is_a_file(path: &Path) -> io::Result<()> {
+    match std::fs::metadata(path)?.is_file() {
+        true => Ok(()),
+        false => Err(io::Error::new(io::ErrorKind::InvalidInput, "it is no file")),
+    }
+}
+
 /// Puts a text back into a file where one stands that a gesture made of it.
 pub fn put_back(path: &Path, from: &str, to: &str) -> Result<(), String> {
     let now = std::fs::read_to_string(path).map_err(|e| told(path, &e))?;
@@ -497,7 +523,43 @@ pub struct Rewritten {
 /// Writes into several files at once, each of which still holds the text that it is said to hold. A program that is
 /// [`Watched`] here has all of them or none. Where one cannot be written, all stay as they are, and the error says why.
 pub fn put_all_back(files: &[Rewritten]) -> Result<(), String> {
+    put_together(&[], files)
+}
+
+/// The same with files that are not there yet, each with its text, in folders that need not be there either.
+pub(crate) fn put_together(new: &[(PathBuf, String)], files: &[Rewritten]) -> Result<(), String> {
     let _together = TOGETHER.write().unwrap_or_else(PoisonError::into_inner);
+    for (k, (path, text)) in new.iter().enumerate() {
+        let written = match path.exists() {
+            true => Err(format!("{}: {ANOTHER_TEXT}", path.display())),
+            false => writes_new(path, text),
+        };
+        if written.is_err() {
+            takes_away(&new[..k]);
+            return written;
+        }
+    }
+    let written = put_each_back(files);
+    if written.is_err() {
+        takes_away(new);
+    }
+    written
+}
+
+fn takes_away(new: &[(PathBuf, String)]) {
+    for (path, _) in new {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Writes a file that is not there yet, with the folders on the way to it.
+pub(crate) fn writes_new(path: &Path, text: impl AsRef<[u8]>) -> Result<(), String> {
+    let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+    let written = folder.and_then(|()| writes_whole(path, text));
+    written.map_err(|e| told(path, &e))
+}
+
+fn put_each_back(files: &[Rewritten]) -> Result<(), String> {
     for (k, of) in files.iter().enumerate() {
         let Err(mut problems) = put_back(&of.path, &of.from, &of.to) else {
             continue;
@@ -519,7 +581,7 @@ pub const ANOTHER_TEXT: &str = "the file holds another text by now, so this is n
 /// Puts a file with this text in the place of the one that is there, which stays until the new one is all there; a link to
 /// one stays a link, and one that nobody may write stays as it is. That it has come to the disk is not waited for: a
 /// picture would come too late for it.
-pub(crate) fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn writes_whole(file: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
     let permissions = std::fs::metadata(&real).ok().map(|of| of.permissions());
     if permissions.as_ref().is_some_and(|of| of.readonly()) {

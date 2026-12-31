@@ -180,7 +180,7 @@ def waiting_there(node, facts):
 
 def may_wait(node, facts):
     """Is what a form asks a waiting step, or a hole, which may become one, or behind :times a number from 1 on?"""
-    return is_blank(node) or waiting_there(node, facts)
+    return of_a_hole(node) or waiting_there(node, facts)
 
 
 def role(step, facts):
@@ -195,7 +195,7 @@ def role(step, facts):
     inside = {role(s, facts) for way in on for s in way}
     if noted(step, 'repeat', facts) or any(waiting_there(a, facts) for a in asked) or inside - {'unknown', None}:
         return head_of(step)
-    if 'unknown' in inside or any(is_blank(a) for a in asked) or miscounted_when(step, facts) or like_hole(ending(step, facts)[1], facts):
+    if 'unknown' in inside or any(of_a_hole(a) for a in asked) or miscounted_when(step, facts) or like_hole(ending(step, facts)[1], facts):
         return 'unknown'
     return 'lasts' if lasting(step, facts) else None
 
@@ -408,7 +408,7 @@ def type_sequence(node, t):
         return ANY if any(what == 'unknown' for what, s in steps) else UNIT_TYPE
     whole = t.together(stays, STAYS_TEXT)
     t.at_end.append(lambda: t.known(whole, lambda: value_that_ends(node, whole, t)))
-    if any(what == 'unknown' or is_blank(s) and head_of(node_at(t.facts.top, s.path[:-1])) != 'repeat' for what, s in steps):
+    if any(what == 'unknown' or of_a_hole(s) and head_of(node_at(t.facts.top, s.path[:-1])) != 'repeat' for what, s in steps):
         t.holes.append(whole)                             # it may be a waiting step, which gives a value of this type too (TYPE-35)
     return no_function(whole, node, t)
 

@@ -25,7 +25,7 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Beide gelten nebeneinander ([[FIND-01]]). An einer Frage hält er beim Gang an oder in einer Regel; die schreibt den Halt auf und prüft die anderen Stellen weiter ([[FIND-02]]). Hängt an dem Typ dessen, was `main` sendet, ein Trigger auslöst oder `merge` gibt, was eine Regel sagt, fragt er sie mit diesem Typ ein zweites Mal ([[61-ports]]).
 
-Haben zwei Definitionen einen Namen ([[TYPE-33]]), fragt er die Regeln auch zu jedem Programm, in dem nur noch eine von ihnen ihn hat: Die andere heißt dort anders oder fehlt. Nimmt eine solche Reparatur einen Befund weg und bringt keinen neuen, kam er vom Namen und fällt weg ([[TYPE-36]]); ebenso einer, den keine Reparatur übrig lässt.
+Haben zwei Definitionen einen Namen ([[TYPE-33]]), fragt er die Regeln auch zu jedem Programm, in dem nur noch eine von ihnen ihn hat: Die andere heißt dort anders oder fehlt. Nimmt eine solche Reparatur einen Befund weg und bringt keinen neuen, kam er vom Namen und fällt weg ([[TYPE-36]]); ebenso einer, den keine Reparatur übrig lässt. Bringen zwei `use` einen Namen ([[MOD-12]]), fragt er sie zu jedem Programm, in dem nur eines der Module ihn bringt. Steht in einer Deklaration ein Loch, wo ihr Name steht, fragt er sie auch zu jedem Programm, in dem sie so heißt wie etwas, das im Programm steht und das nichts deklariert; ein Befund, den eines davon nicht hat, fällt weg, denn das Loch kann ihn noch heilen ([[FIND-17]]).
 
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
@@ -35,7 +35,8 @@ COUNTED = []              # functions(trees, findings, says) -> the findings: wh
 
 def check(trees, size=None):
     facts, findings = judged(trees, size)
-    healed = healed_by_a_name(facts, {(f.code, f.line) for f in findings}, size)
+    told = {(f.code, f.line) for f in findings}
+    healed = healed_by_a_name(facts, told, size) | healed_by_a_hole(facts, told, size)
     return sorted(once_a_line([f for f in findings if (f.code, f.line) not in healed]), key=lambda f: (f.line, f.code)), list(facts.undetermined)
 
 
@@ -51,6 +52,16 @@ def healed_by_a_name(facts, told, size):
             taken.append({(code, line) for code, line in others - there if line not in lines} if stops <= {*facts.undetermined} else set())
             alone += [taken[-1]] if all(code.startswith('W-') for code, _ in there - told) else []
     return set().union(*alone, set.intersection(*taken) if taken else ())
+
+
+def healed_by_a_hole(facts, told, size):
+    """Of these findings, each (code, line), those that go once a declaration with a hole for its name has one that stands in
+    the program (FIND-17). What the program finds with that name, it says once it stands there; a name that brings a finding
+    of its own is none."""
+    words = {a.text.partition('.')[0] for tree in facts.top for a in atoms(tree) if is_other_leaf(a)}
+    said = [said_there(facts, {d.items[1].path: replace(d.items[1], text=word)}, size)[0]
+            for d in declaring(facts.top) if is_blank(d.items[1]) for word in words]
+    return {at for there in said if not any(code.startswith('E-NAME') for code, _ in there - told) for at in told - there}
 
 
 def said_there(facts, new, size):
@@ -77,7 +88,7 @@ def said_of_program(trees, size):
 def repairs(facts):
     """Where two definitions have one name, for each of them the program in which it alone has the name: the others with
     another name, and, where it is the name of a whole form, without the others. Each as the names or forms that are new,
-    by their place; with the second the lines of the definitions that are gone."""
+    by their place; with the second the lines of the definitions that are gone. And where two modules bring a name, for each."""
     named, twice = {}, facts.notes['two-definitions'] | {name for name in written_islands(facts.top) if written_islands(facts.top).count(name) > 1}
     for name, atom in ([(b.name, node.items[1]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
                        + [(m.items[0].text, m.items[0]) for m in methods_of(facts)] + [(text_of(d.items[1]), d.items[1]) for d in definitions(facts.top, 'defisland')]):
@@ -89,6 +100,7 @@ def repairs(facts):
         yield {atom.path: replace(atom, text=atom.text + new) for new, atom in others.items()}, (
             {form.path: placed(read(f'(defop {new} [] -> Int 1)')[0], form.path) for new, form in zip(others, forms)},
             {line for form in forms for line in range(form.line, max(a.line for a in atoms(form)) + 1)}) if all(len(atom.path) == 2 for atom in others.values()) else None
+    yield from ((words, None) for words in brought_by_one(facts))
 
 
 def with_these(facts, new):

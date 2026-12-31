@@ -18,8 +18,8 @@ use fugator::{Finding, Outcome, Program, Size, Tick};
 use fugator_gpu::Compared;
 use gpus::gpus;
 
-/// More texels than there are finite numbers of binary16, and an odd count of them.
-const SIZE: [u32; 2] = [257, 249];
+/// More texels than there are finite numbers of binary16, and an odd count of them: so many that the GPU adds them together.
+const SIZE: [u32; 2] = [257, 257];
 
 /// A picture in which every finite number of binary16 stands, in each channel and in each picture of a film elsewhere.
 struct Every(usize);
@@ -65,6 +65,21 @@ impl Picture for Parts {
     }
 }
 
+/// Texels of which a buffer of the software of Mesa holds two channels, which share their words, and not all of four.
+struct Many;
+
+impl Picture for Many {
+    fn size(&self) -> [u32; 2] {
+        [5003, 4001]
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        for (x, texel) in texels.iter_mut().enumerate() {
+            *texel = [x, y as usize, x + 1, x + y as usize].map(|part| (part % 64) as f32);
+        }
+    }
+}
+
 /// What stands in a file: these pictures.
 #[derive(Debug)]
 struct Shows(fn(usize) -> Box<dyn Picture>);
@@ -79,11 +94,11 @@ impl Inside for Shows {
     }
 }
 
-/// Plays a program for so many ticks of `show`, whose picture `x` holds this, or whose camera `x` gives a new picture
-/// before each.
+/// Plays a program for so many ticks of `show`, whose pictures `x` and `y` hold these, or whose camera `x` gives a new
+/// picture before each.
 struct Plays {
     ends: u64,
-    medium: Option<Medium>,
+    media: Vec<Medium>,
     ticks: Vec<Tick>,
 }
 
@@ -91,9 +106,9 @@ impl Host for Plays {
     fn begins(&mut self, _: &[Finding]) {}
 
     fn loaded(&mut self, _: bool) -> Option<Vec<Incoming>> {
-        let medium = self.medium.clone();
-        let medium = medium.map(|medium| Incoming::Medium("x".to_string(), Some(medium)));
-        Some(medium.into_iter().collect())
+        let media = ["x", "y"].into_iter().zip(self.media.clone());
+        let media = media.map(|(name, medium)| Incoming::Medium(name.to_string(), Some(medium)));
+        Some(media.collect())
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -102,9 +117,9 @@ impl Host for Plays {
             fit: Default::default(),
         };
         let sees = || Arc::new(Placed::of(&Every(k as usize), onto, 1));
-        let picture = match self.medium {
-            Some(_) => None,
-            None => Some(Incoming::Picture("x".to_string(), sees())),
+        let picture = match self.media.is_empty() {
+            false => None,
+            true => Some(Incoming::Picture("x".to_string(), sees())),
         };
         (k < self.ends).then(|| picture.into_iter().collect())
     }
@@ -135,7 +150,7 @@ fn played(
 fn played_on(
     [width, height]: [u32; 2],
     text: &str,
-    medium: Option<Medium>,
+    media: impl IntoIterator<Item = Medium>,
     device: Option<&mut (dyn Device + 'static)>,
 ) -> Vec<Tick> {
     let program = Program {
@@ -144,7 +159,7 @@ fn played_on(
     };
     let mut host = Plays {
         ends: ENDS,
-        medium,
+        media: media.into_iter().collect(),
         ticks: Vec::new(),
     };
     let outcome = play(&program, device, &mut host);
@@ -156,41 +171,63 @@ fn played_on(
     host.ticks
 }
 
-/// Bodies that read the picture `c`, and how many of its channels a GPU needs for them.
+/// Bodies that read the picture `c`, and how many of its channels a GPU gets for them: red and green go up together, and so do
+/// blue and the opacity.
 const BODIES: &[(&str, u64)] = &[
-    ("(generate (rel 1.0) (fn [p] (texel c.g p.px)))", 1),
+    ("(generate (rel 1.0) (fn [p] (texel c.g p.px)))", 2),
     ("(generate (rel 1.0) (fn [p] (texel c p.px)))", 4),
     // Two kernels that read the same, and one that reads what the CPU reads too.
     (
         "(let [r (generate (rel 1.0) (fn [p] (texel c.r p.px)))]
            (generate (rel 1.0) (fn [p] (if (< (texel r p.px) 0.0) (texel c.r p.px) 1.0))))",
-        1,
+        2,
     ),
     (
         "(let [b (texel c.b (ivec2 3 200))]
            (generate (rel 1.0) (fn [p] (if (< (texel c.b p.px) b) (texel c.b p.px) b))))",
-        1,
+        2,
     ),
     // One that reads the picture of the tick before too, which is there already.
     (
         "(let [d (prev c c)]
            (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
-        1,
+        2,
     ),
-    // It goes up while a kernel waits that reads as many bytes as a channel of it has.
+    // So do other states over it, and one behind another form.
     (
-        "(let [a (generate (pixels 200 160) (fn [p] p.uv.x))
-               b (generate (pixels 200 160) (fn [p] (* 2.0 (texel a p.px))))
+        "(let [d (delay c 0.05)]
+           (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
+        2,
+    ),
+    (
+        "(let [d (or-else (at (history c :depth 2) 1) c)]
+           (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
+        2,
+    ),
+    (
+        "(let [n (+ (prev n 0) 1) d (if (= (mod n 2) 0) (prev d c) c)]
+           (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
+        2,
+    ),
+    // It goes up while a kernel waits whose buffer the card fills with as many bytes as a channel of it has.
+    (
+        "(let [a (generate (pixels 200 160) (fn [p] p.uv.x)) all [a]
+               b (generate (pixels 200 160) (fn [p] (* 2.0 (texel (or-else (at all p.px.x) a) p.px))))
                d (generate (rel 1.0) (fn [p] (+ (sample b p.uv) (texel c.r p.px))))]
            (generate (rel 1.0) (fn [p] (+ (texel d p.px) (sample b p.uv)))))",
-        1,
+        2,
     ),
     // The CPU alone reads it.
     ("(texel c (ivec2 256 248))", 0),
+    ("(+ (texel c (ivec2 256 248)) (sample c (vec2 0.3 0.6)))", 0),
+    // For it alone the GPU takes them together.
+    ("(mean c.g :else 0.0)", 2),
+    ("(+ (mean c :else (rgba 0.0 0.0 0.0 0.0)) (sum c))", 4),
 ];
 
 /// FILE-28, RASTER-50, GPU-09: a GPU reads in a picture what the CPU reads there, to the bit. Of a picture that stays it
-/// takes every channel once, in two bytes for a number, and of a film or a camera every channel of every picture.
+/// takes every channel once, in two bytes for a number, and of a film or a camera every channel of every picture, but none of
+/// two that go up together where a program reads neither.
 #[test]
 fn a_picture_goes_up_as_it_came_and_once() {
     let photo = Medium::image(SIZE, Arc::new(EVERY));
@@ -247,8 +284,75 @@ fn a_picture_goes_up_as_it_came_and_once() {
     }
 }
 
+/// RASTER-50, GPU-09: the channels of a picture that no buffer holds together go up two by two, also where a kernel reads all
+/// of them.
+#[test]
+fn a_large_picture_goes_up_too() {
+    let photo = Medium::image(Many.size(), Arc::new(Shows(|_| Box::new(Many))));
+    let text = "(Image x :file \"a.png\" :size :original)
+         (let [c (texture x) d (texture x)] (generate (pixels 500 400) (fn [p]
+           (let [at (* 10 p.px) q (texel c at) r (texel d at)] (rgba q.g r.a r.b q.r)))))";
+    let without = played(text, Some(photo.clone()), None);
+    for mut gpu in gpus() {
+        let begun = gpu.travelled();
+        let with = played(text, Some(photo.clone()), Some(&mut gpu));
+        assert!(with == without, "{text}");
+        let up = gpu.travelled().up - begun.up;
+        let [width, height] = Many.size().map(u64::from);
+        assert_eq!(up / (width * height * 2), 4, "{up} bytes go up");
+    }
+}
+
+/// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one, whether that reads it alone or
+/// others with it. To these the card copies it, once.
+#[test]
+fn the_channels_of_a_picture_come_together_once() {
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(EVERY));
+    let together = "one (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (- q.r (+ q.g (texel c.r (ivec2 p.px.y 0)))))))
+              two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max q.b (max q.g q.a)))))
+              three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (min q.g (min q.a q.b)))))
+              four (generate (rel 1.0) (fn [p] (- (texel c.g p.px))))";
+    let apart = "one (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] q.r)))
+              two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] q.b)))
+              three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (- q.g))))
+              four (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (* 0.5 q.a))))";
+    let channel = u64::from(SIZE[0] * SIZE[1] * 2);
+    // Of the first ones red and green come before the others.
+    for (kernels, copies) in [(together, 1), (apart, 0)] {
+        let text = format!(
+            "(Video x :file \"a.mp4\")
+             (let [c (texture x) {kernels}] (+ one two three four))"
+        );
+        let without = played(&text, film.clone(), None);
+        for mut gpu in gpus() {
+            let begun = gpu.travelled().up;
+            let with = played(&text, film.clone(), Some(&mut gpu));
+            assert!(with == without, "{text}");
+            let pictures = with.len() as u64;
+            let up = gpu.travelled().up - begun;
+            assert_eq!(up / channel, 4 * pictures, "{text}: {up} bytes go up");
+            let copied = gpu.copied();
+            assert_eq!(copied, copies * 2 * channel * pictures, "{text}");
+        }
+    }
+}
+
+/// RASTER-50, GPU-09: a kernel that reads two pictures of other sizes gets the texels of each.
+#[test]
+fn a_kernel_reads_two_pictures() {
+    let photos = [SIZE, [63, 41]].map(|size| Medium::image(size, Arc::new(EVERY)));
+    let text = "(Image x :file \"a.png\")\n(Image y :file \"b.png\" :size :original)
+        (let [c (texture x) d (texture y)] (generate (rel 1.0) (fn [p]
+          (let [q (texel d (ivec2 p.px.y p.px.x) :edge :wrap) r (texel c p.px)] (rgba q.b r.g r.r q.a)))))";
+    let without = played_on(SIZE, text, photos.clone(), None);
+    for mut gpu in gpus() {
+        let with = played_on(SIZE, text, photos.clone(), Some(&mut gpu));
+        assert!(with == without);
+    }
+}
+
 /// FILE-34, GPU-09: each texel, each element of a pool and each instance of a drawing reads of another picture of a folder
-/// what the CPU reads there. Every picture goes up once, only with the channels that are read.
+/// what the CPU reads there. Every picture goes up once, only with the channels that are read and those that share their words.
 #[test]
 fn each_one_chooses_its_picture_of_a_folder() {
     const MANY: usize = 5;
@@ -260,7 +364,7 @@ fn each_one_chooses_its_picture_of_a_folder() {
         for (body, channels) in [
             (
                 "(generate (rel 1.0) (fn [p] (let [c (texel (texture x (- (+ p.px.x (* 3 p.px.y)) 40)) p.px)] c.g)))",
-                1,
+                2,
             ),
             (
                 "(generate (rel 1.0) (fn [p] (sample (texture x (+ n (floor-int (* 7.0 p.uv.x)))) (vec2 p.uv.y p.uv.x))))",
@@ -269,7 +373,7 @@ fn each_one_chooses_its_picture_of_a_folder() {
             (
                 "(for-each [k (pool Int :capacity 9 :domain :gpu :init (fn [k] (- k 3)))]
                    (let [c (texel (texture x (+ k n)) (ivec2 (* 20 (+ k 3)) 77))] c.b))",
-                1,
+                2,
             ),
             (
                 "(draw (mesh [(V :pos (vec2 -0.313 -0.807)) (V :pos (vec2 0.297 -0.793)) (V :pos (vec2 0.011 0.913))])
@@ -292,6 +396,29 @@ fn each_one_chooses_its_picture_of_a_folder() {
             let is_once = (pictures..pictures + 2).contains(&(up / channel));
             assert!(is_once, "{text}: {up} bytes go up");
         }
+    }
+}
+
+/// GPU-09: of a list in which a picture is twice, and from which each texel chooses, the card copies it once.
+#[test]
+fn a_list_may_hold_a_picture_twice() {
+    let names = ["a.png", "b.png"].map(String::from);
+    let folder = Medium::images(&names, &[], SIZE, Arc::new(EVERY));
+    for mut gpu in gpus() {
+        let copied = ["[a b]", "[a b a b a]"].map(|list| {
+            let text = format!(
+                "(Images x :folder \"x/\" :size :original)
+                 (let [a (texture x 0) b (texture x 1) all {list}]
+                   (generate (rel 1.0) (fn [p] (let [c (texel (or-else (at all (mod p.px.x (count all))) a) p.px)] c.g))))"
+            );
+            let without = played(&text, Some(folder.clone()), None);
+            let begun = gpu.copied();
+            let with = played(&text, Some(folder.clone()), Some(&mut gpu));
+            assert!(with == without, "{text}");
+            gpu.copied() - begun
+        });
+        assert!(copied[0] > 0);
+        assert_eq!(copied[0], copied[1]);
     }
 }
 

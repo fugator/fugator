@@ -151,7 +151,7 @@ def effect_places(facts):
 def reads_by_name(facts):
     """Where the program reads ports, controls, Stored (65-stored), triggers (SRC-20), the status of a device
     (DEVICE-50) and the time, also through random and new-id (RAND-07): (line, path, what)."""
-    forms = forms_of(facts, 'port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'random', 'random2', 'random3', 'new-id')
+    forms = forms_of(facts, 'port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'position', 'random', 'random2', 'random3', 'new-id')
     return [(n.line, n.path, text_of(n)) for n in forms] + [(u.line, u.path, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
 
 

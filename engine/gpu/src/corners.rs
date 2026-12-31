@@ -2,14 +2,16 @@
 //! target each can cover something ([`fugator::drawing::Sheet`]). Several shaders make that, one after the other, and all of it
 //! stays there: `corners.wgsl` looks at each triangle, and `order.wgsl` puts what it says of the tiles into their lists.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use fugator::drawing::{Corners, FOR_THE_DEVICE, OF_A_TRIANGLE, Sheet};
-use fugator::kernel::{Kind, Refusal};
+use fugator::kernel::{Kind, Refusal, Slice};
 
-use crate::card::{Card, OnTheCard, Words};
+use crate::brought::Pairs;
+use crate::card::{Card, Lay, OnTheCard, Words};
+use crate::own::Put;
 use crate::pass::{Stage, refused, slice_of};
-use crate::wgsl;
+use crate::wgsl::{self, Shader};
 
 /// How many numbers a lane goes through that adds up or sorts: `SOME` in `order.wgsl`.
 const SOME: usize = 256;
@@ -26,9 +28,15 @@ const STAGES: [&str; 8] = [
     "write_lists",
 ];
 
-/// All shaders that it needs.
-pub(crate) fn shaders() -> impl Iterator<Item = String> {
-    STAGES.iter().map(|stage| wgsl::stage(stage))
+/// All shaders that it needs, in the order of the stages.
+pub(crate) fn shaders() -> &'static [Shader] {
+    static ALL: LazyLock<[Shader; STAGES.len()]> = LazyLock::new(|| STAGES.map(wgsl::stage));
+    &ALL[..]
+}
+
+fn shader(name: &str) -> Shader {
+    let place = STAGES.iter().position(|stage| *stage == name);
+    shaders()[place.expect("it is a stage")].clone()
 }
 
 /// What the device says of the lists of all tiles.
@@ -47,7 +55,7 @@ pub(crate) struct Made(Arc<Words>);
 impl Made {
     /// None before anyone has waited for the device.
     pub(crate) fn says(&self) -> Option<Says> {
-        let said = self.0.said.words.get()?;
+        let said = self.0.said().ok()?.words.get()?;
         Some(Says {
             is_lost: said[0] != 0,
             needs: said[1] as usize,
@@ -57,13 +65,7 @@ impl Made {
 
     /// What of it lies behind the words of the sheet.
     pub(crate) fn of(&self, card: &Arc<Card>, sheet: &Sheet) -> OnTheCard {
-        OnTheCard {
-            card: Arc::clone(card),
-            result: Arc::clone(&self.0),
-            first: 0,
-            len: sheet.made,
-            kind: Kind::Int,
-        }
+        OnTheCard::new(card, &self.0, 0, sheet.made, (Kind::Int, Lay::Whole))
     }
 }
 
@@ -98,8 +100,8 @@ pub(crate) fn made(
     let mut given = sheet.words.clone();
     given[FOR_THE_DEVICE] = word(own)?;
     let begin = own + 14 + corners.view.len();
-    let columns = corners.places.iter().chain(&corners.colors).enumerate();
-    let rasters: Vec<_> = columns.map(|(k, &of)| (of, begin + k * vertices)).collect();
+    let columns = corners.places.iter().chain(&corners.colors);
+    let mut columns: Vec<Slice<'_>> = columns.copied().collect();
     let colors = match corners.colors.is_empty() {
         true => 0,
         false => begin + corners.places.len() * vertices,
@@ -127,7 +129,7 @@ pub(crate) fn made(
     given.extend(&corners.view);
 
     let of_all = |name, lanes| Stage {
-        shader: wgsl::stage(name),
+        shader: shader(name),
         given: None,
         lanes,
     };
@@ -155,7 +157,7 @@ pub(crate) fn made(
         let mut given = given.concat();
         given.extend([lists, lists_there]);
         Stage {
-            shader: wgsl::stage(name),
+            shader: shader(name),
             given: Some(given),
             lanes,
         }
@@ -183,11 +185,14 @@ pub(crate) fn made(
     stages.push(alone("begin_lists", tiles + 1, sorted, of_digits));
     stages.push(alone("write_lists", room, sorted, of_digits));
 
-    let brought = card.brought(&rasters)?;
-    let mut rasters = rasters;
+    let brought = card.brought(&columns, &Pairs::default())?;
     for (place, texels) in &brought {
-        rasters[*place].0 = slice_of(texels);
+        columns[*place] = slice_of(texels);
     }
+    let rasters = columns.into_iter().enumerate();
+    let rasters: Vec<_> = rasters
+        .map(|(k, of)| (Put::One(of), begin + k * vertices))
+        .collect();
     let made = card.run_all(&given, &rasters, &stages, end);
     Ok(Made(made.map_err(refused)?))
 }

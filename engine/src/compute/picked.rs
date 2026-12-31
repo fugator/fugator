@@ -65,9 +65,7 @@ impl Builder<'_, '_, '_, '_> {
     /// The rasters of these images once more, so that those that one step reads stand behind each other: all that hold the
     /// first part of a texel, then those of the next one. None where they are not made alike.
     fn behind_each_other(&mut self, images: &[usize]) -> Result<Option<Arc<Shape>>, &'static str> {
-        let shapes = images
-            .iter()
-            .map(|&image| Arc::clone(&self.image_of(image).shape));
+        let shapes = images.iter().map(|&image| self.shape_of_image(image));
         let shapes: Vec<Arc<Shape>> = shapes.collect();
         let parts = shapes.iter().map(|shape| {
             let mut parts = Vec::new();
@@ -77,10 +75,7 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(None);
         };
         let looks = |builder: &Self, of: &[usize]| {
-            let looks = of.iter().map(|&raster| {
-                let raster = builder.raster_of(raster);
-                (raster.texels().kind(), raster.size.sides().len())
-            });
+            let looks = of.iter().map(|&raster| builder.look_of(raster));
             looks.collect::<Vec<_>>()
         };
         let first = looks(self, &parts[0]);
@@ -88,16 +83,27 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(None);
         }
         self.more_parts(images.len() * first.len())?;
+        // Those of a colour among the parts are that in the copies, too.
+        let is_a_color = |of: &[usize]| self.colors.iter().any(|color| color[..] == *of);
+        let colors = (0..first.len()).filter(|&part| {
+            let four = parts[0].get(part..part + 4);
+            four.is_some_and(is_a_color)
+        });
+        let colors: Vec<usize> = colors.collect();
         let mut begins = Vec::new();
         for part in 0..first.len() {
             for (k, of) in parts.iter().enumerate() {
-                let raster = self.raster_of(of[part]).clone();
+                let raster = self.rasters[of[part]].clone();
                 let copy = self.raster(raster);
                 self.copies.push((copy, of[part]));
                 if k == 0 {
                     begins.push(copy);
                 }
             }
+        }
+        for part in colors {
+            let of = |k: usize| [0, 1, 2, 3].map(|channel| begins[part + channel] + k);
+            self.colors.extend((0..images.len()).map(of));
         }
         let shape = with_these(&shapes[0], &mut begins.into_iter()).ok_or(NO_KERNEL)?;
         Ok(Some(Arc::new(shape)))

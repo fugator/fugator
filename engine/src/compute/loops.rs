@@ -86,6 +86,36 @@ pub(super) enum Move {
     Start,
 }
 
+impl List {
+    /// Whether both are lists from outside that are made of the same steps and rasters.
+    pub(super) fn is_like(&self, other: &List) -> bool {
+        let ([Move::Source(a)], [Move::Source(b)]) = (&self.moves[..], &other.moves[..]) else {
+            return false;
+        };
+        let (
+            Of::Outside {
+                of,
+                begin,
+                places,
+                start: None,
+            },
+            Of::Outside {
+                of: other_of,
+                begin: other_begin,
+                places: other_places,
+                start: None,
+            },
+        ) = (&a.of, &b.of)
+        else {
+            return false;
+        };
+        of.is_like(other_of)
+            && (begin, places, a.length) == (other_begin, other_places, b.length)
+            && (&self.lengths, self.has_gaps, self.is_on_the_gpu)
+                == (&other.lengths, other.has_gaps, other.is_on_the_gpu)
+    }
+}
+
 impl Move {
     /// Whether it takes an element as it lies there, or one of two such.
     fn only_reads(&self) -> bool {
@@ -832,6 +862,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let fact = self.facts.get(most);
             // No one can stop a GPU, so the end must be known before.
             let now = fact.and_then(|fact| fact.most).ok_or(NO_KERNEL)?;
+            self.says_the_most(most);
             rounds = rounds.max(u64::try_from(now).unwrap_or(0));
             let always = fact.and_then(|fact| fact.ever);
             let always = always.map(|most| u64::try_from(most).unwrap_or(0));
@@ -1230,6 +1261,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
+    /// The kernel hangs on how much this step gives at most in this tick, and so on the values from outside that say it.
+    fn says_the_most(&self, step: usize) {
+        let mut todo = vec![step];
+        while let Some(step) = todo.pop() {
+            match &self.steps[step] {
+                Step::Outside(k) => self.is_exact(*k),
+                Step::With(of, _) => todo.push(*of),
+                Step::If(_, a, b) => todo.extend([a, b]),
+                Step::Call(Op::Library(Head::Min), of) => todo.extend(of),
+                _ => {}
+            }
+        }
+    }
+
     /// The same, without whether it counts.
     fn of_the_value(&self, step: &Step) -> Fact {
         let some = |of: Scalar| Fact {
@@ -1249,7 +1294,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             [Scalar::Int(0), Scalar::Float(0.0), Scalar::Bool(false)].map(some);
         // A kernel that still waits for a value from outside may have no step yet; it is given up.
         let fact = |of: usize| self.facts.get(of).copied().unwrap_or(int);
-        let of_texels = |raster: usize| match self.raster_of(raster).texels().kind() {
+        let of_texels = |raster: usize| match self.look_of(raster).0 {
             Some(Kind::Float) => float,
             Some(Kind::Bool) => bool,
             _ => int,
@@ -1259,7 +1304,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 ever: known(*of).most,
                 ..known(*of)
             },
-            Step::Outside(k) => known(self.outside_of(*k)),
+            Step::Outside(k) => known(self.outside[*k]),
             Step::Texel(raster) => of_texels(*raster),
             Step::Read(read) => of_texels(read.raster),
             Step::Side(..) | Step::Place(Field::Uv, _) => float,

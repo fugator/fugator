@@ -21,13 +21,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::slice;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
-use crate::kernel::{Channel, Computed, Kind, Slice, There};
+use crate::kernel::{Beyond, Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
 pub(crate) use crate::mask::Mask;
@@ -104,7 +105,15 @@ pub(crate) struct Away {
     /// The names of the enum, where they are the numbers of its cases.
     pub(crate) cases: Option<Arc<Names>>,
     here: OnceLock<Data>,
+    /// How often the CPU has asked the device for some of them alone, in all ticks.
+    asked: AtomicUsize,
+    /// Whether it is known that every number is finite.
+    are_finite: AtomicBool,
 }
+
+/// So often the CPU asks a device for some texels of a raster alone, as each time costs a pass and often it waits; then it
+/// takes all, which stay.
+const ASKED: usize = 8;
 
 impl Away {
     pub(crate) fn new(there: Arc<dyn There>) -> Away {
@@ -112,11 +121,32 @@ impl Away {
             there,
             cases: None,
             here: OnceLock::new(),
+            asked: AtomicUsize::new(0),
+            are_finite: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn there(&self) -> &Arc<dyn There> {
         &self.there
+    }
+
+    /// Whether every number is finite. The CPU waits for the device, unless that is known.
+    pub(crate) fn are_finite(&self) -> bool {
+        if self.are_known_as_finite() {
+            return true;
+        }
+        let are_finite = self.there.beyond() == Beyond::Nothing;
+        if are_finite {
+            self.are_finite.store(true, Relaxed);
+        }
+        are_finite
+    }
+
+    /// Whether that is known, or no other number is possible.
+    pub(crate) fn are_known_as_finite(&self) -> bool {
+        self.there.kind() != Kind::Float
+            || self.are_finite.load(Relaxed)
+            || self.there.are_known_as_finite()
     }
 
     /// The same as the numbers of the cases of this enum.
@@ -148,6 +178,16 @@ impl Away {
             }
         }
         Ok(())
+    }
+
+    /// They are gone with their device: zeros stand for them.
+    fn is_none(&self) {
+        let count = self.there.len();
+        self.has_come(match self.there.kind() {
+            Kind::Int => Data::Int(vec![0; count].into()),
+            Kind::Float => Data::Float(Row::all(0.0, count)),
+            Kind::Bool => Data::Bool(vec![false; count].into()),
+        });
     }
 
     fn has_come(&self, texels: Data) {
@@ -1300,6 +1340,15 @@ impl Data {
         }
     }
 
+    /// The same where it is known that every number is finite.
+    pub(crate) fn computed_as_finite(texels: Computed) -> Data {
+        let texels = Data::computed(texels);
+        if let Data::Away(of) = &texels {
+            of.are_finite.store(true, Relaxed);
+        }
+        texels
+    }
+
     /// One value in each of so many lanes. The walk is as deep as the value goes, so what needs more room stands in a
     /// function of its own, and a loop takes the place of an iterator that collects, as in `value`.
     pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
@@ -2372,6 +2421,70 @@ impl Data {
         Away::bring(&away)
     }
 
+    /// The same in one go for all of these, and for the texels of the rasters in a value of one lane beside them. Where a device
+    /// is gone, zeros stand for what lay there.
+    pub(crate) fn bring_all<'d>(
+        all: impl Iterator<Item = &'d Data>,
+        beside: Option<&'d Data>,
+    ) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        all.for_each(|of| of.find_away(&mut away));
+        let done = match beside {
+            None => Away::bring(&away),
+            Some(value) => {
+                let mut away = away.clone();
+                value.find_away_in(&[true], &mut away);
+                Away::bring(&away)
+            }
+        };
+        if done.is_err() {
+            away.iter().for_each(|of| of.is_none());
+        }
+        done
+    }
+
+    /// These numbers, or vectors of them, which the CPU has by now, without what gave them.
+    pub(crate) fn as_the_cpu_has_it(&self) -> Data {
+        match self {
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(Data::as_the_cpu_has_it);
+                Data::record(of.names(), fields.collect(), self.len())
+            }
+            of => of.here().clone(),
+        }
+    }
+
+    /// Whether these texels are numbers, or vectors of them.
+    pub(crate) fn is_of_numbers(&self) -> bool {
+        match self {
+            Data::Away(of) => of.cases.is_none(),
+            Data::Record(of) => {
+                of.names().of == Of::Vector && of.fields.iter().all(Data::is_of_numbers)
+            }
+            of => of.kind().is_some(),
+        }
+    }
+
+    /// Whether these texels are numbers of which the CPU has none yet, or only as they came from a file or a camera.
+    pub(crate) fn is_away(&self) -> bool {
+        match self {
+            Data::Away(of) => of.here.get().is_none(),
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::is_away),
+            _ => false,
+        }
+    }
+
+    /// Whether the CPU asks the device that computed these texels for some of them alone, as it does now, and not for all.
+    pub(crate) fn gives_some(&self) -> bool {
+        match self {
+            Data::Away(of) if of.here.get().is_none() && !of.there.as_any().is::<Channel>() => {
+                of.asked.fetch_add(1, Relaxed) < ASKED
+            }
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::gives_some),
+            _ => false,
+        }
+    }
+
     /// Finds what of these texels lies on a device or came from outside.
     fn find_away<'d>(&'d self, away: &mut Vec<&'d Away>) {
         match self {
@@ -2669,6 +2782,35 @@ pub(crate) struct Known {
     pub(crate) has_never: OnceLock<bool>,
     /// The raster that stands for it as a start value (FINITE-15).
     pub(crate) start: OnceLock<Raster>,
+    /// What cells have taken of it without a question to the device that has it.
+    gave: Mutex<Given>,
+}
+
+/// Rasters by the place of their texels.
+#[derive(Debug, Default)]
+struct Given {
+    of: HashMap<usize, Identity>,
+    /// Once there are so many, those go that nobody holds any more.
+    room: usize,
+}
+
+impl Known {
+    /// Whether a cell that holds this one has taken it of the raster of which this is known.
+    pub(crate) fn gave(&self, held: &Raster) -> bool {
+        let gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        let given = gave.of.get(&held.place());
+        given.is_some_and(|of| of.has_the_texels_of(held))
+    }
+
+    /// A cell takes this one.
+    pub(crate) fn gives(&self, taken: &Raster) {
+        let mut gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        if gave.of.len() >= gave.room {
+            gave.of.retain(|_, of| !of.is_gone());
+            gave.room = (2 * gave.of.len()).max(8);
+        }
+        gave.of.insert(taken.place(), taken.identity());
+    }
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2711,6 +2853,14 @@ impl Raster {
         Raster::new(Extent::default(), Arc::new(Data::Int(Row::default())))
     }
 
+    /// Its size alone.
+    pub(crate) fn without_texels(&self) -> Raster {
+        Raster {
+            size: self.size,
+            ..Raster::none()
+        }
+    }
+
     /// One that has just been computed.
     pub(crate) fn new(size: Extent, texels: Arc<Data>) -> Raster {
         Raster {
@@ -2730,6 +2880,20 @@ impl Raster {
             fields: self.fields.clone(),
             other: self.other.as_ref().map(Arc::downgrade),
             laid: self.laid,
+        }
+    }
+
+    /// Where its texels lie, as long as someone holds them.
+    fn place(&self) -> usize {
+        Arc::as_ptr(&self.whole).addr()
+    }
+
+    /// One that has just been computed and has the same texels.
+    pub(crate) fn computed_again(&self) -> Raster {
+        Raster {
+            other: None,
+            laid: None,
+            ..self.clone()
         }
     }
 
@@ -2773,6 +2937,11 @@ impl Raster {
         });
         all.push(Arc::clone(&known));
         known
+    }
+
+    /// Whether both have the same texels, in one place of the memory.
+    pub(crate) fn is_one_with(&self, other: &Raster) -> bool {
+        self.size == other.size && std::ptr::eq(self.texels(), other.texels())
     }
 
     /// What holds its texels. As long as someone has it, they lie where they are.

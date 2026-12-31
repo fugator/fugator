@@ -166,6 +166,8 @@ pub struct Sent {
     /// The name of the island that sends it.
     pub island: String,
     /// How long after the begin of the run the tick begins that sends it.
+    pub begins: Duration,
+    /// And how long after it the message leaves: once that tick has ended (ISLAND-07).
     pub at: Duration,
     /// What the wall clock shows in that tick (TIME-22); none where nobody has told the program one.
     pub wall_clock: Option<WallClock>,
@@ -534,6 +536,13 @@ pub trait Host {
     /// wait.
     fn waits_for_no_tick(&self) -> bool {
         self.goes_on_beside()
+    }
+
+    /// For how long at most the run goes on at its end with ticks of islands that were busy until then, though they are due
+    /// before that. What is left then is not computed, and only a rehearsal has it: who ends a show does not wait for an
+    /// island that has much to catch up with.
+    fn waits_at_the_end(&self) -> Duration {
+        Duration::from_millis(100)
     }
 
     /// Whether that version, of which everything is read, takes its place before tick `k` of `show`, which begins with one
