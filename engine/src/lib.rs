@@ -852,7 +852,7 @@ fn of_versions(
             findings,
             ticks: Vec::new(),
         }),
-        Err(of) if of.at.is_some() || part::is_of_a_hint(of.reason) => Err(stop(of, findings)),
+        Err(of) if of.at.is_some() || of.reason == part::HINTS => Err(stop(of, findings)),
         // In a tick: of several versions the first that has such a place.
         Err(of) => {
             let mut stopped = versions.iter().map(|version| version.stopped(of.reason));
@@ -871,7 +871,7 @@ fn at_a_stage(
     reason: &'static str,
 ) -> Stopped {
     let of = match stages[..came].last() {
-        Some(stage) if part::is_of_a_hint(reason) => versions[stage.version].stopped(reason),
+        Some(stage) if reason == part::HINTS => versions[stage.version].stopped(reason),
         _ => reason.into(),
     };
     Stopped {
@@ -1335,7 +1335,7 @@ fn at_its_place(
 ) -> Stopped {
     let of_a_type = checked.place.filter(|of| of.0 == reason);
     let of_a_hint = || match reason {
-        part::HINTS | part::HINT_OUT => moved::at_which_it_stops(tree),
+        part::HINTS => moved::at_which_it_stops(tree),
         _ => None,
     };
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));

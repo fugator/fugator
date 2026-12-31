@@ -21,9 +21,8 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- a `Moved` that names something in one element of a `for-each` and leads out of it, where in the new version a name in
-  every element holds that value, too, and two that bring different values of one expression to one name, as it had them
-  in two elements or two calls (`69-swap`, SWAP-36, SWAP-51, SWAP-72; #1244, #1281).
+- hints for a swap that bring different values of one expression to one name, as it had them in two elements of a
+  `for-each` or in two calls (`69-swap`, SWAP-72; #1281).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -744,11 +743,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   outside is one of the GPU still, which it does not compare (STATE-41);
 - `side of a pool beside a hole` (#1053): a number that is counted over a pool on the GPU, where a hole behind the `:domain`
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
-- `hint for a swap` (#1281): two `Moved` that bring different values to one name which one expression had in the same tick,
-  in two elements of a `for-each` or two calls of an operator. Neither stands further back than the other (SWAP-72);
-- `hint out of an element` (#1244): a `Moved` that names something in one element of a `for-each` and leads out of it, as
-  from `[main for-each (key 2) m]` to `[main w]`, where in the new version a name in every element holds that value, too
-  (SWAP-36, SWAP-51);
+- `hint for a swap` (#1281): one or two `Moved` that bring different values to one name which one expression had in the same
+  tick, in two elements of a `for-each` or two calls of an operator. Neither stands further back than the other (SWAP-72);
 - `a repeat that never waits` (#1226): one way through a `repeat` never waits and another has a hole. The model finds nothing
   there (STEP-25, FIND-18), and where the sequence takes that way, its tick has no end. The engine also stops where only the
   run shows that a round has not waited;

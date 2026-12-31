@@ -598,6 +598,12 @@ impl Cells {
         out
     }
 
+    /// The value of a form or a name at this place, where it holds one in any lane.
+    pub(super) fn held_at(&self, at: Key) -> Option<&Column> {
+        let column = &**self.values.get(&at)?;
+        column.active.contains(&true).then_some(column)
+    }
+
     /// What a form or a name holds at this place in these lanes is there no more.
     pub(super) fn leave_at(&mut self, (instance, node): Key, lanes: &[bool]) {
         if lanes.contains(&true) {

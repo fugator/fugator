@@ -15,8 +15,6 @@
 //!
 //! - [`HINTS`]: two `Moved` bring different values to one cell that one expression had in the same tick, in two elements or
 //!   two calls (SWAP-72, #1281).
-//! - [`HINT_OUT`](crate::part::HINT_OUT): one `Moved` leads out of an element, and a name in every element of the new version
-//!   holds the same value (SWAP-51, #1244).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
@@ -1014,14 +1012,13 @@ impl<'v, 'c> Swap<'v, 'c> {
                 continue;
             }
             let place = found.bodies[OLD].place_of(form).ok_or(FAULT)?;
-            let goes_on = match self.binder_of(found, place, k)? {
-                Some(other) if self.is_free(pair, key, Kept::Name(other))? => {
-                    self.takes_a_name(pair, [k, other], cells)?
-                }
-                _ => false,
-            };
-            if !goes_on {
+            let Some(other) = self.binder_of(found, place, k)? else {
                 self.loses(pair.lying(), Of::Name(k), Some(column))?;
+                continue;
+            };
+            let both = [k, other].map(Kept::Name);
+            if let Some(stays) = self.goes_by_itself(pair, key, both)? {
+                self.loses(pair.lying(), Of::Name(k), stays.held_at(key))?;
             }
         }
         Ok(())
@@ -1105,14 +1102,13 @@ impl<'v, 'c> Swap<'v, 'c> {
             if self.is_led(key) || !self.lies_in(pair.parts, node, Asked::Form)? {
                 continue;
             }
-            let goes_on = match self.form(found, node)? {
-                Some(other) if self.is_free(pair, key, Kept::Prev(other))? => {
-                    self.takes_a_form(pair, [node, other], self.from, None)?
-                }
-                _ => false,
-            };
-            if !goes_on {
+            let Some(other) = self.form(found, node)? else {
                 self.loses(pair.lying(), Of::Form(node), column)?;
+                continue;
+            };
+            let both = [node, other].map(Kept::Prev);
+            if let Some(stays) = self.goes_by_itself(pair, key, both)? {
+                self.loses(pair.lying(), Of::Form(node), stays.held_at(key))?;
             }
         }
         for (every, since) in self.waiting(from) {

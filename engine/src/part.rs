@@ -31,12 +31,6 @@ pub(crate) const HOLES: &str = "holes";
 pub(crate) const NATIVE: &str = "native operator";
 /// What a `Keep` tells a swap, or two `Moved` that lead one expression of two elements to one name (`69-swap`, SWAP-72).
 pub(crate) const HINTS: &str = "hint for a swap";
-/// A `Moved` out of one element, where a name in every element of the new version holds the same value (`69-swap`, SWAP-51).
-pub(crate) const HINT_OUT: &str = "hint out of an element";
-/// Whether a hint of the new version keeps the engine from going on.
-pub(crate) fn is_of_a_hint(reason: &str) -> bool {
-    [HINTS, HINT_OUT].contains(&reason)
-}
 
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
