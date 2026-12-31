@@ -1576,6 +1576,8 @@ mod tests {
             let behind = number.checked_sub(3);
             assert_eq!(film.stands(number, onto, 1), behind);
             assert_eq!(rehearsed.stands(number, onto, 1), Some(number));
+            // Who says nothing of a size has all of them in the same.
+            assert_eq!(film.size_of(number), [2, 2]);
         }
     }
 
