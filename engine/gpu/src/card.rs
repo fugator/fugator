@@ -6,6 +6,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::Hash;
+use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -824,9 +825,7 @@ impl Card {
 
     /// Writes these words there, from its beginning on, before the next work begins.
     pub(crate) fn write_words(&self, to: &wgpu::Buffer, words: &[u32]) {
-        let bytes: Vec<u8> = words.iter().copied().flat_map(u32::to_le_bytes).collect();
-        self.queue.write_buffer(to, 0, &bytes);
-        self.has_travelled(bytes.len() as u64, 0);
+        self.write_there(to, 0, words.len(), |there| copy(words, |word| word, there));
     }
 
     /// Writes these numbers of binary16 there, two to a word, of which the first one has the lower half, from this word on,
@@ -840,24 +839,11 @@ impl Card {
         &self,
         to: &wgpu::Buffer,
         first: usize,
-        [low, high]: [&[T]; 2],
+        two: [&[T]; 2],
         half: impl Fn(T) -> u16,
     ) {
-        let low_of = |x: T| u32::from(half(x));
-        let high_of = |x: T| u32::from(half(x)) << 16;
-        let len = low.len().max(high.len());
-        self.write_there(to, first, len, |there| match (low, high) {
-            (low, []) => copy(low.iter(), |&x| low_of(x).to_le_bytes(), there),
-            ([], high) => copy(high.iter(), |&x| high_of(x).to_le_bytes(), there),
-            (low, high) => {
-                let two = low.iter().zip(high);
-                copy(
-                    two,
-                    |(&x, &y)| (low_of(x) | high_of(y)).to_le_bytes(),
-                    there,
-                );
-            }
-        });
+        let len = two[0].len().max(two[1].len());
+        self.write_there(to, first, len, |there| copy_two(two, half, there));
     }
 
     /// Writes these words there, from this one on, before the next work begins.
@@ -867,9 +853,9 @@ impl Card {
             Put::Two(two) => return self.write_two(to, first, two, narrowed),
         };
         self.write_there(to, first, texels.len(), |there| match texels {
-            Slice::Int(of) => copy(of.iter(), |x| x.to_le_bytes(), there),
-            Slice::Float(of) => copy(of.iter(), |x| x.to_bits().to_le_bytes(), there),
-            Slice::Bool(of) => copy(of.iter(), |&x| u32::from(x).to_le_bytes(), there),
+            Slice::Int(of) => copy(of, i32::cast_unsigned, there),
+            Slice::Float(of) => copy(of, f32::to_bits, there),
+            Slice::Bool(of) => copy(of, u32::from, there),
             Slice::There(_) => unreachable!("what lies there needs no way"),
         });
     }
@@ -1345,21 +1331,52 @@ fn read<T>((bytes, from): (u64, &wgpu::Buffer), take: impl FnOnce(&[[u8; 4]]) ->
 }
 
 /// Writes these there, each as a word.
-fn copy<T>(
-    of: impl ExactSizeIterator<Item = T>,
-    word: impl Fn(T) -> [u8; 4],
+fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> u32, there: wgpu::WriteOnly<'_, [u8]>) {
+    in_blocks(of.len(), there, |some, words| {
+        for (there, &x) in words.iter_mut().zip(&of[some]) {
+            *there = word(x).to_le_bytes();
+        }
+    });
+}
+
+/// Writes the numbers of binary16 that this makes of these there, two to a word, or one where the other row has none: the rows
+/// of two channels of one picture are as long as each other.
+fn copy_two<T: Copy>(
+    [low, high]: [&[T]; 2],
+    half: impl Fn(T) -> u16,
+    there: wgpu::WriteOnly<'_, [u8]>,
+) {
+    let low_of = |x: T| u32::from(half(x));
+    let high_of = |x: T| u32::from(half(x)) << 16;
+    match (low, high) {
+        (low, []) => copy(low, low_of, there),
+        ([], high) => copy(high, high_of, there),
+        (low, high) => {
+            debug_assert_eq!(low.len(), high.len());
+            in_blocks(low.len(), there, |some, words| {
+                let two = low[some.clone()].iter().zip(&high[some]);
+                for (word, (&x, &y)) in words.iter_mut().zip(two) {
+                    *word = (low_of(x) | high_of(y)).to_le_bytes();
+                }
+            });
+        }
+    }
+}
+
+/// Writes so many words there, of which this gives those of each block. It has them all at hand, so that it can make many at a
+/// time.
+fn in_blocks(
+    all: usize,
     mut there: wgpu::WriteOnly<'_, [u8]>,
+    gives: impl Fn(Range<usize>, &mut [[u8; 4]]),
 ) {
     const AT_ONCE: usize = 1 << 10;
     let mut words = [[0; 4]; AT_ONCE];
-    let all = of.len();
-    let mut of = of.map(word);
     for first in (0..all).step_by(AT_ONCE) {
-        let some = &mut words[..AT_ONCE.min(all - first)];
-        some.iter_mut()
-            .zip(&mut of)
-            .for_each(|(there, word)| *there = word);
-        let bytes = some.as_flattened();
+        let some = first..all.min(first + AT_ONCE);
+        let words = &mut words[..some.len()];
+        gives(some, words);
+        let bytes = words.as_flattened();
         there
             .slice(4 * first..4 * first + bytes.len())
             .copy_from_slice(bytes);
@@ -1648,5 +1665,45 @@ impl There for OnTheCard {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod packed {
+    use fugator::kernel::narrowed;
+
+    use super::{copy, copy_two};
+
+    /// What these rows give together, and what one number after the other does.
+    fn give_the_same<T: Copy>(low: &[T], high: &[T], half: fn(T) -> u16) {
+        let len = low.len().max(high.len());
+        let mut there = vec![0xee; 4 * len];
+        copy_two([low, high], half, there[..].as_mut().into());
+        let of = |row: &[T], k: usize| row.get(k).map_or([0; 2], |&x| half(x).to_le_bytes());
+        let words = (0..len).flat_map(|k| [of(low, k), of(high, k)]);
+        assert_eq!(there, words.flatten().collect::<Vec<u8>>());
+    }
+
+    /// RASTER-50: in rows of each length the words are those that one number after the other makes, of numbers of binary16 and
+    /// of those that become such ones here, also where they are not finite.
+    #[test]
+    fn many_at_a_time_are_the_words_of_each() {
+        let halves: Vec<u16> = (0..5000).map(|k| (k * 40_503 % 65_536) as u16).collect();
+        let numbers: Vec<f32> = (0..5000_u32)
+            .map(|k| f32::from_bits(k.wrapping_mul(2_654_435_761)))
+            .collect();
+        for len in [0, 1, 7, 1023, 1024, 1025, 3000] {
+            let (low, high) = (0..len, 2000..2000 + len);
+            for (low, high) in [(low.clone(), high.clone()), (low, 0..0), (0..0, high)] {
+                give_the_same(&halves[low.clone()], &halves[high.clone()], |half| half);
+                give_the_same(&numbers[low], &numbers[high], narrowed);
+            }
+            let mut there = vec![0xee; 4 * len];
+            copy(&numbers[..len], f32::to_bits, there[..].as_mut().into());
+            let words = numbers[..len]
+                .iter()
+                .flat_map(|x| x.to_bits().to_le_bytes());
+            assert_eq!(there, words.collect::<Vec<u8>>());
+        }
     }
 }
