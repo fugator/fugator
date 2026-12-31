@@ -393,6 +393,10 @@ impl Device for Counted {
         assert!(drawn.iter().all(is_there), "the texels stay there");
         Ok(drawn)
     }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.device.end_a_tick()
+    }
 }
 
 /// GPU-09, DRAW-22: what is drawn stays on the GPU that the engine opens, where the next drawing and the next kernel read
@@ -467,6 +471,10 @@ impl Device for Keeping {
         let sheet = drawing.sheet().ok_or(Refusal::TooLarge)?;
         self.parts += usize::from(sheet.stay > 0);
         self.gpu.draw(drawing)
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        self.gpu.end_a_tick()
     }
 }
 

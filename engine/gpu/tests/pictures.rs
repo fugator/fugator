@@ -168,6 +168,14 @@ const BODIES: &[(&str, u64)] = &[
            (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
         1,
     ),
+    // It goes up while a kernel waits that reads as many bytes as a channel of it has.
+    (
+        "(let [a (generate (pixels 200 160) (fn [p] p.uv.x))
+               b (generate (pixels 200 160) (fn [p] (* 2.0 (texel a p.px))))
+               d (generate (rel 1.0) (fn [p] (+ (sample b p.uv) (texel c.r p.px))))]
+           (generate (rel 1.0) (fn [p] (+ (texel d p.px) (sample b p.uv)))))",
+        1,
+    ),
     // The CPU alone reads it.
     ("(texel c (ivec2 256 248))", 0),
 ];

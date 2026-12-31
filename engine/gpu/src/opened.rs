@@ -112,6 +112,11 @@ impl Device for Told {
     fn takes_channels(&self) -> bool {
         self.gpu.takes_channels()
     }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        let ended = self.gpu.end_a_tick();
+        ended.inspect_err(|why| self.teller.lost(why))
+    }
 }
 
 /// Texels on such a GPU.
@@ -134,6 +139,11 @@ impl There for ToldThere {
         self.there.read().inspect_err(|why| self.teller.lost(why))
     }
 
+    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+        let read = self.there.read_all(all);
+        read.inspect_err(|why| self.teller.lost(why))
+    }
+
     fn beyond(&self) -> Beyond {
         self.there.beyond()
     }
@@ -151,4 +161,38 @@ impl There for ToldThere {
     fn as_any(&self) -> &dyn Any {
         self.there.as_any()
     }
+}
+
+/// It tells why a GPU is gone, to whoever reads texels and at the end of a tick in which nobody does.
+#[test]
+fn it_tells_why_a_gpu_is_gone() {
+    use std::cell::RefCell;
+
+    use crate::gpu::{Then, finds_no_memory, ticks};
+    thread_local! {
+        static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+    let ends = |body: &str, goes: fn(&Gpu)| {
+        for gpu in Gpu::all() {
+            let gpu = gpu.unwrap();
+            let teller = Teller {
+                name: gpu.name().into(),
+                tell: |line| LINES.with_borrow_mut(|lines| lines.push(line.to_string())),
+            };
+            let begins = format!("lost     {}: ", gpu.name());
+            let goes = move |told: &mut Told, kept: Kept| {
+                goes(&told.gpu);
+                Some(kept)
+            };
+            let [given, _] = ticks(1, body, &mut Then(Told { gpu, teller }, goes));
+            assert!(matches!(given, fugator::Outcome::Stop { .. }), "{given:?}");
+            let lines = LINES.take();
+            let is_told = |line: &String| line.len() > begins.len() && line.starts_with(&begins);
+            assert!(!lines.is_empty() && lines.iter().all(is_told), "{lines:?}");
+        }
+    };
+    let texels = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    ends(texels, finds_no_memory);
+    let nobody_reads = format!("(let [r {texels}] (size-of r))");
+    ends(&nobody_reads, Gpu::destroy);
 }
