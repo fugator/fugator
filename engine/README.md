@@ -301,7 +301,7 @@ all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these va
 (LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the
 pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18, LINE-36). A blend is new in
 each tick, so the GPU computes it, by a kernel that the shares of the clips come into from outside. Where there is none,
-or where it cannot, the CPU does on several threads, a channel after the other for a part of the texels at a time. Where no
+where it cannot, or where more than 32 lie over each other, the CPU does on several threads, a channel after the other for a part of the texels at a time. Where no
 clip of a track shows, its transparent picture is the one of the tick before, and lies on the GPU already. A
 `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop` (LINE-24), a
 `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
