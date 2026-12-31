@@ -94,11 +94,17 @@ const BODIES: &[(&str, u64)] = &[
     // One that is read at another place, by a loop, by the CPU or by a picture of another size is a pass of its own.
     ("(blur (* 0.5 c))", 0),
     ("(blur (* 0.5 (* 0.5 c)))", 2),
+    ("(let [a (* 0.5 f)] (generate (rel 1.0) (fn [p] (+ (texel a (ivec2 p.px.y p.px.x)) (texel g (ivec2 p.size.x p.px.y))))))", 0),
     ("(let [a (* 0.5 c)] (+ a (blur a)))", 2),
     ("(+ f (sum (* 0.5 g)))", 0),
     ("(+ f (texel (* 0.5 g) (ivec2 1 1)))", 0),
     ("(let [a (* 0.5 f)] (generate (rel 0.5) (fn [p] (texel a p.px))))", 0),
     ("(let [a (* 0.5 f)] (generate (rel 1.0) (fn [p] (fold 0.0 (range 3) (fn [s i] (+ s (* (float i) (texel a p.px))))))))", 2),
+    // One in it reads a raster of another size.
+    ("(let [k (generate (pixels 3 2) (fn [p] (heavy (+ h p.uv.x)))) a (generate (rel 1.0) (fn [p] (sample k p.uv)))] (+ g a))", 2),
+    // Each texel chooses its raster.
+    ("(let [a (* 0.5 f) b (* 0.5 g) all [a b f]] (generate (rel 1.0) (fn [p] (+ (texel a p.px) (texel (or-else (at all (mod p.px.x 3)) g) p.px)))))", 0),
+    ("(let [all [f g] a (generate (rel 1.0) (fn [p] (texel (or-else (at all (mod p.px.x 2)) f) (+ p.px (ivec2 1 0)))))] (+ a (* 2.0 g)))", 4),
     // One that is there only now and then, or another one, and one that stands from the second tick on.
     ("(+ (* 0.9 f) (if (= (mod t 2) 0) (* 0.1 g) (heavy g)))", 3),
     ("(+ (* 0.9 f) (* 0.5 (generate (rel 1.0) (fn [p] (heavy p.uv.x)))))", 2),

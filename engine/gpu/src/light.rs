@@ -203,6 +203,11 @@ impl Light {
         self.tick == self.card.ticks() && weight.may_go_in(self.readers.load(Relaxed))
     }
 
+    /// Whether no other pass has taken it in yet.
+    pub(crate) fn is_for_none(&self) -> bool {
+        self.readers.load(Relaxed) == 0
+    }
+
     pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
         Arc::ptr_eq(&self.card, card)
     }
@@ -492,5 +497,6 @@ pub(crate) fn later(
         readers: AtomicUsize::new(0),
     };
     let words = Arc::new(Words::later(Arc::new(light)));
+    card.may_wait(&words);
     Ok(Some(card.lie(&words, lanes, &known.gives)))
 }

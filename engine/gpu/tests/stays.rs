@@ -315,7 +315,9 @@ fn only_what_the_cpu_needs_travels() {
             2,
         ),
     ];
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        // From the first tick on it computes as in all others.
+        let mut gpu = gpu.that_waits();
         for (body, back) in bodies {
             let Travelled { up, down } = travelled(&mut gpu, body, [width, height]);
             let words = 1024;
@@ -436,6 +438,15 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         (
             "(let [s (+ (prev s r) r)] (* 2.0 (- (* 2.0 (+ s r)) s)))",
             2,
+        ),
+        // Two cells take what light passes give that nobody else reads.
+        (
+            "(let [s (prev (+ (* 2.0 r) 1.0) r) u (prev (* 3.0 r) r)] (- u s))",
+            1,
+        ),
+        (
+            "(let [s (prev (+ (* 2.0 r) 1.0) r) u (prev (* 3.0 r) r)] (count [u s]))",
+            1,
         ),
         (
             "(let [s (+ (prev s r) r) u (* 0.5 (+ s (prev u r)))] (- u s))",
@@ -607,21 +618,46 @@ fn asked_until(after: usize, counts_all: bool, program: &Program<'_>) -> (Outcom
 /// reason, and no texel is made up. A new one computes the program whole.
 #[test]
 fn a_gpu_that_goes_with_its_rasters_stops_the_program() {
-    let text = "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t)))
-                      s (+ (prev s r) r)] (+ (sum s) (texel r (ivec2 1 1))))";
-    let program = of_size(text, [5, 3]);
-    let whole = run(&program, &Recording::ticks(3));
-    assert!(matches!(&whole, Outcome::Values { ticks, .. } if ticks.len() == 3));
-    let (all, asked) = asked_until(usize::MAX, false, &program);
-    assert_eq!(all, whole);
-    // In each tick two rasters and the texels of both.
-    assert_eq!(asked, 12);
-    for after in 0..asked {
-        match asked_until(after, false, &program) {
-            (Outcome::Stop { reason, .. }, asked) => {
-                assert_eq!((reason.as_str(), asked), ("lost GPU", after + 1));
+    let of_a_tick = 4;
+    let program = |r: &str, s: &str| {
+        format!(
+            "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] {r})) s {s}] (+ (sum s) (texel r (ivec2 1 1))))"
+        )
+    };
+    let heavy = |x: &str, y: &str| format!("(fold {x} (range 2) (fn [a i] (+ a {y})))");
+    let s = heavy("(texel r p.px)", "(texel (prev s r) p.px)");
+    let programs = [
+        // At once.
+        (
+            program(
+                &heavy("p.px.x", "t"),
+                &format!("(generate (rel 1.0) (fn [p] {s}))"),
+            ),
+            1,
+        ),
+        // Where a light pass waits, once the CPU reads what it gives in that tick.
+        (program("(+ p.px.x t)", "(+ (prev s r) r)"), of_a_tick),
+    ];
+    for (text, within) in &programs {
+        let program = of_size(text, [5, 3]);
+        let whole = run(&program, &Recording::ticks(3));
+        assert!(
+            matches!(&whole, Outcome::Values { ticks, .. } if ticks.len() == 3),
+            "{whole:?}\n{text}"
+        );
+        let (all, asked) = asked_until(usize::MAX, false, &program);
+        assert_eq!(all, whole);
+        // In each tick two rasters and the texels of both.
+        assert_eq!(asked, 3 * of_a_tick);
+        for after in 0..asked {
+            match asked_until(after, false, &program) {
+                (Outcome::Stop { reason, .. }, asked) => {
+                    let ends = (after / within + 1) * within;
+                    assert_eq!(reason, "lost GPU");
+                    assert!((after + 1..=ends).contains(&asked), "{after}: {asked}");
+                }
+                other => panic!("{after}: {other:?}\n{text}"),
             }
-            other => panic!("{after}: {other:?}"),
         }
     }
 }

@@ -40,6 +40,8 @@ pub(crate) struct Card {
     ticks: AtomicU64,
     /// Shaders that would save a pass, had someone compiled them ([`Card::is_ready`]).
     asked: Mutex<Vec<Shader>>,
+    /// What light passes of this tick give that may wait.
+    light: Mutex<Vec<Weak<Words>>>,
     /// Whether it waits for such a one in place of asking.
     pub(crate) waits: AtomicBool,
 }
@@ -247,6 +249,7 @@ impl Card {
             stamps: Mutex::default(),
             ticks: AtomicU64::new(0),
             asked: Mutex::default(),
+            light: Mutex::default(),
             waits: AtomicBool::new(false),
         })
     }
@@ -331,6 +334,26 @@ impl Card {
         false
     }
 
+    fn light(&self) -> MutexGuard<'_, Vec<Weak<Words>>> {
+        self.light.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A light pass may wait that gives these.
+    pub(crate) fn may_wait(&self, words: &Arc<Words>) {
+        self.light().push(Arc::downgrade(words));
+    }
+
+    /// The CPU waits now. So the device computes all light passes that nobody has taken in, too, and the CPU need not wait for
+    /// each of them by itself.
+    fn begins_with_all(&self) {
+        let all = std::mem::take(&mut *self.light());
+        let all = all.iter().filter_map(Weak::upgrade);
+        for words in all.filter(|words| words.are_for_none()) {
+            // Whoever reads them hears why there are none.
+            let _ = words.are_computed(true);
+        }
+    }
+
     /// The shaders that someone has asked for since the last time.
     pub(crate) fn asked(&self) -> Vec<Shader> {
         let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
@@ -360,6 +383,7 @@ impl Card {
     pub(crate) fn end_a_tick(self: &Arc<Card>) -> Result<(), String> {
         self.made().pipelines.end_a_tick();
         self.ticks.fetch_add(1, Relaxed);
+        self.light().clear();
         self.catch_up()?;
         let old = {
             let mut standing = self.standing();
@@ -1126,6 +1150,13 @@ impl Words {
         }
     }
 
+    /// Whether the pass waits that gives them, and no other one computes them itself.
+    fn are_for_none(&self) -> bool {
+        // Whoever holds it computes them just now.
+        let waiting = self.light.try_lock();
+        waiting.is_ok_and(|light| light.as_ref().is_some_and(|light| light.is_for_none()))
+    }
+
     fn waiting(&self) -> MutexGuard<'_, Option<Arc<Light>>> {
         self.light.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1262,6 +1293,7 @@ impl OnTheCard {
 
     /// All of these, which lie on this card.
     fn read(card: &Arc<Card>, all: &[&OnTheCard]) -> Result<Vec<Texels>, String> {
+        card.begins_with_all();
         let (apart, places) = OnTheCard::apart(all);
         let read = card.ask(|| {
             let from = apart
@@ -1321,6 +1353,7 @@ impl There for OnTheCard {
             return Beyond::Never;
         };
         if said.words.get().is_none() {
+            self.card.begins_with_all();
             let _ = self.card.catch_up();
         }
         match said.words.get().and_then(|words| words.first()) {

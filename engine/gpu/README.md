@@ -119,6 +119,8 @@ what it gives (`src/light.rs`). Where that is a pass over as many texels that re
 this one computes that texel itself, rounded as in a raster: `(+ (* 0.9 a) (* 0.1 b))` is one pass and not three, and so is a
 `(texel a p.px)` in a body. Where a texel is read elsewhere, by the CPU, by a cell or by a drawing, the pass runs as it is, and
 so does one that many others read and one that still stands in the next tick. So there is never a pass more than without this.
+Where the CPU has to wait for the GPU, that computes all light passes that nobody has taken in yet, too, so that the CPU does
+not wait for each of them.
 The shader of several passes in one is compiled beside the ticks once two of them have asked for it, and until it is there each
 of them is a pass of its own, so that no tick waits for it. For whoever asks what an expression costs, those whose passes are
 one share the time of that, each by how many steps it has. `Gpu::passes` counts the passes.

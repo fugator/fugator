@@ -202,6 +202,14 @@ const BODIES: &[&str] = &[
     "(let [q (generate (rel 1.0) (fn [p] (Of :n (+ p.px.x t) :b (> (texel f p.px) 0.0) :x (texel g p.px) :c (texel c p.px))))]
        (generate (rel 1.0) (fn [p] (let [o (texel q p.px)] (if o.b (* o.x o.c) (* (float o.n) o.c))))))",
     "(let [a (generate (rel 1.0) (fn [p] (sample f (* 0.5 p.uv)))) b (generate (rel 1.0) (fn [p] (vec2 (texel a p.px) h)))] (* 2.0 b))",
+    // Beside texels at a place made of others of the same place, or of the size.
+    "(let [a (* 0.5 f) b (* 0.5 g)] (generate (rel 1.0) (fn [p] (+ (texel a p.px) (texel b p.px) (texel b (ivec2 p.px.y p.px.x))))))",
+    "(let [a (* 0.5 f) b (* 0.5 g)] (generate (rel 1.0) (fn [p] (+ (texel a p.px) (texel b (ivec2 p.size.x p.px.y))))))",
+    // One in it reads a raster of another size.
+    "(let [k (generate (pixels 3 2) (fn [p] (+ h p.uv.x))) a (generate (rel 1.0) (fn [p] (sample k p.uv)))] (+ g a))",
+    // Each texel chooses its raster.
+    "(let [a (* 0.5 f) b (* 0.5 g) all [a b f]] (generate (rel 1.0) (fn [p] (+ (texel a p.px) (texel (or-else (at all (mod p.px.x 3)) g) p.px)))))",
+    "(let [all [f g] a (generate (rel 1.0) (fn [p] (texel (or-else (at all (mod p.px.x 2)) f) (+ p.px (ivec2 1 0)))))] (+ a (* 2.0 g)))",
     "(let [a (generate (vox 3 2 2) (fn [p] (+ h p.uvw.x)))] (generate (vox 3 2 2) (fn [p] (* 2.0 (texel a p.px)))))",
 ];
 
