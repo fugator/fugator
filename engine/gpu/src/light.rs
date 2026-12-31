@@ -134,20 +134,15 @@ impl Weight {
 /// What a kernel costs that gives so many words; none where one of its steps is no light one, as it calls a function in many steps
 /// or goes through a loop, or where it says something of all texels together.
 pub(crate) fn weight(kernel: &Kernel, pairs: &Pairs, gives: usize) -> Option<Weight> {
-    let is_light = |step: &Step| match step {
-        Step::Noise(..)
-        | Step::Words(..)
-        | Step::Loop(_)
-        | Step::State(..)
-        | Step::While(..)
-        | Step::Next(..)
-        | Step::After(..)
-        | Step::Mark => false,
-        Step::Give(_, notes, asked) => notes.is_empty() && asked.is_empty(),
-        _ => true,
+    let is_heavy = |step: &Step| {
+        use Step::{After, Loop, Mark, Next, Noise, State, While, Words};
+        matches!(
+            step,
+            Noise(..) | Words(..) | Loop(_) | State(..) | While(..) | Next(..) | After(..) | Mark
+        )
     };
-    let is_light = !kernel.calls_near() && kernel.steps().iter().all(is_light);
-    is_light.then(|| {
+    let is_heavy = kernel.calls_near() || kernel.steps().iter().any(is_heavy);
+    (!is_heavy).then(|| {
         let used = kernel.steps().iter().zip(kernel.used());
         let used: Vec<&Step> = used
             .filter(|(_, used)| *used)
@@ -309,7 +304,11 @@ pub(crate) fn found(
             .position(|other| Arc::ptr_eq(&other.words, &of.result));
         let place = place.or_else(|| {
             let light = of.result.light();
-            let light = light.filter(|light| light.sides == sides && light.may_go_in())?;
+            let light = light.filter(|light| light.may_go_in())?;
+            debug_assert_eq!(
+                light.sides, sides,
+                "a raster is as large as the pass that computes it"
+            );
             found.push(Found {
                 words: Arc::clone(&of.result),
                 light,

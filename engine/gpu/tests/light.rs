@@ -97,6 +97,7 @@ const BODIES: &[(&str, u64)] = &[
     ("(let [a (* 0.5 f)] (generate (rel 1.0) (fn [p] (+ (texel a (ivec2 p.px.y p.px.x)) (texel g (ivec2 p.size.x p.px.y))))))", 0),
     ("(let [a (* 0.5 c)] (+ a (blur a)))", 2),
     ("(+ f (sum (* 0.5 g)))", 0),
+    ("(+ f (sum (* 0.5 c.g)))", 0),
     ("(+ f (texel (* 0.5 g) (ivec2 1 1)))", 0),
     ("(let [a (* 0.5 f)] (generate (rel 0.5) (fn [p] (texel a p.px))))", 0),
     ("(let [a (* 0.5 f)] (generate (rel 1.0) (fn [p] (fold 0.0 (range 3) (fn [s i] (+ s (* (float i) (texel a p.px))))))))", 2),
@@ -114,6 +115,11 @@ const BODIES: &[(&str, u64)] = &[
     ("(let [of (fn [k] (fold (* k f) (range 16) (fn [a i] (+ (* 0.5 a) (* k f))))) a (of 0.1) b (of 0.2) d (of 0.3) e (of 0.4) q (of 0.5) r (of 0.6)]
        (generate (rel 1.0) (fn [p] (fold 0.0 (range 2) (fn [s i]
          (+ (* 0.5 s) (texel a p.px) (texel b p.px) (texel d p.px) (texel e p.px) (texel q p.px) (texel r p.px)))))))", 576),
+    // One that reads a channel of a colour, and one that reads what the CPU has made, which goes up only as it runs.
+    ("(+ f (* 2.0 c.g))", 2),
+    ("(let [a (* 2.0 (fill (rel 1.0) h))] (+ a f))", 0),
+    ("(let [of (fn [k] (fold (* k f) (range 30) (fn [a i] (+ (* 0.5 a) k)))) a (of 0.1) b (of 0.2) d (of 0.3) e (of 0.4) q (of 0.5) r (of 0.6)]
+       (generate (rel 1.0) (fn [p] (+ (texel a p.px) (texel b p.px) (texel d p.px) (texel e p.px) (texel q p.px) (texel r p.px)))))", 728),
     // One that many read is worth a pass of its own from some of them on.
     ("(let [a (+ f g) of (fn [k] (generate (rel 1.0) (fn [p] (fold (texel a p.px) (range 2) (fn [s i] (* k (+ s 1.0)))))))]
        (+ (of 0.1) (of 0.2) (of 0.3) (of 0.4) (of 0.5) (of 0.6)))", 0),
