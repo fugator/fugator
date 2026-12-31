@@ -444,9 +444,17 @@ for each sample; where a port gives something else, or another file comes in, a 
 the first tick of such an island, a sample that reads an event, one in which a number that is not finite would go to a
 cell that takes none or out of the island, and all samples of a body that has no kernel: one with a loop or the time in
 it, one that plays a file at a time which it computes (`(audio q t)`), one that reads an output of its own, one with a
-`smooth` or an `(audio q :on e)` or the like in an `every-when`, one with state for each element of a `for-each`, or one
-beside voices. Where no kernel can be made, the engine tries again after 2
-blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
+`smooth` or an `(audio q :on e)` or the like in an `every-when`, one with a list of more than 64 elements or of
+something else than numbers, records and lists of these, or one beside voices. Where no kernel can be made, the engine
+tries again after 2 blocks, then after 4 and so on up to 64. What the paragraphs before say of the bits holds here, too.
+
+In such a kernel a list is written out, each element by itself, and so is each body of a `for-each`: each voice has its
+state in the same row (`src/compute/unrolled.rs`). How many elements there are, which of them a `filter` keeps and which
+keys they have is what the numbers say when the kernel is made. The first sample in which it is something else, such as
+one in which a voice comes, goes or changes its place, computes the walk, and then a kernel is made for the elements
+there are now. To make a kernel takes about as long as the walk needs for 16 samples and more, by how large it is. Where
+a kernel ends before that many samples, the walk computes as many before the next one, then twice as many and so on, up
+to eight times as many; so a cloud of grains in which one comes every few samples takes little longer than by the walk.
 
 **Little beside the arithmetic.** Under few lanes most of the time goes into what lies around a value, not into the
 value. So the walk computes operators over single numbers that lie in one another, such as `(mod (+ n by) 1000)`, in
@@ -824,7 +832,8 @@ src/column.rs         columns of values with their masks
 src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
-                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples
+                      what computes on the GPU as a kernel, in samples.rs what computes a block of samples and in
+                      unrolled.rs the lists there
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve; in sheet.rs the same for a device that draws

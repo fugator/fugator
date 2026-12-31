@@ -132,6 +132,7 @@ mod time;
 mod timeline;
 mod trace;
 mod triangles;
+mod unrolled;
 mod vertex;
 
 use std::cell::{Cell, RefCell};

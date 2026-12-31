@@ -21,6 +21,7 @@ const AT_ONCE: Blocks = Blocks {
 
 /// The operators that the bodies call.
 const DEFOPS: &str = "\
+(defrecord Grain (id Int) (left Float))
 (defop saw [(freq Float)] -> Float
   (let [ph (fract (+ (prev ph 0.0) (/ freq tick-rate)))] (- (* 2.0 ph) 1.0)))
 (defop low [(x Float) (a Float)] -> Float
@@ -150,6 +151,94 @@ const BODIES: &[&str] = &[
     "(if (changed? (> x 0.0)) 1.0 0.0)",
 ];
 
+/// Lists and what goes over them, with state for each element or without.
+const LISTS: &[&str] = &[
+    "(sum (for-each [f [110.0 220.0 330.0]] (saw f)))",
+    "(sum (for-each [f [110.0 220.0 330.0] :key (int f)] (saw f)))",
+    "(sum (for-each [k (range 6)] (voice (* 55.0 (+ 1.0 (float k))) (< x 0.2))))",
+    "(sum (for-each [k (range 6)] (sin (* (float k) t))))",
+    "(sum (for-each [f [110.0 220.0] g [0.3 0.5 0.7]] (* g (saw f))))",
+    "(sum (for-each [f [110.0 220.0 330.0] g [0.3 0.5] :wrap true] (* g (saw f))))",
+    "(sum (for-each [k (range 2) :index i] (saw (* 100.0 (float (+ i k 1))))))",
+    "(sum (for-each [k [1 1 2] :key k] (saw (* 100.0 (float k)))))",
+    "(sum (for-each [k [\"a\" \"b\"] :key k] (saw 100.0)))",
+    "(sum (for-each [k (range 3)] (sum (for-each [j (range 2)] (saw (float (+ 50 (* 40 k) (* 90 j))))))))",
+    "(sum (for-each [f [110.0 0.0 330.0]] (low (/ x f) 0.1)))",
+    "(let [v (sum (for-each [k (range 3)] (pair (* 0.2 (float k)))))] (+ v.x v.y))",
+    // Elements that come, go and change places.
+    "(let [xs (if (> x 0.3) [110.0 220.0] [110.0])] (sum (for-each [f xs] (saw f))))",
+    "(let [xs (if (> x 0.0) [110.0 220.0] [330.0 110.0])] (sum (for-each [f xs :key (int f)] (saw f))))",
+    "(let [xs (if (= (mod n 200) 0) [220.0 110.0] [110.0 220.0])] (sum (for-each [f xs :key (int f)] (saw f))))",
+    "(sum (for-each [j (range (mod (/ n 90) 5) :max 5)] (saw (* 100.0 (float (+ j 1))))))",
+    "(sum (for-each [j (range (int (* 4.0 (abs x))) :max 4)] (saw (* 100.0 (float (+ j 1))))))",
+    "(let [xs (if (< n 40) (list Float) [1.0 2.0])] (sum (for-each [y xs] (* y (saw 200.0)))))",
+    // Elements beside what takes state away or stands still.
+    "(reset-when (> x 0.49) (sum (for-each [f [110.0 220.0]] (saw f))))",
+    "(sum (for-each [f [110.0 220.0]] (reset-when (> (* x f) 50.0) (saw f))))",
+    "(sum (for-each [f [110.0 220.0]] (if (> (* x f) 50.0) (let [c (+ (prev c 0.0) f)] c) (if (entered?) 1.0 0.0))))",
+    "(if (> x 0.3) (sum (for-each [f [1.0 2.0]] (let [c (+ (prev c 0.0) f)] c))) 0.0)",
+    "(sum (for-each [f [110.0 220.0]] (if (entered?) 1.0 0.0)))",
+    "(sum (for-each [f [110.0 220.0]] (if (pulse-every 5) f 0.0)))",
+    "(sum (for-each [f [110.0 220.0]] (* f (random))))",
+    "(sum (for-each [f [110.0 220.0]] (smooth (* f x) 0.02)))",
+    "(sum (for-each [f [110.0 220.0]] (let [y (saw f)] (do (when (> y 0.95) (send y -> last)) y))))",
+    "(sum (for-each [f [2.0 3.0]] (do (send f -> all) (send (* f x) -> all) f)))",
+    // What makes one value of a list.
+    "(fold 0.0 (for-each [f [110.0 220.0 330.0]] (saw f)) (fn [a b] (+ (* 0.5 a) b)))",
+    "(+ (min-of (for-each [f [110.0 220.0 330.0]] (saw f)) :else 0.0) (max-of (list Float) :else x))",
+    "(max-of (for-each [f [1.0 -1.0 1.0]] (/ (* f x) (max 0.0 t))) :else 0.0)",
+    "(mean (for-each [f [110.0 220.0 330.0]] (saw f)) :else 0.0)",
+    "(sum (for-each [f (range 11)] (/ x (float (+ f 1)))))",
+    "(if (any (for-each [k (range 4)] (> x (* 0.1 (float k))))) 1.0 (sum (list Float)))",
+    "(if (all (for-each [k (range 4)] (> t (* -0.1 (float k))))) 1.0 0.0)",
+    "(let [ys (for-each [k (range 3)] (> (saw (* 40.0 (float (+ k 1)))) 0.0))] (if (changed? ys) 1.0 0.0))",
+    "(let [v (sum (for-each [k (filter (range 3) (fn [k] (> x 0.45)))] (vec2 x t)))] (+ v.x v.y))",
+    // What makes another list of one.
+    "(sum (filter (for-each [f [110.0 220.0 330.0]] (saw f)) (fn [y] (> y x))))",
+    "(float (count (filter (range 9) (fn [k] (> (* 0.1 (float k)) x)))))",
+    "(sum (bounded (for-each [f [1.0 2.0]] (float (count-up))) (mod (/ n 50) 3)))",
+    "(or-else (at [1.0 2.0 3.0] (mod n 5)) 0.5)",
+    "(or-else (at [1.0 2.0 3.0] (- (mod n 9) 4) :edge :wrap) 0.5)",
+    "(or-else (at [1.0 2.0 3.0] (- (mod n 9) 4) :edge :clamp) 0.5)",
+    "(+ (or-else (first (for-each [f [110.0 220.0]] (saw f))) 0.5) (or-else (last (list Float)) x))",
+    // An element counts on, whoever looks at it.
+    "(or-else (at (for-each [f [1.0 2.0]] (float (count-up))) (mod n 3)) 0.5)",
+    "(float (count (for-each [f [1.0 2.0]] (count-up))))",
+    "(fold 0.0 (for-each [f [1.0 2.0]] (float (count-up))) (fn [a b] (if (> b 90.0) b x)))",
+    "(sum (filter (for-each [f [1.0 2.0]] (float (count-up))) (fn [y] (> x 0.0))))",
+    "(max-of (filter (for-each [f [1.0 2.0]] (float (count-up))) (fn [y] (> x 0.3))) :else (float (count-up)))",
+    "(if (contains? (for-each [f [1 2]] (count-up)) (+ (count-up) 0)) 1.0 0.0)",
+    "(sum (if (contains? (range (mod (/ n 70) 4) :max 4) (mod n 7)) [x x] [3.0 x x]))",
+    "(sum (for-each [f [1.0 2.0] g (for-each [h [3.0 4.0 5.0]] (float (count-up)))] f))",
+    "(float (count (for-each [f [2.0 3.0]] (do (send (* f x) -> all) 1))))",
+    "(fold 0.0 (for-each [f [2.0 3.0]] (do (send (* f x) -> all) f)) (fn [a b] x))",
+    "(sum (filter (for-each [f [2.0 3.0]] (do (send (* f x) -> all) f)) (fn [y] (> y 9.0))))",
+    // Lists in cells.
+    "(reset-when (= (mod n 90) 0)
+       (let [xs (append (append (list Float) (bounded (prev xs (list Float)) 8)) [x])] (sum xs)))",
+    "(sum (let [vs (fold (prev vs [0.5]) (port main tap :read :all) (fn [a e] (if (> (count a) 5) [0.25] (append a [0.75]))))] vs))",
+    "(sum (let [xs (for-each [y (prev xs [1.0 2.0])] (+ y 0.01))] xs))",
+    "(let [xs (append (append (list Float) (for-each [y (filter (prev xs [0.0]) (fn [y] (< y 3.0)))] (+ y 0.01)))
+                (if (= (mod n 100) 0) [0.5] (list Float)))] (+ (float (count xs)) (sum xs)))",
+    "(let [gs (append (append (list Grain) (filter (for-each [g (prev gs (list Grain))] (with g :left (- g.left 0.01)))
+                                                   (fn [g] (> g.left 0.0))))
+                (if (= (mod n 70) 0) [(Grain :id n :left 1.5)] (list Grain)))]
+       (sum (for-each [g gs :key g.id] (* g.left (saw 300.0)))))",
+    "(let [vs (fold (prev vs [0.5]) (port main tap :read :all) (fn [a e] (if (> (count a) 3) [0.25] (append a [0.75]))))]
+       (sum (for-each [v vs] (* v (saw 200.0)))))",
+    // In an every-when the list grows, whatever the other samples do.
+    "(+ (every-when (= (mod n 110) 0) (sum (let [xs (append (append (list Float) (prev xs (list Float))) [x])] xs))) (sum (for-each [f [1.0 2.0]] (low (* f x) 0.1))))",
+    // One of its own for each element.
+    "(sum (for-each [k (range 3)]
+       (sum (let [xs (append (append (list Float) (filter (prev xs [0.5]) (fn [y] (> y (* 0.2 (float k)))))) (if (= (mod n (+ 50 k)) 0) [x] (list Float)))] xs))))",
+    // Lists of lists.
+    "(let [zs (for-each [k (range 3)] (for-each [j (range (- 3 k) :max 3)] (+ (float (count-up)) (float (* k j)))))] (sum (for-each [z zs] (sum z))))",
+    "(let [zs (for-each [k (range 3)] (filter [1.0 2.0 x] (fn [y] (> y (* 0.5 (float k))))))] (sum (for-each [z zs] (+ (float (count z)) (sum z)))))",
+    "(sum (for-each [z (let [zs (for-each [k (range (+ 1 (mod (/ n 130) 2)) :max 3)] [x (float k)])] (prev zs [[1.0] [2.0 3.0]]))] (sum z)))",
+    // More than a sample has at once.
+    "(sum (for-each [f (range 70)] (let [c (+ (prev c 0) f)] (float c))))",
+];
+
 /// Bodies with the same state, each of which can take the place of another one. In them `R`, `A` and `B` stand for the
 /// conditions of [`CONDITIONS`].
 const VERSIONS: &[&[&str]] = &[
@@ -212,6 +301,26 @@ const VERSIONS: &[&[&str]] = &[
         "(let [v (* 0.5 (+ (prev v (vec2 0.0 1.0)) (vec2 x t)))] (+ v.x v.y))",
     ],
     &["(smooth x 0.01)", "(smooth t 0.01)", "(smooth x 0.02)"],
+    // Elements with state, with their places and with keys.
+    &[
+        "(sum (for-each [f [1.0 2.0]] (let [c (+ (prev c 0.0) f)] c)))",
+        "(sum (for-each [f (if A [1.0 2.0 3.0] [4.0 1.0])] (let [c (+ (prev c 0.0) f)] c)))",
+        "(sum (for-each [f [3.0]] (let [c (+ (prev c 0.0) f)] c)))",
+    ],
+    &[
+        "(sum (for-each [k [1 2 3] :key k] (let [c (+ (prev c 0.0) (float k))] c)))",
+        "(sum (for-each [k (if R [3 1] [1 2 3]) :key k] (let [c (+ (prev c 0.0) (float k))] c)))",
+        "(sum (for-each [k [3 2 7] :key k] (reset-when R (let [c (+ (prev c 0.0) x)] c))))",
+        "(reset-when R (sum (for-each [k [3 2 7] :key k] (let [c (+ (prev c 0.0) x)] c))))",
+    ],
+    &[
+        "(sum (for-each [k [1 2 3] :key k] (if B (if (pulse-every 5) (float k) 0.3) (if (entered?) 0.1 0.0))))",
+        "(sum (for-each [k [2 1] :key k] (if B (if (pulse-every 5) x 0.3) (if (entered?) 0.2 0.0))))",
+    ],
+    &[
+        "(let [xs (append (append (list Float) (filter (prev xs [1.0]) (fn [y] (> y x)))) (if R [0.4] (list Float)))] (sum (bounded xs 5)))",
+        "(let [xs (append (append (list Float) (filter (prev xs [2.0 1.0]) (fn [y] (or A (> y 9.0))))) (if R [0.3 0.2] (list Float)))] (sum xs))",
+    ],
 ];
 
 /// When state is taken away, and which branches are taken.
@@ -223,9 +332,57 @@ const CONDITIONS: [[&str; 3]; 3] = [
 
 #[test]
 fn bodies_give_the_same() {
-    for (k, body) in BODIES.iter().enumerate() {
-        for (of, clock) in CLOCKS.iter().enumerate() {
-            let outcome = both_ways(&island(clock, body, (k + of) % 3), 8);
+    all_give_the_same(BODIES, CLOCKS, 8);
+}
+
+#[test]
+fn bodies_with_lists_give_the_same() {
+    all_give_the_same(LISTS, SLOW, 10);
+}
+
+/// Lists come out of an island, too, also one that has no element.
+#[test]
+fn lists_that_are_sent_are_the_same() {
+    for (list, grains) in [
+        ("[x (* 2.0 x)]", "[(Grain :id n :left x)]"),
+        ("(list Float)", "(list Grain)"),
+        (
+            "(append (list Float) (filter [x 1.0 (* 2.0 x)] (fn [y] (> y 0.2))))",
+            "(for-each [k (range (mod (/ n 90) 4) :max 4)] (Grain :id (count-up) :left x))",
+        ),
+        (
+            "(for-each [f [1.0 0.0]] (/ x f))",
+            "(let [gs (append (append (list Grain) (bounded (prev gs (list Grain)) 3)) [(Grain :id n :left t)])] gs)",
+        ),
+    ] {
+        for clock in SLOW {
+            let text = format!(
+                "{DEFOPS}(defisland klang {clock}
+                   :out [(numbers (Events (List Float))) (all (Events (List Grain))) (last (List Grain) :init (list Grain))]
+                   (let [n (+ (prev n 0) 1) x (- (fract (* (float n) 0.0317)) 0.5) t (saw 310.0) grains {grains}]
+                     (do (send {list} -> numbers) (send grains -> all) (send grains -> last)
+                         (for-each [k (range 3)] (when (> (* x (float k)) 0.3) (send [(float k)] -> numbers))))))
+                 [(sum (for-each [e (port klang numbers)] (sum (for-each [y e :index i] (* y (float (+ i 1)))))))
+                  (sum (for-each [e (port klang all)] (sum (for-each [g e] (* g.left (float (mod g.id 7)))))))
+                  (sum (for-each [g (port klang last)] g.left))]"
+            );
+            let outcome = both_ways(&text, 10);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
+        }
+    }
+}
+
+fn all_give_the_same(bodies: &[&str], clocks: [&str; 3], ticks: usize) {
+    for (k, body) in bodies.iter().enumerate() {
+        for (of, clock) in clocks.iter().enumerate() {
+            let taps = match body.contains("main tap") {
+                true => 3,
+                false => (k + of) % 3,
+            };
+            let outcome = both_ways(&island(clock, body, taps), ticks);
             assert!(
                 matches!(outcome, Outcome::Values { .. }),
                 "{body}: {outcome:?}"
