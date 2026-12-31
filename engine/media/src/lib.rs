@@ -8,6 +8,7 @@ mod camera;
 mod colours;
 mod container;
 mod device;
+mod figure;
 mod film;
 mod font;
 mod h264;
@@ -34,6 +35,7 @@ use fugator::media::{
     Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, SECOND, Sight, Speaker,
     Synth,
 };
+use fugator::named::Named;
 use fugator::typeface::Face;
 
 /// Reads files, and opens the outputs for sound, the microphones, the cameras and the devices for MIDI of this computer.
@@ -50,6 +52,7 @@ It reads
   Video              MP4 and MOV with H.264; MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha
   Sound              WAV, FLAC, MP3, Ogg with Vorbis, and AAC in MP4, M4A or ADTS, with one or two
                      channels; also beside a film
+  Model              FBX, and glTF 2.0 as .glb and as .gltf
   Font               TrueType and OpenType; what is written without one stands in Inter
 and play gives the sound of the program to its AudioOut, a device of this computer, and an AudioIn
 hears a microphone. A Camera sees with one of this computer, a MidiIn hears what is played on its
@@ -67,6 +70,7 @@ impl Media for Files {
             "Video" => self.films.film(of),
             "Sound" => sound::sound(of),
             "Font" => font::font(of),
+            "Model" => figure::figure(of),
             kind => Err(format!("no {kind} is read")),
         }
     }
@@ -87,11 +91,11 @@ impl Media for Files {
         camera::looks(of)
     }
 
-    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+    fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
         midi::is_played_on(device)
     }
 
-    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String> {
+    fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String> {
         midi::plays_on(device)
     }
 }
@@ -107,6 +111,18 @@ fn threads() -> usize {
 fn guarded<T>(does: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(does));
     done.unwrap_or_else(|_| Err("what reads it broke off".to_string()))
+}
+
+/// Opens the first of these devices that can be opened (PLUG-02). If none can, the error says why not the first.
+fn first<D, T>(of: &[D], mut opens: impl FnMut(&D) -> Result<T, String>) -> Result<T, String> {
+    let mut problem = None;
+    for device in of {
+        match opens(device) {
+            Ok(opened) => return Ok(opened),
+            Err(why) => problem = problem.or(Some(why)),
+        }
+    }
+    Err(problem.unwrap_or_default())
 }
 
 fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {

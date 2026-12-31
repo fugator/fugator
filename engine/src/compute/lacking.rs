@@ -7,12 +7,14 @@
 //! further there: no branch is taken, no call begins, and no cell is written (FAIL-03, FAIL-06, FAIL-07).
 //! A loop is left there, and without state it begins anew for the lanes that go on.
 
-use std::rc::Rc;
+use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::collections::Loop;
 use super::{Task, Walk, both};
-use crate::column::{Column, Data, Function, Mask};
+use crate::column::{Column, Data, Function, Mask, Origin};
+use crate::effect::SIGNATURES;
 use crate::scope::{Role, Target};
 use crate::{Lack, leaf};
 
@@ -23,7 +25,7 @@ impl Lack {
     /// What fails with this text (FAIL-14, FAIL-18).
     pub(super) fn of(text: &str) -> Lack {
         Lack {
-            text: Rc::from(text),
+            text: Arc::from(text),
             unfinished: false,
             is_too_deep: false,
         }
@@ -69,9 +71,11 @@ impl<'t> Walk<'t, '_, '_> {
             })
     }
 
-    /// Whether it is the last expression in the code of its instance.
-    fn gives_the_value(&self, (instance, node): Key) -> bool {
-        self.last_of(self.frames[&instance].base()) == node
+    /// Whether it is the last expression in the code of its instance, or a default before that: without the value of an
+    /// argument a call has none either (FAIL-02).
+    fn gives_the_value(&self, at: Key) -> bool {
+        let (instance, node) = at;
+        self.last_of(self.frames[&instance].base()) == node || self.is_owed(at)
     }
 
     /// What is computed just now has no value in these lanes: a column that has none in any.
@@ -135,9 +139,118 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Whether the call has a kernel in which a hole stands: it computes only what stands beside that (GPU-20).
     pub(super) fn is_an_unfinished_kernel(&self, node: usize) -> bool {
-        self.typed.unfinished.kernels.contains(&node)
+        self.typed.unfinished.kernels.contains_key(&node)
             // One that mixes the values of its branches runs those.
             && !matches!(self.scoped.roles[node], Role::Fade { .. })
+            && !self.is_a_function(node)
+    }
+
+    /// Whether what stands at this node is a function.
+    pub(super) fn is_a_function(&self, node: usize) -> bool {
+        matches!(self.scoped.roles[node], Role::Fn { .. } | Role::Defop(_))
+    }
+
+    /// Whether the kernel at this node does not begin in all of these lanes: a function in which a hole stands comes to it
+    /// as a value, so that it has none (GPU-20), or the names that such a function reads are still to be computed.
+    pub(super) fn gets_a_hole(&mut self, at: Key, active: &Mask) -> Result<bool, &'static str> {
+        let (instance, node) = at;
+        let scoped = self.scoped;
+        self.comes_first.remove(&at);
+        let given: Vec<usize> = match &scoped.roles[node] {
+            Role::Generate { delegate, .. } => vec![*delegate],
+            Role::Draw(drawing) => drawing.bodies().collect(),
+            Role::ForEach { .. } if self.typed.unfinished.reads.contains_key(&node) => Vec::new(),
+            _ => return Ok(false),
+        };
+        if given.iter().any(|&of| !self.has((instance, of), active)) {
+            return Ok(false);
+        }
+        let (mut asked, mut why) = (Vec::new(), vec![None; active.len()]);
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            let mut todo = Vec::new();
+            for &of in given.iter().rev() {
+                if let Data::Function(functions) = &self.computed((instance, of)).data {
+                    todo.push(functions[lane]);
+                }
+            }
+            if given.is_empty() {
+                todo = self.functions_read((instance, node), lane, &mut asked);
+            }
+            if self.brings_a_hole(todo, &mut asked)? {
+                why[lane] = Some(Lack::hole());
+            }
+        }
+        if !asked.is_empty() {
+            self.comes_first.insert(at, asked);
+            return Ok(true);
+        }
+        let any = why.iter().any(Option::is_some);
+        if any {
+            self.failed = Some(why);
+        }
+        Ok(any)
+    }
+
+    /// Whether a hole stands in one of these functions, or in one that they read from outside. Notes what is still to be
+    /// computed to say so.
+    fn brings_a_hole(
+        &self,
+        mut todo: Vec<Function>,
+        asked: &mut Vec<Task>,
+    ) -> Result<bool, &'static str> {
+        let mut seen = HashSet::new();
+        while let Some(function) = todo.pop() {
+            if !seen.insert((function.origin, function.lane)) {
+                continue;
+            }
+            let Origin { node, instance, .. } = function.origin;
+            let form = match self.scoped.roles[node] {
+                Role::Bare { defop, .. } => self.operator_at((instance, node), defop)?.0,
+                _ => node,
+            };
+            match self.typed.unfinished.kernels.get(&form) {
+                Some(true) => return Ok(true),
+                Some(false) => return Err(SIGNATURES),
+                None => {
+                    todo.extend({ self.functions_read((instance, node), function.lane, asked) })
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The functions that what stands at this place reads from outside in this lane, the last one first. Notes what is
+    /// still to be computed.
+    fn functions_read(
+        &self,
+        (instance, node): Key,
+        lane: usize,
+        asked: &mut Vec<Task>,
+    ) -> Vec<Function> {
+        let read = self.typed.unfinished.reads.get(&node).into_iter().flatten();
+        let mut found = Vec::new();
+        for &used in read.rev() {
+            let expression = self.expression(used);
+            let (owner, lanes) = self.owner(instance, expression);
+            let lane = lanes.map_or(lane, |lanes| lanes[lane]);
+            let at = (owner, expression);
+            let mut active = vec![false; self.frames[&owner].lanes()];
+            active[lane] = true;
+            match self.column(at) {
+                Some(Column {
+                    data: Data::Function(functions),
+                    active,
+                }) if active[lane] => {
+                    found.push(functions[lane]);
+                }
+                _ if self.is_done(at, &active) => {}
+                _ => asked.push(Task {
+                    at,
+                    active: active.into(),
+                }),
+            }
+        }
+        found
     }
 
     /// What such a call computes outside its kernel, a function that it gets among it.
@@ -166,6 +279,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
         }
         self.leaves_open(at, &why);
+        self.leaves_unsent(at, why.len());
         let lanes: Vec<bool> = why.iter().map(Option::is_some).collect();
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.has_no_value(node, why);
@@ -197,10 +311,60 @@ impl<'t> Walk<'t, '_, '_> {
                 };
                 let waits = (0..lanes.len()).map(|lane| lanes[lane] && !has_begun(lane));
                 let waits: Vec<bool> = waits.collect();
-                let around = self.length(instance, node);
+                let around = self.lapse(instance, node);
                 self.add_up(at, &around, &waits, &vec![false; waits.len()]);
             }
             _ => {}
+        }
+    }
+
+    /// Notes what this node would send if it were known whether, or how often, it is the turn of that (FALLBACK-18).
+    fn leaves_unsent(&mut self, (instance, node): Key, lanes: usize) {
+        let (decide, parts): (Vec<usize>, &[usize]) = match &self.scoped.roles[node] {
+            Role::If {
+                condition,
+                then,
+                otherwise,
+            } => (vec![*condition], &[*then, *otherwise]),
+            Role::Match { value, branches }
+            | Role::Fade {
+                value, branches, ..
+            } => (vec![*value], branches),
+            Role::ResetWhen { condition, body }
+            | Role::EveryWhen {
+                condition, body, ..
+            } => (vec![*condition], body),
+            Role::ForEach { pairs, body, .. } => {
+                let collections = pairs.iter().map(|&(_, collection)| collection);
+                (collections.collect(), body)
+            }
+            _ => return,
+        };
+        let mut decide = decide.into_iter().map(|of| (instance, of));
+        if decide.any(|of| (0..lanes).any(|lane| self.lack(of, lane).is_some())) {
+            for &part in parts {
+                self.sends_nothing_of(part);
+            }
+        }
+    }
+
+    /// Notes all that this expression can send, also in the operators it calls, where a note may hang on it.
+    pub(super) fn sends_nothing_of(&mut self, expression: usize) {
+        if !self.scoped.outside.has_instruments() {
+            return;
+        }
+        let mut called = HashSet::new();
+        let mut parts = vec![expression];
+        while let Some(part) = parts.pop() {
+            for role in &self.scoped.roles[part..self.scoped.ends[part]] {
+                match role {
+                    Role::Send { goal, .. } => self.unsent.push(*goal),
+                    Role::Call { defop, .. } if called.insert(*defop) => {
+                        parts.extend(&self.scoped.defops[*defop].body);
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
@@ -274,6 +438,11 @@ impl<'t> Walk<'t, '_, '_> {
             Some(Loop::Mixing(_)) => self.lacks_in_the_mixing(at, active.len()),
             // It stands there and goes on later (STEP-30, STEP-31, STATES-31 to STATES-33).
             Some(Loop::Sequence(_) | Loop::States(_)) => return Ok(false),
+            Some(of @ Loop::Gathering { .. }) => {
+                let around = of.lanes_of_the_calls().expect("all lanes call at once");
+                let why = self.lacks_of_the_applied(at, &of.calls_in(active));
+                first_of_each(why, &around, active.len())
+            }
             Some(of) => match of.lanes_of_the_calls() {
                 None => return Ok(false),
                 Some(around) => {
@@ -297,8 +466,8 @@ impl<'t> Walk<'t, '_, '_> {
         let goes_on = self.missing(at, active).contains(&true);
         match self.loops.get(&at) {
             None => {}
-            // Its lanes go on side by side, and what the elements have computed stays.
-            Some(Loop::Steps(_) | Loop::Each(_)) if goes_on => {}
+            // Its lanes go on side by side, and what the elements or the other steps have computed stays.
+            Some(Loop::Steps(_) | Loop::Each(_) | Loop::Gathering { .. }) if goes_on => {}
             Some(Loop::Each(_)) => self.leaves_the_elements(at),
             Some(_) => self.begins_anew(at),
         }
@@ -307,6 +476,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Takes away what the loop at this node has computed. It begins again for the lanes that are not done.
     pub(super) fn begins_anew(&mut self, at: Key) {
+        self.is_at_the_end(at, 0, false);
         self.loops.remove(&at);
         self.leave(at);
         // An `xfade` has its branches, whose values are mixed anew.
@@ -331,12 +501,25 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn lacks_of_the_applied(&self, at: Key, lanes: &[bool]) -> Lacks {
         let mut why = vec![None; lanes.len()];
         for part in self.applied.get(&at).into_iter().flatten() {
-            let (callee, node) = self.result_of(part.callee);
-            let Some(lacks) = self.frames[&callee].lacks(node) else {
+            let lacks = self.lacks_of_the_call(part.callee, &both(lanes, &part.lanes));
+            for (why, lack) in why.iter_mut().zip(lacks) {
+                *why = why.take().or(lack);
+            }
+        }
+        why
+    }
+
+    /// Why this instance gives no value in each of these lanes, where it gives none: a default that has none, or its last
+    /// expression.
+    pub(super) fn lacks_of_the_call(&self, callee: usize, lanes: &[bool]) -> Lacks {
+        let frame = &self.frames[&callee];
+        let last = self.last_of(frame.base());
+        let mut why = vec![None; lanes.len()];
+        for &node in frame.owed().iter().chain([&last]) {
+            let Some(lacks) = frame.lacks(node) else {
                 continue;
             };
-            let here = both(lanes, &part.lanes);
-            for lane in (0..lanes.len()).filter(|&lane| here[lane]) {
+            for lane in (0..lanes.len()).filter(|&lane| lanes[lane]) {
                 if why[lane].is_none() {
                     why[lane].clone_from(&lacks[lane]);
                 }
@@ -353,9 +536,8 @@ impl<'t> Walk<'t, '_, '_> {
         // At a call of the value of a name that name comes first, wherever it is bound.
         let is_applied = matches!(self.scoped.roles[at.1], Role::Apply(_));
         let from = usize::from(is_applied).min(needs.len());
-        // A formula says what it reads in the order of the text, and so does a function what it uses from outside.
-        let is_in_order = matches!(self.scoped.roles[at.1], Role::Fn { .. })
-            || self.known_formula(at.1, active.len()).is_some();
+        // A function says what it uses from outside in the order of the text.
+        let is_in_order = matches!(self.scoped.roles[at.1], Role::Fn { .. });
         if !is_in_order {
             needs[from..].sort_by_key(|task| task.at.1);
         }

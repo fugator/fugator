@@ -98,7 +98,7 @@ def same_source(old, before, tree, trees):
 
 def devices_after_swap(s, new):
     """What the devices of the new version bring along from the old one (SWAPPED in 69-swap)."""
-    before, now = s.islands.heads, DISPLAY.begins(s.done['main'])
+    before, now = s.islands.heads, new.islands.now
     new.islands.given = s.islands.given
     new.islands.letters = {(g, port): sent for (g, port), sent in new.islands.letters.items() if g not in before.devices or g in new.islands.heads.devices}
     for g, tree in new.islands.heads.devices.items():

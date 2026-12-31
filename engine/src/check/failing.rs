@@ -6,9 +6,10 @@
 //! expression to the form around it, from a name to its uses, from a function to its calls; and on that way lies what
 //! stays as it was: a cell, an effect, a port ([`Program::what_stays`]).
 //!
-//! At some places the model says something else than its rules (#752). The engine stops where a hint hangs on one.
+//! Where a hole leaves open which of several functions a call runs, the call can fail only if it can with each of them
+//! (FIND-17).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::Checker;
 use super::loose::Loose;
@@ -17,11 +18,10 @@ use crate::desk;
 use crate::device::Ports;
 use crate::effect::Goal;
 use crate::hints;
-use crate::leaf;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_try};
-use crate::scope::{Given, Hole, KERN_FORMS, Role, Scoped, Sets, Target, What};
+use crate::scope::{Common, Given, KERN_FORMS, Role, Scoped, Sets, Target, What, circles};
 use crate::timeline::{Timeline, Track};
 
 /// What stays as it was, one bit for each kind: a cell, an effect or a port, and a `send` to a port for events.
@@ -73,6 +73,62 @@ const OF_A_TRY: Reach = Reach {
 /// The parts from which something comes to other places: for each its places.
 type From = HashMap<usize, Vec<usize>>;
 
+/// The parts that a call may run, in groups of which one thing runs in any case: for each function that it may be the parts
+/// of it, or none where the library may mix without one.
+type Groups = Vec<Vec<Vec<usize>>>;
+
+/// What comes to the calls from the parts that they run: to a call as soon as it comes from a part of each function of one
+/// of its groups.
+#[derive(Default)]
+struct Leads {
+    /// For each part the functions of which it is one, by their numbers.
+    functions: HashMap<usize, Vec<usize>>,
+    /// For each such function its group, and whether something came from it.
+    groups: Vec<(usize, bool)>,
+    /// For each group its call, and from how many of its functions nothing came yet.
+    calls: Vec<(usize, usize)>,
+}
+
+impl Leads {
+    fn add(&mut self, call: usize, groups: Groups) {
+        for group in groups.into_iter().filter(|group| !group.is_empty()) {
+            let number = self.calls.len();
+            self.calls.push((call, group.len()));
+            for parts in group {
+                for part in parts {
+                    let of = self.functions.entry(part).or_default();
+                    of.push(self.groups.len());
+                }
+                self.groups.push((number, false));
+            }
+        }
+    }
+
+    fn of(from: &From) -> Leads {
+        let mut leads = Leads::default();
+        for (&part, places) in from {
+            for &place in places {
+                leads.add(place, vec![vec![vec![part]]]);
+            }
+        }
+        leads
+    }
+
+    /// The calls to which something comes now that it came from this part.
+    fn after(&mut self, part: usize) -> Vec<usize> {
+        let mut found = Vec::new();
+        for function in self.functions.remove(&part).unwrap_or_default() {
+            let (group, came) = &mut self.groups[function];
+            if !std::mem::replace(came, true) {
+                let (call, left) = &mut self.calls[*group];
+                *left -= 1;
+                found.extend((*left == 0).then_some(*call));
+            }
+        }
+        found
+    }
+}
+
 struct Program<'c, 't, 'a> {
     checker: &'c Checker<'t, 'a>,
     names: hints::Program<'c, 'a>,
@@ -92,9 +148,6 @@ struct Program<'c, 't, 'a> {
     of_a_form: HashMap<usize, Stays>,
     /// Both in the order of the text.
     staying: Vec<(usize, Stays)>,
-    /// Something that can have no value is handed to an operator that the name of a definition like a hole means only
-    /// for the model.
-    is_handed_on: bool,
 }
 
 impl Checker<'_, '_> {
@@ -102,7 +155,7 @@ impl Checker<'_, '_> {
     pub(super) fn what_may_fail(&mut self) {
         let is_met = |role: &Role| matches!(role, Role::Catch(_)) || fails(role);
         let sizes = self.sizes_that_may_differ();
-        let are_loose = !sizes.calls.is_empty() || sizes.is_misread;
+        let are_loose = !sizes.calls.is_empty();
         let devices = self.scoped.outside.sources.devices.iter();
         let lamps = devices.flat_map(|of| of.values_of_chains(self.tree));
         let lamps: Vec<usize> = lamps.map(|(_, value)| value).collect();
@@ -112,39 +165,21 @@ impl Checker<'_, '_> {
         let mut program = Program::new(self);
         program.what_stays();
         let mut found = BTreeSet::new();
-        let mut is_wrong = program.stops_nothing(&mut found);
-        is_wrong |= program.catches_nothing(&sizes, &mut found);
-        is_wrong |= program.keeps_something(&sizes, &mut found);
+        program.stops_nothing(&mut found);
+        program.catches_nothing(&sizes, &mut found);
+        let mut is_wrong = program.keeps_something(&sizes, &mut found);
         is_wrong |= program.gives_another_value(&mut found);
         is_wrong |= program.falls_back_to_what_fails(&lamps, &mut found);
-        is_wrong |= program.is_handed_on;
         let is_large = program.calls.is_large() || sizes.is_large;
-        if is_wrong || sizes.is_misread {
+        if is_wrong {
             self.unstated.get_or_insert(FAULT);
         }
         if is_large {
             self.unstated.get_or_insert(LARGE);
         }
         for (code, node) in found {
-            match self.is_in_a_second_head(node) {
-                true => {
-                    self.unstated.get_or_insert(FAULT);
-                }
-                false => self.found_there(code, self.line(node)),
-            }
+            self.found_there(code, self.line(node));
         }
-    }
-
-    /// Whether it stands in an `:init` of an island whose name an island before it has, too ([`Outside::is_a_second_one`]).
-    ///
-    /// [`Outside::is_a_second_one`]: crate::port::Outside::is_a_second_one
-    fn is_in_a_second_head(&self, node: usize) -> bool {
-        let (outside, ends) = (&self.scoped.outside, &self.scoped.ends);
-        let mut islands = outside.islands.iter().enumerate();
-        islands.any(|(k, island)| {
-            let is_in_it = |init: usize| (init..ends[init]).contains(&node);
-            island.inits().any(is_in_it) && outside.is_a_second_one(k)
-        })
     }
 }
 
@@ -228,7 +263,6 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             of_a_value: HashMap::new(),
             of_a_form: HashMap::new(),
             staying: Vec::new(),
-            is_handed_on: false,
         }
     }
 
@@ -243,13 +277,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 forms.push((node, CELL));
             }
             match role {
-                Role::Prev { target, delay, .. } => {
-                    let source = self.source_of_a_cell(*target);
-                    // The model does not follow a name to the cell of a `readback`.
-                    let is_missed = delay.is_some() && matches!(target, Target::Name(_));
-                    values.extend(
-                        source.map(|(of, stays)| (of, if is_missed { WRONG } else { stays })),
-                    );
+                Role::Prev { target, .. } => {
+                    values.extend(self.source_of_a_cell(*target));
                 }
                 Role::EveryWhen { body, .. } => values.extend(body.last().map(|&of| (of, CELL))),
                 Role::Call { defop, .. } => {
@@ -274,8 +303,13 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let islands = outside.islands.iter();
         let entries = islands.flat_map(|island| island.inputs.iter().chain(&island.outputs));
         let mut ports: Vec<usize> = entries.map(|entry| entry.node).collect();
-        ports.extend(outside.sources.controls.iter().map(|of| of.node));
-        for device in &outside.sources.devices {
+        // Of two declarations with one name the model finds nothing at the second (E-NAME-02).
+        let controls = outside.sources.controls.iter();
+        let controls = controls.filter(|of| outside.output("show", &of.name) == Some(of.output));
+        ports.extend(controls.map(|of| of.node));
+        let mut names = HashSet::new();
+        let devices = outside.sources.devices.iter();
+        for device in devices.filter(|device| names.insert(&device.name)) {
             let brings_some = device.file.is_some() || !device.kind.brings().is_empty();
             ports.extend(brings_some.then_some(device.node));
             // Where a lamp has nothing to fall back to, that is an error by itself (FAIL-43).
@@ -311,14 +345,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 *by_node.entry(node).or_default() |= stays;
             }
         }
-        // The cell of a `readback` lies where it stands (GPU-54), also where it looks back at a name.
-        let of_a_name = scoped.uses.iter().filter(|of| of.in_prev);
-        let of_a_name = of_a_name.filter(|of| {
-            let around = tree.parent(of.node).map(|form| &scoped.roles[form]);
-            matches!(around, Some(Role::Prev { delay: Some(_), .. }))
-        });
-        let of_a_name = of_a_name.map(|of| (of.node, CELL));
-        self.staying = values.into_iter().chain(forms).chain(of_a_name).collect();
+        self.staying = values.into_iter().chain(forms).collect();
         self.staying.sort_unstable();
     }
 
@@ -328,11 +355,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let used = match target {
             Target::Expression(of) => return Some((of, CELL)),
-            // The model gives one over a hole a cell, against HOLE-04.
-            Target::Unsaid(of) => {
-                let is_a_hole = tree.leaf(of).map(leaf::kind) == Some(leaf::Kind::Blank);
-                return is_a_hole.then_some((of, WRONG));
-            }
+            // One over a hole has none (HOLE-04).
+            Target::Unsaid(_) => return None,
             Target::Name(used) => used,
         };
         let binding = scoped.uses[used].binding;
@@ -346,7 +370,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 Some(collection) => Some((collection, CELL)),
                 None => wrong(*tree.children(of.form()).get(1)?, 2 * pairs.len() + 1),
             },
-            Role::Defop(_) => None,
+            // What an input of an island looks back at comes from elsewhere.
+            Role::Defop(_) | Role::Island => None,
             _ => match tree.parent(of.form()) {
                 Some(around) => wrong(around, 1),
                 None => Some((*tree.tops().get(1)?, WRONG)),
@@ -368,13 +393,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let Some(form) = tree.parent(node) else {
             return (Vec::new(), stays); // Nobody needs the value of `main` (TICK-01).
         };
-        let is_an_argument = tree.children(form).first() != Some(&node);
-        // What comes there may need no value from it (FIND-17); the model goes on from a method that two interfaces have.
+        // What comes there may need no value from it (FIND-17).
         if self.checker.meant.is_not_chosen(form) {
-            let called = self.called_at(form).map(|of| &scoped.roles[of]);
-            let is_a_method =
-                |role: &Role| matches!(role, Role::Hole { of, .. } if *of == Hole::Method);
-            self.is_handed_on |= is_an_argument && called.is_some_and(is_a_method);
             return (Vec::new(), stays);
         }
         let of_the_form = self.of_a_form.get(&form).copied().unwrap_or_default();
@@ -382,8 +402,6 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let children = tree.children(form);
         let is_first = children.get(1) == Some(&node);
         let is_last = children.last() == Some(&node);
-        let is_followed = !self.followed_at(form).is_empty();
-        self.is_handed_on |= is_followed && is_an_argument;
         match &scoped.roles[form] {
             Role::Waits(waiting) if waiting.value == Some(node) => {
                 let sequence = self.sequences.get(&form);
@@ -454,15 +472,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 let more = if is_first { Vec::new() } else { on(form) };
                 return (more, stays);
             }
-            Role::Fade {
-                branches, resets, ..
-            } if branches.contains(&node) => {
-                // The model takes it for the value of an option.
-                if *resets && branches.first() == Some(&node) {
-                    stays |= WRONG;
-                }
-                return (on(form), stays);
-            }
+            // Its state is the time of its fade, which hangs on no branch.
+            Role::Fade { branches, .. } if branches.contains(&node) => return (on(form), stays),
             _ => {}
         }
         stays |= of_the_form;
@@ -572,26 +583,30 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         found
     }
 
-    /// The parts that a call of a definition runs, under whichever name: its body and the defaults of what the call does not
-    /// give, or the method, each one that it may be; for a bare name all of it (FAIL-34).
-    fn computed_at(&self, node: usize) -> Vec<usize> {
-        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let behind = match scoped.roles[node] {
-            Role::Apply(used) => scoped.function_behind(tree, used),
-            Role::Call { .. } => Some(node),
-            _ => None,
+    /// The parts that a call of a definition runs, under whichever name, in groups ([`Groups`]): its body and the defaults of
+    /// what the call does not give, or the method, each one that it may be; for a bare name all of it (FAIL-34).
+    fn groups_at(&self, node: usize) -> Groups {
+        let scoped = self.checker.scoped;
+        let Some(name) = self.checker.named_by(node) else {
+            return Vec::new();
         };
-        let called = behind.and_then(|behind| match scoped.roles[behind] {
-            Role::Call { defop, .. } | Role::Bare { defop, .. } => Some(defop),
-            _ => None,
-        });
-        let is_whole = |&of: &usize| !scoped.defops[of].free && scoped.defops[of].method.is_none();
-        if let Some(defop) = called.filter(is_whole) {
-            return self.computed_in(node, defop);
-        }
-        self.checker
-            .ways
-            .leads_by_its_place(scoped, behind.unwrap_or(node))
+        let is_called = self.checker.tree.leaf(node).is_none();
+        let parts = |form: Option<usize>| match form.map(|form| (form, &scoped.roles[form])) {
+            None => Vec::new(),
+            Some((_, Role::Defop(of))) if is_called && !scoped.defops[*of].free => {
+                self.computed_in(node, *of)
+            }
+            Some((form, _)) => vec![form],
+        };
+        let groups = self.checker.ways.alternatives(scoped, name).into_iter();
+        groups
+            .map(|group| group.into_iter().map(parts).collect())
+            .collect()
+    }
+
+    /// Each part that a call of a definition may run.
+    fn computed_at(&self, node: usize) -> Vec<usize> {
+        self.groups_at(node).concat().concat()
     }
 
     /// The parts of this operator that a call of it runs.
@@ -605,61 +620,36 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         of.body.iter().copied().chain(left_out).collect()
     }
 
-    /// What says which function a call runs: itself, or what stands behind the name at its head.
-    fn called_at(&self, node: usize) -> Option<usize> {
-        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        match scoped.roles[node] {
-            Role::Apply(used) => scoped.place_behind(tree, used),
-            _ => Some(node),
-        }
-    }
-
-    /// To which definitions the model follows the name of one that is like a hole, also under a second name.
-    fn followed_at(&self, node: usize) -> &'c [usize] {
-        let called = self.called_at(node);
-        called.map_or(&[], |of| self.checker.scoped.followed_by_the_model(of))
-    }
-
-    /// The parts that the name of a definition runs which is like a hole, also under a second name, as the model has it.
-    fn computed_by_the_model(&self, node: usize) -> Vec<usize> {
-        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let is_a_name = tree.leaf(node).is_some();
-        let followed = self.followed_at(node);
-        let parts = followed
-            .iter()
-            .flat_map(|&of| match scoped.defops[of].free || is_a_name {
-                true => vec![scoped.defops[of].node],
-                false => self.computed_in(node, of),
-            });
-        parts.collect()
-    }
-
-    /// The function that a call runs which gets the value of this expression: the `fn` or the operator, also behind names.
-    fn run_by(&self, node: usize) -> Option<usize> {
+    /// The functions that a call may run which gets the value of this expression, in groups ([`Groups`]): the `fn`, or the
+    /// operator or the methods that the name of one leads to, also behind names.
+    fn run_by(&self, node: usize) -> Groups {
         let scoped = self.checker.scoped;
         let (mut at, mut seen) = (node, HashSet::new());
         loop {
             match scoped.roles[at] {
-                Role::Fn { .. } => return Some(at),
-                Role::Bare { defop, .. } => {
-                    let of = &scoped.defops[defop];
-                    return of.method.is_none().then_some(of.node);
+                Role::Fn { .. } => return vec![vec![vec![at]]],
+                Role::Bare { .. } => {
+                    let groups = self.checker.ways.alternatives(scoped, at).into_iter();
+                    let parts = |form: Option<usize>| form.into_iter().collect();
+                    return groups
+                        .map(|group| group.into_iter().map(parts).collect())
+                        .collect();
                 }
                 Role::Name(used) if seen.insert(at) => {
                     let of = &scoped.bindings[scoped.uses[used].binding];
                     if !scoped.roles[of.form()].is_let() {
-                        return None;
+                        return Vec::new();
                     }
                     at = of.expression;
                 }
-                _ => return None,
+                _ => return Vec::new(),
             }
         }
     }
 
     /// From these nodes to each place that can fail, or lack a value, as they do: a node takes it to all that is around
     /// up to a `catch`, and a part to the places to which something comes from there.
-    fn spread(&self, nodes: impl IntoIterator<Item = usize>, from: &From) -> Vec<bool> {
+    fn spread(&self, nodes: impl IntoIterator<Item = usize>, mut leads: Leads) -> Vec<bool> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let mut found = vec![false; scoped.roles.len()];
         let mut around = found.clone();
@@ -670,7 +660,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             }
             let mut at = Some(node);
             while let Some(part) = at.filter(|&part| !std::mem::replace(&mut around[part], true)) {
-                todo.extend(from.get(&part).into_iter().flatten());
+                todo.extend(leads.after(part));
                 let up = tree.parent(part);
                 at = up.filter(|&up| !matches!(scoped.roles[up], Role::Catch(_)));
             }
@@ -678,66 +668,58 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         found
     }
 
-    /// The calls that can fail (FAIL-34), and those of which only the model or only the rules say it.
+    /// The calls that can fail (FAIL-34), and those of which only the model says it.
     fn failing(&self) -> (Vec<usize>, Vec<usize>) {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let mut from = From::new();
-        let mut unsaid = Vec::new();
-        for (node, role) in scoped.roles.iter().enumerate() {
-            if tree.head(node).is_none() || !is_a_call(role) {
-                continue;
+        let leads = |as_the_model: bool| {
+            let mut leads = Leads::default();
+            for (node, role) in scoped.roles.iter().enumerate() {
+                // To the model an `xfade` that is not written as one mixes all the same (#1097).
+                let is_no_fade = matches!(role, Role::Apart(_)) && tree.head(node) == Some("xfade");
+                if as_the_model && is_no_fade {
+                    let lerp = &scoped.interfaces[scoped.common(Common::Lerp)];
+                    let methods = lerp.instances.values().flatten().flatten();
+                    let forms = methods.map(|&of| vec![vec![scoped.defops[of].node]]);
+                    leads.add(node, forms.collect());
+                }
+                // What a missing operator does with its arguments nobody knows (HOLE-03).
+                let is_one = is_a_call(role) && !scoped.is_a_written_hole(tree, node);
+                let Some(head) = tree.head(node).filter(|_| is_one) else {
+                    continue;
+                };
+                let is_of_the_language = KERN_FORMS.contains(&head) || head == "for-each";
+                // An operator can have the name of a form, and where the library mixes, a method can fail.
+                let runs_others = matches!(role, Role::Call { .. } | Role::Apply(_));
+                let runs_others = runs_others || scoped.mixes(tree, node);
+                leads.add(node, self.groups_at(node));
+                if !is_of_the_language || runs_others {
+                    for &arg in &tree.children(node)[1..] {
+                        leads.add(node, self.run_by(arg));
+                    }
+                }
             }
-            let is_of_the_language = tree
-                .head(node)
-                .is_some_and(|head| KERN_FORMS.contains(&head) || head == "for-each");
-            let is_defined = matches!(role, Role::Call { .. } | Role::Apply(_));
-            let mut parts = self.computed_at(node);
-            if !is_defined && !parts.is_empty() || is_defined && is_of_the_language {
-                // Where the library mixes, an instance can fail; and an operator can have the name of a form.
-                unsaid.extend(parts.drain(..).map(|part| (part, node)));
-            }
-            let followed = self.computed_by_the_model(node).into_iter();
-            unsaid.extend(followed.map(|part| (part, node)));
-            if !is_of_the_language {
-                let args = tree.children(node)[1..].iter();
-                parts.extend(args.filter_map(|&arg| self.run_by(arg)));
-            }
-            for part in parts {
-                from.entry(part).or_default().push(node);
-            }
-        }
-        let first = || scoped.all(fails);
-        let found = self.spread(first(), &from);
+            leads
+        };
+        let found = self.spread(scoped.all(fails), leads(false));
+        let mut roles = scoped.roles.iter();
         let mut only = Vec::new();
-        if !unsaid.is_empty() {
-            for (part, node) in unsaid {
-                from.entry(part).or_default().push(node);
-            }
-            let all = self.spread(first(), &from);
+        if roles.any(|role| matches!(role, Role::Apart(_))) {
+            let all = self.spread(scoped.all(fails), leads(true));
             only.extend((0..all.len()).filter(|&node| all[node] && !found[node]));
         }
         let found = (0..found.len()).filter(|&node| found[node]);
         (found.collect(), only)
     }
 
-    /// Whether something in it can have no value (FAIL-38), for each `catch` with its expression, and whether the model
-    /// says so.
-    fn lacking(&self, sizes: &Loose) -> Vec<(usize, bool, bool)> {
+    /// Whether something in it can have no value (FAIL-38), for each `catch` with its expression.
+    fn lacking(&self, sizes: &Loose) -> Vec<(usize, bool)> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let mut first: Vec<usize> = self.checker.lacking.keys().copied().collect();
         first.extend(&scoped.blanks);
-        let mut from = From::new();
-        let mut unsaid = Vec::new();
-        let mut by_the_model = Vec::new();
-        // What the rules say: sizes that may differ, a circle of calls, and a native operator that does not say that it
-        // cannot fail (NATIVE-29).
-        let mut by_the_rules = Vec::new();
-        by_the_rules.extend(scoped.all(|role| matches!(role, Role::Native(of) if !of.total)));
-        // The model takes a case that the program defines for what a parameter calls, and so a method without an instance.
-        let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
-        let mut called: Vec<usize> = scoped.all(is_built);
         first.extend(&sizes.calls);
-        let comes_back = |part: usize, node: usize| part <= node && node < scoped.ends[part];
+        let mut from = From::new();
+        // Each call, or name, with the parts that it runs.
+        let mut leads = Vec::new();
         for (node, role) in scoped.roles.iter().enumerate() {
             // The run sees which keyword comes there (DRAW-96, LETTER-22).
             let chooses = |pair: &[usize]| {
@@ -747,13 +729,24 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 is_a_choice && tree.keyword(pair[1]).is_none()
             };
             let lacks = match role {
-                _ if scoped.is_unfinished(tree, node) => true,
-                Role::Apart(_) | Role::Hole { .. } | Role::Prev { start: None, .. } => false,
+                // What stands in the hole, or in what is like one, will say it (FIND-17).
+                _ if scoped.is_unfinished(tree, node) || scoped.is_of_a_definition(node) => true,
+                // It has its finding, and what it gives is like a hole (FIND-12).
+                Role::Read(read) if tree.head(node) == Some("port") => {
+                    let output = scoped.outside.reads[*read].output;
+                    output.is_none_or(|output| scoped.outside.outputs[output].is_missing())
+                }
+                Role::Read(_)
+                | Role::Apart(_)
+                | Role::Hole { .. }
+                | Role::Prev { start: None, .. } => false,
                 // What a parameter calls, only its call says.
                 Role::Apply(used) => {
                     let form = scoped.bindings[scoped.uses[*used].binding].form();
                     !scoped.roles[form].is_let()
                 }
+                // It does not say that it cannot fail (NATIVE-29).
+                Role::Native(of) if !of.total => true,
                 // What is no built-in form can have a keyword of that name for something else.
                 Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => false,
                 Role::List(_) | Role::Map(_) => false,
@@ -763,32 +756,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 first.push(node);
             }
             // What a second name stands for comes with the name.
-            let (parts, followed) = match role {
-                Role::Apply(_) => (Vec::new(), Vec::new()),
-                _ => (self.computed_at(node), self.computed_by_the_model(node)),
-            };
-            if followed.iter().any(|&part| comes_back(part, node)) {
-                called.push(node);
-            }
-            by_the_model.extend(followed.into_iter().map(|part| (part, node)));
-            if parts.is_empty() {
-                let is_a_method = |defop: usize| scoped.defops[defop].method.is_some();
-                if matches!(*role, Role::Call { defop, .. } if is_a_method(defop)) {
-                    called.push(node);
-                }
-                continue;
-            }
-            if !matches!(role, Role::Call { .. } | Role::Bare { .. }) {
-                unsaid.extend(parts.iter().map(|&part| (part, node)));
-                continue;
-            }
-            if parts.iter().any(|&part| comes_back(part, node)) {
-                first.push(node);
-            } else if self.is_on_a_circle(node, &parts) {
-                by_the_rules.push(node);
-            }
-            for part in parts {
-                from.entry(part).or_default().push(node);
+            if !matches!(role, Role::Apply(_)) {
+                leads.push((node, self.computed_at(node)));
             }
         }
         for of in scoped.uses.iter().filter(|of| !of.in_prev) {
@@ -797,49 +766,60 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 from.entry(binding.expression).or_default().push(of.node);
             }
         }
-        self.first_values(&mut from, &mut unsaid);
-        let is_agreed = [&unsaid, &by_the_model].iter().all(|of| of.is_empty())
-            && by_the_rules.is_empty()
-            && called.is_empty();
-        let mut of_both = from.clone();
-        for (part, node) in by_the_model {
-            of_both.entry(part).or_default().push(node);
+        self.first_values(&mut from);
+        leads.retain(|(_, parts)| !parts.is_empty());
+        for (node, parts) in &leads {
+            for &part in parts {
+                from.entry(part).or_default().push(*node);
+            }
         }
-        let of_the_model = self.spread(first.iter().chain(&called).copied(), &of_both);
-        for &(part, node) in &unsaid {
-            from.entry(part).or_default().push(node);
-        }
-        let of_the_rules = match is_agreed {
-            true => of_the_model.clone(),
-            false => self.spread(first.into_iter().chain(by_the_rules), &from),
-        };
-        let nodes = |of: Vec<bool>| (0..of.len()).filter(|&node| of[node]).collect::<Vec<_>>();
-        let (of_the_model, of_the_rules) = (nodes(of_the_model), nodes(of_the_rules));
-        let is_in = |all: &[usize], node: usize| {
-            let next = all.get(all.partition_point(|&at| at < node));
-            next.is_some_and(|&at| at < scoped.ends[node])
-        };
+        first.extend(self.leading_back(&leads));
+        let found = self.spread(first, Leads::of(&from));
         let catches = scoped.roles.iter().enumerate();
         let catches = catches.filter_map(|(node, role)| match *role {
-            Role::Catch(of) => Some((node, is_in(&of_the_rules, of), is_in(&of_the_model, of))),
+            Role::Catch(of) => Some((node, found[of..scoped.ends[of]].contains(&true))),
             _ => None,
         });
         catches.collect()
     }
 
-    /// Whether a call stands in a definition that these lead back to, through others (PURE-25).
-    fn is_on_a_circle(&self, node: usize, parts: &[usize]) -> bool {
+    /// Of these calls and names, each with the parts that it runs, those that such a part leads back to, also through
+    /// others: a recursion fails at its limit (PURE-59).
+    fn leading_back(&self, leads: &[(usize, Vec<usize>)]) -> Vec<usize> {
         let scoped = self.checker.scoped;
-        let is_counted = |node: usize| {
-            let around = scoped.defop_around(node);
-            around.is_some_and(|defop| scoped.defops[defop].is_counted)
+        let parts: BTreeSet<usize> = leads.iter().flat_map(|(_, parts)| parts).copied().collect();
+        let parts: Vec<usize> = parts.into_iter().collect();
+        let number = |part: &usize| parts.binary_search(part).expect("one of the parts");
+        let leads = leads
+            .iter()
+            .map(|(node, to)| (*node, to.iter().map(number)));
+        let mut leads: Vec<(usize, Vec<usize>)> =
+            leads.map(|(node, to)| (node, to.collect())).collect();
+        leads.sort_unstable();
+        let inside = |part: usize| {
+            let at = |end: usize| leads.partition_point(|&(node, _)| node < end);
+            &leads[at(part)..at(scoped.ends[part])]
         };
-        is_counted(node) && parts.iter().any(|&part| is_counted(part))
+        let edges = parts.iter().map(|&part| {
+            let to = inside(part).iter().flat_map(|(_, to)| to).copied();
+            to.collect()
+        });
+        let edges: Vec<Vec<usize>> = edges.collect();
+        let circles = circles(&edges);
+        let mut back = Vec::new();
+        for (&part, circle) in parts.iter().zip(&circles) {
+            for (node, to) in inside(part).iter().filter(|_| circle.is_some()) {
+                if to.iter().any(|&to| circles[to] == *circle) {
+                    back.push(*node);
+                }
+            }
+        }
+        back
     }
 
     /// What a port, a Control, a `Stored` and a `File` have before their first message: the expression from which it comes to
-    /// each place that reads it (FAIL-38). That of a `File` the model does not follow.
-    fn first_values(&self, from: &mut From, unsaid: &mut Vec<(usize, usize)>) {
+    /// each place that reads it (FAIL-38).
+    fn first_values(&self, from: &mut From) {
         let scoped = self.checker.scoped;
         let outside = &scoped.outside;
         let mut inputs: HashMap<usize, &[usize]> = HashMap::new();
@@ -853,11 +833,6 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             let Some(start) = start else {
                 continue;
             };
-            let mut devices = outside.sources.devices.iter();
-            if devices.any(|of| of.content.is_some() && of.content == read.output) {
-                unsaid.push((start, read.node));
-                continue;
-            }
             let places = from.entry(start).or_default();
             match inputs.get(&read.node).filter(|_| read.is_input) {
                 Some(uses) => places.extend(*uses),
@@ -903,12 +878,19 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         sizes: &Loose,
         found: &mut BTreeSet<(&'static str, usize)>,
     ) -> bool {
+        let scoped = self.checker.scoped;
         let (calls, unsaid) = self.failing();
         let mut is_wrong = false;
         for (nodes, reach) in [(&calls, AT_A_CALL), (&sizes.calls, AT_SIZES)] {
             let stays = self.stays_after(nodes, reach);
             for &node in nodes {
-                match stays[&Place::Node(node)] {
+                // It fails in its own work, where a `smooth` mixes: then its cell gets no new value.
+                let own = match &scoped.roles[node] {
+                    Role::Stateful { .. } | Role::Miscalled { counts: true, .. } => CELL,
+                    Role::Reads(read) if read.by.has_state() => CELL,
+                    _ => 0,
+                };
+                match own | stays[&Place::Node(node)] {
                     0 => {}
                     WRONG => is_wrong = true,
                     _ => {
@@ -923,15 +905,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     }
 
     /// FAIL-38, at each `catch` in which nothing can fail.
-    fn catches_nothing(&self, sizes: &Loose, found: &mut BTreeSet<(&'static str, usize)>) -> bool {
-        let mut is_wrong = false;
-        for (node, by_the_rules, by_the_model) in self.lacking(sizes) {
-            is_wrong |= by_the_rules != by_the_model;
-            if !by_the_rules {
-                found.insert(("W-HINWEIS-31", node));
-            }
-        }
-        is_wrong
+    fn catches_nothing(&self, sizes: &Loose, found: &mut BTreeSet<(&'static str, usize)>) {
+        let without = self.lacking(sizes).into_iter().filter(|(_, lacks)| !lacks);
+        found.extend(without.map(|(node, _)| ("W-HINWEIS-31", node)));
     }
 
     /// FAIL-39, at each `try` in an exact island whose value goes into a cell, and FAIL-40, at each with `:hold` whose
@@ -1012,52 +988,57 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         nodes
     }
 
-    /// Whether what this part calls leads back to itself, where no `catch` lies between. Of an operator that is called
-    /// counts what the call runs, or its `whole` text.
+    /// Whether what this part calls leads into a circle of operators and methods, where no `catch` lies between; where a hole
+    /// leaves open which one a name leads to, each of them must (FIND-17). Of an operator counts what a call of it runs, or
+    /// its `whole` text.
     fn runs_in_a_circle(&self, part: usize, whole: bool) -> bool {
         let scoped = self.checker.scoped;
-        let leads_to = |part: usize| {
-            let nodes = self.uncaught(part).into_iter();
-            let parts = nodes.flat_map(|node| match scoped.roles[node] {
-                Role::Call { defop, .. } if whole && scoped.defops[defop].method.is_none() => {
-                    vec![scoped.defops[defop].node]
-                }
-                Role::Hole { .. } if whole => self.computed_by_the_model(node),
-                Role::Apply(_) if whole => {
-                    let mut parts = self.computed_at(node);
-                    parts.extend(self.computed_by_the_model(node));
-                    parts
-                }
-                _ => self.computed_at(node),
-            });
-            parts.collect::<Vec<_>>()
+        let groups_at = |node: usize| match scoped.roles[node] {
+            Role::Call { .. } | Role::Bare { .. } if whole => {
+                let groups = self.checker.ways.alternatives(scoped, node).into_iter();
+                let parts = |form: Option<usize>| form.into_iter().collect();
+                groups
+                    .map(|group| group.into_iter().map(parts).collect())
+                    .collect()
+            }
+            Role::Call { .. } | Role::Bare { .. } => self.groups_at(node),
+            Role::Apply(_) if !whole => self.groups_at(node),
+            _ => Vec::new(),
         };
-        // The parts that are gone through, each with what it leads to and is not looked at yet.
-        let mut open = vec![(part, leads_to(part))];
-        let (mut inside, mut seen) = (HashSet::from([part]), HashSet::from([part]));
-        while let Some((part, next)) = open.last_mut() {
-            let Some(next) = next.pop() else {
-                inside.remove(part);
-                open.pop();
+        // Each part that this one leads to, with the groups of what it calls.
+        let mut parts: BTreeMap<usize, Groups> = BTreeMap::new();
+        let mut todo = vec![part];
+        while let Some(part) = todo.pop() {
+            if parts.contains_key(&part) {
                 continue;
-            };
-            if inside.contains(&next) {
-                return true;
             }
-            if seen.insert(next) {
-                inside.insert(next);
-                open.push((next, leads_to(next)));
-            }
+            let groups: Groups = (self.uncaught(part).into_iter())
+                .flat_map(groups_at)
+                .collect();
+            todo.extend(groups.iter().flatten().flatten());
+            parts.insert(part, groups);
         }
-        false
+        // Those out of which no way leads round are left out, until none is any more.
+        let mut round: BTreeSet<usize> = parts.keys().copied().collect();
+        loop {
+            let leads_round = |of: &Vec<usize>| of.iter().any(|part| round.contains(part));
+            let goes_on = |part: &usize| {
+                let mut groups = parts[part].iter().filter(|group| !group.is_empty());
+                groups.any(|group| group.iter().all(leads_round))
+            };
+            let still: BTreeSet<usize> = round.iter().copied().filter(goes_on).collect();
+            if still.len() == round.len() {
+                return round.contains(&part);
+            }
+            round = still;
+        }
     }
 
     /// FAIL-41, at each `raise` before the last expression of a body.
-    fn stops_nothing(&self, found: &mut BTreeSet<(&'static str, usize)>) -> bool {
+    fn stops_nothing(&self, found: &mut BTreeSet<(&'static str, usize)>) {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let is_a_raise =
             |node: usize| fails(&scoped.roles[node]) && tree.head(node) == Some("raise");
-        let mut is_wrong = false;
         for raise in (0..scoped.roles.len()).filter(|&node| is_a_raise(node)) {
             let mut at = raise;
             let form = loop {
@@ -1088,14 +1069,8 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 Some(_) => continue,
             };
             if body.contains(&at) && body.last() != Some(&at) {
-                // The model does not look at the body of a method.
-                is_wrong |= matches!(
-                    form.map(|form| &scoped.roles[form]),
-                    Some(Role::Defop(defop)) if scoped.defops[*defop].free
-                );
                 found.insert(("W-HINWEIS-34", raise));
             }
         }
-        is_wrong
     }
 }

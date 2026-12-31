@@ -52,7 +52,20 @@ impl Act {
     pub(super) fn is_around(&self, around: &[(usize, Reverse<usize>, usize)]) -> bool {
         self.place.starts_with(around)
     }
+
+    /// Whether it happens in this `sequence`, which stands behind this beginning of its place, in the step with this number
+    /// or a later one.
+    pub(super) fn is_a_step_from(
+        &self,
+        around: &[(usize, Reverse<usize>, usize)],
+        sequence: usize,
+        number: usize,
+    ) -> bool {
+        let step = self.place.strip_prefix(around).and_then(<[_]>::first);
+        step.is_some_and(|&(_, Reverse(node), of)| node == sequence && of >= number)
+    }
 }
+
 impl Walk<'_, '_, '_> {
     /// The effects of the tick, in their order. An output takes of a value that is not finite what a cell with a guard
     /// would (PORT-53, PORT-54); an event with such a number is not sent (PORT-55), and a `Save` of one does not happen
@@ -148,7 +161,8 @@ impl Walk<'_, '_, '_> {
         })
     }
 
-    /// The way to a node in each lane, from outside.
+    /// The way to a node in each lane, from outside. Before that of a node in a function that stands outside of the element
+    /// which computes it goes the way to that element: the function computes for each one on its own (FILE-96).
     pub(super) fn ways(&self, (instance, id): Key, lanes: usize) -> Vec<Vec<Step>> {
         let mut ways = vec![vec![Step::At(id)]; lanes];
         self.go_outward(instance, lanes, |outside, there| {
@@ -164,7 +178,63 @@ impl Walk<'_, '_, '_> {
             }
         });
         ways.iter_mut().for_each(|way| way.reverse());
+        let mut at = (instance, (0..lanes).collect::<Vec<_>>());
+        while let Some((elements, there)) = self.element_around(at) {
+            let frame = &self.frames[&elements];
+            if !self.stands_within(instance, elements) {
+                let around = self.ways((elements, frame.base()), frame.lanes());
+                for (way, lane) in ways.iter_mut().zip(there) {
+                    way.splice(0..0, around[lane].iter().cloned());
+                }
+                break;
+            }
+            // Its way is there already. What computes the `for-each` can stand elsewhere again.
+            let Some((around, outer)) = frame.around() else {
+                break;
+            };
+            at = (*around, there.iter().map(|&lane| outer[lane]).collect());
+        }
         ways
+    }
+
+    /// Whether the code of this instance stands in that of the other one.
+    fn stands_within(&self, instance: usize, other: usize) -> bool {
+        let outward = |&at: &usize| {
+            let frame = &self.frames[&at];
+            let around = frame.around().map(|(around, _)| *around);
+            around.or_else(|| frame.call().map(|(around, _)| around))
+        };
+        std::iter::successors(Some(instance), outward).any(|at| at == other)
+    }
+
+    /// The elements of the innermost `for-each` that computes these lanes of an instance, whichever functions and operators
+    /// it calls for that, and which of them each lane belongs to.
+    fn element_around(
+        &self,
+        (mut at, mut there): (usize, Vec<usize>),
+    ) -> Option<(usize, Vec<usize>)> {
+        loop {
+            let frame = &self.frames[&at];
+            if let Some(from) = frame.from() {
+                // Each call of a loop can be one for an element of a list.
+                let calls = self.loops.get(&from).and_then(Loop::lanes_of_the_calls);
+                if let Some(calls) = calls {
+                    there.iter_mut().for_each(|lane| *lane = calls[*lane]);
+                }
+                at = from.0;
+                continue;
+            }
+            if let Some((around, _)) = frame.call() {
+                at = around;
+                continue;
+            }
+            let (around, outer) = frame.around()?;
+            if frame.step().is_none() && self.loops.contains_key(&(*around, frame.base())) {
+                return Some((at, there));
+            }
+            there.iter_mut().for_each(|lane| *lane = outer[*lane]);
+            at = *around;
+        }
     }
 
     /// Goes from this instance outward, over all that stands around it. `passes` gets for each lane at the beginning also

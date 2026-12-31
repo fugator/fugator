@@ -1,7 +1,7 @@
 //! What fails with a text and what catches it (`88-failure`): `raise`, `catch`, `and-then` and the names of the
 //! library that end with `!`.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::lacking::Lacks;
@@ -29,20 +29,33 @@ impl Walk<'_, '_, '_> {
     }
 
     /// `(catch e)`: in each lane `Ok` with the value of the expression, or `Err` with why it has none (FAIL-21).
-    pub(super) fn compute_catch(&self, caught: Key, active: Mask) -> Column {
-        let why: Lacks = (0..active.len())
+    pub(super) fn compute_catch(&mut self, caught: Key, mut active: Mask) -> Column {
+        let mut why: Lacks = (0..active.len())
             .map(|lane| active[lane].then(|| self.lack(caught, lane)).flatten())
             .collect();
+        if self.catches_no_hole {
+            let is_open = |why: &mut Lack| why.unfinished;
+            let open: Lacks = why.iter_mut().map(|why| why.take_if(is_open)).collect();
+            active = active
+                .iter()
+                .zip(&open)
+                .map(|(&on, open)| on && open.is_none())
+                .collect();
+            let none = self.fails_so(open);
+            if !active.contains(&true) {
+                return none;
+            }
+        }
         let mut payloads = Vec::new();
         // No lane has a payload that is not there.
         if let Some(column) = self.column(caught) {
             payloads.push((OK, vec![column.data.clone()]));
         }
         if why.iter().any(Option::is_some) {
-            let nothing: Rc<str> = Rc::from("");
+            let nothing: Arc<str> = Arc::from("");
             let texts = why.iter().map(|why| match why {
-                Some(why) => Rc::clone(&why.text),
-                None => Rc::clone(&nothing),
+                Some(why) => Arc::clone(&why.text),
+                None => Arc::clone(&nothing),
             });
             let is_unfinished = |why: &Option<Lack>| why.as_ref().is_some_and(|why| why.unfinished);
             let unfinished = why.iter().map(is_unfinished);

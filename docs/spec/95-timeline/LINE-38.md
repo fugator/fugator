@@ -36,3 +36,11 @@ Ein gebundener Name an `texture` meint weiter seinen Wert ([[87-files]]); daran 
 (Timeline stueck (Track v (Key 0:00 0.0)))
 (let [stueck 1] (texture stueck.v))
 ```
+
+Ein `defop` bindet nichts; heißt er wie die `Timeline`, verdeckt er sie nicht ([[87-files]]). Hier fehlt in der Spur, was `texture` liest:
+
+```fuga finding=E-TIMELINE-02@3 size=1x1
+(Timeline stueck (Track v (Key 0:00 0.0)))
+(defop stueck [] -> Int 1)
+(texture stueck.w (seconds 0.0))
+```

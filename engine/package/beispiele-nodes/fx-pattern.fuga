@@ -1,0 +1,15 @@
+; Zeigt fx.pattern: sechs Muster, die sich mit art wählen lassen
+(use fx.pattern)
+(Control art    :default 0 :range [0 5])
+(Control anzahl :default 6.0 :range [1.0 30.0] :slew 0.2)
+(Control tempo  :default 0.2 :range [0.0 2.0] :slew 0.3)
+
+(let [art (control art)
+      a (rgb 0.02 0.02 0.1) b (rgb 1.0 0.5 0.2) n (control anzahl) v (control tempo)]
+  (cond
+    ((= art 0) (clouds a b :size (/ 3.0 n) :speed v))
+    ((= art 1) (stripes a b n :speed v))
+    ((= art 2) (dots a b n))
+    ((= art 3) (checker a b n))
+    ((= art 4) (waves a b :size (/ 3.0 n) :speed v))
+    :else (ramp a b)))

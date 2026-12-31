@@ -2,38 +2,63 @@
 //! goes on after it (STORE-23). It is written as bytes, for a rehearsal with a line `;; === restart k`, too: so that shows
 //! the same as a program that plays, stops and begins again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use super::{Running, Session, TIME_VALUES, Version};
-use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
+use super::{Running, Session, Version};
+use crate::bytes::{In, InBytes, Out, Puts, in_bytes, puts_all};
+use crate::civil::Setting;
 use crate::compute::Cells;
 use crate::earlier::Before;
-use crate::island::Clock;
+use crate::island::Display;
+use crate::kept::Saved;
+use crate::kernel::By;
+use crate::module::Called;
+use crate::pace::{Computer, Rate};
+use crate::play::Snapshot;
 use crate::port::{Outside, Owner, Post};
 use crate::{Size, Value};
-
-/// Within how many ticks of `main` all islands have to begin together, or none goes on: two seconds. What the others compute
-/// until then goes out at once, as if the program had stopped that much later.
-const FAR: u64 = 60 * 2;
 
 /// Why a program does not go on.
 const OTHER_SIZE: &str = "its picture had another size";
 const BROKEN: &str = "what was left cannot be read";
 /// The same where a run could not leave the state of an island ([`Left::unkept`]).
 pub(super) const UNKEPT: &str = "the run before could not keep it";
-/// Where the ticks of an island that begins anew lie no sentence says (#1048).
-pub(super) const NOT_TOGETHER: &str =
-    "no island beside it has a tick together with `main` within two seconds";
 
 in_bytes!(Size: 0 Of(width, height), 1 Without, 2 Unknown);
 
+/// What stands before all islands: the size, how the run stands, and what it calls what wandered from one module to another
+/// ([`Called`]). Behind it stands what was saved not long ago ([`Saved`]).
+type Head = ((Size, Stands), [BTreeMap<String, String>; 2]);
+
+/// How a run stands beside its islands.
+#[derive(Clone)]
+pub(super) struct Stands {
+    /// Its number.
+    pub(super) run: u64,
+    /// The time before which every tick that begins is computed.
+    pub(super) at: i128,
+    /// How the wall clock was set last.
+    pub(super) clock: Option<Setting>,
+    /// Where the ticks of its display lie, which another version may have changed (LAG-26).
+    pub(super) display: Display,
+}
+in_bytes!(Stands {
+    run,
+    at,
+    clock,
+    display
+});
+
 /// An island as the run before has left it.
+#[derive(Clone)]
 pub(super) struct Rest {
     name: String,
     /// How many of its ticks have begun, and how many it has computed.
     begun: u64,
     ticks: u64,
+    /// The time of the last one of them.
+    last: Option<i128>,
     /// What went out last at each of its outputs for values (PORT-53).
     went: Vec<(usize, Value)>,
     cells: Cells,
@@ -42,6 +67,8 @@ pub(super) struct Rest {
 /// What a run leaves that stops now.
 pub(super) struct Left<'s> {
     pub(super) state: Vec<u8>,
+    /// The numbers of the islands whose state stands there.
+    pub(super) islands: HashSet<usize>,
     /// The islands whose state the engine does not keep, each with the reason: they begin anew.
     pub(super) unkept: Vec<(&'s str, &'static str)>,
 }
@@ -58,8 +85,9 @@ impl Running {
     /// Puts down what it needs to go on as if it had not stopped.
     fn puts(&self, post: &Post, outside: &Outside, out: &mut Out) -> Puts {
         self.name.puts(out)?;
-        self.begun.puts(out)?;
+        self.pulse.begun().puts(out)?;
         self.ticks.puts(out)?;
+        self.last.puts(out)?;
         let went: Vec<_> = post.went_out(outside, self.owner).collect();
         went.len().puts(out)?;
         for (output, value) in went {
@@ -95,6 +123,7 @@ impl Rest {
             name: InBytes::takes(from)?,
             begun: InBytes::takes(from)?,
             ticks: InBytes::takes(from)?,
+            last: InBytes::takes(from)?,
             went: InBytes::takes(from)?,
             cells: InBytes::takes(from)?,
         })
@@ -113,12 +142,13 @@ impl Rest {
                 let went = post.went_out(outside, island.owner);
                 Rest {
                     name: island.name.clone(),
-                    begun: island.begun,
+                    begun: island.pulse.begun(),
                     ticks: island.ticks,
+                    last: island.last,
                     went: went
                         .map(|(output, value)| (output, value.clone()))
                         .collect(),
-                    cells: island.cells.clone(),
+                    cells: island.cells.settled().into_owned(),
                 }
             }
         }
@@ -127,7 +157,7 @@ impl Rest {
 
 impl Version<'_> {
     /// Reads what the values of this version were written as.
-    fn reads<'b>(&self, bytes: &'b [u8]) -> In<'b> {
+    pub(super) fn reads<'b>(&self, bytes: &'b [u8]) -> In<'b> {
         let names = self.scoped.types.iter().map(|of| Arc::clone(&of.names));
         In::of(bytes, names.collect())
     }
@@ -138,19 +168,6 @@ impl Version<'_> {
         let islands = islands.filter(|island| island.resumes(&self.tree));
         islands.map(|island| &*island.name)
     }
-
-    /// The first time from this one on at which `main` and every island but these has a tick: where they begin otherwise no
-    /// sentence says (box `time-values`).
-    fn begins_together(&self, from: i128, but: &BTreeSet<&str>) -> Option<i128> {
-        let islands = self.scoped.outside.islands.iter();
-        let anew = islands.filter(|island| !but.contains(&*island.name));
-        let clocks: Vec<Clock> = anew.map(|island| island.clock).collect();
-        let first = Clock::DISPLAY.first_from(from);
-        let times = (first..first + FAR).map(|k| Clock::DISPLAY.begins(k));
-        let begins = |clock: &Clock, now| clock.begins(clock.first_from(now)) == now;
-        let mut times = times.filter(|&now| begins(&Clock::SHOW, now));
-        times.find(|&now| clocks.iter().all(|clock| begins(clock, now)))
-    }
 }
 
 impl Session {
@@ -160,34 +177,82 @@ impl Session {
         islands.filter(|island| island.resumes(version))
     }
 
-    /// What it leaves where it stops at this time, before which every tick that begins is computed; in about so many bytes.
-    pub(super) fn leaves(&self, version: &Version<'_>, at: i128, about: usize) -> Left<'_> {
+    /// What it leaves where it stops at this time, before which every tick that begins is computed, with what was saved not
+    /// long ago; in about so many bytes.
+    pub(super) fn leaves(
+        &self,
+        version: &Version<'_>,
+        at: i128,
+        saved: &[Saved],
+        about: usize,
+    ) -> Left<'_> {
         let mut out = Out::behind(Vec::with_capacity(about + about / 8));
-        let head = (version.size, (self.number, at));
-        head.puts(&mut out).expect("numbers can always be kept");
-        let (mut state, mut unkept) = (out.bytes, Vec::new());
+        let called = &version.modules.called;
+        let stands = Stands {
+            run: self.number,
+            at,
+            clock: self.post.clock.clone(),
+            display: self.computer.display(),
+        };
+        let called = [called.types.clone(), called.others.clone()];
+        let head: Head = ((version.size, stands), called);
+        head.puts(&mut out)
+            .expect("numbers and texts can always be kept");
+        // What cannot be written like this stands in its file alone.
+        let begin = out.bytes.len();
+        out.begins_anew();
+        if puts_all(saved, &mut out).is_err() {
+            out.bytes.truncate(begin);
+            puts_all::<Saved>(&[], &mut out).expect("numbers can always be kept");
+        }
+        let (mut state, mut islands, mut unkept) = (out.bytes, HashSet::new(), Vec::new());
         for island in self.resuming(version) {
             let outside = &version.scoped.outside;
-            if let Err(why) = island.puts_behind(&self.post, outside, &mut state) {
-                unkept.push((&*island.name, why));
+            match island.puts_behind(&self.post, outside, &mut state) {
+                Ok(()) => match island.owner {
+                    Owner::Island(number) => drop(islands.insert(number)),
+                    _ => unreachable!("only an island goes on over a restart"),
+                },
+                Err(why) => unkept.push((&*island.name, why)),
             }
         }
-        Left { state, unkept }
+        Left {
+            state,
+            islands,
+            unkept,
+        }
+    }
+
+    /// What the run before has called what wandered in it.
+    pub(super) fn called(state: &[u8]) -> Result<Called, &'static str> {
+        let head = Head::takes(&mut In::of(state, Vec::new()));
+        let (_, [types, others]) = head.ok_or(BROKEN)?;
+        Ok(Called { types, others })
+    }
+
+    /// What it has saved not long before that.
+    pub(super) fn saved(state: &[u8]) -> Option<Vec<Saved>> {
+        let mut from = In::of(state, Vec::new());
+        Head::takes(&mut from)?;
+        InBytes::takes(&mut from.anew())
     }
 
     /// The run of this version that goes on after what is left of the run before; `number` gives it a number after that of
-    /// this one.
+    /// this one. The screens of these outputs show so many pictures a second, or there is none.
     pub(super) fn after(
         version: &Version<'_>,
-        state: &[u8],
+        Snapshot { state, journal, .. }: &Snapshot,
         number: impl FnOnce(u64) -> u64,
+        screens: impl IntoIterator<Item = (String, Option<Rate>)>,
+        by: By<'_>,
     ) -> Result<GoesOn, &'static str> {
         let mut left = version.reads(state);
-        let head = InBytes::takes(&mut left);
-        let (size, (run, at)): (Size, (u64, i128)) = head.ok_or(BROKEN)?;
+        let ((size, mut stands), _) = Head::takes(&mut left).ok_or(BROKEN)?;
         if size != version.size {
             return Err(OTHER_SIZE);
         }
+        left = left.anew();
+        Vec::<Saved>::takes(&mut left).ok_or(BROKEN)?;
         let mut rests = Vec::new();
         while !left.is_at_its_end() {
             // Each island was written by itself.
@@ -198,13 +263,31 @@ impl Session {
         if islands.is_empty() {
             return Err(UNKEPT);
         }
-        let go_on: BTreeSet<&str> = islands.iter().map(|name| &**name).collect();
-        let now = version.begins_together(at, &go_on).ok_or(NOT_TOGETHER)?;
-        let should = version.to_resume().filter(|name| !go_on.contains(name));
-        let unkept = should.map(String::from).collect();
-        let mut session = Session::begin(version, number(run), now, true)?;
+        if !journal.is_empty()
+            && let Some(now) = version.computes_again(stands.clone(), rests.clone(), journal, by)
+        {
+            (rests, stands) = now;
+        }
+        let Stands {
+            run,
+            at,
+            clock,
+            display,
+        } = stands;
+        // The screen can show another number of pictures now.
+        let mut computer = Computer::with_display(display);
+        for (output, rate) in screens {
+            computer.shows(&output, rate, at);
+        }
+        let computer = version.on(&computer, at);
+        let goes_on = |name: &&str| islands.iter().any(|of| of == name);
+        let unkept = version.to_resume().filter(|name| !goes_on(name));
+        let unkept = unkept.map(String::from).collect();
+        // An island that begins anew does so with the first tick of its clock from then on (STORE-33).
+        let mut session = Session::begin(version, number(run), at, true, &computer)?;
         session.takes_up(rests).ok_or(BROKEN)?;
-        session.begins_at(now)?;
+        session.show.has_the_clock(clock.clone());
+        session.post.clock = clock;
         Ok(GoesOn {
             session,
             islands,
@@ -217,19 +300,14 @@ impl Session {
         for rest in rests {
             let mut islands = self.running.iter_mut();
             let island = islands.find(|island| island.name == rest.name)?;
-            (island.begun, island.ticks) = (rest.begun, rest.ticks);
+            island.pulse.goes_to(rest.begun);
+            island.ticks = rest.ticks;
+            island.last = rest.last;
             (island.cells, island.resumed) = (rest.cells, true);
             // No message of the run before arrives.
             island.before = Before::Nothing;
             self.post.goes_on(rest.went)?;
         }
         Some(())
-    }
-
-    /// Where the ticks of an island that begins anew lie when none begins at this time, no sentence says.
-    pub(super) fn begins_at(&self, now: i128) -> Result<(), &'static str> {
-        let mut anew = self.running.iter().filter(|island| !island.resumed);
-        let is_so = anew.all(|island| island.begins() == now) && self.show.begins() == now;
-        is_so.then_some(()).ok_or(TIME_VALUES)
     }
 }

@@ -10,6 +10,10 @@ use super::{Checker, MISFIT};
 use crate::collection::Operation;
 use crate::scope::{Declared, Dimensions, Holder, Parts, Role};
 
+/// Why a program stops that counts a pool on the GPU where a hole behind the `:domain` of another pool leaves open which
+/// of the two it is. What it gives lies there, too (GPU-61), and only a type can say that (#1053).
+const OPEN_SIDE: &str = "side of a pool beside a hole";
+
 impl Checker<'_, '_> {
     /// A list that is written out.
     pub(super) fn list_of(&mut self, id: usize, items: &[usize]) -> Type {
@@ -85,6 +89,7 @@ impl Checker<'_, '_> {
 
     /// The elements of a collection are of this type.
     pub(super) fn element_into(&mut self, collection: Type, node: usize, out: Type) {
+        self.of_any_type.push(out);
         self.soon(Later::Element {
             collection,
             node,
@@ -393,9 +398,11 @@ impl Checker<'_, '_> {
 
     fn given_by_an_aggregate(&mut self, of: Type, node: usize, over: usize) -> Type {
         let out = self.types.near(self.line(node), of);
+        let collection = self.typ(over);
+        self.followers.push((collection, vec![out]));
         self.soon(Later::Aggregate {
             of,
-            collection: self.typ(over),
+            collection,
             over,
             node,
             out,
@@ -419,6 +426,9 @@ impl Checker<'_, '_> {
         let side = is_a_pool.then(|| self.pool_on_the_gpu(over));
         if side == Some(None) {
             // It is one of the two, and a hole says which.
+            if self.may_run_over_one_on_the_gpu(over) {
+                self.leave_open_at(node, OPEN_SIDE);
+            }
             return self.holes.push(out);
         }
         let on_the_gpu = self.types.has_sides(collection) || side == Some(Some(true));
@@ -481,8 +491,9 @@ impl Checker<'_, '_> {
                 element
             }
             None => {
-                // The type may still come (HOLE-05); a call is none, whatever its head is.
-                if !self.tree.is_blank(written) {
+                // The type may still come (HOLE-05), and a name whose fault is reported elsewhere says nothing (FIND-12); a call is
+                // none, whatever its head is.
+                if !self.tree.is_blank(written) && !self.is_a_name_like_a_hole(written) {
                     self.report("E-TYP-03", self.line(written));
                 }
                 ANY

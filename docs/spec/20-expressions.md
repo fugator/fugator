@@ -185,7 +185,7 @@ def scan(node, scope, owner, facts):
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
-        if len(node.path) == 1 and is_declaration(node) and (head.binding is not None or any(text in names for names in LIBRARY_VALUES)):
+        if len(node.path) == 1 and is_declaration(node) and (head.binding is not None or a_library_value(node)):
             return unread(node, scope, facts)            # a declaration the model does not know: REC-15 says so, of the name of a defop DEFOP-12
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return unread(node, scope, facts)            # a rule or a box says why
@@ -218,8 +218,13 @@ def scan(node, scope, owner, facts):
         unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
+BOTH = []                 # functions(node): is this, whose head is a name of LIBRARY_VALUES, a declaration of the library all the same (870-models)
 LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54), its records (chapter 56) and what a program writes into a file (FILE-88)
 LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
+
+
+def a_library_value(node):
+    return any(node.items[0].text in names for names in LIBRARY_VALUES) and not any(declares(node) for declares in BOTH)
 
 
 def leaf_written(node):
@@ -285,6 +290,7 @@ def scanned(trees):
     around = ()
     for top in AROUND:
         around = top(trees) + around
+    facts.notes['around'] = around
     for tree in trees:
         scan(tree, around, None, facts)
     found = {id(b) for b in facts.bindings}
@@ -792,6 +798,7 @@ class Run:
     calls: tuple = ()                             # the places of the instances around this one, the outermost first; more than PURE-30 allows, only those in a circle
     begun: list = field(default_factory=list)     # (prev, cell, start value) for each prev that read its start value in this tick (chapter 64)
     lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
+    element: tuple = ()                           # the place of the element that computes (chapter 48; chapter 87 asks)
 
 
 def lies_in(place, part):
@@ -956,6 +963,15 @@ def kept_in(cell, value, run):
 
 
 TYPES = '{types}'         # what the records and enums give; no word carries a curly bracket (READ-01)
+HOLES = '{holes}'         # among the types of a run in which the checker computes (checked_value): the names that are like a hole
+
+
+def bind_holes(run, env):
+    """Where the checker computes, a name that is like a hole gives what a hole does (FIND-12). Whatever begins there with the
+    definitions alone asks this."""
+    for name in run.types.get(HOLES, ()):
+        env.values[name], env.places[name] = HOLE, ()
+    return env
 
 
 def where_meant(atom, env):

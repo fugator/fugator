@@ -18,7 +18,7 @@ use fugator::kept;
 use fugator::play::{Change, Host, Incoming, New, Sent, Snapshot, play};
 use fugator::project::{File, Project};
 use fugator::typeface::{Face, Joined, Measures, Outline, Run, Typeface};
-use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run};
+use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
 
 const SIZE: Size = Size::Of(5, 3);
 
@@ -45,6 +45,10 @@ struct Runs {
     /// What lies in its data folder.
     files: Vec<kept::File>,
     font: Option<Face>,
+    /// Another version, and with which tick of `main` it comes.
+    changes: Option<(u64, New)>,
+    /// After how many ticks of `main` it plays.
+    swapped: Option<u64>,
 }
 
 impl Host for Runs {
@@ -113,10 +117,18 @@ impl Host for Runs {
     }
 
     fn changes(&mut self) -> Option<New> {
-        None
+        // It comes with the first tick of `main` after it has been read.
+        let begun = self.begun;
+        let is_time = |of: &mut (u64, New)| begun == 2 * of.0;
+        self.changes.take_if(is_time).map(|(_, new)| new)
     }
 
-    fn changed(&mut self, _: Change<'_>, _: &[Finding]) {}
+    fn changed(&mut self, change: Change<'_>, _: &[Finding]) {
+        match change {
+            Change::Swapped { after } => self.swapped = Some(after),
+            _ => panic!("{change:?}"),
+        }
+    }
 }
 
 /// Runs a program for so many ticks of `main` after a run that has left this.
@@ -126,6 +138,7 @@ fn runs(text: &str, size: Size, ticks: u64, before: Runs) -> (Runs, Outcome) {
         files: before.files,
         confirms: before.confirms,
         font: before.font,
+        changes: before.changes,
         ends: ticks,
         ..Runs::default()
     };
@@ -385,6 +398,47 @@ fn a_changed_program_goes_on_or_the_one_before_does() {
     }
 }
 
+/// SWAP-70, STORE-22, STORE-29: what has gone to another module while the program played goes on after the next start, and so
+/// it does where it has gone there only since.
+#[test]
+fn what_has_wandered_to_another_module_goes_on() {
+    let of = |module: &str| {
+        format!(
+            "(module haupt)\n(use {module})\n\
+             (defisland a :tick 60 :resume true :out [(o Int :init 0)]\n\
+             \u{20} (let [s (weiter (prev s (Stand :lage (Aus))) 1)]\n\
+             \u{20}   (send (match s.lage ((An n) n) ((Aus) 0)) -> o)))\n\
+             (port a o)\n;; ---\n(module {module})\n\
+             (defrecord Stand (lage Lage))\n(defenum Lage (Aus) (An Int))\n\
+             (defop weiter [(s Stand) (k Int)] -> Stand\n\
+             \u{20} (let [n (+ (prev n 0) k)] (Stand :lage (match s.lage ((An m) (An (+ m n))) ((Aus) (An n))))))"
+        )
+    };
+    let [first, second, third] = ["eins", "zwei", "drei"].map(of);
+    let new = New {
+        text: second.clone(),
+        confirm: false,
+    };
+    let mut before = Runs {
+        changes: Some((2, new)),
+        ..Runs::default()
+    };
+    let (mut ticks, mut swapped) = (Vec::new(), None);
+    for text in [&first, &second, &third, &third] {
+        let (mut run, outcome) = runs(text, SIZE, 5, before);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        assert!(run.stays.is_none(), "{:?}", run.stays);
+        ticks.append(&mut run.ticks);
+        swapped = swapped.or(run.swapped);
+        before = run;
+    }
+    let after = swapped.expect("the other version comes");
+    let changed = format!("{first}\n;; === swap {after}\n{second}");
+    let expected = rehearsed(&[&changed, &second, &third, &third], 5, "");
+    assert_eq!(ticks, expected);
+    assert_ne!(ticks.first(), ticks.last());
+}
+
 /// What the host is told of times counts from the begin of a run, also of the ticks before it that were still to compute.
 #[test]
 fn what_goes_out_goes_by_the_run() {
@@ -407,34 +461,53 @@ fn what_goes_out_goes_by_the_run() {
     assert!(!done.is_empty());
 }
 
-/// STORE-21: where an island that begins anew has its ticks then no sentence says, unless one begins with `main`. The show
-/// goes on at the next such time if it is near, and the islands begin anew if not.
+/// STORE-33: an island that begins anew has its first tick with the first of its clock from the start on. So it ticks with
+/// one of the same clock that goes on, whatever clock that is.
 #[test]
-fn the_others_begin_together_with_main_or_none_goes_on() {
-    let of = |tick: &str| {
-        let rest = counts("n", 1, "");
-        format!("(defisland b :tick {tick} :out [(o Int :init 0)] (send 1 -> o))\n{rest}")
-    };
-    for (tick, goes_on) in [
-        ("20", true),
-        ("1", true),
-        ("(block 512 :of 48000)", true),
-        ("(block 512 :of 44100)", false),
+fn one_that_begins_anew_ticks_with_one_that_goes_on() {
+    for clock in [
+        "60",
+        "20",
+        "1",
+        "144",
+        "(block 512 :of 48000)",
+        "(block 512 :of 44100)",
     ] {
-        let text = &of(tick);
-        let (first, outcome) = runs(text, SIZE, 5, Runs::default());
+        let sends = ":out [(at_ Float :init -1.0)] (send (seconds now) -> at_)";
+        let text = &format!(
+            "(defisland a :tick {clock} :resume true {sends})\n(defisland b :tick {clock} {sends})\n\
+             [(port a at_) (port b at_)]"
+        );
+        let first = runs(text, SIZE, 5, Runs::default()).0;
+        let (next, outcome) = runs(text, SIZE, 70, first);
         assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
-        let next = runs(text, SIZE, 5, first).0;
-        let told: Vec<_> = next.forgets.iter().map(|(island, _)| &**island).collect();
-        match (goes_on, &next.from) {
-            (true, Some((islands, at))) => {
-                assert_eq!((&islands[..], told), (&["a".to_string()][..], vec![]));
-                let ended = Duration::from_secs(1) / 12;
-                assert!(*at >= ended && *at < ended + Duration::from_secs(2));
-            }
-            // What was left before that is no better.
-            (false, None) => assert_eq!((told, next.asked), (vec!["a"], 1)),
-            (_, from) => panic!("{tick}: {from:?} {told:?}"),
+        let Some((islands, at)) = &next.from else {
+            panic!("{clock}: {:?}", next.forgets)
+        };
+        assert_eq!(
+            (&islands[..], next.forgets.len()),
+            (&["a".to_string()][..], 0)
+        );
+        // The time of the show goes on where it was, with the next tick of `main` (STORE-23).
+        assert!(
+            at.abs_diff(Duration::from_secs(5) / 60) < Duration::from_nanos(10),
+            "{at:?}"
+        );
+        let both = next.ticks.iter().map(|tick| match &tick.value {
+            Some(Value::List(both)) => (&both[0], &both[1]),
+            value => panic!("{value:?}"),
+        });
+        let both: Vec<(&Value, &Value)> = both.collect();
+        let begun = both.iter().position(|(goes_on, begins)| goes_on == begins);
+        assert!(begun.is_some(), "{clock}: {both:?}");
+        for (k, (goes_on, begins)) in both.iter().enumerate() {
+            let is_there = Some(k) >= begun;
+            let expected = if is_there {
+                goes_on
+            } else {
+                &&Value::Float(-1.0)
+            };
+            assert_eq!(begins, expected, "{clock}: {both:?}");
         }
     }
 }
@@ -642,6 +715,7 @@ fn performed_in(
     let (change, changes) = channel();
     let performance = Performance {
         size,
+        keeps_up: false,
         ticks: Some(ticks),
         lines: &lines,
         writes,
@@ -730,6 +804,35 @@ fn a_performance_goes_on_after_the_one_before() {
     let told = performed(&project(counts), 3, [true, false], |_, _| {});
     let gone = |of: &&Told| matches!(of, Told::Device { name, state: State::Gone(_) } if name.contains("snapshots"));
     assert_eq!(told.iter().filter(gone).count(), 1, "{told:?}");
+}
+
+/// STORE-23, ISLAND-04: islands that compute beside each other go on after a restart as those that compute one after the
+/// other: each tick here takes long enough for a thread of its own, and reads what the others have sent.
+#[test]
+fn islands_beside_each_other_go_on() {
+    let mut text = "(Stored z :type Int :else 0)\n".to_string();
+    for (name, other, saves) in [
+        ("a", "b", ""),
+        ("b", "c", "(Save z (+ n (stored z)))"),
+        ("c", "a", ""),
+    ] {
+        text += &format!(
+            "(defisland {name} :tick 60 :resume true :out [(o Int :init 0)]\n\
+             \u{20} (let [n (fold (+ (prev n 0) (port {other} o) (int (* 100.0 (random)))) (range 9000)\n\
+             \u{20}            (fn [a k] (mod (+ (* a 7) k) 1009)))]\n\
+             \u{20}   (send n -> o) {saves}))\n"
+        );
+    }
+    text += "[(port a o) (port b o) (port c o) (stored z)]";
+    let folder = Folder::new("beside-each-other");
+    let mut all = Vec::new();
+    for k in 0..4 {
+        let told = folder.performed(&text, 30);
+        let islands: &[&str] = if k == 0 { &[] } else { &["a", "b", "c"] };
+        assert_eq!(goes_on(&told), (islands.to_vec(), vec![]), "{told:?}");
+        all.extend(values(&told));
+    }
+    assert_eq!(all, values_of(&[&*text; 4], 30));
 }
 
 /// RASTER-16: a start with another size can do nothing with what is left, and takes nothing away from the next one that

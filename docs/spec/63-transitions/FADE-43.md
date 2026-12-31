@@ -102,14 +102,15 @@ def eval_retain(node, env, run):
     f, t = evaluate(named[':key'], env, run), evaluate(named[':for'], env, run)
     keys = [f([x], run, node) for x in xs]
     idents = list(zip(keys, ranked(keys)))                                         # FADE-47
-    dt = tick_dt(node.path, run)
+    time = lapse(node.path, run)
     before, gone = run.cells.get((node.path, 'retain'), ()), []
     old = {ident: x for ident, x, missing, w in before}
     kept = [(ident, into_cell(x, old.get(ident), run), 0, 1.0) for ident, x in zip(idents, xs)]     # STATE-45
     for ident, x, missing, w in before:
-        missing += dt
+        more = time.whole if missing else time.beat                                 # LAG-15
+        missing += more
         if ident not in idents and not time_over(missing, t):                        # the time alone decides (FADE-50): t is above 0 here
-            w = apply_operator('-', [w, apply_operator('/', [seconds(dt), t])])     # FADE-44
+            w = apply_operator('-', [w, apply_operator('/', [seconds(more), t])])   # FADE-44
             gone.append((ident, x, missing, max(w, 0.0)))                           # FADE-51
     entries = kept + sorted(gone, key=lambda e: -e[2])                              # FADE-45
     run.fresh[(node.path, 'retain')] = tuple(entries)

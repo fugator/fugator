@@ -12,8 +12,8 @@ mod pools;
 mod rasters;
 
 use std::any::Any;
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use fugator::kernel::{
     Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Raster, Refusal, Slice, There,
@@ -23,28 +23,28 @@ use fugator::{Outcome, Program, Recording, Texels, run, run_on};
 /// Computes the steps of a kernel on the CPU and keeps the texels for itself.
 #[derive(Default)]
 struct Keeps {
-    counts: Rc<Counts>,
+    counts: Arc<Counts>,
 }
 
 #[derive(Default, Debug)]
 struct Counts {
     /// How many rasters it has kept.
-    kept: Cell<usize>,
+    kept: AtomicUsize,
     /// How many of them someone has read.
-    read: Cell<usize>,
+    read: AtomicUsize,
     /// How many texels that were.
-    texels: Cell<usize>,
+    texels: AtomicUsize,
     /// Whether it computes nothing in a single row.
-    refuses_rows: Cell<bool>,
+    refuses_rows: AtomicBool,
     /// How many it can give before it is gone, where it goes.
-    goes_after: Cell<Option<usize>>,
+    goes_after: Mutex<Option<usize>>,
 }
 
 /// What the device keeps of a raster.
 #[derive(Debug)]
 struct Mine {
     texels: Texels,
-    counts: Rc<Counts>,
+    counts: Arc<Counts>,
 }
 
 impl Mine {
@@ -70,12 +70,12 @@ impl There for Mine {
     }
 
     fn read(&self) -> Result<Texels, String> {
-        let read = self.counts.read.get();
-        if self.counts.goes_after.get() == Some(read) {
+        let read = self.counts.read.load(Ordering::Relaxed);
+        if *self.counts.goes_after.lock().unwrap() == Some(read) {
             return Err("it went".to_string());
         }
-        self.counts.read.set(read + 1);
-        self.counts.texels.update(|texels| texels + self.len());
+        self.counts.read.store(read + 1, Ordering::Relaxed);
+        self.counts.texels.fetch_add(self.len(), Ordering::Relaxed);
         Ok(self.texels.clone())
     }
 
@@ -95,7 +95,7 @@ impl Device for Keeps {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
-        if self.counts.refuses_rows.get() && matches!(sides, [_, 1]) {
+        if self.counts.refuses_rows.load(Ordering::Relaxed) && matches!(sides, [_, 1]) {
             return Err(Refusal::TooLarge);
         }
         let rasters = outside.rasters.iter();
@@ -125,10 +125,10 @@ impl Device for Keeps {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         let Given { texels, needed } = self.texels(kernel, sides, outside)?;
-        self.counts.kept.update(|kept| kept + texels.len());
+        (self.counts.kept).fetch_add(texels.len(), Ordering::Relaxed);
         let texels = texels.into_iter().map(|texels| {
-            let counts = Rc::clone(&self.counts);
-            Computed::There(Rc::new(Mine { texels, counts }))
+            let counts = Arc::clone(&self.counts);
+            Computed::There(Arc::new(Mine { texels, counts }))
         });
         Ok(Kept {
             texels: texels.collect(),
@@ -344,7 +344,8 @@ fn only_what_the_cpu_reads_comes_there() {
             shown(&without),
             "{text}"
         );
-        let counts = [&device.counts.kept, &device.counts.read].map(|of| of.get());
+        let counts =
+            [&device.counts.kept, &device.counts.read].map(|of| of.load(Ordering::Relaxed));
         assert_eq!(counts, [kept, read], "{text}");
     }
 }
@@ -420,7 +421,7 @@ fn what_the_cpu_needs_of_many_texels_is_computed_there() {
             shown(&without),
             "{text}"
         );
-        let texels = device.counts.texels.get();
+        let texels = device.counts.texels.load(Ordering::Relaxed);
         assert!(texels <= most * ticks, "{of}: {texels} texels come back");
         if let Some(after) = device.counts.read.get().checked_sub(1) {
             let mut device = Keeps::default();
@@ -431,7 +432,7 @@ fn what_the_cpu_needs_of_many_texels_is_computed_there() {
             }
         }
         let mut device = Keeps::default();
-        device.counts.refuses_rows.set(true);
+        device.counts.refuses_rows.store(true, Ordering::Relaxed);
         assert_eq!(
             shown(&run_on(&program, &recording, &mut device)),
             shown(&without),
@@ -487,7 +488,7 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
             shown(&run(&program, &recording)),
             "{text}"
         );
-        assert_eq!(device.counts.kept.get(), kept, "{text}");
+        assert_eq!(device.counts.kept.load(Ordering::Relaxed), kept, "{text}");
     }
 }
 
@@ -506,7 +507,7 @@ fn what_no_one_can_read_any_more_stops_the_program() {
         let program = Program::new(&text);
         for after in 0..read {
             let mut device = Keeps::default();
-            device.counts.goes_after.set(Some(after));
+            *device.counts.goes_after.lock().unwrap() = Some(after);
             match run_on(&program, &Recording::ticks(3), &mut device) {
                 Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU", "{text}"),
                 other => panic!("{text}: {other:?}"),
@@ -528,5 +529,6 @@ fn a_raster_in_many_lists_is_brought_once() {
     let mut device = Keeps::default();
     let with = run_on(&program, &recording, &mut device);
     assert_eq!(shown(&with), shown(&run(&program, &recording)));
-    assert_eq!((device.counts.kept.get(), device.counts.read.get()), (1, 1));
+    let counts = [&device.counts.kept, &device.counts.read].map(|of| of.load(Ordering::Relaxed));
+    assert_eq!(counts, [1, 1]);
 }

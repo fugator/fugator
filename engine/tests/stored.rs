@@ -6,12 +6,14 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::slice;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use fugator::Size;
 use fugator::command::{Changed, Performance, Rehearsal, State, Told, in_short, perform, rehearse};
 use fugator::kept::ANOTHER_TYPE;
+use fugator::play::{recorded, recorded_with};
 use fugator::project::{File, Project};
 
 /// A new folder for one test, which goes with it.
@@ -55,8 +57,14 @@ impl Folder {
         performed(&project(text).in_folder(&self.0), ticks, true, |_, _| {})
     }
 
-    /// The values of performances one after the other, each of so many ticks of one of these texts.
+    /// The values of performances one after the other, each of so many ticks of one of these texts. A rehearsal of what was
+    /// recorded of one gives the same, as it begins with the same (STORE-34, ZS-10).
     fn one_after_the_other(&self, texts: &[String], ticks: usize) -> Vec<String> {
+        self.are_recorded(texts, ticks, true)
+    }
+
+    /// The same where a line of a script can say what each has found, or none can.
+    fn are_recorded(&self, texts: &[String], ticks: usize, says: bool) -> Vec<String> {
         let mut values = Vec::new();
         for text in texts {
             let told = self.performed(text, ticks);
@@ -65,10 +73,27 @@ impl Folder {
                 !ends && told.iter().any(|of| value(of).is_some()),
                 "{told:?}"
             );
-            values.extend(told.iter().filter_map(value));
+            let given: Vec<String> = told.iter().filter_map(value).collect();
+            match recording(text, &told) {
+                Some(text) => assert_eq!(rehearsed(slice::from_ref(&text), ticks), given, "{text}"),
+                None => assert!(!says, "{told:?}"),
+            }
+            values.extend(given);
         }
         values
     }
+}
+
+/// A performance of this text as it was recorded, unless something was there when it began that no line can say.
+fn recording(text: &str, told: &[Told]) -> Option<String> {
+    let mut found = told.iter().filter_map(|of| match of {
+        Told::Found { line, .. } => Some(line.as_ref()),
+        _ => None,
+    });
+    found.try_fold(recorded(text).unwrap(), |text, line| {
+        let (module, line) = line?;
+        Some(recorded_with(&text, *module, line))
+    })
 }
 
 impl Drop for Folder {
@@ -107,6 +132,7 @@ fn performed(
     let (change, changes) = channel();
     let performance = Performance {
         size: Size::Of(4, 2),
+        keeps_up: false,
         ticks: Some(ticks),
         lines: &lines,
         writes,
@@ -258,7 +284,8 @@ fn what_is_saved_is_there_at_the_next_start() {
             scope.spawn(move || {
                 let texts = vec![saves("x-y", of, start, next); 3];
                 let folder = Folder::new(&format!("types-{k}"));
-                let values = folder.one_after_the_other(&texts, 5);
+                // No expression gives an `Id` that some run has made (ID-01).
+                let values = folder.are_recorded(&texts, 5, !of.contains("Id)"));
                 assert_eq!(values, rehearsed(&texts, 5), "{of}");
             });
         }
@@ -273,8 +300,25 @@ fn an_id_stays_one_of_its_own() {
                 \u{20}     _ (when (< n 3) (Save ids (flatten [x [(new-id) (id-of n \"a\")]])))]\n\
                 \u{20} (for-each [a x] (count (filter x (fn [b] (= a b))))))";
     let (folder, texts) = (Folder::new("ids"), vec![text.to_string(); 3]);
-    let values = folder.one_after_the_other(&texts, 4);
+    let values = folder.are_recorded(&texts, 4, false);
     assert_eq!(values, rehearsed(&texts, 4));
+}
+
+/// STORE-34: what no line of a recording can say is told with `--json`, too.
+#[test]
+fn a_program_hears_what_a_recording_lacks() {
+    for (of, value, lacks) in [("Int", "7", false), ("(List Id)", "[(new-id)]", true)] {
+        let text = format!(
+            "(Stored x :type {of} :else {else_})\n(let [n (+ (prev n 0) 1)] (when (= n 1) (Save x {value})) n)",
+            else_ = if lacks { "[]" } else { "0" }
+        );
+        let folder = Folder::new(&format!("lacks-{lacks}"));
+        folder.performed(&text, 2);
+        let told = folder.performed(&text, 2);
+        let found = told.iter().find(|of| matches!(of, Told::Found { .. }));
+        let says = found.unwrap().json().to_string();
+        assert_eq!(says.contains("not_recorded"), lacks, "{says}");
+    }
 }
 
 /// A program that counts from run to run, in a `Stored` that is declared with this behind its `:else`.
@@ -289,7 +333,7 @@ fn counts(name: &str, options: &str) -> String {
 fn found(told: &[Told]) -> [Vec<(&str, &str)>; 2] {
     let of = |is_found: bool| {
         let all = told.iter().filter_map(move |of| match of {
-            Told::Found { stored, file } if is_found => Some((stored.as_str(), file.as_str())),
+            Told::Found { stored, file, .. } if is_found => Some((stored.as_str(), file.as_str())),
             Told::Left { stored, file } if !is_found => Some((stored.as_str(), file.as_str())),
             _ => None,
         });
@@ -646,6 +690,40 @@ fn a_swap_finds_what_lies_there() {
     let expected = rehearsed(&both, 5);
     assert_eq!(values[..5], expected[5..]);
     assert_eq!(found(behind)[0].len(), 1);
+}
+
+/// SWAP-70, STORE-21: a type that goes to another module while the program plays takes along what lies in the data folder: the
+/// next start finds it with the new text, also where nothing is saved any more.
+#[test]
+fn what_is_saved_wanders_with_its_type() {
+    let of = |module: &str| {
+        format!(
+            "(module haupt)\n(use {module})\n(Stored lage :type Lage :else (Aus))\n\
+             (let [n (+ (prev n 0) 1) _ (when (= n 1) (Save lage (An (Werk :n 7))))]\n\
+             \u{20} (match (stored lage) ((Aus) 0) ((An w) w.n)))\n;; ---\n\
+             (module {module})\n(defrecord Werk (n Int))\n(defenum Lage (Aus) (An Werk))"
+        )
+    };
+    let folder = Folder::new("wanders");
+    let program = project(&of("eins")).in_folder(&folder.0);
+    let mut is_sent = false;
+    let told = performed(&program, 60, true, |told, change| {
+        if told.iter().filter_map(value).count() == 5 && !is_sent {
+            is_sent = true;
+            let version = Changed::Version {
+                project: Ok(project(&of("zwei")).in_folder(&folder.0)),
+                confirm: false,
+            };
+            change.send(version).unwrap();
+        }
+    });
+    let is_there = |of: &Told| matches!(of, Told::Swapped { .. });
+    assert!(told.iter().any(is_there), "{told:?}");
+    let last = told.iter().filter_map(value).next_back();
+    let next = of("zwei").replace("(= n 1)", "false");
+    let told = folder.performed(&next, 3);
+    let values: Vec<String> = told.iter().filter_map(value).collect();
+    assert_eq!(values.first(), last.as_ref(), "{told:?}");
 }
 
 /// A version with another type for a `Stored` of which this run has saved something does not come: the old one plays on, and

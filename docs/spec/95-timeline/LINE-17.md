@@ -88,7 +88,8 @@ def eval_texture_of(node, env, run):
         return eval_source(node, env, run)
     k, below = evaluate(node.items[2], env, run).units, transparent(size_of_island(node, run))
     for n, source, t, shares in clips_at(track_read(node, run), k):
-        picture = picture_of(source, t, node, run, own_size=False)
-        below = Raster(below.size, tuple(laid_over(under, blended(texel, shares)) for under, texel in zip(below.texels, picture.texels)))
+        picture = from_a_clip(node, n, t, env, run) if source is None else picture_of(source, t, node, run, own_size=False)    # LINE-51
+        size = common_size([below, picture], 'texture')
+        below = Raster(size, tuple(laid_over(under, blended(texel, shares)) for under, texel in zip(below.texels, picture.texels)))
     return raster(below.size, below.texels)              # only what lies in the raster is rounded (RASTER-50)
 ```

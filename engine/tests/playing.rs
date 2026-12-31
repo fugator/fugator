@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use fugator::command::{Performance, Told, in_short, perform};
 use fugator::play::{Host, Incoming, VERSIONS, begins_at, play, recorded, script_line};
 use fugator::project::{File, Project};
-use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run};
+use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
 
 /// A host without a clock: what comes in, by the tick of `show`, and what it has seen.
 #[derive(Default)]
@@ -395,6 +395,17 @@ fn performed(
     text: &str,
     ticks: usize,
     lines: &[&str],
+    hears: impl FnMut(&Told) -> Result<(), String>,
+) -> (Vec<(Told, Duration)>, Result<(), String>) {
+    performed_as(false, text, ticks, lines, hears)
+}
+
+/// The same, and whether it keeps up with the time.
+fn performed_as(
+    keeps_up: bool,
+    text: &str,
+    ticks: usize,
+    lines: &[&str],
     mut hears: impl FnMut(&Told) -> Result<(), String>,
 ) -> (Vec<(Told, Duration)>, Result<(), String>) {
     let (send, receive) = channel();
@@ -403,6 +414,7 @@ fn performed(
     }
     let performance = Performance {
         size: SIZE,
+        keeps_up,
         ticks: Some(ticks),
         lines: &receive,
         writes: false,
@@ -446,6 +458,120 @@ fn a_performance_keeps_the_time() {
         assert!(*since >= begins, "tick {number} after {since:?}");
         // One that is late was done after the next one was to begin.
         assert!(late.is_none_or(|late| late > begins_at(2) && late <= *since - begins));
+    }
+}
+
+/// LAG-02, LAG-08, LAG-10, LAG-29: where the computer stands still, a show that keeps up leaves out what has been due for too
+/// long, each island as its head says, and the recording gives the same ticks. One that need not keep up computes them all.
+#[test]
+fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
+    let counts = |name: &str, head: &str| {
+        format!(
+            "(defisland {name} :tick {head} :out [(n Int :init 0)]\n  (let [n (+ (prev n 0) 1)] (send n -> n)))\n"
+        )
+    };
+    let text = counts("a", "120")
+        + &counts("b", "120 :max-catchup 0")
+        + &counts("c", "120 :max-catchup 3.0")
+        + "(let [n (+ (prev n 0) 1)]\n  [(round-int (* 60.0 (seconds now))) (round-int (* 60.0 (seconds tick-dt))) n (port a n) (port b n) (port c n)])";
+    let (mut evenings, mut again) = (vec![true, false], 0);
+    while let Some(keeps_up) = evenings.pop() {
+        let hang = Duration::from_millis(400);
+        let (told, result) = performed_as(keeps_up, &text, 30, &[], |of| {
+            if let Told::Tick { number: 4 | 20, .. } = of {
+                std::thread::sleep(hang);
+            }
+            Ok(())
+        });
+        assert_eq!(result, Ok(()));
+        let (mut lines, mut values) = (Vec::new(), Vec::new());
+        let mut last = Duration::ZERO;
+        for (of, since) in told {
+            match of {
+                Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => {
+                    lines.push((at, line))
+                }
+                Told::Tick { shown, .. } => {
+                    values.push(shown.value.unwrap());
+                    last = since;
+                }
+                _ => {}
+            }
+        }
+        // A computer that is busy with something else can let an island take long.
+        lines.sort_by_key(|of| of.0);
+        let script = lines
+            .iter()
+            .map(|(at, line)| script_line(*at, line).unwrap() + "\n");
+        let script: String = script.collect();
+        assert_eq!(script.contains(":stands"), keeps_up, "{script}");
+        let recording = recorded(&text).unwrap() + &script;
+        let rehearsed = run(&program(&recording), &Recording::of_block(&recording, 30));
+        let Outcome::Values { ticks, .. } = rehearsed else {
+            panic!("{recording}\n{rehearsed:?}");
+        };
+        let shown = |tick: &Tick| in_short(tick.value.as_ref().unwrap());
+        assert_eq!(ticks.iter().map(shown).collect::<Vec<_>>(), values);
+        // Then an island leaves out ticks for that as well, and the evening is played again.
+        if script.contains(":takes") {
+            again += 1;
+            assert!(again < 20, "{script}");
+            evenings.push(keeps_up);
+            continue;
+        }
+        let numbers = |value: &Value| -> Vec<i64> {
+            let Value::List(of) = value else {
+                panic!("{value:?}");
+            };
+            let number = |of: &Value| match of {
+                Value::Int(of) => i64::from(*of),
+                other => panic!("{other:?}"),
+            };
+            of.iter().map(number).collect()
+        };
+        let [at, _, computed, a, b, c] = numbers(ticks[29].value.as_ref().unwrap())[..] else {
+            panic!("{:?}", ticks[29]);
+        };
+        // The show is as far as the time, whatever the computer did.
+        let due = (last.as_secs_f64() * 60.0) as i64;
+        assert_eq!(computed, 30);
+        match keeps_up {
+            true => assert!(b < a && a < c && at > 29 && at <= due, "{at} {due}"),
+            false => assert!(a == b && b == c && at == 29),
+        }
+    }
+}
+
+/// LAG-22: the same with as many ticks as `:rate` says. The run ends with the last tick of `show` before the next one would
+/// begin, and none is late that was done before that.
+#[test]
+fn a_performance_keeps_the_time_of_its_rate() {
+    for (rate, ticks) in [(30, 6), (45, 9), (144, 31), (20, 1)] {
+        let text = format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n(seconds now)"
+        );
+        let (begun, (told, result)) = (Instant::now(), performed(&text, ticks, &[], |_| Ok(())));
+        let took = begun.elapsed();
+        assert_eq!(result, Ok(()));
+        let one = Duration::from_secs(1) / rate;
+        let shown = told.iter().filter_map(|(of, since)| match of {
+            Told::Tick { late, .. } => Some((late, since)),
+            _ => None,
+        });
+        let shown: Vec<_> = shown.collect();
+        assert_eq!(shown.len(), ticks, "{rate}");
+        assert!(
+            took + begins_at(1) >= one * ticks as u32,
+            "{rate}: {took:?}"
+        );
+        for (k, (late, since)) in shown.into_iter().enumerate() {
+            // A tick between two of `show` is computed with the first of them.
+            let begins = one * k as u32;
+            assert!(*since + begins_at(1) >= begins, "{rate}: {since:?}");
+            assert!(late.is_none_or(|late| late > one
+                && late <= since.saturating_sub(begins) + Duration::from_micros(1)));
+        }
     }
 }
 
@@ -548,6 +674,7 @@ fn a_performance_ends_with_a_problem() {
     send.send(Ok("nothing".to_string())).unwrap();
     let performance = Performance {
         size: SIZE,
+        keeps_up: false,
         ticks: Some(3),
         lines: &lines,
         writes: false,
@@ -649,7 +776,10 @@ fn the_command_records_a_performance() {
     assert!(told.contains("refused  flush: "), "{told}");
     assert!(told.lines().all(|line| !line.starts_with("tick")), "{told}");
     let recording = std::fs::read_to_string(record).unwrap();
-    assert_eq!(Recording::of_block(&recording, 0).inputs().len(), 2);
+    // On a busy computer it also has a line for each time in which that has stood still.
+    let lines = recording.lines().filter(|line| line.starts_with(";; @ "));
+    let flashes = lines.filter(|line| !line.contains(" :stands "));
+    assert_eq!(flashes.count(), 2, "{recording}");
     let run = fugator(&["run", record, "--ticks", "10"], "");
     assert_eq!(text(&run.stdout), text(&played.stdout));
     assert_eq!(text(&run.stdout).lines().count(), 10);
@@ -710,7 +840,10 @@ fn the_command_sets_the_wall_clock_as_the_computer_has_it() {
     // Whoever sets the clock has it from then on.
     let own = "wall-clock 2001-02-03T04:05:06+07:00";
     let recording = performed("own.fuga", "UTC0", own);
-    assert!(recording.trim_end().ends_with(own), "{recording}");
+    let mut lines = recording
+        .lines()
+        .filter(|line| line.contains(" wall-clock "));
+    assert!(lines.next_back().unwrap().ends_with(own), "{recording}");
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -761,8 +894,8 @@ fn a_line_that_waits_as_the_program_begins_says_that_a_device_is_there() {
     }
 }
 
-/// A line that someone types calls what a module defines by the name of that module, whichever is the last one, and
-/// the recording gives the same again (ZS-10).
+/// A line that someone types calls what a module defines by the name of that module, whichever is the last one, or as the
+/// module of the Control does (ADR-0186), and the recording gives the same again (ZS-10).
 #[test]
 fn the_command_reads_a_line_with_the_names_of_the_modules() {
     let folder = folder("modules");
@@ -782,7 +915,7 @@ fn the_command_reads_a_line_with_the_names_of_the_modules() {
     let args = ["play", &show, &b, &c, "--ticks", "10", "--record", record];
     let played = fugator(
         &args,
-        "k (b/viertel)\nk (viertel)\nk (+ (show/halb) (b/viertel))\n",
+        "k (b/viertel)\nk (viertel)\nk (achtel)\nk (+ (show/halb) (b/viertel))\n",
     );
     assert!(played.status.success(), "{played:?}");
     let told = text(&played.stderr);
@@ -809,7 +942,11 @@ fn the_command_tells_a_performance_as_data() {
     for k in 1..=5 {
         assert_eq!(begins(&format!("{{\"tick\": {k}, \"value\": ")), 1, "{out}");
     }
-    assert_eq!(out.lines().count(), 8, "{out}");
+    // The computer may have stood still meanwhile, which is told, too (LAG-29).
+    let stood = out
+        .lines()
+        .filter(|line| line.starts_with("{\"heard\": \":stands "));
+    assert_eq!(out.lines().count() - stood.count(), 8, "{out}");
     // What has an error or stops before its first tick leaves no recording.
     for (program, told) in [("(", 1), ("(Pen)", 2)] {
         std::fs::write(show, program).unwrap();

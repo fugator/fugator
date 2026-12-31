@@ -1,11 +1,15 @@
 //! What an output shows when nothing new comes: the chain behind `:fallback`, at an entry of a `DmxOut` or at an
-//! `Output` in the `Venue` (`86-devices`, FALLBACK-01 to FALLBACK-03). The program does not see what it does. The lamps
-//! follow it in [`light`](crate::light) and the picture in [`wall`](crate::wall).
+//! `Output` in the `Venue` (`86-devices`, FALLBACK-01 to FALLBACK-03, FALLBACK-14). The program does not see what it does.
+//! The lamps follow it in [`light`](crate::light) and the picture in [`wall`](crate::wall).
 
 use std::time::Duration;
 
 use crate::leaf::{self, text_of};
 use crate::read::Tree;
+
+/// How long nothing new comes before something is missing: so long what came last holds before a chain that begins with
+/// something else (FALLBACK-14), and only from then on an output fades back to its picture (FALLBACK-08).
+pub(crate) const MISSING: Duration = Duration::from_millis(250);
 
 /// A step of a chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +64,8 @@ pub(crate) enum Of {
     Lamp,
 }
 
-/// The chain that is written there, if it is one, with at least one step (FALLBACK-12).
+/// The chain that is written there, if it is one, with at least one step (FALLBACK-12). What came last holds first, for a
+/// while also where that is not written (FALLBACK-14).
 pub(crate) fn chain(tree: &Tree<'_>, written: usize, of: Of) -> Option<Vec<Step<Shown>>> {
     let mut chain: Vec<Step<Shown>> = Vec::new();
     for &item in tree.square(written)? {
@@ -70,7 +75,14 @@ pub(crate) fn chain(tree: &Tree<'_>, written: usize, of: Of) -> Option<Vec<Step<
             _ => return None,
         }
     }
-    (!chain.is_empty()).then_some(chain)
+    if chain.first()?.shows != Shown::Last {
+        let holds = Step {
+            shows: Shown::Last,
+            lasts: Some(MISSING),
+        };
+        chain.insert(0, holds);
+    }
+    Some(chain)
 }
 
 fn step(tree: &Tree<'_>, item: usize, of: Of) -> Option<Shown> {
@@ -103,7 +115,31 @@ fn seconds(tree: &Tree<'_>, item: usize) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Step, now};
+    use super::{Duration, MISSING, Of, Shown, Step, chain, now};
+    use crate::read::read;
+
+    /// FALLBACK-14.
+    #[test]
+    fn what_came_last_holds_before_any_other_step() {
+        let of = |text: &str, of| {
+            let tree = read(text).unwrap();
+            let chain = chain(&tree, tree.tops()[0], of).unwrap();
+            let steps = chain.into_iter().map(|step| (step.shows, step.lasts));
+            steps.collect::<Vec<_>>()
+        };
+        for (written, whose, before) in [
+            ("[:black]", Of::Picture, true),
+            ("[(still \"a.png\") 5 :last-frame]", Of::Picture, true),
+            ("[:last-frame 0.125 :black]", Of::Picture, false),
+            ("[(value 0.0) 1.0 :hold]", Of::Lamp, true),
+            ("[:hold (value 0.0)]", Of::Lamp, false),
+        ] {
+            let steps = of(written, whose);
+            assert_eq!(steps[0].0, Shown::Last, "{written}");
+            let holds = (Shown::Last, Some(MISSING));
+            assert_eq!(steps[0] == holds, before, "{written}");
+        }
+    }
 
     /// FALLBACK-03, FALLBACK-06.
     #[test]
