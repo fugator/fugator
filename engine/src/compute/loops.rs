@@ -24,7 +24,7 @@ use crate::op::Op;
 use crate::reading::Edge;
 
 /// In how many loops a step lies at most. The language of the shaders has room for some hundred blocks
-/// in one another. Where each loop makes a round, `MOST_MADE` ends it before.
+/// in one another. On a device, where each loop makes a round, `MOST_MADE` ends it before.
 const DEEPEST: usize = 32;
 
 /// What is known of the value of a step.
