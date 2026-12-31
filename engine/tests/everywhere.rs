@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use fugator::edit::{Beside, Refusal, Renamed, Splice, everywhere, places};
-use fugator::graph::{Graph, of_text};
+use fugator::graph::{Entry, Graph, of_text};
 use specs::programs;
 
 #[path = "shared/specs.rs"]
@@ -70,9 +70,10 @@ fn skeleton(text: &str) -> impl PartialEq + std::fmt::Debug + use<> {
 fn skeleton_of(Graph { nodes, wires }: Graph) -> impl PartialEq + std::fmt::Debug + use<> {
     let nodes = nodes.into_iter().map(|of| {
         let inputs: Vec<_> = of.inputs.iter().map(|of| of.of).collect();
-        let names = (of.names.len(), of.lines.len());
+        let names = (of.names.len(), of.lines.len(), of.reads.len());
+        let says = (of.state, of.gives, of.takes_more);
         (
-            of.kind, of.parent, of.inner, names, inputs, of.effect, of.place,
+            of.kind, of.parent, of.inner, names, inputs, of.effect, of.place, says,
         )
     });
     let ends = wires.iter().map(|of| (of.from, of.to));
@@ -437,15 +438,148 @@ fn the_reason_says_what_is_in_the_way() {
     assert!(!matches!(there, Err(Refusal::Taken(_))), "{there:?}");
 }
 
-/// Whether the graph draws a call of this name in its own way, as that of a form or of the library, also where the program
-/// gives the name to something else (#1196).
-fn is_drawn_as_its_own(name: &str) -> bool {
-    let other = if name.starts_with(char::is_uppercase) {
-        "Zqx"
-    } else {
-        "zqx"
+/// LET-11, DEFOP-08, MOD-11, MOD-30: what the program names as the library names something of its own is drawn as that of the
+/// program, also where a `use` brings it. A type is, too, beside one of the library that is called with a prefix (MOD-21).
+#[test]
+fn a_name_of_the_library_is_no_other_one_in_the_program() {
+    let names = [
+        "age",
+        "audio",
+        "cond",
+        "control",
+        "delay",
+        "derive",
+        "duration",
+        "emit",
+        "ended?",
+        "entered?",
+        "every",
+        "file",
+        "fired?",
+        "format",
+        "frame",
+        "hash",
+        "hold-when",
+        "layout",
+        "list",
+        "model",
+        "new-id",
+        "now",
+        "ok?",
+        "output",
+        "passed?",
+        "playhead",
+        "port",
+        "pulse-every",
+        "random",
+        "readback",
+        "ready?",
+        "rel",
+        "repeat",
+        "retain",
+        "rgb",
+        "send",
+        "smooth",
+        "stay",
+        "stored",
+        "text",
+        "texture",
+        "together",
+        "try",
+        "vec2",
+        "wait",
+        "wait-for",
+        "when",
+        "xfade",
+    ];
+    let operators = [
+        "(defop NAME [(x Int)] -> Int x)\n(NAME 3)",
+        "(defop NAME [(x Int)] -> Int x)\n(defop f [(x Int)] -> Int (+ (NAME x) 1))\n(f 3)",
+        "(definterface P [t] (NAME [(x t)] -> Int))\n(instance P Int (NAME [x] x))\n(+ (NAME 3) 1)",
+        "(use m)\n(+ (NAME 3) 1)\n;; ---\n(module m)\n(defop NAME [(x Int)] -> Int x)",
+        "(use m)\n(NAME 3)\n;; ---\n(module m)\n(defop NAME [(x Int)] -> Int x)",
+        "(use m)\n(f 3)\n;; ---\n(module m)\n(use n)\n(defop f [(x Int)] -> Int (NAME x))\n;; ---\n\
+         (module n)\n(defop NAME [(x Int)] -> Int x)",
+        "(use m)\n(map [1 2] NAME)\n;; ---\n(module m)\n(defop NAME [(x Int)] -> Int x)",
+        "(use m)\n(+ NAME.beat 1)\n;; ---\n(module m)\n(defrecord Uhr (beat Int))\n\
+         (defop NAME [] -> Uhr (Uhr :beat 1))",
+        "(defnative NAME [(x Int)] -> Int :crate \"a\" :symbol \"f\")\n(NAME 3)",
+        "(use m)\n(NAME 3)\n;; ---\n(module m)\n(defnative NAME [(x Int)] -> Int :crate \"a\" :symbol \"f\")",
+    ];
+    let types = [
+        "(defrecord NAME (n Int))\n(let [a (NAME :n 3)] a.n)",
+        "(defenum E (NAME Int) (B))\n(match (NAME 3) ((NAME n) n) ((B) 0))",
+        "(use m)\n(let [a (NAME :n 3)] a.n)\n;; ---\n(module m)\n(defrecord NAME (n Int))",
+        "(use input :as in)\n(defrecord NAME (n Int))\n(let [a (NAME :n 3) b (in/TouchPoint :id 1)] (+ a.n b.id))",
+    ];
+    let are_alike = |programs: &[&str], names: &[&str], other: &str| {
+        for program in programs {
+            let drawn = skeleton(&program.replace("NAME", other));
+            for name in names {
+                let program = program.replace("NAME", name);
+                assert_eq!(skeleton(&program), drawn, "{program}");
+            }
+        }
     };
-    skeleton(&format!("({name} 1)")) != skeleton(&format!("({other} 1)"))
+    are_alike(&operators, &names, "zqx");
+    are_alike(&types, &["Model", "Save", "TouchPoint", "Video"], "Zqx");
+}
+
+/// SIGN-02: a sign that another module of the program has for a type of its own hides none of the library.
+#[test]
+fn a_sign_of_another_module_hides_none() {
+    let root = "(use geo)\n(let [a (- 5)] (+ a 1 (- 5)))";
+    let of = "[(a Meter) (b Meter)] -> Meter (Meter :wert 1.0)";
+    let with = |name: &str| {
+        let module = format!("(module geo)\n(defrecord Meter (wert Float))\n(defop {name} {of})");
+        skeleton(&format!("{root}\n;; ---\n{module}"))
+    };
+    for sign in ["-", "+"] {
+        assert_eq!(with(sign), with("f"), "{sign}");
+    }
+}
+
+/// What the call of this name takes.
+fn inputs(text: &str, of: &str) -> Vec<(Option<String>, Entry)> {
+    let graph = of_text(text).unwrap();
+    let node = graph.nodes.into_iter().find(|node| node.title == of);
+    let inputs = node.unwrap().inputs.into_iter();
+    inputs.map(|of| (of.name, of.of)).collect()
+}
+
+/// ENUM-05, MOD-11, MOD-21: a case of another module takes its values by their number, as one of the same module does, also
+/// behind the prefix of that one.
+#[test]
+fn a_case_of_another_module_takes_what_it_takes() {
+    let of = "(defenum E (Go Keyword (n Int)) (B))";
+    for root in ["(let [a (Go :an 3)] a)", "(let [b 1] (Go :an b))"] {
+        let own = inputs(&format!("{root}\n{of}"), "Go");
+        assert_eq!(own.len(), 2);
+        let module = format!("(module m)\n{of}");
+        assert_eq!(
+            inputs(&format!("(use m)\n{root}\n;; ---\n{module}"), "Go"),
+            own
+        );
+        for used in ["(use m :as q)", "(use m :as q :only [Go])"] {
+            let root = root.replace("Go", "q/Go");
+            let text = format!("{used}\n{root}\n;; ---\n{module}");
+            assert_eq!(inputs(&text, "q/Go"), own);
+        }
+    }
+}
+
+/// MOD-11: what a module defines itself hides a case of the same name that a `use` brings.
+#[test]
+fn an_own_case_comes_before_one_of_another_module() {
+    let brings = "\n;; ---\n(module m)\n(defenum E (Go Keyword (n Int)) (B))";
+    let own = ["(defenum F (Go (x Int) Int) (C))", "(defrecord Go (n Int))"];
+    for of in own {
+        for call in ["(Go b 2)", "(Go :n b)"] {
+            let root = format!("{of}\n(let [b 1] {call})");
+            let there = inputs(&format!("(use m)\n{root}{brings}"), "Go");
+            assert_eq!(there, inputs(&root, "Go"), "{root}");
+        }
+    }
 }
 
 /// Over the programs of the specification, with another name for one of theirs: each place that meant it has it, every other
@@ -487,9 +621,7 @@ fn every_program_stays_what_it_is() {
             );
             assert!(splices.iter().any(|of| of.range.start == at), "{text}");
             let new = written(text, &splices);
-            if let (Ok(before), Ok(after)) = (of_text(text), of_text(&new))
-                && !is_drawn_as_its_own(was)
-            {
+            if let (Ok(before), Ok(after)) = (of_text(text), of_text(&new)) {
                 assert_eq!(skeleton_of(before), skeleton_of(after), "{text}\n{new}");
             }
             // The definition stands behind the places before it. One gives nothing the name of a form.

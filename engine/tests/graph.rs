@@ -2251,9 +2251,9 @@ fn a_prefix_changes_no_graph() {
     }
 }
 
-/// Behind a prefix stands no word of the library where a module of the program has the name of that one (MOD-21), nor for
-/// the graph where the text gives the name alone to something else: it says as little of the word then as behind a prefix
-/// that no `use` gives.
+/// A word with a prefix means the one of the module that a `use` calls so, whatever has the name alone in the program
+/// (MOD-21). Where a module of the program is called as that of the library the graph says as little of the word as behind a
+/// prefix that no `use` gives.
 #[test]
 fn a_prefix_stands_for_no_other_word_of_the_same_name() {
     let is_known = |text: &str| {
@@ -2272,11 +2272,6 @@ fn a_prefix_stands_for_no_other_word_of_the_same_name() {
         &format!("{used} (Control texture 1.0) {film}"),
         &format!("{used} (list (let [texture 1] texture) {film})"),
         &format!("(use fx) {tone}\n;; ---\n(module fx) (defop hart [] 1)"),
-    ] {
-        assert!(is_known(text), "{text}");
-    }
-    for text in [
-        &format!("{used} {film}\n;; ---\n(module media)"),
         &format!("{used} (let [texture 1] (list texture {film}))"),
         &format!("{used} (for-each [texture [1 2]] {film})"),
         &format!("{used} (defop texture [x] x) {film}"),
@@ -2284,7 +2279,13 @@ fn a_prefix_stands_for_no_other_word_of_the_same_name() {
         &format!("(definterface Weich [t] (smooth [(x t)] -> Float)) {tone}"),
         &format!("(use fx) {tone}\n;; ---\n(module fx) (defop smooth [x] x)"),
     ] {
-        assert!(!is_known(text), "{text}");
+        assert!(is_known(text), "{text}");
+    }
+    for text in [
+        format!("{used} {film}\n;; ---\n(module media)"),
+        format!("{tone}\n;; ---\n(module core) (defop hart [] 1)"),
+    ] {
+        assert!(!is_known(&text), "{text}");
     }
     // What has such a name itself stays apart from the word without it.
     let bound = "(use core :as m) (let [m/max 1] (max 1 2))";

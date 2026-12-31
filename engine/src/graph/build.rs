@@ -8,12 +8,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use super::known::{SIGNS, TIMES, Text, reading, reads_outside, takes_any_number};
+use super::known::{
+    SIGNS, Text, is_a_time, is_an_effect, reading, reads_outside, takes_any_number,
+};
 use super::machine::Machine;
 use super::timeline::Timeline;
 use super::{Carries, End, Entry, Graph, Input, Inside, Kind, Node, Wire, prefixes};
 use crate::block::divides;
 use crate::meaning::{self, Meaning, Meanings, Slot, before_the_point};
+use crate::module::Brought;
 use crate::read::{self, Failure, Item, Tree};
 
 /// How many expressions may lie around one that is drawn; what stands deeper is shown as text.
@@ -31,12 +34,12 @@ const BUILDERS: [&str; 12] = [
 /// graph of each, one after the other, with the lines between them.
 pub fn of_text(text: &str) -> Result<Graph, Failure> {
     let mut graph = Graph::default();
-    let of_the_library = prefixes::of(text);
+    let mut brought = prefixes::of(text);
     let (mut from, mut at, mut number) = (0, 0, 0);
     for line in text.split_inclusive('\n') {
         number += 1;
         if divides(line) {
-            part(text, from..at, &of_the_library, &mut graph)?;
+            part(text, from..at, &mut brought, &mut graph)?;
             from = at + line.len();
             graph.nodes.push(Node {
                 lines: vec![line.trim().to_string()],
@@ -47,7 +50,7 @@ pub fn of_text(text: &str) -> Result<Graph, Failure> {
         }
         at += line.len();
     }
-    part(text, from..at, &of_the_library, &mut graph)?;
+    part(text, from..at, &mut brought, &mut graph)?;
     Ok(graph)
 }
 
@@ -58,17 +61,17 @@ pub(super) fn alone(text: &str, part: Range<usize>) -> String {
     before.collect::<String>() + &text[part]
 }
 
-/// Puts the graph of a part of the text behind what is there; of these places it says what they mean without their prefix.
+/// Puts the graph of a part of the text behind what is there; its words mean at these places what a `use` brings.
 fn part(
     text: &str,
     part: Range<usize>,
-    of_the_library: &HashSet<usize>,
+    brought: &mut Brought,
     all: &mut Graph,
 ) -> Result<(), Failure> {
     let text = alone(text, part);
-    let tree = prefixes::without(&read::read(&text)?, of_the_library);
-    let meanings = Meanings::of(&tree);
-    let mut builder = Builder::new(&text, &tree, &meanings);
+    let tree = prefixes::without(&read::read(&text)?, &mut brought.of_the_library);
+    let meanings = Meanings::beside(&tree, brought);
+    let mut builder = Builder::new(&text, &tree, &meanings, brought);
     builder.sheet();
     builder.look_back();
     builder.lie_with_others();
@@ -171,6 +174,8 @@ struct Builder<'t, 'a> {
     text: &'t str,
     tree: &'t Tree<'a>,
     meanings: &'t Meanings<'t, 'a>,
+    /// What its words mean that a `use` brings.
+    brought: &'t Brought,
     graph: Graph,
     /// For each node of the tree whether the text gives its value.
     fixed: Vec<bool>,
@@ -187,11 +192,17 @@ struct Builder<'t, 'a> {
 }
 
 impl<'t, 'a> Builder<'t, 'a> {
-    fn new(text: &'t str, tree: &'t Tree<'a>, meanings: &'t Meanings<'t, 'a>) -> Self {
+    fn new(
+        text: &'t str,
+        tree: &'t Tree<'a>,
+        meanings: &'t Meanings<'t, 'a>,
+        brought: &'t Brought,
+    ) -> Self {
         let mut out = Builder {
             text,
             tree,
             meanings,
+            brought,
             graph: Graph::default(),
             fixed: Vec::new(),
             known: Text::of(tree, meanings),
@@ -218,14 +229,13 @@ impl<'t, 'a> Builder<'t, 'a> {
                 Item::Leaf("_") => self.meanings.slot(node) == Slot::Word,
                 Item::Leaf(text) => match self.meanings.means(node) {
                     Meaning::Bound(binder) => self.known.is_a_definition(binder),
-                    Meaning::Free => !self.is_a_time(node, text),
+                    Meaning::Free => !is_a_time(self.meanings, node, text),
                     Meaning::Doubt => false,
                 },
                 Item::Seq { children, .. } => {
                     let builds = |head: &str| {
                         BUILDERS.contains(&head) && (head != "-" || children.len() == 2)
-                            || head.starts_with(char::is_uppercase)
-                                && !self.known.is_an_effect(head)
+                            || head.starts_with(char::is_uppercase) && !is_an_effect(head)
                     };
                     let is_a_value = match self.tree.call_of(node) {
                         Some(_) => self.meanings.form(node).is_some_and(builds),
@@ -236,11 +246,6 @@ impl<'t, 'a> Builder<'t, 'a> {
             };
         }
         fixed
-    }
-
-    /// Whether a leaf reads the time or a field of it, which is no name of a Control or a target there.
-    fn is_a_time(&self, node: usize, text: &str) -> bool {
-        TIMES.contains(&before_the_point(text)) && self.meanings.is_an_expression(node)
     }
 
     // The nodes.
@@ -747,7 +752,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                     },
                 }
             }
-            Meaning::Free if self.is_a_time(node, text) => {
+            Meaning::Free if is_a_time(self.meanings, node, text) => {
                 let name = before_the_point(text);
                 Gives::From {
                     end: End::Output(self.add(node, Kind::Source, name, Some(region))),
@@ -1380,11 +1385,12 @@ impl<'t, 'a> Builder<'t, 'a> {
         };
         let is_free = self.meanings.means(head) == Meaning::Free;
         let known = self.known.operator(self.meanings.means(head)).cloned();
-        let kind = match title {
+        // The form or the operator of the library that is called, if nothing of the program hides it.
+        let form = self.meanings.form(node);
+        let kind = match form {
             _ if known.as_ref().is_some_and(|known| known.effect) => Kind::Effect,
-            _ if !is_free => Kind::Call,
-            title if self.known.is_an_effect(title) => Kind::Effect,
-            title if reads_outside(tree, self.meanings, node, title) => Kind::Source,
+            Some(form) if is_an_effect(form) => Kind::Effect,
+            Some(form) if reads_outside(tree, self.meanings, node, form) => Kind::Source,
             _ => Kind::Call,
         };
         let out = self.add(node, kind, called, Some(region));
@@ -1400,11 +1406,14 @@ impl<'t, 'a> Builder<'t, 'a> {
             if SIGNS.contains(&title) {
                 takes = Takes::ByNumber;
             }
-        } else if is_free && takes_any_number(title) {
+        } else if form.is_some_and(takes_any_number) {
             takes = Takes::ByNumber;
             self.graph.nodes[out].takes_more = true;
-        } else if let Some(fields) = self.known.fields(title)
+        } else if form.is_none()
             && is_free
+            && let Some(fields) = (self.brought.cases)
+                .get(&tree.nodes()[head].range().start)
+                .or(self.known.fields(title))
         {
             // ENUM-05
             names.clone_from(fields);
