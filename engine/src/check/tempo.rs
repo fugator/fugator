@@ -7,6 +7,7 @@
 //! What goes into the body of a function by one call comes out of it at this call alone, so each place counts with the
 //! calls by which the number has come into the bodies around it.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::Checker;
@@ -693,14 +694,15 @@ impl Checker<'_, '_> {
                 {
                     continue;
                 }
-                if !products.contains_key(&times) {
-                    let places = following
-                        .arriving(times, Number::Fading, is_in)?
-                        .into_iter();
-                    let places = places.map(|(place, _)| place);
-                    products.insert(times, places.filter(|place| all.contains(place)).collect());
-                }
-                if !products[&times].contains(&held) {
+                let arrives = match products.entry(times) {
+                    Entry::Occupied(known) => known.into_mut(),
+                    Entry::Vacant(unknown) => {
+                        let places = following.arriving(times, Number::Fading, is_in)?;
+                        let places = places.into_iter().map(|(place, _)| place);
+                        unknown.insert(places.filter(|place| all.contains(place)).collect())
+                    }
+                };
+                if !arrives.contains(&held) {
                     continue;
                 }
                 for &factor in tree.children(times)[1..].iter().filter(|&&of| of != place) {
