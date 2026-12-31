@@ -3,8 +3,8 @@
 use crate::scope::Defined;
 use crate::{Texels, Value, compute};
 
-/// Whether every number in this value is finite. What has none counts as finite, and so does what a host or a network
-/// gets as a whole.
+/// Whether every number in this value is finite, also among the arguments of a message for an `OscOut`. What has none
+/// counts as finite.
 pub(crate) fn is_finite(value: &Value) -> bool {
     match value {
         Value::Float(x) => x.is_finite(),
@@ -41,8 +41,25 @@ pub(crate) fn is_finite(value: &Value) -> bool {
         // Its places are no numbers that a program counts with; it is taken as a whole (FINITE-06).
         | Value::Layout(_)
         | Value::ToWrite { .. }
-        | Value::OscMessage { .. }
         | Value::Medium(_) => true,
+        Value::OscMessage { arguments, .. } => arguments.iter().all(is_finite),
+    }
+}
+
+/// Whether a message for an `OscOut` lies in this value in which a number is not finite.
+pub(crate) fn has_a_message_that_is_not(value: &Value) -> bool {
+    let any = |values: &[Value]| values.iter().any(has_a_message_that_is_not);
+    match value {
+        Value::OscMessage { .. } => !is_finite(value),
+        Value::List(values)
+        | Value::Case {
+            payload: values, ..
+        } => any(values),
+        Value::Pair(parts) => any(&parts[..]),
+        Value::Map(entries) => entries.iter().any(|(_, of)| has_a_message_that_is_not(of)),
+        Value::Pool { places, .. } => places.iter().flatten().any(has_a_message_that_is_not),
+        Value::Record { fields, .. } => fields.iter().any(|(_, of)| has_a_message_that_is_not(of)),
+        _ => false,
     }
 }
 
@@ -87,9 +104,9 @@ pub(crate) fn has_a_finite_part(value: &Value) -> bool {
 }
 
 /// This value as a start value beside a guard: the neutral value for each part that is not finite (FINITE-15).
-pub(crate) fn as_a_start(value: Value, types: &[Defined]) -> Value {
+pub(crate) fn as_a_start(value: Value, types: &[Defined]) -> Result<Value, &'static str> {
     match is_finite(&value) {
-        true => value,
+        true => Ok(value),
         false => compute::a_start_of(&value, types),
     }
 }

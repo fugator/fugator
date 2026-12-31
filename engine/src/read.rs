@@ -157,6 +157,11 @@ impl<'a> Tree<'a> {
         self
     }
 
+    /// Whether this node stands in one of the values of a script.
+    pub(crate) fn is_in_a_value(&self, node: usize) -> bool {
+        self.values.first().is_some_and(|&first| node >= first)
+    }
+
     /// The values of a script.
     pub(crate) fn values(&self) -> &[usize] {
         &self.values
@@ -450,22 +455,27 @@ impl<'a> Tree<'a> {
         out
     }
 
-    /// The tree with these names in the place of what stands at these leaves.
+    /// The tree with these names in the place of what stands at these leaves. Of one that is a whole form its module sees
+    /// what it means.
     pub(crate) fn with_other_names<'b>(&'b self, names: &'b HashMap<usize, String>) -> Tree<'b> {
         self.of_these(&self.tops, |node| {
             let name = names.get(&node).map(String::as_str);
-            (name, self.nodes[node].marks)
+            let mut marks = self.nodes[node].marks;
+            if name.is_some() && self.tops.binary_search(&node).is_ok() {
+                marks.unseen = None;
+            }
+            (name, marks)
         })
     }
 
-    /// The tree with an operator of this name in the place of these forms on the top level.
-    pub(crate) fn with_nothing_in<'b>(&'b self, forms: &HashSet<usize>, name: &'b str) -> Tree<'b> {
+    /// The tree with an operator in the place of each of these forms on the top level, which has this name.
+    pub(crate) fn with_nothing_in<'b>(&'b self, forms: &HashMap<usize, &'b str>) -> Tree<'b> {
         let mut out = Tree::default();
         for &top in &self.tops {
-            if !forms.contains(&top) {
+            let Some(name) = forms.get(&top) else {
                 self.copy_to(&mut out, &[top], |node| (None, self.nodes[node].marks));
                 continue;
-            }
+            };
             let (line, from) = (self.nodes[top].line, self.nodes[top].from);
             let of = |bracket: Bracket| Item::Seq {
                 bracket,

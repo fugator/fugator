@@ -476,8 +476,9 @@ fn two_interfaces_can_change_places() {
     assert_ne!(ticks(&third(&other)), ticks(&first), "{other}");
 }
 
-/// SWAP-12, SWAP-70: an operator goes with the interface whose method it calls. So where two modules change what they hold,
-/// its call goes on behind the name of the other module, and behind that of the same one the swap would lose its cell.
+/// SWAP-04, SWAP-70: an operator goes with the interface whose method it calls. So where two modules change what they hold,
+/// its call goes on behind the name of the other module as if nothing had changed, and behind that of the same one, where
+/// it stands as it stood, with the method that is there now.
 #[test]
 fn an_operator_goes_with_the_interface_that_it_calls() {
     let module = |by: &str, more: &str| {
@@ -504,11 +505,12 @@ fn an_operator_goes_with_the_interface_that_it_calls() {
         ])
     };
     let first = program("x", [&one, &two]);
-    for of in ["y", "x"] {
-        let second = program(of, [&two, &one]);
-        let both = format!("{first}\n;; === swap 2\n{second}");
-        assert_eq!(ticks(&both), ticks(&first), "{second}");
-    }
+    let swapped = |second: &str| ticks(&format!("{first}\n;; === swap 2\n{second}"));
+    let changed = [two.as_str(), one.as_str()];
+    assert_eq!(swapped(&program("y", changed)), ticks(&first));
+    let other_method = swapped(&program("x", [&two, &two]));
+    assert_eq!(swapped(&program("x", changed)), other_method);
+    assert_ne!(other_method, ticks(&first));
 }
 
 /// MOD-21, SWAP-04, SWAP-05, SWAP-70: a call finds its state again whether the name of the operator stands behind a prefix or
@@ -617,6 +619,155 @@ fn a_text_in_quotes_is_no_name() {
     for (from, to) in [("a{0}", "a{1}"), ("a{haupt}", "a{teile}"), ("{0}", "")] {
         assert_eq!(swapped(from, to), swapped("a", "b"), "{from} {to}");
         assert_eq!(swapped(from, from), stays, "{from}");
+    }
+}
+
+/// SWAP-43, SWAP-71: where all copies of an operator become the one that stays, each call goes on with what it has counted,
+/// however many there were, in whichever order the modules stand and whichever stays.
+#[test]
+fn copies_that_become_one_keep_what_they_counted() {
+    let counter = "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))";
+    let names = ["a", "b", "c", "d"];
+    let program = |modules: &[&str], calls: &[&str]| {
+        let uses = modules.iter().map(|of| format!("(use {of} :as {of})\n"));
+        let calls = calls.iter().enumerate();
+        let calls: Vec<String> = calls
+            .map(|(k, of)| format!("({of}/zaehler {})", 10_i32.pow(k as u32)))
+            .collect();
+        let uses: String = uses.collect();
+        let root = format!("(module haupt)\n{uses}[{}]", calls.join(" "));
+        let held = modules.iter().map(|of| format!("(module {of})\n{counter}"));
+        let all: Vec<String> = std::iter::once(root).chain(held).collect();
+        block(&all.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    for many in 2..=names.len() {
+        for turned in [false, true] {
+            let mut copies = names[..many].to_vec();
+            if turned {
+                copies.reverse();
+            }
+            let first = program(&copies, &names[..many]);
+            let plain = ticks(&first);
+            for stays in &names[..many] {
+                let second = program(&[stays], &vec![*stays; many]);
+                let swapped = format!("{first}\n;; === swap 3\n{second}");
+                assert_eq!(ticks(&swapped), plain, "{swapped}");
+            }
+        }
+    }
+}
+
+/// SWAP-70, SWAP-71, EVERY-20: an `every-when` over an operator that is another one now runs again, and one over the same
+/// operator in another module does not, also where a copy of it stood in that module before.
+#[test]
+fn a_body_runs_again_only_where_its_operator_is_another_one() {
+    let module =
+        |name: &str, by: &str| format!("(module {name})\n(defop mal [(x Int)] -> Int (* {by} x))");
+    let program = |of: &str, modules: &[(&str, &str)]| {
+        let uses: String = modules
+            .iter()
+            .map(|(name, _)| format!("(use {name} :as {name})\n"))
+            .collect();
+        let root = format!(
+            "(module haupt)\n{uses}(let [t (+ (prev t 0) 1)] (every-when (= t 1) ({of}/mal t)))"
+        );
+        let held = modules.iter().map(|(name, by)| module(name, by));
+        let all: Vec<String> = std::iter::once(root).chain(held).collect();
+        block(&all.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let first = program("a", &[("a", "2"), ("b", "2")]);
+    let plain = ticks(&first);
+    let swapped = |second: &str| ticks(&format!("{first}\n;; === swap 3\n{second}"));
+    for (same, other) in [
+        (program("b", &[("b", "2")]), program("b", &[("b", "3")])),
+        (program("a", &[("a", "2")]), program("a", &[("a", "3")])),
+    ] {
+        assert_eq!(swapped(&same), plain, "{same}");
+        assert_ne!(swapped(&other), plain, "{other}");
+    }
+}
+
+/// SCORE-40, MOD-24: the words of a score lie in the module `time`, as others of the library do, so a program can define
+/// each of them itself, and its own meaning counts there.
+#[test]
+fn a_word_of_the_score_is_free_for_the_program() {
+    for word in [
+        "clip", "clips", "edit", "play", "record", "score", "score-at",
+    ] {
+        let of = |name: &str| {
+            ticks(&format!(
+                "(defop {name} [(x Int)] -> Int (* 2 x))\n({name} 21)"
+            ))
+        };
+        assert_eq!(of(word), of("eigen"), "{word}");
+    }
+    for word in ["Clip", "Edit", "Insert", "Remove", "Replace", "Score"] {
+        let of = |name: &str| {
+            ticks(&format!(
+                "(defrecord {name} (x Int))\n(let [e ({name} :x 21)] e.x)"
+            ))
+        };
+        assert_eq!(of(word), of("Eigen"), "{word}");
+    }
+}
+
+/// `72-sources`, MOD-24: in a line of a script a name that no module of the program gives is no value, wherever its prefix
+/// would point to; the program itself says what it says without that line, and nothing panics.
+#[test]
+fn a_line_with_a_name_of_a_module_that_is_not_there_is_refused() {
+    let program = |uses: &str, line: &str| {
+        let root = format!("{uses}\n(Control k :default 0.0)\n(control k)\n{line}");
+        block(&[&root, "(module b)\n(defop wert [] -> Float 8.0)"])
+    };
+    for uses in ["", "(use b)", "(use b :as x)"] {
+        for name in ["y/wert", "nirgends/wert", "b.c/wert"] {
+            let text = program(uses, &format!(";; @ 1 k ({name})"));
+            let read = Recording::of_block(&text, 5);
+            let answer = run(&Program::new(&text), &read);
+            assert!(
+                !matches!(answer, Outcome::Values { .. }),
+                "{text}: {answer:?}"
+            );
+            assert!(matches!(
+                run(&Program::new(&program(uses, "")), &Recording::ticks(5)),
+                Outcome::Values { .. }
+            ));
+        }
+    }
+}
+
+/// ADR-0133, MOD-30: behind `count` a word is the device of that name that the module sees, also where the program defines
+/// the name, but not where a `let` or a parameter binds it; and nowhere else.
+#[test]
+fn a_device_behind_count_comes_before_a_definition() {
+    let devices = [
+        "(Images NAME :folder \"bilder/\" :watch true)",
+        "(OscIn NAME :port 9000 :out [(e (Events Int))])",
+    ];
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => format!("{findings:?}"),
+        other => format!("{other:?}"),
+    };
+    for device in devices {
+        let module = format!("(module geraete)\n{}", device.replace("NAME", "klick"));
+        let program = |root: &str| block(&[&format!("(use geraete)\n{root}"), &module]);
+        let with = |name: &str, value: &str| {
+            found(&program(&format!("(defop {name} [] -> Int 1)\n{value}")))
+        };
+        assert_eq!(
+            with("klick", "(count klick)"),
+            with("eigen", "(count klick)")
+        );
+        assert_eq!(with("klick", "(klick)"), with("eigen", "(eigen)"));
+        for bound in [
+            "(let [NAME [1 2 3]] (count NAME))",
+            "(let [f (fn [NAME] (count NAME))] (f [1 2 3]))",
+            "(match (Some [1 2]) ((Some NAME) (count NAME)) ((None) 0))",
+        ] {
+            let [one, other] = ["klick", "eigen"].map(|name| bound.replace("NAME", name));
+            assert_eq!(with("klick", &one), with("eigen", &other), "{bound}");
+            assert_eq!(with("k", &one), with("k", &other), "{bound}");
+        }
     }
 }
 

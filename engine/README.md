@@ -84,9 +84,7 @@ checker says what is wrong with it and where none of its kind may be reached: in
 island, beside a `:resume` (E-FORM-03, E-NATIV-02, E-REIN-06, E-GPU-07, E-EXAKT-01, E-EXAKT-02, W-NATIV-01;
 `src/check/native.rs`, `src/check/gpu.rs`). The code itself it neither has nor runs. By NATIVE-37 and NATIVE-38
 each such operator would then be an `E-NATIV-01`; the model leaves that open, so the engine stops for `native
-operator` instead, after all other findings. Where a `defnative` in a chain that is written wrong stands in the body of an
-operator, the model takes its code for that of this operator (DEFOP-32), and the engine stops for `fault of the model`
-(#876). What the program defines under the name `defnative` is an operator like any other (NATIVE-23).
+operator` instead, after all other findings. What the program defines under the name `defnative` is an operator like any other (NATIVE-23).
 
 **Values that are missing.** In a tick an expression has a value or none (FAIL-01), and what needs one that lacks has
 none either (FAIL-02). Beside the column of a node its instance keeps in which lanes it is computed and has no value,
@@ -96,8 +94,8 @@ and no cell is written (FAIL-03 to FAIL-07), while the others go on. A `catch` r
 reader writes a `try` out as what it stands for (FAIL-22, FAIL-23). Which hints a program gets for it (FAIL-37 to
 FAIL-41), `src/check/failing.rs` finds with the types. In a kernel nothing lacks alone: one in which a hole stands, or
 which reaches one through what it calls or through a function that it gets as a value, has no value as a whole (GPU-20,
-`src/check/unfinished.rs`). Where such a function lies in another value, such as a `Some`, or can fail there, the model does
-not see it, and the engine stops for `fault of the model`.
+`src/check/unfinished.rs`). Which function lies in another value, such as a `Some`, neither the model nor the engine follows: where
+a body on the GPU can come to it, both stop (box `fn-flow`; `src/check/gpu.rs`).
 
 **Several cases.** The reader writes a `cond` out as the `if` in each other that it stands for (COND-04, COND-07), and
 notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Only what sees the cases side by side asks
@@ -383,7 +381,7 @@ which lists, records and cells hold like any other; there `points` gives the ver
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
-drawing. There is no pen yet.
+drawing. What a pen draws are such curves (SRC-04).
 
 A drawing stands like any other expression while nothing changes that it reads (INCR-06). Strokes with a function that
 reads the time, such as a `:grow`, are asked in each tick, cut up and placed; where all that their picture hangs on comes
@@ -827,54 +825,31 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
 - `hint for a swap` (#1281): one or two `Moved` that bring different values to one name which one expression had in the same
   tick, in two elements of a `for-each` or two calls of an operator. Neither stands further back than the other (SWAP-72);
-- `a repeat that never waits` (#1226): one way through a `repeat` never waits and another has a hole. The model finds nothing
-  there (STEP-25, FIND-18), and where the sequence takes that way, its tick has no end. The engine also stops where only the
-  run shows that a round has not waited;
+- `a clip with a function` (#1327): a `Clip` whose source is a `fn` (LINE-40 to LINE-55);
+- `a score as a value` (#1328): the score of a `Timeline` that a program records, plans and edits, with everything that is
+  named after it (SCORE-01 to SCORE-41);
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
-  `src/compute/swap/mod.rs`, `src/module.rs` and `src/scope/`. So it is
-  - at a swap that brings back a port with another type which was gone; that takes over the cell of an operator whose type
-    variable stands for another type now (SWAP-11), or of a `for-each` or an `every-when` whose value the model finds by its
-    content where the rules do not; where a name in the body of an operator is that of the operator, which the model takes
-    for bound there, too (SWAP-08, SWAP-10, #1097); where the model loses the function on which it hangs whether the body of
-    an `every-when` runs again, as behind a `Some`, or counts one that the body only holds (EVERY-20, EVERY-25; all #837;
-    `src/compute/swap/called.rs` follows them as the rules say); where such a body calls an operator more than once and a hint
-    names something in it for one of these calls only: the model compares the first call alone, so the engine stops where
-    only another one differs (SWAP-46, #1097); where, without `confirm`, fewer calls stand in a `fn`
-    of an operator with a branch and an `(entered?)` (FN-02, SWAP-34, #940); and where, of two definitions alike that
-    wander to other modules, one calls something else from then on, since the model lets the alphabet decide which of the
-    two keeps its state, or where an operator now has the name that a method had before its interface wandered (SWAP-70,
-    SWAP-71; both #1097);
+  `src/compute/swap/mod.rs` and `src/check/`. So it is
+  - at a swap that brings back a port with another type which was gone, or takes over the cell of a `for-each` or an
+    `every-when` whose value the model finds by its content where the rules do not; where a `fn` that a call hands on has only
+    got a name in the new version, which the model takes for a change of it (EVERY-20, EVERY-25, #1332;
+    `src/compute/swap/called.rs` follows it as the rules say); where the body of an `every-when` calls an operator more than
+    once and a hint names something in it for one of these calls only: the model compares the first call alone, so the engine stops where
+    only another one differs (SWAP-46, #1332); where a hint through one element would lose a value without a word (SWAP-51,
+    #1286); where, without `confirm`, fewer calls stand in a `fn` of an operator with a branch and an `(entered?)`
+    (FN-02, SWAP-34, #940); and where several copies of an operator wander, not each of them can be each of the new ones,
+    and that as many as can go on does not say which do: the model lets the alphabet decide it (SWAP-04, SWAP-71, #1332);
   - where two branches of an `xfade` run together that have no mean and that only a hole beside them keeps from being an
-    error (FADE-20, #940), where an entry of one keeps the weight 0 (FADE-33), and where a value that is not finite goes
-    into the cell of a name in a pattern of a `states` (FINITE-05; both #937);
-  - where two pools are one value, but only elements which are gone from them since had filled the places in another order,
-    at a line of a `states` with `:when` alone, or where one of them has lost a filled place with a swap, there and at a
-    `changed?` or a `debounce`: to the model they are two (STATES-16, STATE-06, INCR-41, #1097);
-  - where a type variable or a type parameter has the name of an own type (REC-13, TYPE-08), a method or a pattern the word
-    of a definition (REC-16, MATCH-02), and at a `cond` where what the model reads otherwise gives other findings: the
-    engine checks the program once more as the model reads it. Behind a word in a `cond` that is written wrong it reads what
-    stands in the call and not the call (FIND-09). In the condition of a later case it lets the conditions before that one
-    decide on the rate of an `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in another context
-    (INCR-38). And at a swap from the `if` in each other to a `cond` it takes the body of an `every-when` for one that has
-    nothing left to see where it has seen the last entry of only one of the two, such an `if` or what is around the `cond`
-    (COND-07, ENTER-08; all #752);
-  - at a line of a script in a module that the program does not reach, where its value names something that only this
-    module sees, something that neither it nor the module of the device sees, or something of the library where the root
-    defines that name as well: the model takes what the program has by that name (#734);
-  - where a function that can fail or that holds a hole comes into a GPU body in another value (GPU-18, GPU-20, #876); where
-    a whole number beside a hole becomes a `Float` only after the checks that wait for its type (TYPE-39), where a
-    `pulse-every` with a wrong number stands where no state may (EVERY-14, FIND-12), where the uses of a bare name
-    in the start value of a `prev`, in a Control or in the keys of a `Track` do not fit together (LIB-63), where a
-    definition has the name that a `texture` or a `count` reads as a source, or a `texture` or an `audio` as a
-    `Timeline` (ADR-0133), and where an island or a `Timeline` has the name of a Control and a number that this
-    computes, or that a cue or a preset sets, does not fit (FIND-02; all #1097); where, in a program of several modules,
-    the type parameter of an interface has the name of a definition that its module sees, or the enums of two modules have a
-    case of one name that begins with a small letter (E-NAME-02; both #1097); where the default of a
-    parameter leads to a call of its own operator, which the model follows also where that call gives the parameter: at a
-    list in a GPU body, at an `append` or a `:key` in a program with a `range` or a `bounded`, and at the value to which a
-    lamp falls back (DEFOP-33, FAIL-43, #1097); and where a raster has its size from an operator that is written wrong
-    (RASTER-24, FIND-12, #1001);
+    error (FADE-20, #940);
+  - where a type parameter has the name of a type (TYPE-08), a method or a pattern the word of a definition (REC-16,
+    MATCH-02), where a step of a `sequence` counts as a branch (ISLAND-37), and at a `cond` where what the model reads
+    otherwise gives other findings: the engine checks the program once more as the model reads it. Behind a word in a `cond`
+    that is written wrong it reads what stands in the call and not the call (FIND-09). In the condition of a later case it
+    lets the conditions before that one decide on the rate of an `(entered?)` that a `defop` reads, once it has come to a
+    call of that `defop` in another context (INCR-38). And at a swap from the `if` in each other to a `cond` it takes the
+    body of an `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two,
+    such an `if` or what is around the `cond` (COND-07, ENTER-08; all #752);
   - where a hole leaves open on which side a value lies, and the model finds an error that is one on this side alone
     (FIND-17); where a name is used with two types on the top level and a body that nobody calls fixed the first (GPU-82);
     in the body of a `for-each` that computes on the GPU, or may, and that the model takes for one on the CPU: the name of
@@ -884,12 +859,16 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     sends something and a hole of the program keeps the model from finding that (GPU-36); where something calls from outside
     a circle that goes through a form on the GPU, or one that an operator closes only through the default of a parameter
     and that is called by the name of a value, as the model takes both for small (INCR-15, INCR-18); and where the fade of
-    a cue gives no value (CUE-24; all #1016);
-  - at a name with two definitions (TYPE-36): where the model misses a repair because the line of a form that is gone is no
-    line of the program to it, and where an operator hides an interface of the library that the program defines, too
-    (MOD-30; both #1215);
-  - where the start value of an output of samples is `(silence)` and an island without samples needs it, and where a
-    reader of a microphone has a start value of its own that is not silent (FILE-19, PORT-09, #1026).
+    a cue gives no value (CUE-24; all #1332);
+  - where beside an error a call that is not known to fit hands on a function that holds itself, and the model takes more
+    functions for some that a body on the GPU calls (GPU-41, #1332);
+  - where a type holds itself through one of two cases that have one name (TYPE-11), a word names an island and a definition
+    of a module that this one does not see (MOD-23), the program defines the word with which a declaration begins (DEFOP-08,
+    MOD-30), an output of an island is called like an island that every program has (PORT-36), a Control is read beside an
+    island called `show` (PORT-26), a finding stands at a name in a start value that a `:reset` repeats (PREV-15), or an own
+    sign takes a type whose name ends with a `/` (MOD-24; all #1332);
+  - where a function would heal a hole and its parameters need different types, for the model tries one type for all of them
+    (TYPE-35).
 
 In the list of what is unfinished the engine stops for these reasons only at what it does not know: a program with such a
 part has no list, and one with a fault of the model at a hole says that at this hole.
@@ -1073,9 +1052,11 @@ src/serial/           a serial port: lines of text come in and go out; how each 
 src/beside.rs         the devices of one kind that are open beside a program, and when each is tried again
 src/midi.rs           what is played on a `MidiIn`, what the controls of a desk say, and what a `MidiOut` plays
 src/camera.rs         the pictures of a `Camera`
+src/ndi.rs            the pictures that come in and go out over NDI
 src/inlet.rs          what happens at a window waits here for the program that performs
 src/keys.rs           what a `Keyboard` hears of the keys of a window
 src/touch.rs          what a `Touch` hears of the fingers on its picture
+src/pen.rs            what the mouse draws, as pieces of the strokes of a `Pen`
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -1103,6 +1084,7 @@ src/sampled.rs        the samples that islands in the clock of samples give to t
 src/pan.rs            how loud a sound or a sample is on the left and on the right where `pan` puts it
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/audio.rs          the outputs for sound and the microphones of a program that plays
+src/timecode.rs       where a show is that follows a timecode; src/timecode/ reads LTC and MIDI timecode
 src/level.rs          how loud it is at a microphone in each tick of `show`
 src/heard.rs          the samples of a microphone for the islands in the clock of samples
 src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
@@ -1196,7 +1178,8 @@ Beside them:
   `scope/unknown.rs` reads a form that is not written as it must be, or that nobody knows, as a hole.
 - `scope/purity.rs` finds where state arises over the calls, `scope/eager.rs` which bindings are computed
   though nobody reads them, `scope/small.rs` what is small and what stands from tick to tick (INCR-15 to
-  INCR-21), and `scope/rates.rs` how often what an expression reads may change (INCR-13, INCR-28).
+  INCR-21), and `scope/rates.rs` how often what an expression reads may change (INCR-13, INCR-28). Both ask
+  `check/sides.rs` which functions run on the CPU and which in the body of a picture (INCR-43).
 - `check/types.rs` holds the types, `check/waiting.rs` the checks that wait for a type, `check/swap.rs` the
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
 - `compute/mod.rs` goes over the nodes, one after the other, and `compute/ahead.rs` computes before that what it can of a
@@ -1370,8 +1353,9 @@ A version that cannot take the place of the one that plays changes nothing of th
   reaches stops no program, whatever is in it. When one of them is saved, a program that plays goes on as the new version,
   as with its other files. Where a file of the program is gone or empty, as while it is saved, the version that plays goes
   on for a second, before another module of its name may come instead.
-- `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
-  which nobody names a size.
+- `--size` is the size of reference of `main` (RASTER-16). Where `main` writes to an `NdiOut` first, the rule takes
+  the `:size` of that one, and the engine does not: whoever wants it names it here, too. Without `--size` a program is
+  computed as one of which nobody names a size.
 - The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one
   of a `Venue`. It stays until another one is given (DEVICE-63), also over a swap; of several outputs it is
   that of the one which was given something first. A program that gives none shows the value of `main`, also after a
@@ -1575,7 +1559,13 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   before, and `0.25` without its beginning is `25` (PLUG-10). So a board that says once how it is, and then only what
   changes, waits that long before it does. What the port does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
   than one line, does not go out, and the command says so once.
-- What a `Pen` does the engine does not see; it comes in as lines.
+- A `Pen` is there in a window, too (`src/pen.rs`), and draws with the mouse (SRC-30), also one that
+  names a `:device` (SRC-32): the engine opens no tablet yet, so `ok?` is false (SRC-35). What the left button draws on the picture
+  comes in pieces of 100 milliseconds, each a `Committed` of its own with the `StrokeId` of its stroke (SRC-05), the
+  last one when the button goes up. Each is fitted with the tolerance of `:fit` (SRC-27), and without one with a thousandth of
+  the height of the world, half a texel of a picture that is 1080 high. Every point has the pressure 0.5 and the tilt
+  (0, 0) (SRC-31), and every stroke the width 0.008. Both numbers stand in SRC-36 and SRC-37 (ADR-0190). Where a
+  point is counts in the world, as with a finger (SRC-26).
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
   one says what happens to its keys (`src/keys.rs`). A command has none. It is number 0 of its kind, and so is the touch
   screen (PLUG-04).
@@ -1583,7 +1573,7 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   other one gets as long as the version performs, and where it is counts in the world of the camera without options
   (DEVICE-33): the middle of the picture is (0, 0), and its height goes from -1 to 1. With `:output` only the picture of
   that output counts, without it whichever the window shows (PLUG-07).
-- An `AudioIn`, a `MidiIn`, a `MidiOut` and a `Camera` are there where the command knows the devices of the computer, as
+- An `AudioIn`, a `MidiIn`, a `MidiOut`, a `Camera` and a `Timecode` are there where the command knows the devices of the computer, as
   `fugator-media` does (see "Pictures, films and sound"). One that is not there, or goes, is gone for the program, and
   every second the engine looks for it, or every half minute where it did not answer at all.
 - What stands behind the `:device` of each of them is read in `src/named.rs`: a text means the devices of just this name,
@@ -1610,11 +1600,36 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   says a little late that it is gone, so what ended in the last half second before counts as lost, too; a note that did
   end in time then gets a second `NoteOff`, which does nothing.
   Only the tests have pulled out one so far, and theirs is made up.
+- **A timecode** (`src/timecode.rs`). With `:source :ltc` a `Timecode` hears one channel of an input for sound, which
+  `:channel` counts from 1 (TC-12), with `:source :mtc` the instruments that `:device` means, or whichever sends first
+  (TC-25). The part for it, [media/](media/README.md), brings samples and messages, each with the moment at which it was
+  there; what they name is read here (`src/timecode/ltc.rs`, `mtc.rs`).
+  - For each picture that counts the program gets a `ClockReading` with the next tick of `show`: where the tape is at the
+    begin of that tick, and how fast it goes on (`src/timecode/follow.rs`, TC-02 to TC-04, TC-18 to TC-23). A tape runs on
+    while its picture is being read, and that time is counted in, so the show does not lag behind by it. How long a sound
+    takes until the system hands it on, some milliseconds, is not.
+  - LTC does not say how many pictures a second has. The engine sees it at the end of the first second and takes it from
+    the speed until then. So a tape that runs much too slowly may be some hundredths of a second off for the first two or
+    three seconds (TC-17).
+  - MIDI names a time only for every second picture, and so all that is said of three pictures holds for six there. A
+    message for a whole time counts at once (TC-24).
+  - LTC that repeats a picture is noticed only once that has been read again. The show is then more than two pictures ahead
+    and goes back to it (TC-19), by some hundredths of a second. Most devices are silent in a pause.
+  - Where a `Timecode` is opened again, it goes on from what the program was told last (TC-18).
+  - The recording holds each `ClockReading`, 24 to 30 lines in a second with LTC and half as many with MIDI, and so `run` gives the same places (ZS-10).
 - **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
   a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
   line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
   `run` gives each tick with the same `ready?`, but not what a program computes from the picture (PLUG-17). Where a
   program gives `generate`, `pixels` or `rgba` a meaning of its own, no line can stand there, and no picture comes in.
+- **NDI** (`src/ndi.rs`). An `NdiIn` and an `NdiOut` are there where the command reaches NDI, as `fugator-media` does
+  ([media/](media/README.md), "NDI"). What a source sends comes in as from a camera, but with its opacity (NDI-07), and a
+  recording has a transparent picture in its place (NDI-08). What the program gives an `NdiOut` goes out as it is,
+  transparent where it is transparent, also where nobody looks at the pictures of `play`. It is no screen of the show: a
+  window shows it only as long as nothing else is there to be seen, neither the value nor another output, and no
+  projector is offered it (NDI-09). One whose `:size` is beyond every raster is gone, and `play` says so. Under
+  `Panic` (NDI-17) and before the first picture (NDI-16) it is transparent, and in every mode the last picture stays. The
+  engine stops at `:fallback` there (`fallback`). NDI® is a registered trademark of Vizrt NDI AB, <https://ndi.video>.
 - A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06). So each is gone
   in the beginning, as is a `Keyboard` or a `Touch` without a window or an instrument at a command that knows none, and
   the command says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as
@@ -1777,8 +1792,8 @@ something sets it.
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
 without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them,
-plays what the program gives to an `AudioOut`, hears what an `AudioIn` does, and opens the instruments for MIDI and the
-cameras. What the engine does with them is the same for whoever reads them:
+plays what the program gives to an `AudioOut`, hears what an `AudioIn` does, opens the instruments for MIDI and the
+cameras, and reaches NDI. What the engine does with them is the same for whoever reads them:
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
@@ -1846,7 +1861,7 @@ cameras. What the engine does with them is the same for whoever reads them:
   camera, and `run` gives of it what the program makes of silence. With `:read :all` it brings no events, there as here,
   as nobody sends a sample (PORT-03).
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound, microphone, instrument and camera, which device it is and how it goes.
+  each output for sound, microphone, instrument, camera, timecode and device for NDI, which one it is and how it goes.
 
 #### On several computers
 
@@ -1912,7 +1927,7 @@ fugator play --follow 192.168.0.10 pictures/
   gives another figure, also because a picture beside it is missing, the figure is not shown there.
 - **Not there.** The picture of a camera and what a microphone hears do not reach the followers, which the leader says
   once: as if nothing came from them. When the leader fails, no other computer takes its place. What someone does with
-  keys and fingers in the window of a follower counts nowhere.
+  keys, fingers and the mouse on the picture in the window of a follower counts nowhere.
 - **Whoever is in the network** can follow without being asked, gets the text of the program and can turn its
   Controls. Use it only in a network of your own. Without `--lead` no port is open. It is 7341, or the one that
   `--port` names, and the firewall of the leader has to let it through; Windows asks at the first time.

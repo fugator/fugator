@@ -28,9 +28,9 @@ const MOST_FINDINGS: usize = 10_000;
 const INSTANCES: &str = "instances";
 
 /// The forms that read something of their surroundings (PORT-22, RAND-07).
-const READERS: [&str; 11] = [
+const READERS: [&str; 12] = [
     "port", "control", "stored", "fired?", "random", "random2", "random3", "new-id", "ok?",
-    "ready?", "age",
+    "ready?", "age", "position",
 ];
 
 /// The forms that act (PORT-22).
@@ -144,6 +144,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 ..
             } => 0,
             Role::Prev { .. } | Role::EveryWhen { .. } => 1,
+            // The bare name of a `pulse-every` ([`Walk::pulse_call`]).
+            Role::Apart(_) if self.tree.head(node) == Some("pulse-every") => 1,
             role => role.cells(),
         }
     }

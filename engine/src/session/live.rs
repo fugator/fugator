@@ -853,7 +853,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 | Incoming::Says(name, _)
                 | Incoming::Turns(name, ..)
                 | Incoming::Picture(name, _)
-                | Incoming::Held(name, _) => is_opened_anew(name),
+                | Incoming::Held(name, _)
+                | Incoming::Draws(name, _) => is_opened_anew(name),
                 Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming
@@ -1680,7 +1681,7 @@ impl Version<'_> {
 
     fn picture_outputs(&self) -> Vec<String> {
         let sinks = self.scoped.outside.sinks.iter();
-        let pictures = sinks.filter(|of| of.shows == Shows::Picture);
+        let pictures = sinks.filter(|of| of.shows.is_a_picture());
         pictures.map(|of| of.name.clone()).collect()
     }
 

@@ -105,7 +105,7 @@ use crate::effect::Goal;
 use crate::healed::Named;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
-use crate::library::{Generic, Input, Noise, Vector, case_of_a_note};
+use crate::library::{Generic, Input, Noise, Vector, case_of_an_input};
 use crate::medium::Look;
 use crate::module::{self, Modules};
 use crate::native::{CODE, DEFNATIVE, Native};
@@ -139,7 +139,7 @@ pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, Parts, Spelling};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
-pub(crate) use small::Small;
+pub(crate) use small::{OfTypes, Small};
 pub(crate) use source::declared_name;
 pub(crate) use states::{Line, Timing};
 pub(crate) use stay::{Stay, Stays, stays};
@@ -812,6 +812,15 @@ impl Use {
     }
 }
 
+/// What a place says of the type of a value that is computed for it.
+#[derive(Clone, Debug)]
+pub(crate) enum OfAValue {
+    /// It has this type.
+    Is(Declared),
+    /// What the value leaves open of its type, as `(None)` and `[]` do, this one says (PORT-17).
+    Says(Declared),
+}
+
 /// A program of which the engine lacks no part, with its names resolved.
 #[derive(Debug)]
 pub(crate) struct Scoped {
@@ -838,8 +847,6 @@ pub(crate) struct Scoped {
     /// The same with each form that is not written as it must be, or that uses the name of a definition that is not: there it
     /// is not settled either what the program computes (FIND-12).
     pub(crate) unsettled: Vec<usize>,
-    /// Whether the model reads an interface in another way than the rules say, so that it knows less of the types.
-    pub(crate) misreads_an_interface: bool,
     /// The lines of the instances and of the `derive`s after which another module gives the same (MOD-50).
     pub(crate) given_in_two_modules: Vec<u32>,
     /// The names that are like a hole wherever they stand (FIND-12, TYPE-33), and whether an expression can mean one: it
@@ -882,6 +889,8 @@ pub(crate) struct Scoped {
     of_holes: HashMap<usize, bool>,
     /// Where the definitions give the names that two of them have, for each such name.
     pub(crate) doubled: Vec<Vec<Named>>,
+    /// The words that mean a name which two `use` bring (MOD-12).
+    pub(crate) brought_twice: Vec<usize>,
     /// For each name that is like a hole the first operator with it in the text.
     first_operators: HashMap<String, usize>,
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
@@ -951,8 +960,8 @@ pub(crate) struct Scoped {
     pub(crate) fonts: HashMap<usize, Option<usize>>,
     /// The fonts that whoever runs the program has.
     pub(crate) faces: Faces,
-    /// The type of the value that stands behind the program, where the place for which it is computed says it.
-    pub(crate) of_a_value: Option<Declared>,
+    /// What the place says for which the value that stands behind the program is computed.
+    pub(crate) of_a_value: Option<OfAValue>,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -961,7 +970,7 @@ pub(crate) struct Scoped {
     /// none.
     may_be_on_the_gpu: Vec<bool>,
     /// The pools on the GPU over which a `for-each` runs and that have no type, as their name is wrong itself, where only
-    /// more than the name shows the side: the model takes these for pools on the CPU (#1016).
+    /// more than the name shows the side: the model takes these for pools on the CPU (#1332).
     pub(crate) missed_pools: HashSet<usize>,
     /// What each `for-each` goes over of which the text alone does not say whether its body computes on the GPU, with the
     /// nodes of that body. One over a pool there or here, or over a list, is not among them.
@@ -1136,8 +1145,17 @@ impl Scoped {
         }
     }
 
-    /// Whether nobody knows what this expression gives: a hole, a form that is like one, or a name that nothing binds.
+    /// Whether nobody knows what collection this expression gives: a hole, a form that is like one, a name that nothing binds,
+    /// or a leaf that is wrong wherever a collection stands.
     pub(crate) fn is_known_by_nobody(&self, tree: &Tree<'_>, node: usize) -> bool {
+        let is_no_name = |text| !matches!(leaf::kind(text), Kind::Name | Kind::FieldPath);
+        tree.leaf(node).is_some_and(is_no_name)
+            || self.is_a_written_hole(tree, node)
+            || self.is_unheard_of(tree, node)
+    }
+
+    /// The same without such a leaf.
+    pub(crate) fn is_unheard_of(&self, tree: &Tree<'_>, node: usize) -> bool {
         match self.roles[node] {
             Role::Hole { .. } => {
                 let text = tree.leaf(node);
@@ -1189,6 +1207,11 @@ impl Scoped {
         let text = tree.leaf(node).or_else(|| tree.head(node));
         matches!(self.roles[node], Role::Hole { .. })
             && text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
+    }
+
+    /// Whether this is a `_`, or a call with one at its head, which may give anything as well (HOLE-03).
+    pub(crate) fn is_of_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
+        tree.is_blank(node) || self.is_a_written_hole(tree, node)
     }
 
     /// Whether any expression may come into a hole of the program: not at the head of a call, where it becomes an operator
@@ -1565,6 +1588,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // A declaration: a call on the top level whose head begins with a capital letter (TICK-05).
         if tree.tops().binary_search(&node).is_ok() && leaf::begins_with_a_capital(head) {
+            // An operator, but what one is there, no rule says.
+            if self.is_made(node, head) {
+                self.open_at(node, part::LIBRARY);
+                return self.children(node, &children[1..], context);
+            }
             return self.declaration(node, head, children, context);
         }
         match head {
@@ -1632,7 +1660,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "control" => self.control_form(node, children, context),
             "fired?" => self.fired_form(node, children),
             "merge" => self.merge_form(node, &children[1..], context),
-            "ok?" | "ready?" | "age" => self.status_form(node, head, children),
+            "ok?" | "ready?" | "age" | "position" => self.status_form(node, head, children),
             "texture" | "audio" | "ended?" | "duration" | "count" | "file" | "model"
                 if self.look_form(node, head, children, context).is_some() => {}
             "silence" => self.silence_form(node, children, context),
@@ -1660,6 +1688,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let mut words = children.iter().filter_map(|&word| self.tree.keyword(word));
                 if is_a_file && words.any(|word| word == ":else") {
                     self.unstated_at(node, part::LIBRARY);
+                }
+                // The type of the record with this name is known to nobody here (MODEL-12).
+                if head == "Model" {
+                    return self.nobody_knows_its_type(node, part::LIBRARY);
                 }
                 self.hole(node, part::LIBRARY);
             }
@@ -1696,7 +1728,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// what a key of a piano does (DEVICE-38).
     fn case_of_the_library(&self, name: &str) -> Option<(usize, usize)> {
         let of_a_weekday = civil::weekday(name).map(|case| (self.out.weekday, case));
-        of_a_weekday.or_else(|| Some((self.out.input(Input::NoteEvent), case_of_a_note(name)?)))
+        of_a_weekday.or_else(|| case_of_an_input(name).map(|(of, case)| (self.out.input(of), case)))
     }
 
     fn children(&mut self, node: usize, children: &[usize], context: Context) {
@@ -1762,7 +1794,7 @@ fn means_nothing(tree: &Tree<'_>, node: usize) -> bool {
 fn is_built_by_the_library(name: &str) -> bool {
     name == "Error"
         || civil::weekday(name).is_some()
-        || case_of_a_note(name).is_some()
+        || case_of_an_input(name).is_some()
         || Input::record(name).is_some()
         || Generic::of(name).is_some_and(|of| of.case().is_some())
 }
@@ -1871,7 +1903,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 lacks_an_output: false,
                 may_show: Vec::new(),
                 unsettled: Vec::new(),
-                misreads_an_interface: false,
                 given_in_two_modules: Vec::new(),
                 like_holes: HashMap::new(),
                 of_types: Vec::new(),
@@ -1896,6 +1927,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 holes: HashSet::new(),
                 of_holes: HashMap::new(),
                 doubled: Vec::new(),
+                brought_twice: Vec::new(),
                 first_operators: HashMap::new(),
                 rewrites: HashSet::new(),
                 bare: Vec::new(),

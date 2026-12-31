@@ -293,24 +293,48 @@ impl<L> Drop for Listener<L> {
     }
 }
 
+/// What a message says that has come from one of this number; none for one that nobody needs.
+fn read(message: &[u8], from: u32, at: Instant) -> Option<Midi> {
+    match *message {
+        [0xF1, says] => Some(Midi::Quarter { from, says, at }),
+        // For all devices or for this one, a whole time at once (MIDI Time Code, RP-004/008).
+        [0xF0, 0x7F, _, 1, 1, hours, minutes, seconds, picture, 0xF7] => {
+            let says = [hours, minutes, seconds, picture];
+            Some(Midi::Whole { from, says, at })
+        }
+        [0xF0, ..] => None,
+        [a, b, c] => {
+            let bytes = [a, b, c];
+            Some(Midi::Message { from, bytes })
+        }
+        _ => None,
+    }
+}
+
 /// All of them hear this.
-fn all_hear(ears: &Ears, bytes: [u8; 3]) {
+fn all_hear(ears: &Ears, message: &[u8]) {
+    let now = Instant::now();
     for Ear { from, hears } in locked(ears).iter().map(|ear| &**ear) {
-        // Who does not listen any more is about to go.
-        let _ = hears.send(Midi::Message { from: *from, bytes });
+        if let Some(says) = read(message, *from, now) {
+            // Who does not listen any more is about to go.
+            let _ = hears.send(says);
+        }
     }
 }
 
 static OPEN: Common<MidiInputConnection<()>> = Common(Mutex::new(Vec::new()));
 
 /// The devices of this computer.
-struct Computer(MidiInput);
+struct Computer {
+    input: MidiInput,
+    with_times: bool,
+}
 
 impl Computer {
-    fn new() -> Result<Computer, String> {
+    fn new(with_times: bool) -> Result<Computer, String> {
         is_there()?;
         let input = MidiInput::new(OURS).map_err(|problem| problem.to_string())?;
-        Ok(Computer(input))
+        Ok(Computer { input, with_times })
     }
 }
 
@@ -318,26 +342,32 @@ impl Desk for Computer {
     type Link = Listener<MidiInputConnection<()>>;
 
     fn there(&self) -> Result<Vec<Port>, String> {
-        let ports = self.0.ports().into_iter().filter_map(|port| {
+        let ports = self.input.ports().into_iter().filter_map(|port| {
             Some(Port {
                 id: port.id(),
-                name: self.0.port_name(&port).ok()?,
+                name: self.input.port_name(&port).ok()?,
             })
         });
         Ok(ports.collect())
     }
 
     fn listens(&self, to: &Port, from: u32, hears: Sender<Midi>) -> Result<Self::Link, String> {
-        OPEN.listens(&to.id, Ear { from, hears }, |ears| {
+        // A whole time is a message of any length, and where such a one breaks off, nothing more comes on Linux until the end
+        // of the next. So there who needs none listens for himself, and elsewhere a device may be open only once.
+        let ignores = match cfg!(target_os = "linux") && !self.with_times {
+            true => Ignore::All,
+            false => Ignore::ActiveSense,
+        };
+        let id = match ignores {
+            Ignore::All => format!("{} without times", to.id),
+            _ => to.id.clone(),
+        };
+        OPEN.listens(&id, Ear { from, hears }, |ears| {
             // One of them has one device.
             let mut input = MidiInput::new(OURS).map_err(|problem| problem.to_string())?;
-            input.ignore(Ignore::All);
+            input.ignore(ignores);
             let port = input.find_port_by_id(&to.id).ok_or("it is gone")?;
-            let hears = move |_: u64, message: &[u8], (): &mut ()| {
-                if let Ok(bytes) = message.try_into() {
-                    all_hear(&ears, bytes);
-                }
-            };
+            let hears = move |_: u64, message: &[u8], (): &mut ()| all_hear(&ears, message);
             let link = input.connect(&port, OURS, hears, ());
             link.map_err(|problem| refusal(problem.kind()))
         })
@@ -373,15 +403,18 @@ struct Played {
     held: Held,
 }
 
-/// Opens the instruments that a program means, or all.
-pub(crate) fn is_played_on(named: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+/// Opens the instruments that a program means, or all, for one that listens for a timecode or not.
+pub(crate) fn is_played_on(
+    named: Option<&Named>,
+    with_times: bool,
+) -> Result<Box<dyn Instruments>, String> {
     let named = named.cloned();
     let (hears, heard) = channel();
     let (closes, over) = channel::<()>();
     let (problem, says) = (Problem::default(), Arc::<Mutex<String>>::default());
     let [first, now] = [(); 2].map(|()| Arc::clone(&says));
     let opens = move || {
-        let mut open = Open::of(Computer::new()?, named, hears);
+        let mut open = Open::of(Computer::new(with_times)?, named, hears);
         open.looks(true)?;
         let says = open.says();
         locked(&first).clone_from(&says);
@@ -679,7 +712,7 @@ mod tests {
         }
 
         fn plays(&self, note: u8) {
-            all_hear(&locked(&self.ears), [0x90, note, 1]);
+            all_hear(&locked(&self.ears), &[0x90, note, 1]);
         }
     }
 
@@ -733,6 +766,29 @@ mod tests {
         assert!(third.is_ok());
         single.plays(62);
         assert_eq!(heard(&third_hears), [note(2, 62)]);
+    }
+
+    /// Of all that an instrument sends, notes, controls and timecode count.
+    #[test]
+    fn a_timecode_is_heard_beside_the_notes() {
+        let at = Instant::now();
+        let heard = |message: &[u8]| read(message, 3, at);
+        assert_eq!(heard(&[0x90, 60, 1]), Some(note(3, 60)));
+        let (from, says) = (3, 0x17);
+        assert_eq!(heard(&[0xF1, says]), Some(Midi::Quarter { from, says, at }));
+        let says = [97, 2, 3, 4];
+        let whole = [0xF0, 0x7F, 0x7F, 1, 1, 97, 2, 3, 4, 0xF7];
+        assert_eq!(heard(&whole), Some(Midi::Whole { from, says, at }));
+        for other in [
+            &[0xF8][..],
+            &[0xFE],
+            &[0xF0, 1, 0xF7],
+            &whole[..9],
+            &[0xC0, 5],
+            &[],
+        ] {
+            assert_eq!(heard(other), None);
+        }
     }
 
     /// A device whose driver does not answer keeps nobody from another one.

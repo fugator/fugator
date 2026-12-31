@@ -184,6 +184,11 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
+    /// Whether a name with a capital letter that nobody knows stands in it (TYPE-09).
+    pub(super) fn names_an_unknown(&self) -> bool {
+        self.unknown.is_some()
+    }
+
     /// Whether the model knows a type here that the engine lacks. That is no reason to stop any more then.
     pub(super) fn drops_what_the_engine_lacks(&mut self) -> bool {
         self.lacks.take().is_some()
@@ -767,10 +772,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         if leaf::begins_small(name)
             && let Some(variables) = &mut reading.variables
         {
-            // A type of the program may not have such a name (REC-13); the model takes the variable for it all the same.
-            if self.definitions.types.contains_key(name) {
-                reading.lacks.get_or_insert((node, part::FAULT));
-            }
             let known = variables.iter().position(|of| *of == name);
             let number = known.unwrap_or(variables.len());
             if known.is_none() {
@@ -800,7 +801,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             reading.bare.push((geometry, node));
             return Declared::Untyped;
         }
-        if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
+        if part::is_of_a_score(name) {
+            reading.lacks.get_or_insert((node, part::SCORE));
+        } else if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
             reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
@@ -823,7 +826,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             return false;
         }
         let may_be_one = leaf::begins_with_a_capital(head);
-        if may_be_one {
+        if part::is_of_a_score(head) {
+            reading.lacks.get_or_insert((node, part::SCORE));
+        } else if may_be_one {
             reading.unknown.get_or_insert(node);
         }
         may_be_one
@@ -934,7 +939,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.defined.push(node);
         let word = children.first().copied().unwrap_or(node);
         let name = module::without_fields(self.leaf(word).expect("a name"));
-        if let Some(&has_two) = self.definitions.holes.get(name) {
+        let has_two = self.definitions.holes.get(name).copied();
+        let has_two = has_two.or(self.is_brought_twice(word).then_some(true));
+        if let Some(has_two) = has_two {
             self.out.of_holes.insert(node, has_two);
         }
         match (meaning, children) {

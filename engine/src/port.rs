@@ -20,9 +20,8 @@ use crate::check;
 use crate::civil::Setting;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::{self, Costs, Glances, Side};
-use crate::device::{self, CAMERA_FILL, CONTENT, Declaration, Sink, Sounding};
+use crate::device::{self, CAMERA_FILL, CLOCK, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
-use crate::finite::is_finite;
 use crate::heard::Heard;
 use crate::island::{Clock, Island, Lapse, Limit, Moment};
 use crate::journal::{Answer, Asked, Book, Known, Told};
@@ -35,6 +34,7 @@ use crate::scope::{Declared, Scoped, Spelling, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
+use crate::timecode;
 use crate::timeline::Timeline;
 use crate::{Events, Value};
 
@@ -90,9 +90,6 @@ pub(crate) struct Entry {
     pub(crate) events: bool,
     /// It gives events, but names not one type for them: what `(Events Int Int)` is, only the library knows.
     pub(crate) is_unread: bool,
-    /// An input that reads what a pen delivers and names it so, of which the checker knows only that it is events
-    /// (SRC-03).
-    pub(crate) is_of_a_pen: bool,
     /// What stands after `:from`.
     pub(crate) from: Option<usize>,
     pub(crate) init: Option<usize>,
@@ -121,7 +118,6 @@ impl Entry {
             declared: Declared::Untyped,
             events: false,
             is_unread: false,
-            is_of_a_pen: false,
             from: None,
             init: Some(start),
             options: Options::default(),
@@ -943,7 +939,7 @@ fn may_wait_at_main(
     let types = &sides[1].scoped.types;
     if is_open == [false, false] {
         let is_the_same = match nodes {
-            [Some(was), Some(is)] => compute::same_type(sides, [was, is], false)?,
+            [Some(was), Some(is)] => compute::same_type(sides, [was, is])?,
             // A send that stands in a hole says no type.
             [was, is] => was == is,
         };
@@ -951,29 +947,18 @@ fn may_wait_at_main(
         let Some(now) = now.filter(|_| is_the_same && is_read_there) else {
             return Ok(is_the_same);
         };
-        let values = letters.iter().map(|letter| &*letter.value);
-        let others: Vec<&Value> = values
-            .filter(|value| !now.is_type_of_any(value, types))
-            .collect();
-        return match others[..] {
-            [] => Ok(true),
-            _ if others
-                .iter()
-                .any(|value| now.is_known_as_another(value, types)) =>
-            {
-                Ok(false)
+        // One whose type nobody knows was never at an output that is open: it has the type of its port.
+        for value in letters.iter().map(|letter| &letter.value) {
+            if !now.is_type_of_any(value, types) && Declared::of_value(value, types)?.is_some() {
+                return Ok(false);
             }
-            // The model lets a value of another type pass where it does not know the type of the port.
-            _ => Err(FAULT),
-        };
-    }
-    if !is_read_there {
+        }
         return Ok(true);
     }
     let was_read = old
         .output("main", &from.name)
         .is_some_and(|k| is_read(old, k));
-    if is_open[0] && !was_read {
+    if is_read_there && is_open[0] && !was_read {
         return Ok(false);
     }
     let mut kinds: Vec<Declared> = Vec::new();
@@ -984,6 +969,9 @@ fn may_wait_at_main(
         if !kinds.contains(&kind) {
             kinds.push(kind);
         }
+    }
+    if !is_read_there {
+        return Ok(true);
     }
     let Side { tree, scoped, .. } = sides[1];
     for kind in &kinds {
@@ -1046,7 +1034,7 @@ impl Post {
             };
             // Here the model does not say what the type is, or not that it is another one.
             let types = types.filter(|&types| !compute::is_one_open(sides, types));
-            match types.map(|types| compute::same_type(sides, types, false)) {
+            match types.map(|types| compute::same_type(sides, types)) {
                 Some(same) if from.events == to.events => match same? {
                     true => {}
                     false => return Err(SHAPES),
@@ -1843,35 +1831,6 @@ impl Turn<'_> {
         }
     }
 
-    /// Whether the model takes this start value where the reader has one of its own. The port of a microphone carries a
-    /// sound to it and the reader has samples (FILE-19): it takes only silence, or a value that is not finite, for which
-    /// silence stands (FINITE-18).
-    pub(crate) fn hears(
-        &self,
-        scoped: &Scoped,
-        read: &Read,
-        start: &Column,
-    ) -> Result<(), &'static str> {
-        let output = read.output.expect("the checker saw the output");
-        if read.init.is_none() || !scoped.outside.sources.is_a_microphone(output) {
-            return Ok(());
-        }
-        let is_loud = |sample: &Value| *sample != Value::Float(0.0);
-        let is_heard = |value: Value| match &value {
-            Value::Stereo(sides) => sides.iter().any(is_loud),
-            sample => is_loud(sample),
-        };
-        let mut starts = (0..start.active.len()).filter(|&lane| start.active[lane]);
-        let is_heard = starts.any(|lane| {
-            let value = start.value(lane);
-            is_finite(&value) && is_heard(value)
-        });
-        match is_heard {
-            true => Err(FAULT),
-            false => Ok(()),
-        }
-    }
-
     /// What a tick learns of a device (DEVICE-44 to DEVICE-48). That it goes or comes back arrives like a
     /// message (DEVICE-51), and that it has delivered something with what it delivered: on the sample clock
     /// that of an event a block later (DEVICE-46).
@@ -1909,6 +1868,15 @@ impl Turn<'_> {
             Status::Ready => Value::Bool(heard.is_some()),
             // TIME-49.
             Status::Age => Value::Duration(time::bounded(heard.unwrap_or(now - since))),
+            Status::Position => {
+                let clock = of.brings(CLOCK).expect("the checker saw a timecode");
+                let last = self.arrived(clock, |_| false);
+                let place = last.map(|letter| {
+                    let gone = (now - letter.sent).min(of.freewheel(tree).into());
+                    timecode::place(&letter.value, gone)
+                });
+                Value::Duration(place.unwrap_or(timecode::BEFORE_THE_SHOW))
+            }
         };
         let known = || Known::Small(value.clone());
         self.post

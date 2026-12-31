@@ -25,6 +25,8 @@ pub(crate) struct Timeline {
     pub(crate) twice: Vec<usize>,
     /// A time in it is longer than the engine counts.
     pub(crate) is_beyond: bool,
+    /// The first `Clip` whose source is a `fn` (LINE-40).
+    pub(crate) computed: Option<usize>,
 }
 
 /// A `Track`, of Keys or of Clips (LINE-05).
@@ -181,6 +183,7 @@ struct Reader<'r, 'a> {
     tree: &'r Tree<'a>,
     faults: Vec<usize>,
     is_beyond: bool,
+    computed: Option<usize>,
 }
 
 impl Reader<'_, '_> {
@@ -294,6 +297,15 @@ impl Reader<'_, '_> {
         }
         let known = self.faults.len();
         for entry in there {
+            // The rules on it are not read here yet, neither what it looks like nor what it gives.
+            let source = tree
+                .children(entry)
+                .get(1)
+                .filter(|_| head(entry) == Some("Clip"));
+            if source.is_some_and(|&source| tree.head(source) == Some("fn")) {
+                self.computed.get_or_insert(entry);
+                continue;
+            }
             let Some(piece) = head(entry).and_then(|kind| self.piece_or_fault(entry, Some(kind)))
             else {
                 continue;
@@ -363,6 +375,7 @@ impl Timeline {
             tree,
             faults: Vec::new(),
             is_beyond: false,
+            computed: None,
         };
         let (mut tracks, mut loops, mut markers) = (Vec::new(), Vec::new(), Vec::new());
         let (mut named, mut twice, mut spans) = (Vec::new(), Vec::new(), Vec::new());
@@ -417,6 +430,7 @@ impl Timeline {
             faults: reader.faults,
             twice,
             is_beyond: reader.is_beyond,
+            computed: reader.computed,
         }
     }
 

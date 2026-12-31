@@ -8,7 +8,6 @@ use super::types::{BOOL, DURATION, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::library::{BuiltIn, ERR, SOME};
-use crate::part;
 use crate::scope::{Line, Role};
 
 /// What is to do in a `states`.
@@ -299,15 +298,6 @@ impl Checker<'_, '_> {
         DURATION
     }
 
-    /// The first case with this name in the text of the program.
-    fn first_case_named(&self, name: &str) -> Option<usize> {
-        let tree = self.tree;
-        let enums = tree.tops().iter();
-        let enums = enums.filter(|&&top| tree.head(top) == Some("defenum"));
-        let mut cases = enums.flat_map(|&top| tree.children(top).iter().skip(2));
-        cases.find(|&&case| tree.head(case) == Some(name)).copied()
-    }
-
     /// W-HINWEIS-29 at each case of the enum to which neither the `start` nor an aim leads, where the text of each
     /// says which case it is (STATES-23).
     pub(super) fn states_without_a_way(&mut self) {
@@ -333,15 +323,7 @@ impl Checker<'_, '_> {
                     let defined = scoped.types[of]
                         .node
                         .map(|node| tree.children(node)[2 + case]);
-                    let at = defined.unwrap_or(id);
-                    // The model puts it at the first case of this name, of whatever enum that is.
-                    let first = self.first_case_named(&names[case]);
-                    match first.is_none_or(|first| self.line(first) == self.line(at)) {
-                        true => self.found_there("W-HINWEIS-29", self.line(at)),
-                        false => {
-                            self.unstated.get_or_insert(part::FAULT);
-                        }
-                    }
+                    self.found_there("W-HINWEIS-29", self.line(defined.unwrap_or(id)));
                 }
             }
         }

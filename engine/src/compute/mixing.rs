@@ -507,7 +507,7 @@ pub(crate) fn mixed_alone(
             && !needed.is_empty()
         {
             walk.compute_these(needed.clone())?;
-            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1016).
+            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1332).
             if !walk.are_there(&needed) {
                 return Err(FAULT);
             }

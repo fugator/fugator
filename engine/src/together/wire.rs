@@ -8,6 +8,7 @@ use crate::kept::File;
 use crate::medium::Outline;
 use crate::mode::Mode;
 use crate::osc::{Argument, Message};
+use crate::pen::{Piece, Sample};
 use crate::play::{Contents, Holds, Incoming, Snapshot};
 use crate::project::{self, Project};
 
@@ -211,6 +212,12 @@ in_bytes!(Argument:
     4 Truth(of),
     5 Other);
 in_bytes!(Holds: 0 Keys(of), 1 Fingers(of));
+in_bytes!(Piece {
+    stroke,
+    vertices,
+    width
+});
+in_bytes!(Sample { at, pressure, tilt });
 
 impl InBytes for f64 {
     fn puts(&self, out: &mut Out) -> Puts {
@@ -249,6 +256,7 @@ impl InBytes for Incoming {
                 of(10, name)?;
                 medium.as_ref().map(Outline::of).puts(out)
             }
+            Incoming::Draws(name, piece) => of(11, name).and_then(|()| piece.puts(out)),
             Incoming::Picture(..) => Err(TOO_LARGE),
         }
     }
@@ -278,6 +286,7 @@ impl InBytes for Incoming {
                 };
                 Incoming::Medium(name, medium)
             }
+            11 => Incoming::Draws(name, InBytes::takes(from)?),
             _ => return None,
         })
     }

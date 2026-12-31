@@ -22,7 +22,6 @@ use crate::check::LARGE_TYPES;
 use crate::column::{Column, Counts, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
-use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time;
@@ -231,15 +230,7 @@ impl Walk<'_, '_, '_> {
         let Some(before) = before.filter(|_| lanes.contains(&true)) else {
             return Ok(vec![false; lanes.len()]);
         };
-        let same = self.compare(|left| like_lanes(before, now, lanes, Counts::Bits, left))?;
-        // To the model it is a part of a pool how often the places were filled that it has lost, against INCR-41.
-        if (before.has_lost_places() || now.has_lost_places())
-            && self.compare(|left| like_lanes(before, now, lanes, Counts::BitsAndLost, left))?
-                != same
-        {
-            return Err(FAULT);
-        }
-        Ok(same)
+        self.compare(|left| like_lanes(before, now, lanes, Counts::Bits, left))
     }
 
     /// The time that a cell counts with that of this tick, where it goes on from what was there before, and else none
@@ -385,7 +376,7 @@ impl Walk<'_, '_, '_> {
         let taken = match self.is_guarded {
             true => {
                 let result = Column::new(result.clone(), ran.to_vec());
-                taken(&new, || Some(&result))
+                taken(&new, || Some(&result))?
             }
             false => None,
         };
@@ -482,7 +473,7 @@ impl Walk<'_, '_, '_> {
                 for &(lane, begin, _) in spans.iter().filter(|(_, _, length)| *length > 0) {
                     newest[lane] = Some(begin);
                 }
-                taken_beside(&value.data, &older, &newest)
+                taken_beside(&value.data, &older, &newest)?
             }
             false => value.data.clone(),
         };
@@ -566,7 +557,7 @@ impl Walk<'_, '_, '_> {
                 let newest = of_each
                     .iter()
                     .map(|&(first, count)| (count > 0).then_some(first));
-                taken_beside(value, &older, &newest.collect::<Vec<_>>())
+                taken_beside(value, &older, &newest.collect::<Vec<_>>())?
             }
             false => value.clone(),
         };
@@ -755,8 +746,8 @@ impl Walk<'_, '_, '_> {
             });
             let new = lists.of.pick(&laid);
             let taken = match held {
-                Some(held) => taken_beside(&new, &held.of, &places),
-                None => as_the_first(new),
+                Some(held) => taken_beside(&new, &held.of, &places)?,
+                None => as_the_first(new)?,
             };
             if lies_never(&taken) {
                 self.cells.partly.insert(at);

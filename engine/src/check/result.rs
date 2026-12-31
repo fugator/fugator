@@ -699,9 +699,9 @@ impl Checker<'_, '_> {
             true => (self.held_types(), self.what_lies_there()),
             false => Default::default(),
         };
-        let variables = match self.scoped.versions {
-            true => self.variables_written(),
-            false => HashMap::new(),
+        let (variables, functions) = match self.scoped.versions {
+            true => (self.variables_written(), self.gives_functions()),
+            false => Default::default(),
         };
         let findings = self.findings();
         let types = &self.scoped.types;
@@ -751,6 +751,7 @@ impl Checker<'_, '_> {
             },
             elements: outputs.iter().map(element).collect(),
             held,
+            functions,
             lies_there,
             variables,
             zone_reads: std::mem::take(&mut self.zone_reads),

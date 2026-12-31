@@ -14,7 +14,9 @@ use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{self, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates};
+use crate::scope::{
+    self, Elsewhere, Given, Kinds, OfTypes, Role, Scoped, Shown, Small, Target, rates,
+};
 use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
@@ -628,6 +630,7 @@ impl Checker<'_, '_> {
         let (tree, scoped) = (self.tree, self.scoped);
         let side_of_all_pools = self.side_of_all_pools();
         let playing = self.playing();
+        let (sides, given) = (self.sides_of_functions(), self.bodies_given());
         let lasts = |id: usize| scoped.state_of_elements[id] || playing.contains(&id);
         let is_on_the_gpu = |collection: usize| {
             let of = self.typ(collection);
@@ -651,15 +654,17 @@ impl Checker<'_, '_> {
             };
             self.of[node].is_some() && self.types.is_any(self.typ(node)) && !is_wrong
         };
-        let small = Small::new(
-            tree,
-            scoped,
-            &self.ways,
-            &self.meant,
-            &self.places.bodies,
-            &is_on_the_gpu,
-            &is_from_a_hole,
-        );
+        let is_a_list = |node: usize| {
+            self.of[node].is_some() && self.types.name(self.typ(node)) == Some(Name::List)
+        };
+        let types = OfTypes {
+            is_on_the_gpu: &is_on_the_gpu,
+            is_from_a_hole: &is_from_a_hole,
+            is_a_list: &is_a_list,
+            is_a_function: &|node| self.is_a_function(node),
+            given: &given,
+        };
+        let small = Small::new(tree, scoped, &self.ways, &self.meant, &sides, types);
         let (mut without, mut open) = (Vec::new(), Vec::new());
         let mut is_unstated = false;
         for (each, role) in scoped.roles.iter().enumerate() {

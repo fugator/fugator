@@ -22,6 +22,36 @@ use crate::scope::{Declared, Defined, Dimensions, Role, Scoped};
 use crate::stateful::Stateful;
 use crate::{Value, carried};
 
+/// The question what a cell keeps where a message for an `OscOut` comes to it in which a number is not finite.
+const A_MESSAGE: &str = "NR-254";
+
+/// Whether such a message can lie in one of these values.
+fn may_hold_a_message(data: &Data) -> bool {
+    match data {
+        Data::OscMessage(_) => true,
+        Data::Record(of) => of.fields().iter().any(may_hold_a_message),
+        Data::Case(of) => {
+            let mut payloads = of.payloads().iter().flat_map(|(_, payload)| payload);
+            payloads.any(may_hold_a_message)
+        }
+        Data::List(of) => may_hold_a_message(&of.of),
+        Data::Pool(of) => may_hold_a_message(&of.values.of),
+        _ => false,
+    }
+}
+
+/// Stops where such a message lies in one of these lanes.
+fn holds_no_open_message(
+    data: &Data,
+    mut lanes: impl Iterator<Item = usize>,
+) -> Result<(), &'static str> {
+    let is_open = |lane: usize| finite::has_a_message_that_is_not(&data.value(lane));
+    match may_hold_a_message(data) && lanes.any(is_open) {
+        true => Err(A_MESSAGE),
+        false => Ok(()),
+    }
+}
+
 fn never() -> f32 {
     f32::from_bits(NEVER)
 }
@@ -613,6 +643,13 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
                     How::Filled | How::Settled => of.there().beyond() >= Beyond::Never,
                 }
         }
+        Data::OscMessage(of) => {
+            let is_one = |lane: usize| !of[lane].1.iter().all(finite::is_finite);
+            let is_one_of = |lanes: &[usize]| lanes.iter().copied().any(is_one);
+            // None comes to a cell ([`holds_no_open_message`]).
+            matches!(how, How::Taken | How::Begun)
+                && lanes.map_or_else(|| (0..of.len()).any(is_one), is_one_of)
+        }
         _ => false,
     }
 }
@@ -790,18 +827,24 @@ pub(super) fn holds_nothing(data: &Data, lane: usize) -> bool {
 }
 
 /// What a cell with a guard takes of these values, where it holds the others; none where it takes them as they are.
-pub(super) fn taken<'c>(new: &Column, old: impl FnOnce() -> Option<&'c Column>) -> Option<Data> {
+pub(super) fn taken<'c>(
+    new: &Column,
+    old: impl FnOnce() -> Option<&'c Column>,
+) -> Result<Option<Data>, &'static str> {
     let old = LazyCell::new(old);
     let is_away = has_one_to_tell(&new.data, &new.active);
     if !(is_away && go_unasked(new, *old)) && is_finite(&new.data, &new.active) {
-        return None;
+        return Ok(None);
     }
+    let lanes = new.active.iter().enumerate();
+    holds_no_open_message(&new.data, lanes.filter(|of| *of.1).map(|of| of.0))?;
     let there = |lane: usize| {
         let is_held = old.is_some_and(|old| old.active.get(lane) == Some(&true));
         is_held.then_some(lane)
     };
     let held = old.map(|old| &old.data);
-    Some(parted_in(How::Taken, (&new.data, &new.active), held, there))
+    let parts = parted_in(How::Taken, (&new.data, &new.active), held, there);
+    Ok(Some(parts))
 }
 
 /// The parts of these values in the lanes that compute, each beside the one in its lane of the others. The other lanes, which
@@ -828,13 +871,24 @@ fn parted_in(
 }
 
 /// The same for these values, each beside the one that a cell holds in this place, if any.
-pub(super) fn taken_beside(new: &Data, old: &Data, places: &[Option<usize>]) -> Data {
+pub(super) fn taken_beside(
+    new: &Data,
+    old: &Data,
+    places: &[Option<usize>],
+) -> Result<Data, &'static str> {
+    holds_no_open_message(new, 0..new.len())?;
     let pairs: Vec<_> = places.iter().copied().enumerate().collect();
-    parted(How::Taken, new, Some(old), &Pairs::Of(&pairs))
+    Ok(parted(How::Taken, new, Some(old), &Pairs::Of(&pairs)))
 }
 
 /// What a cell with a guard that holds nothing takes of these values.
-pub(super) fn as_the_first(new: Data) -> Data {
+pub(super) fn as_the_first(new: Data) -> Result<Data, &'static str> {
+    holds_no_open_message(&new, 0..new.len())?;
+    Ok(first_of(new))
+}
+
+/// The same of values among which no message for an `OscOut` lies: those that lie in a raster, or in a cell already.
+pub(super) fn first_of(new: Data) -> Data {
     match has_one(How::Taken, &new, None) {
         true => parted(How::Taken, &new, None, &Pairs::Alone(new.len())),
         false => new,
@@ -845,7 +899,7 @@ pub(super) fn as_the_first(new: Data) -> Data {
 fn as_the_first_raster(raster: Raster) -> Raster {
     match has_one(How::Taken, raster.texels(), None) {
         true => {
-            let texels = as_the_first(raster.texels().clone());
+            let texels = first_of(raster.texels().clone());
             Raster::new(raster.size, Arc::new(texels))
         }
         false => raster,
@@ -884,16 +938,17 @@ pub(super) fn shown(held: Data, new: &Column) -> Data {
 }
 
 /// These values as a start value beside a guard: the neutral value for each part that is not finite.
-pub(super) fn as_a_start(start: &Data) -> Data {
-    match has_one(How::Begun, start, None) {
+pub(super) fn as_a_start(start: &Data) -> Result<Data, &'static str> {
+    holds_no_open_message(start, 0..start.len())?;
+    Ok(match has_one(How::Begun, start, None) {
         true => parted(How::Begun, start, None, &Pairs::Alone(start.len())),
         false => start.clone(),
-    }
+    })
 }
 
 /// The same for a value outside of the walk.
-pub(crate) fn a_start_of(value: &Value, types: &[Defined]) -> Value {
-    as_a_start(&Data::of(value, 1, types)).value(0)
+pub(crate) fn a_start_of(value: &Value, types: &[Defined]) -> Result<Value, &'static str> {
+    Ok(as_a_start(&Data::of(value, 1, types))?.value(0))
 }
 
 /// The same as [`sent`] for what `show` sends to an input of an island, whose `:init` has this value, if it has one.
@@ -902,7 +957,7 @@ pub(crate) fn sent_by_show(
     last: Option<&Value>,
     start: Option<&Value>,
     types: &[Defined],
-) -> Option<Value> {
+) -> Result<Option<Value>, &'static str> {
     let start = start.map(|start| Data::of(start, 1, types));
     sent(new, last, start.as_ref(), types)
 }
@@ -915,9 +970,9 @@ pub(super) fn sent(
     last: Option<&Value>,
     start: Option<&Data>,
     types: &[Defined],
-) -> Option<Value> {
+) -> Result<Option<Value>, &'static str> {
     let data = |value: &Value| Data::of(value, 1, types);
-    let start = start.map(as_a_start);
+    let start = start.map(as_a_start).transpose()?;
     let last = last.map(data);
     let beside = |how: How, data: &Data, other: Option<&Data>| {
         let pairs = match other {
@@ -926,14 +981,16 @@ pub(super) fn sent(
         };
         parted(how, data, other, &pairs)
     };
-    let taken = beside(How::Taken, &data(new), last.as_ref());
+    let new_one = data(new);
+    holds_no_open_message(&new_one, 0..1)?;
+    let taken = beside(How::Taken, &new_one, last.as_ref());
     let goes = settled(beside(How::Filled, &taken, start.as_ref()));
     let is_nothing_new = match last.as_ref().or(start.as_ref()) {
         Some(known) => carried::same(&goes.value(0), &known.value(0)),
         // A single value on the GPU is a raster with one texel, and that there is one is new.
         None => !matches!(new, Value::Raster { .. }) && holds_nothing(&taken, 0),
     };
-    (!is_nothing_new || has_a_finite_part(new)).then(|| goes.value(0))
+    Ok((!is_nothing_new || has_a_finite_part(new)).then(|| goes.value(0)))
 }
 
 /// What a cell holds, with the neutral value for each part that was never finite (FINITE-14).
@@ -952,16 +1009,17 @@ impl Cells {
     /// Finds out in which of the cells a part lies that was never finite. Where the version before had no guard and this
     /// one has, nothing counts as taken that is not finite (SWAP-68); a state has the neutral value there (FINITE-28), and an
     /// event that waits for one is gone (FINITE-27).
-    pub(super) fn go_on(&mut self, scoped: &Scoped, is_new: bool) {
+    pub(super) fn go_on(&mut self, scoped: &Scoped, is_new: bool) -> Result<(), &'static str> {
         self.partly.clear();
         let partly = &mut self.partly;
         let mut looks_at = |at: Key, data: &mut Data| {
             if is_new && has_one(How::Taken, data, None) {
-                *data = as_the_first(data.clone());
+                *data = as_the_first(data.clone())?;
             }
             if lies_never(data) {
                 partly.insert(at);
             }
+            Ok(())
         };
         for (&at, column) in &mut self.values {
             // What is only compared stays as it is (STATE-43).
@@ -980,38 +1038,39 @@ impl Cells {
                     };
                     let (names, mut fields) = (Arc::clone(of.names()), of.fields().to_vec());
                     if let Some(result) = fields.last_mut() {
-                        looks_at(at, result);
+                        looks_at(at, result)?;
                     }
                     column.data = Data::record(&names, fields, column.active.len());
                 }
                 _ => {
                     if has_one(How::Taken, &column.data, None) {
-                        looks_at(at, &mut Arc::make_mut(column).data);
+                        looks_at(at, &mut Arc::make_mut(column).data)?;
                     }
                 }
             }
         }
         for (&at, held) in &mut self.readbacks {
             held.columns()
-                .for_each(|column| looks_at(at, &mut column.data));
+                .try_for_each(|column| looks_at(at, &mut column.data))?;
         }
         for (&at, held) in &mut self.fades {
             for fading in held {
-                looks_at(at, &mut fading.value.data);
+                looks_at(at, &mut fading.value.data)?;
             }
         }
         for (&at, held) in &mut self.retained {
-            looks_at(at, &mut held.values.data);
+            looks_at(at, &mut held.values.data)?;
         }
         for held in self.automata.values_mut().filter(|_| is_new) {
-            held.state.data = as_a_start(&held.state.data);
+            held.state.data = as_a_start(&held.state.data)?;
             for (state, _) in held.past.iter_mut().flatten() {
-                *state = as_a_start(state);
+                *state = as_a_start(state)?;
             }
             for waiting in &mut held.waiting {
                 waiting.retain(finite::is_finite);
             }
         }
+        Ok(())
     }
 }
 
@@ -1023,23 +1082,27 @@ impl Walk<'_, '_, '_> {
 
     /// What the name of this expression shows in this tick, where a `prev` looks back at it: not what the expression
     /// gives, but what its cell holds after the tick (FINITE-16).
-    pub(super) fn shows(&mut self, at @ (instance, node): Key, column: Arc<Column>) -> Arc<Column> {
+    pub(super) fn shows(
+        &mut self,
+        at @ (instance, node): Key,
+        column: Arc<Column>,
+    ) -> Result<Arc<Column>, &'static str> {
         let Some(name) = self.scoped.shown_cell_of(node).filter(|_| self.is_guarded) else {
-            return column;
+            return Ok(column);
         };
         let held = || self.cells.values.get(&(instance, name)).map(|cell| &**cell);
-        let Some(data) = taken(&column, held) else {
-            return column;
+        let Some(data) = taken(&column, held)? else {
+            return Ok(column);
         };
         // It stands as long as the cell holds it.
         match are_of_rasters(&data) {
             true => self.settles.insert(at),
             false => self.strays.insert(at),
         };
-        Arc::new(Column {
+        Ok(Arc::new(Column {
             data: shown(data, &column),
             active: column.active.clone(),
-        })
+        }))
     }
 
     /// What was held, with what this value has at the same place for each part that was never finite, as a new cell takes
@@ -1048,10 +1111,8 @@ impl Walk<'_, '_, '_> {
         if !lies_never(held) {
             return held.clone();
         }
-        let first = match self.is_guarded {
-            true => taken(value, || None),
-            false => None,
-        };
+        let is_finite = !self.is_guarded || is_finite(&value.data, &value.active);
+        let first = (!is_finite).then(|| first_of(value.data.clone()));
         let pairs = (0..held.len()).map(|lane| {
             let is_there = value.active.get(lane) == Some(&true);
             (lane, is_there.then_some(lane))
@@ -1104,14 +1165,16 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What this start value counts as: beside a guard the neutral value for each part that is not finite (FINITE-15).
-    pub(super) fn as_the_guard_has_it(&self, start: &Column) -> Column {
-        match self.is_guarded && !is_finite(&start.data, &start.active) {
-            true => Column {
-                data: as_a_start(&start.data),
-                active: start.active.clone(),
+    pub(super) fn as_the_guard_has_it(&self, start: &Column) -> Result<Column, &'static str> {
+        Ok(
+            match self.is_guarded && !is_finite(&start.data, &start.active) {
+                true => Column {
+                    data: as_a_start(&start.data)?,
+                    active: start.active.clone(),
+                },
+                false => start.clone(),
             },
-            false => start.clone(),
-        }
+        )
     }
 }
 
@@ -1131,7 +1194,7 @@ mod tests {
 
     fn started(raster: &Raster) -> Vec<Raster> {
         // As many lanes as a block of a body has, all with the same raster.
-        match as_a_start(&Data::Raster(vec![raster.clone(); 256])) {
+        match as_a_start(&Data::Raster(vec![raster.clone(); 256])).expect("it is no message") {
             Data::Raster(of) => of.to_vec(),
             _ => unreachable!("a raster stays one"),
         }

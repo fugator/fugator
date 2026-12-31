@@ -538,7 +538,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let on_the_gpu = each.pools.as_ref().is_some_and(lie_on_the_gpu);
         if on_the_gpu && self.typed.stays.sends[id] {
-            // It is wrong (GPU-36), but the model finds that only where nothing else could be meant (FIND-17, #1016).
+            // It is wrong (GPU-36), but the model finds that only where nothing else could be meant (FIND-17, #1332).
             return Err(FAULT);
         }
         let on_the_device = self.turn.by.is_a_device() && on_the_gpu;

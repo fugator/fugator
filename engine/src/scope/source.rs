@@ -217,7 +217,8 @@ impl<'a> Walk<'_, 'a> {
         self.reads_from(Read {
             node,
             output,
-            events: false,
+            events: options.how == How::All,
+            // Only its type says so (PORT-41).
             seen: false,
             init: options.init,
             offset: None,
@@ -229,7 +230,7 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// Stops where a Control or a trigger is read beside an island that the program calls `show`:
-    /// there the model finds none, though they are outputs of `show` all the same (PORT-26).
+    /// there the model finds none, though they are outputs of `show` all the same (PORT-26; #1332).
     pub(super) fn beside_a_show(&mut self, node: usize, port: &str) {
         let outside = &self.out.outside;
         let mut islands = outside.islands.iter();

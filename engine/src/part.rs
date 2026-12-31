@@ -20,6 +20,8 @@
 //! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`; and `delay`, and of a `defnative` all but its
 //! foreign code.
 
+use crate::module;
+
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
 pub(crate) const HEADLESS: &str = "call without a name";
@@ -45,9 +47,15 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
-/// The reason to stop at a `repeat` that can go round without a waiting step on its way, which only the model takes for one
-/// that waits: once the sequence goes there, its tick has no end (STEP-25).
-pub(crate) const NEVER_WAITS: &str = "a repeat that never waits";
+/// The score of a `Timeline` as a value: its clips and what changes, plays and records them (`95-timeline`, SCORE-01).
+pub(crate) const SCORE: &str = "a score as a value";
+/// A `Clip` whose source is a `fn` (`95-timeline`, LINE-40).
+pub(crate) const COMPUTED_CLIP: &str = "a clip with a function";
+
+/// Whether a name of the library is one of the score as a value. `Clip` is one where it stands in no `Timeline`.
+pub(crate) fn is_of_a_score(name: &str) -> bool {
+    module::OF_A_SCORE.split(' ').any(|of| of == name)
+}
 
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
@@ -62,17 +70,17 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
         | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
         | "turn" | "Pose" | "Quat" | "Hit" | "Body" | "NoteOn" | "NoteOff" | "ControlChange"
-        | "TouchPoint" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
-        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
-        | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
-        | "keys" | "values" | "put" | "remove" | "is-nan" | "finite?" | "finite"
-        | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
-        | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
-        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
-        | "Moved" | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" | "Stereo"
-        | "stereo" | "pan" => LIBRARY,
-        // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
-        "WriteText" | "WriteImage" => FAULT,
+        | "TouchPoint" | "ClockReading" | "PenSample" | "PenStroke" | "Committed" | "Some"
+        | "None" | "or-else" | "is" | "first" | "last" | "find" | "find-last" | "take"
+        | "take-last" | "drop-last" | "remove-where" | "update-where" | "flatten" | "merge"
+        | "event-id" | "random2" | "random3" | "pair" | "get" | "entries" | "keys" | "values"
+        | "put" | "remove" | "is-nan" | "finite?" | "finite" | "from-entries" | "group-by"
+        | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct"
+        | "points" | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error"
+        | "oks" | "and-then" | "first!" | "last!" | "get!" | "Moved" | "Layout" | "layout"
+        | "text" | "extent" | "draw-text" | "hud" | "Stereo" | "stereo" | "pan" | "WriteText"
+        | "WriteImage" => LIBRARY,
+        _ if is_of_a_score(head) => SCORE,
         _ => UNKNOWN,
     }
 }

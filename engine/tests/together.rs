@@ -20,10 +20,12 @@ use fugator::media::{
 };
 use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
+use fugator::pen::{Drawn, Mouse};
 use fugator::play::{Seen, begins_at};
 use fugator::project::{File, Project, Shelved};
 use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader, Together};
+use fugator::touch::Place;
 use fugator::{Outcome, Program, Recording, Size, run};
 
 /// For a test that waits for something: it does not wait for ever.
@@ -539,6 +541,45 @@ fn all_compute_the_same_show() {
     latest.waits_for(2, is_swapped);
     assert_eq!(leader.followers(), 3);
     end(leads, vec![first, late, latest]);
+}
+
+/// SRC-05, SRC-30: what the mouse draws at the leader comes to each computer, with the same curves, also to one that is
+/// there only later. What it does at a follower nobody hears.
+#[test]
+fn all_get_what_the_mouse_draws() {
+    let text = "(Pen stift)
+        (let [here (for-each [e (port stift pen)] (match e ((Committed s) s)))
+              all  (append (prev all (list PenStroke)) here)]
+          [(float (count all)) (float (count (distinct (for-each [s all] s.id))))
+           (fold 0.0 all (fn [n s] (fold n (points s.curve) (fn [n p] (+ n p.pos.x p.pressure)))))])";
+    let (leader, mouse, other) = (leader(), Mouse::default(), Mouse::default());
+    let leads = project(text).with_mouse(Some(mouse.clone()));
+    let leads = Runs::leads(leads, &leader);
+    let here = Project::empty().with_mouse(Some(other.clone()));
+    let first = Runs::follows(leader.port(), &here);
+    first.goes_on(5);
+    let place = |x: f64| Place {
+        at: [x, 2.0],
+        size: [8, 4],
+    };
+    let draws = || {
+        assert!(mouse.draws(Drawn::Down(place(1.0))));
+        for k in 2..7 {
+            leads.goes_on(5);
+            mouse.draws(Drawn::Moves(place(f64::from(k))));
+        }
+        mouse.draws(Drawn::Up);
+        leads.goes_on(5);
+    };
+    draws();
+    assert!(!other.draws(Drawn::Down(place(1.0))));
+    let late = Runs::follows(leader.port(), &Project::empty());
+    draws();
+    first.goes_on(5);
+    let values = leads.values();
+    let last = values.last().unwrap().as_deref().unwrap();
+    assert!(!last.starts_with("[0.0"), "nothing came: {last}");
+    end(leads, vec![first, late]);
 }
 
 /// CUE-49: Panic puts out the pictures at each computer, wherever it was pressed, also at one that comes later.

@@ -245,8 +245,7 @@ impl Swap<'_, '_> {
             return Ok(());
         };
         let calls = [calls, at.0];
-        let mut pair = Pair::of_a_cell([from, instance], calls, [lies_there, is_in_a_loop]);
-        pair.varied = self.are_varied(calls);
+        let pair = Pair::of_a_cell([from, instance], calls, [lies_there, is_in_a_loop]);
         let to = (instance, there.node(self, NEW));
         let before = self.to.only_at(to);
         let taken = before.lanes_at(to);
@@ -274,16 +273,6 @@ impl Swap<'_, '_> {
             _ => unreachable!("a name goes to a name"),
         }
         Ok(())
-    }
-
-    /// Whether type variables of an operator that these calls of the two versions lead through stand for something.
-    pub(super) fn are_varied(&self, calls: [usize; 2]) -> bool {
-        [OLD, NEW].into_iter().any(|side| {
-            let checked = self.versions[side].side.checked;
-            let around = self.ways[side].calls.seen_from_outside(calls[side]);
-            let mut around = around.iter();
-            around.any(|call| checked.variables.contains_key(call))
-        })
     }
 
     /// What this place of the old version holds that found no place by itself, but for these lanes.

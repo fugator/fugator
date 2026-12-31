@@ -46,7 +46,7 @@ struct Worth {
 }
 
 /// Where nothing is known of the names.
-const NOTHING: usize = 0;
+pub(super) const NOTHING: usize = 0;
 
 /// Where a body computes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,7 +59,7 @@ enum At {
 }
 
 /// A part of the program that computes: its place, and what the names are worth there.
-type Body = (usize, usize);
+pub(super) type Body = (usize, usize);
 
 /// A body that computes per element, or one that such a body reaches, once for each of the types that the type variables of
 /// the operator around it stand for there.
@@ -69,7 +69,7 @@ pub(super) struct Computed {
     pub(super) types: Rc<HashMap<usize, Type>>,
 }
 
-struct Elements<'c, 't, 'a> {
+pub(super) struct Elements<'c, 't, 'a> {
     checker: &'c mut Checker<'t, 'a>,
     /// The binding of each leaf that binds a name, and of each leaf that is a use of one.
     bindings: HashMap<usize, usize>,
@@ -89,10 +89,11 @@ struct Elements<'c, 't, 'a> {
     whole: HashSet<Body>,
     deep: usize,
     looked_at: usize,
-    is_large: bool,
-    /// Whether it keeps a function that holds itself apart from what it holds, as the model does where the types do not fit.
+    pub(super) is_large: bool,
+    /// Whether a call that is not known to fit keeps a function that holds itself apart from what it holds, as the model does
+    /// where something in the program is wrong.
     apart: bool,
-    /// Whether a function that holds itself came to a parameter, as far as that is asked.
+    /// Whether a function that holds itself came to a parameter by such a call, as far as that is asked.
     holds_itself: Option<bool>,
 }
 
@@ -111,6 +112,8 @@ impl Checker<'_, '_> {
             return Vec::new();
         }
         if elements.holds_itself == Some(true) {
+            // The model takes more functions than can come there, and may find something in one that no body on the GPU calls
+            // (GPU-41, #1332).
             let mut elements = Elements::new(self);
             elements.apart = true;
             let by_the_model = elements.all_there(nodes, with_the_lifted);
@@ -237,7 +240,7 @@ impl Checker<'_, '_> {
 }
 
 impl<'c, 't, 'a> Elements<'c, 't, 'a> {
-    fn new(checker: &'c mut Checker<'t, 'a>) -> Self {
+    pub(super) fn new(checker: &'c mut Checker<'t, 'a>) -> Self {
         let scoped = checker.scoped;
         let bindings = scoped.bindings.iter().enumerate();
         Elements {
@@ -291,6 +294,26 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         })
     }
 
+    /// The `fn`, the operator or the method that this function is.
+    pub(super) fn form_of(&self, function: usize) -> usize {
+        self.functions[function].form
+    }
+
+    /// The names of methods of which a hole leaves open whether they lead to this one.
+    pub(super) fn left_open_to(&self, method: usize) -> Vec<usize> {
+        let ways = &self.checker.ways;
+        let open = ways.places().filter(|&node| ways.is_left_open(node));
+        let open = open.filter(|&node| ways.each_it_may_be(node).contains(&method));
+        open.collect()
+    }
+
+    /// What this function computes where nothing runs it.
+    pub(super) fn bodies_begun(&mut self, form: usize) -> Vec<Body> {
+        let (worth, line) = (NOTHING, None);
+        let function = self.number_of(Function { form, worth, line });
+        self.run_by(function, None, None)
+    }
+
     /// The types that the type variables of the operator around are worth.
     fn types_in(&self, worth: usize) -> HashMap<usize, Type> {
         let types = self.worths[worth].types.iter();
@@ -300,7 +323,7 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
     }
 
     /// The functions that the expression at this place gives, where the names are worth that.
-    fn from(&mut self, place: usize, worth: usize) -> BTreeSet<usize> {
+    pub(super) fn from(&mut self, place: usize, worth: usize) -> BTreeSet<usize> {
         if let Some(known) = self.known.get(&(place, worth)) {
             return known.clone();
         }
@@ -363,7 +386,7 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
     }
 
     /// Those that this call calls.
-    fn called_at(&mut self, call: usize, worth: usize) -> BTreeSet<usize> {
+    pub(super) fn called_at(&mut self, call: usize, worth: usize) -> BTreeSet<usize> {
         match self.checker.scoped.roles[call] {
             Role::Apply(used) => {
                 let binding = self.checker.scoped.uses[used].binding;
@@ -456,6 +479,31 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
         within.any(|of| self.functions[of].form == form)
     }
 
+    /// Whether it is known that this call has the types of the function that it calls: each argument that of its parameter,
+    /// and the call that of the body.
+    fn is_known_to_fit(&mut self, form: usize, call: Option<usize>) -> bool {
+        let Some(call) = call else {
+            return false;
+        };
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        let args = &tree.children(call)[1..];
+        let params = scoped.params_of(form);
+        let given = (0..args.len()).filter_map(|k| {
+            let number = meant::number_of(tree, scoped, args, k, form)?;
+            Some((args[k], *params.get(number)?))
+        });
+        let mut pairs: Vec<(usize, usize)> = given.collect();
+        let Some(&body) = scoped.body_of(form).last() else {
+            return false;
+        };
+        pairs.push((call, body));
+        pairs.into_iter().all(|(one, other)| {
+            let [one, other] = [one, other].map(|node| self.checker.typ(node));
+            let types = &mut self.checker.types;
+            !types.has_open(one) && !types.has_any(one) && types.are_same(one, other)
+        })
+    }
+
     /// These for an operator that may call itself: one that holds functions from here comes beside them instead of around
     /// them. Otherwise each call could put one more around the others, for ever.
     fn unwound(&mut self, functions: BTreeSet<usize>, worth: usize) -> BTreeSet<usize> {
@@ -480,7 +528,12 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
     /// What such a function computes when this call calls it where the names are worth that, or, without a call, the
     /// library: its value first, then what else stands in its body, and each default that the call leaves in place. Without
     /// what the names are worth the functions that the call gives count already where they stand.
-    fn run_by(&mut self, function: usize, call: Option<usize>, worth: Option<usize>) -> Vec<Body> {
+    pub(super) fn run_by(
+        &mut self,
+        function: usize,
+        call: Option<usize>,
+        worth: Option<usize>,
+    ) -> Vec<Body> {
         self.run(function, call, worth, true)
     }
 
@@ -528,11 +581,13 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                 _ => continue,
             };
             let is_asked = self.apart || self.holds_itself == Some(false);
-            let holds_itself = is_asked && functions.iter().any(|&of| self.is_within_itself(of));
-            if holds_itself {
+            let is_apart = is_asked
+                && functions.iter().any(|&of| self.is_within_itself(of))
+                && !self.is_known_to_fit(form, call);
+            if is_apart {
                 self.holds_itself = Some(true);
             }
-            if in_a_circle || self.apart && holds_itself {
+            if in_a_circle || self.apart && is_apart {
                 functions = self.unwound(functions, worth.unwrap_or(NOTHING));
             }
             if let Some(&binding) = self.bindings.get(param)
@@ -585,7 +640,12 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
     }
 
     /// The methods with which the library mixes at this node; or only those with which it does so texel by texel.
-    fn mixing_at(&mut self, node: usize, worth: usize, by_texel: bool) -> BTreeSet<usize> {
+    pub(super) fn mixing_at(
+        &mut self,
+        node: usize,
+        worth: usize,
+        by_texel: bool,
+    ) -> BTreeSet<usize> {
         let types = self.types_in(worth);
         let forms = self.checker.leads_where(node, &types, by_texel).into_iter();
         let forms = forms.map(|form| {

@@ -15,6 +15,7 @@ use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::time;
+use crate::timecode;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
 /// (DEVICE-51), that it delivered something, with whether that was an event (DEVICE-46), and what stands in the
@@ -31,16 +32,24 @@ pub(crate) const HELD: &str = "held";
 pub(crate) const RELEASED: &str = "released";
 /// The output that brings the notes of an instrument, of which it lets go, too (DEVICE-42).
 pub(crate) const NOTES: &str = "notes";
+/// The output of a `Pen` (SRC-03).
+pub(crate) const PEN: &str = "pen";
 /// The output of a microphone that brings its samples (DEVICE-20).
 pub(crate) const SAMPLES: &str = "audio";
-/// The output of a camera that brings its picture (DEVICE-34).
+/// The output of a camera or an `NdiIn` that brings its picture (DEVICE-34, NDI-01).
 pub(crate) const PICTURE: &str = "image";
+/// The output of a `Timecode` that says where it is (TC-01).
+pub(crate) const CLOCK: &str = "clock";
 /// How large that is where the declaration does not say it (DEVICE-35).
 pub(crate) const OF_A_PICTURE: [u32; 2] = [1920, 1080];
 
 /// The box of the model at the picture of a camera that is not as large as `:size` says (DEVICE-36): from which texels its
 /// own come, and what it shows after a swap that changes its size.
 pub(crate) const CAMERA_FILL: &str = "camera-fill";
+
+/// The kind that sends its pictures to other programs, and the option behind which stands how those see it (NDI-10).
+pub(crate) const NDI_OUT: &str = "NdiOut";
+pub(crate) const NAME: &str = ":name";
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -77,8 +86,6 @@ pub(crate) struct Brought {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Carries {
-    /// The points of a pen, of which no text says how they stand in a script (SRC-03).
-    Strokes,
     Unit,
     Bool,
     Level,
@@ -89,6 +96,8 @@ enum Carries {
     Strings,
     /// A value of the module `input`.
     One(Input),
+    /// Where a timecode is (TC-01).
+    Reading,
     /// A list of them.
     Each(Input),
 }
@@ -110,11 +119,6 @@ const fn values(name: &'static str, carries: Carries) -> Brought {
 }
 
 impl Brought {
-    /// Whether a pen delivers there what it wrote.
-    pub(crate) fn is_of_a_pen(&self) -> bool {
-        self.carries == Carries::Strokes
-    }
-
     /// Whether it is a sound, with the channels that the device names.
     pub(crate) fn is_a_sound(&self) -> bool {
         self.carries == Carries::Samples
@@ -129,7 +133,6 @@ impl Brought {
     ) -> Option<Declared> {
         let named = |of: Input| Declared::Named(number(of));
         Some(match self.carries {
-            Carries::Strokes => return None,
             Carries::Unit => Declared::Unit,
             Carries::Bool => Declared::Bool,
             // DEVICE-20.
@@ -141,6 +144,7 @@ impl Brought {
             Carries::String => Declared::String,
             Carries::Strings => Declared::List(Arc::new(Declared::String)),
             Carries::One(of) => named(of),
+            Carries::Reading => named(Input::ClockReading),
             Carries::Each(of) => Declared::List(Arc::new(named(of))),
         })
     }
@@ -155,8 +159,10 @@ impl Brought {
                 Vector::STEREO.value(vec![Value::Float(0.0); 2])
             }
             Carries::Level | Carries::Samples => Value::Float(0.0),
+            // TC-08.
+            Carries::Reading => timecode::reading(timecode::BEFORE_THE_SHOW, 0.0),
             Carries::Strings | Carries::Each(_) => Value::List(Vec::new()),
-            Carries::Strokes | Carries::Unit | Carries::String | Carries::One(_) => return None,
+            Carries::Unit | Carries::String | Carries::One(_) => return None,
         };
         (!self.events).then_some(Before::Value(start))
     }
@@ -170,7 +176,8 @@ pub(crate) enum Before {
     NoPicture([u32; 2]),
 }
 
-/// How large the picture of a camera with these options is (DEVICE-35); none where no width and height stand there.
+/// How large the picture of a camera or an `NdiIn` with these options is, and that of an `NdiOut` (DEVICE-35, NDI-02, NDI-11);
+/// none where no width and height stand there.
 pub(crate) fn size_of_the_picture(tree: &Tree<'_>, written: Option<usize>) -> Option<[u32; 2]> {
     let Some(written) = written else {
         return Some(OF_A_PICTURE);
@@ -208,6 +215,8 @@ pub(crate) enum Ports {
     Lamps,
     /// It takes sound, which `output` gives it (DEVICE-76).
     Sound,
+    /// It takes pictures, which `output` gives it, and sends them to other programs (NDI-09).
+    Pictures,
     /// What stands in a file or a folder: a program reads it by the name of the source.
     Content,
     /// It takes messages, one line of a file for each (FILE-77).
@@ -231,6 +240,11 @@ impl Ports {
         }
     }
 
+    /// Whether it follows a timecode, whose place `position` reads (TC-10).
+    pub(crate) fn has_a_place(self) -> bool {
+        matches!(self, Ports::Brings(outputs) if outputs.iter().any(|of| of.carries == Carries::Reading))
+    }
+
     /// Whether it takes messages (PORT-45).
     pub(crate) fn takes_messages(self) -> bool {
         matches!(
@@ -240,14 +254,14 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 23] = [
+static KINDS: [Kind; 26] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
         needed: &[],
         known_by: &[":device"],
         left_out: &[],
-        ports: Ports::Brings(&[events("pen", Carries::Strokes)]),
+        ports: Ports::Brings(&[events(PEN, Carries::One(Input::PenEvent))]),
     },
     Kind {
         name: "OscIn",
@@ -286,6 +300,14 @@ static KINDS: [Kind; 23] = [
             events(NOTES, Carries::One(Input::NoteEvent)),
             events("controls", Carries::One(Input::ControlChange)),
         ]),
+    },
+    Kind {
+        name: "Timecode",
+        options: &[":source", ":device", ":channel", ":freewheel", ":timeout"],
+        needed: &[":source"],
+        known_by: &[":source", ":device", ":channel"],
+        left_out: &[(":channel", "1"), (":freewheel", "2")],
+        ports: Ports::Brings(&[values(CLOCK, Carries::Reading)]),
     },
     Kind {
         name: "Gpio",
@@ -329,7 +351,15 @@ static KINDS: [Kind; 23] = [
         options: &[":device", ":size", ":fps", ":timeout"],
         needed: &[],
         known_by: &[":device"],
-        left_out: &[],
+        left_out: &[(":size", "[1920 1080]")],
+        ports: Ports::Brings(&[values(PICTURE, Carries::Picture)]),
+    },
+    Kind {
+        name: "NdiIn",
+        options: &[":device", ":size", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[(":size", "[1920 1080]")],
         ports: Ports::Brings(&[values(PICTURE, Carries::Picture)]),
     },
     Kind {
@@ -355,6 +385,14 @@ static KINDS: [Kind; 23] = [
         known_by: &[":device"],
         left_out: &[(":channels", "2"), (":rate", "48000")],
         ports: Ports::Sound,
+    },
+    Kind {
+        name: NDI_OUT,
+        options: &[NAME, ":size", ":fps"],
+        needed: &[],
+        known_by: &[NAME],
+        left_out: &[(":size", "[1920 1080]"), (":fps", "60")],
+        ports: Ports::Pictures,
     },
     Kind {
         name: "OscOut",
@@ -436,7 +474,7 @@ impl Kind {
     pub(crate) fn delivers(&self) -> bool {
         !matches!(
             self.ports,
-            Ports::Lamps | Ports::Sound | Ports::Lines | Ports::Osc | Ports::Midi
+            Ports::Lamps | Ports::Sound | Ports::Pictures | Ports::Lines | Ports::Osc | Ports::Midi
         )
     }
 
@@ -593,6 +631,9 @@ impl Declaration {
         let left_out = [(":device", ":default")].iter().chain(self.kind.left_out);
         let left_out = left_out.map(|(word, holds)| (word.to_string(), holds.to_string()));
         let mut opening: BTreeMap<_, _> = left_out.collect();
+        if self.kind.name == NDI_OUT {
+            opening.insert(NAME.to_string(), self.is_seen_as());
+        }
         opening.extend(options.filter(|(word, _)| !KEEPS_OPEN.contains(&word.as_str())));
         opening
     }
@@ -621,14 +662,31 @@ impl Declaration {
             let written = options.find(|of| of.0 == word).map(|of| tree.text(of.1));
             let mut left_out = [(":device", ":default")].iter().chain(self.kind.left_out);
             let left_out = left_out.find(|of| of.0 == word).map(|of| of.1.to_string());
-            written.or(left_out)
+            let is_seen_as = || (word == NAME).then(|| self.is_seen_as());
+            written.or(left_out).or_else(is_seen_as)
         });
         identity.collect()
     }
 
+    /// How others see an `NdiOut` that says no name (NDI-10), as that would be written.
+    fn is_seen_as(&self) -> String {
+        format!("\"{}\"", self.name)
+    }
+
     /// How long a message may be old while it is `ok?` (DEVICE-45), in units of time.
     pub(crate) fn timeout(&self, tree: &Tree<'_>) -> Option<i64> {
-        self.option(":timeout").map(|node| {
+        self.seconds(tree, ":timeout")
+    }
+
+    /// How long a `Timecode` goes on without a new reading (TC-05, TC-07), in units of time.
+    pub(crate) fn freewheel(&self, tree: &Tree<'_>) -> i64 {
+        let written = self.seconds(tree, ":freewheel");
+        written.unwrap_or_else(|| time::of_int(timecode::FREEWHEEL))
+    }
+
+    /// The seconds behind this option, in units of time.
+    fn seconds(&self, tree: &Tree<'_>, option: &str) -> Option<i64> {
+        self.option(option).map(|node| {
             let text = tree.leaf(node).unwrap_or_default();
             match text.contains('.') {
                 true => time::of_float(text.parse().unwrap_or(f32::MAX)),
@@ -703,6 +761,8 @@ pub(crate) struct Sink {
 pub(crate) enum Shows {
     /// A picture (DEVICE-67).
     Picture,
+    /// This device sends a picture to other programs (NDI-09).
+    Sent(usize),
     /// This entry of this one of [`Sources::devices`](crate::source::Sources) shines (DEVICE-82).
     Light { device: usize, entry: usize },
     /// This device plays a sound (DEVICE-76).
@@ -725,6 +785,11 @@ pub(crate) struct Sounding {
 }
 
 impl Shows {
+    /// Whether it is an output for a picture, on a screen or to other programs (DEVICE-67, NDI-09).
+    pub(crate) fn is_a_picture(self) -> bool {
+        matches!(self, Shows::Picture | Shows::Sent(_))
+    }
+
     /// Whether `output` gives something there, a picture, sound or light.
     pub(crate) fn is_an_output(self) -> bool {
         !matches!(self, Shows::Messages(_))

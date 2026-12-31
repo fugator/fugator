@@ -491,6 +491,24 @@ impl<'t, 'a> Walk<'t, 'a> {
                     fields[0] = Declared::Int;
                     Parts::Record(fields)
                 }
+                Input::ClockReading => Parts::Record(vec![Declared::Duration, Declared::Float]),
+                Input::PenSample => Parts::Record(vec![
+                    Declared::Vector(Vector::VEC2),
+                    Declared::Float,
+                    Declared::Vector(Vector::VEC2),
+                ]),
+                Input::PenStroke => {
+                    let vertex = Declared::Named(self.out.input(Input::PenSample));
+                    Parts::Record(vec![
+                        Declared::StrokeId,
+                        Declared::Geometry(Geometry::Curve, Arc::new(vertex)),
+                        Declared::Float,
+                    ])
+                }
+                Input::PenEvent => {
+                    let stroke = Declared::Named(self.out.input(Input::PenStroke));
+                    Parts::Enum(vec![vec![stroke]])
+                }
             };
             self.out
                 .types

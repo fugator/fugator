@@ -15,9 +15,9 @@ const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"];
 
 /// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, MODEL-01, DEVICE-44,
 /// DEVICE-46, LINE-38).
-const BY_NAME: [&str; 12] = [
+const BY_NAME: [&str; 13] = [
     "control", "fired?", "stored", "file", "model", "texture", "audio", "ended?", "duration",
-    "ok?", "ready?", "age",
+    "ok?", "ready?", "age", "position",
 ];
 
 /// The other forms that read something from outside, or of the place where they stand (PURE-49).
@@ -54,10 +54,22 @@ const OF_ANY_NUMBER: [&str; 14] = [
 /// the program binds only makes a picture of its value.
 pub(super) fn reads_outside(tree: &Tree, meanings: &Meanings, call: usize, head: &str) -> bool {
     match head {
-        "texture" => named_by(tree, call)
-            .is_some_and(|(of, _)| !matches!(meanings.means(of), Meaning::Bound(_))),
+        // The name of an operator hides no source (MOD-15).
+        "texture" => named_by(tree, call).is_some_and(|(of, _)| match meanings.means(of) {
+            Meaning::Bound(binder) => names_an_operator(tree, binder),
+            _ => true,
+        }),
         head => BY_NAME.contains(&head) || READERS.contains(&head),
     }
+}
+
+/// Whether this node is the name of an operator that a form on the top level defines.
+fn names_an_operator(tree: &Tree, binder: usize) -> bool {
+    let is_defined = |&form: &usize| {
+        let defines = tree.head(form).is_some_and(defines_an_operator);
+        defines && tree.around(form).is_none() && tree.children(form).get(1) == Some(&binder)
+    };
+    tree.around(binder).filter(is_defined).is_some()
 }
 
 /// Whether a form with this head is an effect.

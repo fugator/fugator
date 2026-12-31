@@ -181,6 +181,7 @@ impl Movable {
             keys.insert(name.to_string(), format!("{desk} (key {key})"));
         }
         let sinks = scoped.outside.sinks.iter();
+        // A screen or a projector shows no picture that goes to other programs (NDI-09).
         let pictures = sinks.filter(|of| of.shows == Shows::Picture);
         let word = |node: usize| tree.leaf(node);
         let lists = board.lists.iter().map(|list| {

@@ -25,6 +25,7 @@ use crate::media::{Played, Samples, Stretch};
 use crate::message::words;
 use crate::midi::{Desks, Keys, Synths};
 use crate::mode::Mode;
+use crate::ndi::{Given, Outlets, Sources};
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, NO_VALUE, Picture};
 use crate::play::{
@@ -33,6 +34,7 @@ use crate::play::{
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, shown_value, tame};
+use crate::timecode::Timecodes;
 use crate::together::Together;
 use crate::typeface::{Face, Faces};
 use crate::unfinished::{Lacking, Unfinished, unfinished};
@@ -232,6 +234,7 @@ pub fn rehearse(
             show,
             (&mut keep, &mut None),
             &mut screen,
+            &mut Vec::new(),
         ) {
             (tick, Ok(())) => ticks.push(tick),
             (_, Err(problem)) => failed = Some(problem),
@@ -284,26 +287,51 @@ struct Screen {
     is_of_a_version_before: bool,
     /// Whether the version that performs has no such output.
     is_gone: bool,
+    /// Whether it goes out to other programs, and no screen of this computer is there for it (NDI-09).
+    is_sent_out: bool,
 }
+
+/// What a tick gives the outputs that send their pictures to other programs, by their names (NDI-09).
+type SentOut = Vec<(String, Picture)>;
 
 impl Screen {
     /// Takes what a tick gives it, and says whether that is something. Whoever has a screen for every output gets all of
     /// them.
-    fn is_given(&mut self, effects: Vec<Effect>, gives: &mut Option<Gives<'_>>) -> bool {
+    fn is_given(
+        &mut self,
+        effects: Vec<Effect>,
+        gives: &mut Option<Gives<'_>>,
+        sent: &mut SentOut,
+    ) -> bool {
         let mut is_given = false;
         for of in effects.into_iter().filter(|of| of.is_shown) {
-            let (target, fit) = (of.target, of.fit);
+            let Effect {
+                target,
+                value,
+                is_sent_out,
+                fit,
+                ..
+            } = of;
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
-            let is_of_it = is_of_it || self.is_of_a_version_before;
-            if !is_of_it && gives.is_none() {
+            // What goes to other programs is to be seen here only as long as nothing else is (NDI-09).
+            let is_of_it = is_of_it
+                || match is_sent_out {
+                    true => self.is_of_a_version_before && (self.is_sent_out || self.is_gone),
+                    false => self.is_of_a_version_before || self.is_sent_out,
+                };
+            if !is_of_it && !is_sent_out && gives.is_none() {
                 continue;
             }
-            let picture = Picture::try_from(of.value).map(|picture| picture.lying(fit));
+            let picture = Picture::try_from(value).map(|picture| picture.lying(fit));
+            if let (true, Ok(picture)) = (is_sent_out, &picture) {
+                sent.push((target.clone(), Picture::clone(picture)));
+            }
             if let (Some(gives), Ok(picture)) = (gives.as_mut(), &picture) {
                 gives(&target, Picture::clone(picture));
             }
             if is_of_it {
                 self.shows = Some((target, picture));
+                self.is_sent_out = is_sent_out;
                 (self.is_of_a_version_before, self.is_gone) = (false, false);
                 is_given = true;
             }
@@ -318,17 +346,17 @@ impl Screen {
         self.is_gone = shows.is_some_and(|(name, _)| !outputs.contains(name));
     }
 
-    /// Takes the value of a tick. It is to be seen as long as nothing was given to an output, and where the version that
-    /// performs has not got that output any more: whoever deletes a `Venue` sees the picture that is the value then. Gives
-    /// none where an output shows something.
+    /// Takes the value of a tick. It is to be seen as long as nothing was given to an output that is a screen, and where the
+    /// version that performs has not got that output any more: whoever deletes a `Venue` sees the picture that is the value
+    /// then. Gives none where an output shows something.
     fn is_worth(&mut self, value: Option<Value>) -> Option<Result<Picture, String>> {
-        if self.shows.is_some() && !self.is_gone {
+        if self.shows.is_some() && !self.is_gone && !self.is_sent_out {
             return None;
         }
         let nothing = || Err(NO_VALUE.to_string());
         let picture = value.map_or_else(nothing, Picture::try_from);
         if picture.is_ok() {
-            (self.shows, self.is_gone) = (None, false);
+            (self.shows, self.is_gone, self.is_sent_out) = (None, false, false);
         }
         self.shows.is_none().then_some(picture)
     }
@@ -343,6 +371,7 @@ fn shown(
     show: fn(&Value) -> String,
     (keep, gives): (&mut Option<Keep<'_>>, &mut Option<Gives<'_>>),
     screen: &mut Screen,
+    sent: &mut SentOut,
 ) -> (Shown, Result<(), String>) {
     let Tick {
         value,
@@ -367,7 +396,7 @@ fn shown(
     };
     let mut kept = Ok(());
     if let Some(keep) = keep {
-        let is_new = screen.is_given(effects, gives);
+        let is_new = screen.is_given(effects, gives, sent);
         let value = screen.is_worth(value);
         let output = screen.shows.as_ref().map(|(name, _)| name.clone());
         let is_new = is_new || output.is_none();
@@ -385,6 +414,11 @@ fn shown(
             }
             Err(why) => shown.no_picture = Some(why),
         }
+    } else {
+        // Nobody looks at the pictures here, and those for other programs go out all the same.
+        let effects = effects.into_iter().filter(|of| of.is_sent_out);
+        let pictures = effects.filter_map(|of| Some((of.target, of.value.try_into().ok()?)));
+        sent.extend(pictures);
     }
     (shown, kept)
 }
@@ -712,7 +746,11 @@ pub fn perform_and_look(
         speakers: Speakers::of(project.media().cloned()),
         microphones: Microphones::of(project.media().cloned()),
         cameras: Cameras::of(project.media().cloned()),
+        sources: Sources::of(project.media().cloned()),
+        outlets: Outlets::of(project.media().cloned()),
+        sent_out: Given::default(),
         keys: Keys::of(project.media().cloned()),
+        timecodes: Timecodes::of(project.media().cloned()),
         desks: Desks::of(project.media().cloned()),
         synths: Synths::of(project.media().cloned()),
         clock: WallClock::default(),
@@ -902,7 +940,11 @@ struct Stage<'s, 'k, 'l, 'h> {
     speakers: Speakers,
     microphones: Microphones,
     cameras: Cameras,
+    sources: Sources,
+    outlets: Outlets,
+    sent_out: Given,
     keys: Keys,
+    timecodes: Timecodes,
     desks: Desks,
     synths: Synths,
     clock: WallClock,
@@ -1161,7 +1203,15 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(told);
         let told = self.cameras.opens(devices);
         self.tell_all(told);
+        self.sent_out.goes_on(devices);
+        let told = self.outlets.opens(devices);
+        self.tell_all(told);
+        // Behind them, as what the program sends itself is no source for it (NDI-05).
+        let told = self.sources.opens(devices);
+        self.tell_all(told);
         let told = self.keys.opens(devices);
+        self.tell_all(told);
+        let told = self.timecodes.opens(devices);
         self.tell_all(told);
         let told = self.desks.opens(devices);
         self.tell_all(told);
@@ -1262,7 +1312,10 @@ impl Host for Stage<'_, '_, '_, '_> {
             self.speakers.comes_in(),
             self.microphones.comes_in(),
             self.cameras.comes_in(),
+            self.sources.comes_in(),
+            self.sent_out.comes_in(&mut self.outlets),
             self.keys.comes_in(),
+            self.timecodes.comes_in(begun + begins_at(k + self.ahead)),
             self.desks.comes_in(),
             self.synths.comes_in(),
         ];
@@ -1304,6 +1357,9 @@ impl Host for Stage<'_, '_, '_, '_> {
             }
             (Err(reason), Incoming::Picture(device, _)) => {
                 return self.miss(device, reason, "a picture".to_string(), reason);
+            }
+            (Err(reason), Incoming::Draws(device, _)) => {
+                return self.miss(device, reason, "a stroke".to_string(), reason);
             }
             (Err(reason), Incoming::File(..)) => Told::Refused {
                 line: in_part(line),
@@ -1433,7 +1489,16 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
         self.ticks += 1;
         let takes = (&mut self.keep, &mut self.gives);
-        let (mut shown, kept) = shown(self.ticks, tick, self.show, takes, &mut self.screen);
+        let (is_dark, mut sent) = (tick.is_dark, SentOut::new());
+        let (mut shown, kept) = shown(
+            self.ticks,
+            tick,
+            self.show,
+            takes,
+            &mut self.screen,
+            &mut sent,
+        );
+        self.sent_out.takes(&mut self.outlets, sent, is_dark);
         if let Err(problem) = kept {
             // The show goes on without it, and the next tick tries again.
             (shown.given, shown.no_picture) = (None, Some(problem));
@@ -1837,10 +1902,11 @@ mod tests {
             },
             is_shown,
             fit: crate::medium::Fit::default(),
+            is_sent_out: false,
         };
         let mut screen = Screen::default();
         let mut then = |effects: Vec<Effect>| {
-            screen.is_given(effects, &mut None);
+            screen.is_given(effects, &mut None, &mut Vec::new());
             let light = |of: &Result<Picture, String>| of.as_ref().unwrap().light()[0][0];
             let shows = screen.shows.as_ref();
             shows.map(|(name, picture)| (name.clone(), light(picture)))
@@ -1855,7 +1921,7 @@ mod tests {
         let outputs = |of: &[&str]| of.iter().map(ToString::to_string).collect::<Vec<_>>();
         screen.goes_on(&outputs(&["a", "b"]));
         let mut then = |effects: Vec<Effect>| {
-            screen.is_given(effects, &mut None);
+            screen.is_given(effects, &mut None, &mut Vec::new());
             screen.shows.as_ref().unwrap().0.clone()
         };
         assert_eq!(then(Vec::new()), "a");
@@ -1898,5 +1964,51 @@ mod tests {
                 assert!(begin.len() + sign.len() > MESSAGE, "more of it fits");
             }
         }
+    }
+
+    /// NDI-09: a picture that goes to other programs is to be seen only as long as nothing else is.
+    #[test]
+    fn an_outlet_hides_nothing() {
+        let grey = |grey| Value::Raster {
+            size: vec![1, 1],
+            texels: crate::Texels::Float(vec![grey]),
+        };
+        let given = |target: &str, is_sent_out| Effect {
+            target: target.to_string(),
+            value: grey(0.5),
+            is_shown: true,
+            fit: crate::medium::Fit::default(),
+            is_sent_out,
+        };
+        let outputs = ["main", "ndi", "other"].map(ToString::to_string);
+        let mut screen = Screen::default();
+        let mut sent = Vec::new();
+        let mut then = |screen: &mut Screen, effects| {
+            screen.is_given(effects, &mut None, &mut sent);
+            screen.shows.as_ref().map(|(name, _)| name.clone())
+        };
+        let shows = |name: &str| Some(name.to_string());
+        // The value comes before it, in each tick, and else it is seen itself.
+        for _ in 0..2 {
+            assert_eq!(then(&mut screen, vec![given("ndi", true)]), shows("ndi"));
+            assert!(screen.is_worth(Some(Value::Int(1))).is_none());
+            assert!(screen.is_worth(Some(grey(1.0))).unwrap().is_ok());
+        }
+        // One of a version before gives way to another one, and to each screen.
+        then(&mut screen, vec![given("ndi", true)]);
+        screen.goes_on(&outputs);
+        assert_eq!(
+            then(&mut screen, vec![given("other", true)]),
+            shows("other")
+        );
+        assert_eq!(then(&mut screen, vec![given("main", false)]), shows("main"));
+        // What stands on a screen stays there, as long as the program has that.
+        for _ in 0..2 {
+            assert_eq!(then(&mut screen, vec![given("ndi", true)]), shows("main"));
+            screen.goes_on(&outputs);
+        }
+        screen.goes_on(&outputs[1..]);
+        assert_eq!(then(&mut screen, vec![given("ndi", true)]), shows("ndi"));
+        assert_eq!(sent.len(), 7);
     }
 }

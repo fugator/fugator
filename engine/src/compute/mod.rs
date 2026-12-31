@@ -203,6 +203,7 @@ pub(crate) use cells::Cells;
 pub(crate) use costs::Costs;
 pub(crate) use glances::Glances;
 pub(crate) use mixing::{ToMix, mixed_alone};
+pub(crate) use raster::{LARGE, MOST_TEXELS};
 pub(crate) use samples::{Sent, Ways, block};
 pub(crate) use swap::{
     Ahead, Firm, Roots, Side, SideOf, called, carried, define_the_same, ended, is_one_open, said,
@@ -872,7 +873,7 @@ impl<'t> Walk<'t, '_, '_> {
                     Role::Prev { .. } => self.more_elements(column.data.entries(true))?,
                     _ => {}
                 }
-                let column = self.shows(at, column);
+                let column = self.shows(at, column)?;
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
                 if may_stand {
@@ -924,7 +925,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.weigh(at, &column)?;
             self.flows(at, &column.data);
             let (instance, id) = at;
-            let column = self.shows(at, column.into());
+            let column = self.shows(at, column.into())?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
             if may_stand {
@@ -945,7 +946,7 @@ impl<'t> Walk<'t, '_, '_> {
         literal: Arc<Column>,
     ) -> Result<(), &'static str> {
         self.more_steps(EXPRESSION + 1)?;
-        let literal = self.shows((instance, node), literal);
+        let literal = self.shows((instance, node), literal)?;
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.share(node, literal);
         Ok(())
@@ -1528,7 +1529,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,
-            Role::Content { of, .. } => self.compute_content(at, *of, active),
+            Role::Content { of, .. } => self.compute_content(at, *of, active)?,
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Merge(args) => self.compute_merge(instance, args, active)?,
@@ -1631,7 +1632,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut written = std::mem::take(&mut self.written);
         written
             .iter_mut()
-            .for_each(|of| self.takes_what_is_finite(of));
+            .try_for_each(|of| self.takes_what_is_finite(of))?;
         // The device has all work of the tick now, and the CPU waits for it only once.
         self.late.come(None)?;
         self.stand_with_what_came();
@@ -1641,7 +1642,7 @@ impl<'t> Walk<'t, '_, '_> {
                 column: Arc::clone(late.column()),
                 is_taken: false,
             };
-            self.takes_what_is_finite(&mut late);
+            self.takes_what_is_finite(&mut late)?;
             written.push(late);
         }
         for Written {
@@ -1690,16 +1691,17 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The cell takes the parts of this that are finite (FINITE-08).
-    fn takes_what_is_finite(&self, of: &mut Written) {
+    fn takes_what_is_finite(&self, of: &mut Written) -> Result<(), &'static str> {
         if !self.is_guarded || of.is_taken {
-            return;
+            return Ok(());
         }
         let held = || self.cells.values.get(&of.place).map(|cell| &**cell);
-        if let Some(data) = taken(&of.column, held) {
+        if let Some(data) = taken(&of.column, held)? {
             let active = of.column.active.clone();
             of.column = Arc::new(Column { data, active });
             of.is_taken = true;
         }
+        Ok(())
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

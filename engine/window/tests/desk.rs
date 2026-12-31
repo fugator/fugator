@@ -11,6 +11,7 @@ use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
 use fugator::mapping::{Beam, Mapping, Side, Surface, beside};
 use fugator::medium::Fit;
 use fugator::mode::Mode;
+use fugator::pen::Drawn;
 use fugator::picture::{Format, Picture};
 use fugator::play::{Held, Host, Incoming, OnCue, Seen, play};
 use fugator::project::{File, Project};
@@ -23,6 +24,7 @@ use fugator_window::desk::{
     ALONE, Asked, DARK, Desk, Elsewhere, LOCKED, Onto, Projected, SHOW as TO_THE_SHOW, UNLOCK,
 };
 use fugator_window::kept::Kept;
+use fugator_window::mouse::Brush;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
 use fugator_window::press::HELD;
@@ -30,7 +32,7 @@ use fugator_window::sheet::Over;
 use fugator_window::texts::{of_a_finding, of_a_reason, plain};
 use fugator_window::touch::touched;
 use winit::dpi::PhysicalPosition;
-use winit::event::{DeviceId, Touch, TouchPhase};
+use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
 
 const PROGRAM: &str = "\
 (Trigger flash)
@@ -176,6 +178,27 @@ impl Table {
             id: 3,
         };
         touched(&touch, &self.desk, &self.context, "wand")
+    }
+
+    /// What it is for the program that the mouse goes to this place of the window, and that its button then goes down or up.
+    fn draws(
+        &self,
+        brush: &mut Brush,
+        at: Pos2,
+        state: Option<ElementState>,
+    ) -> [Option<Drawn>; 2] {
+        let at = at * self.context.pixels_per_point();
+        let device_id = DeviceId::dummy();
+        let moved = WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(at.x, at.y).cast(),
+        };
+        let pressed = state.map(|state| WindowEvent::MouseInput {
+            device_id,
+            state,
+            button: MouseButton::Left,
+        });
+        [Some(moved), pressed].map(|event| brush.drawn(&event?, &self.desk, Some(&self.context)))
     }
 
     fn types(&mut self, key: Key) -> Vec<Asked> {
@@ -1377,6 +1400,41 @@ fn a_finger_on_a_surface_is_where_one_sees_it() {
     // Above the place where the picture would lie by itself.
     let above = Pos2::new(5.0, 30.0);
     assert!(at(&table, above).is_some());
+}
+
+/// SRC-26, SRC-30: the mouse draws from where its button goes down on the picture until it goes up, also beside the picture.
+/// What it does elsewhere is for the window.
+#[test]
+fn the_mouse_draws_on_the_picture() {
+    let table = Table::new(PROGRAM);
+    let (picture, mut brush) = (table.picture(), Brush::default());
+    let above = picture.center_top() - picture.height() * Vec2::Y;
+    let [down, up] = [ElementState::Pressed, ElementState::Released].map(Some);
+    let mut draws = |at, state| table.draws(&mut brush, at, state);
+    assert_eq!(draws(picture.center(), None), [None, None]);
+    assert_eq!(draws(above, down), [None, None]);
+    assert_eq!(draws(picture.center(), up), [None, None]);
+    let [None, Some(Drawn::Down(middle))] = draws(picture.center(), down) else {
+        panic!("it begins no stroke");
+    };
+    // The picture has 8 times 4 texels.
+    assert_eq!(middle.size, [8, 4]);
+    let is_there = |at: [f64; 2], there: [f64; 2]| {
+        let apart = at.iter().zip(there).map(|(a, b)| (a - b).abs());
+        assert!(apart.fold(0.0, f64::max) < 0.01, "{at:?} {there:?}");
+    };
+    is_there(middle.at, [4.0, 2.0]);
+    let [Some(Drawn::Moves(beside)), Some(Drawn::Up)] = draws(above, up) else {
+        panic!("it does not end the stroke");
+    };
+    is_there(beside.at, [4.0, -4.0]);
+    assert_eq!(draws(picture.center(), None), [None, None]);
+    // Whoever goes to another window lets go.
+    draws(picture.center(), down);
+    let away = WindowEvent::Focused(false);
+    for ends in [Some(Drawn::Up), None] {
+        assert_eq!(brush.drawn(&away, &table.desk, None), ends);
+    }
 }
 
 /// DEVICE-33: a finger that comes down on the picture is on that place of it, however large it stands there, and stays with

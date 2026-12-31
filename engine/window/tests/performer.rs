@@ -27,6 +27,7 @@ use fugator::media::{
 use fugator::medium::Fit;
 use fugator::mode::Mode;
 use fugator::named::Named;
+use fugator::pen::Drawn;
 use fugator::picture::{Format, Picture};
 use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader};
@@ -598,6 +599,29 @@ fn the_fingers_on_the_picture_are_for_a_touch() {
         _ => false,
     };
     performance.until(|news, _| news.iter().any(is_pressed));
+    performance.closed();
+}
+
+/// SRC-30: a `Pen` of the program hears what the mouse draws on its picture.
+#[test]
+fn the_mouse_draws_for_a_pen() {
+    let program = "(Pen stift)\n(count (port stift pen))";
+    let parts = Parts::default();
+    let mut performance = Performance::in_mode(Mode::Develop, "maus", program, true, parts);
+    let place = Place {
+        at: [1.0, 1.0],
+        size: [2, 2],
+    };
+    // Whether a program hears it shows only after its first tick of `show`.
+    while !performance.performer.draws(Drawn::Down(place)) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    performance.performer.draws(Drawn::Up);
+    let is_drawn = |of: &News| match of {
+        News::Told(Told::Heard { line, .. }) => line.starts_with("stift pen (Committed "),
+        _ => false,
+    };
+    performance.until(|news, _| news.iter().any(is_drawn));
     performance.closed();
 }
 

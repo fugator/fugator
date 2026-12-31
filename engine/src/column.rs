@@ -355,14 +355,10 @@ pub(crate) struct Pools {
 pub(crate) enum Counts {
     /// Every bit: the two zeros of a `Float` are two values.
     Bits,
-    /// The same, and how often the places were filled that the pools have lost with a swap.
-    BitsAndLost,
     /// The same as for the bits, and in which order the places were filled each time.
     BitsAndPast,
     /// What an equality compares: the two zeros are one.
     Value,
-    /// The same, and in which order the places were filled each time.
-    ValueAndPast,
 }
 
 /// A place of a pool.
@@ -2020,20 +2016,6 @@ impl Data {
         }
     }
 
-    /// Whether a pool in it, in whichever lane, has lost places with a swap that were filled.
-    pub(crate) fn has_lost_places(&self) -> bool {
-        match self.here() {
-            Data::Pool(of) => of.pasts.iter().any(|past| past.lost.is_some()),
-            Data::List(of) => of.of.has_lost_places(),
-            Data::Record(of) => of.fields.iter().any(Data::has_lost_places),
-            Data::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, parts)| parts);
-                parts.any(Data::has_lost_places)
-            }
-            _ => false,
-        }
-    }
-
     /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
     /// (INCR-10, STATE-06), or as [`Counts`] says otherwise. Two pools are the same where their places show the same and
     /// were filled as often, their elements came in the same order, and both have one `:overflow` (INCR-41). Two rasters
@@ -2153,7 +2135,7 @@ impl Data {
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let is_a_value = matches!(what, Counts::Value | Counts::ValueAndPast);
+                let is_a_value = what == Counts::Value;
                 let is_same =
                     |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]) || is_a_value && a[k] == b[l];
                 return lanes.iter().map(is_same).collect();
@@ -2197,8 +2179,7 @@ impl Data {
                 let kinds = |[i, j]: [usize; 2]| a.kinds[i] == b.kinds[j];
                 let pasts = |[i, j]: [usize; 2]| match what {
                     Counts::Bits | Counts::Value => true,
-                    Counts::BitsAndLost => a.pasts[i].lost == b.pasts[j].lost,
-                    Counts::BitsAndPast | Counts::ValueAndPast => a.pasts[i] == b.pasts[j],
+                    Counts::BitsAndPast => a.pasts[i] == b.pasts[j],
                 };
                 let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
                 same = once(lanes, spans, |[i, j]| {

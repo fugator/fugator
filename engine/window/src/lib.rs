@@ -17,6 +17,7 @@ pub mod light;
 mod listed;
 mod log;
 pub mod mapping;
+pub mod mouse;
 pub mod paint;
 pub mod performer;
 pub mod press;

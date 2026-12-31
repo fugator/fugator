@@ -351,7 +351,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 held.transpose()
             }
             Asks::AtThePort(node, read) => {
-                let there = self.walk.beside().at_the_port(read);
+                let there = self.walk.beside().at_the_port(read)?;
                 let held = there.map(|there| self.held_outside(&there, 0, self.type_of(node)));
                 held.transpose()
             }

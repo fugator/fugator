@@ -651,3 +651,36 @@ fn a_raster_lacks_as_a_whole() {
         }
     }
 }
+
+/// DEFOP-33, FAIL-43: whether what a lamp falls back to can fail hangs on what its calls compute: a default that a call leaves
+/// out counts as if it stood there, and one in whose place the call gives something does not.
+#[test]
+fn a_lamp_falls_back_to_what_its_calls_compute() {
+    let mut some = 0;
+    for default in [
+        "(first! [])",
+        "(kreis 3)",
+        "(try (first! []) :else 0.0)",
+        "(try (kreis 3) :else 0.0)",
+        "0.5",
+    ] {
+        let found = |value: &str| {
+            findings(&format!(
+                "(defop kreis [(n Int)] -> Float (if (< n 1) 1.0 (kreis (- n 1)))) \
+                 (defop f [(x Float) :k (k Float :default {default})] -> Float (* x k)) \
+                 (defop g [(x Float)] -> Float (f x))\n\
+                 (DmxOut buehne :universe 1 :in [(nebel Float :at 40\n\
+                 :fallback [:hold 2.0 (value {value})])])"
+            ))
+        };
+        let written = found(default);
+        some += written.len();
+        for call in ["(f 1.0)", "(g 1.0)", "(+ (f 1.0) (f 1.0 :k 0.5))"] {
+            assert_eq!(found(call), written, "{call} with {default}");
+        }
+        let given = "(f 1.0 :k 0.5)";
+        assert_eq!(found(given), found("0.5"), "{given} with {default}");
+        assert_eq!(found(&format!("(f 1.0 :k {default})")), written);
+    }
+    assert!(some > 0);
+}
