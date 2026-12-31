@@ -110,6 +110,7 @@ fn node(kind: Kind, title: &str, range: Range<usize>) -> Node {
         reads: Vec::new(),
         effect: None,
         line: 0,
+        last: range.clone(),
         range,
         result: None,
         takes_more: false,
@@ -263,6 +264,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             parent,
             line: self.tree.nodes()[of].line,
             place: self.tree.place(of),
+            last: self.span(self.last_of(of)),
             ..node(kind, title, self.span(of))
         })
     }
