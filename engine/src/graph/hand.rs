@@ -38,7 +38,7 @@ impl Graph {
     }
 
     /// Whether a new node can go into the wire that ends here: not where it leads through the edge of a region, which
-    /// several can follow inside, nor into a `prev`, which takes only a name (LET-03).
+    /// several can follow inside, nor into a `prev`, which takes only a name (LET-03), nor to the function that a call calls.
     pub fn takes_a_node(&self, to: End) -> bool {
         let is_before = |wire: &Wire| wire.to == to && wire.carries == Carries::Before;
         self.goal(to).is_some() && !self.wires.iter().any(is_before)

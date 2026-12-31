@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use fugator::edit::Change;
+use fugator::edit::{Change, Refusal};
 use fugator::graph::{
     Carries, End, Entry, Field, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside,
     json, of_text, page, same, svg, wrong,
@@ -2658,6 +2658,24 @@ fn no_end_breaks_a_text() {
     assert!(written > 300, "{written}");
 }
 
+/// Where one can take a wire by its end there is a place to write, so it goes off, or another name is in the way.
+#[test]
+fn a_wire_that_one_can_take_goes_off() {
+    let mut chance = Chance(11);
+    let mut off = 0;
+    for text in (0..TEXTS / 30).map(|_| program(&mut chance)) {
+        let graph = of_text(&text).expect("a program whose brackets are in order");
+        let taken = graph.wires.iter().map(|wire| wire.to);
+        for to in taken.filter(|&to| graph.wire_into(to).is_some()) {
+            let change = graph.disconnect(&text, to);
+            let is_no_place = matches!(change, Err(Refusal::Place));
+            assert!(!is_no_place, "{to:?} in\n{text}");
+            off += 1;
+        }
+    }
+    assert!(off > 100, "{off}");
+}
+
 /// Whether a pin of the graph lies there that is this end.
 fn lies_at(layout: &Layout, end: End, at: Point) -> bool {
     layout.pin(end).is_some_and(|pin| pin == at)
@@ -2675,7 +2693,7 @@ fn a_hand_takes_and_leaves_what_lies_there() {
         let pins: Vec<(End, Point)> = ends
             .filter_map(|end| Some((end, layout.pin(end)?)))
             .collect();
-        for _ in 0..pins.len().min(8) {
+        for _ in 0..pins.len().min(9) {
             let (end, at) = pins[chance.below(pins.len())];
             let of_that = pins.iter().filter(|(_, pin)| *pin == at);
             let mut of_that = of_that.map(|&(end, _)| end);
