@@ -578,7 +578,7 @@ impl Card {
     /// Lets go of every buffer that nobody has where these leave too little memory for wgpu itself: where that finds none for
     /// what the queue writes, it gives the device up. It takes a while to look, so it does only where the buffers have grown by
     /// more bytes than these since the last time.
-    pub(crate) fn leave_room(&self, more: u64) -> Result<(), Error> {
+    pub(crate) fn leave_room(self: &Arc<Card>, more: u64) -> Result<(), Error> {
         if !self.has_grown(more) {
             return Ok(());
         }
