@@ -19,4 +19,4 @@ jobs:
           ref: 4930d95c89e3705d14ff6dfc00813f94c41b8ad0
           path: branch
       - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
+      - run: cd branch/engine && cargo test --locked --no-fail-fast --test lifting --test raster --test kernel --test staying
