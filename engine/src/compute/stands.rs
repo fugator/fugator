@@ -29,6 +29,7 @@ use std::sync::Arc;
 use super::cells::Key;
 use super::collections::EXPRESSION;
 use super::instances::{Lanes, TOP, lasts};
+use super::late::Late;
 use super::limits::ForALook;
 use super::{Task, Walk, both, within};
 use crate::column::{Column, Counts, Data, Mask, Raster};
@@ -100,6 +101,34 @@ pub(super) struct Stood {
     own: Option<u64>,
     /// How many ticks had been computed when it was, and not only in a few of its lanes.
     computed: u64,
+}
+
+/// What stands once the tick has ended: some of its values come late, and till then nothing is in their place.
+#[derive(Clone)]
+pub(super) struct Coming {
+    stood: Stood,
+    /// What it gives, where that is one of them.
+    value: Option<Arc<Late>>,
+    /// Those that it has read, by their place in the list of all.
+    read: Vec<(usize, Arc<Late>)>,
+}
+
+impl Coming {
+    fn has_come(self) -> Stood {
+        let mut stood = self.stood;
+        if let Some(late) = self.value {
+            stood.value = Arc::clone(late.column());
+        }
+        for (k, late) in self.read {
+            stood.read[k].value = Arc::clone(late.column());
+        }
+        stood
+    }
+
+    /// The same as [`Stood::ends_in`].
+    pub(super) fn ends_in(&mut self, lanes: &[bool]) -> bool {
+        self.stood.ends_in(lanes)
+    }
 }
 
 /// What an element or a function has read that no place of the program holds.
@@ -307,6 +336,7 @@ impl Walk<'_, '_, '_> {
                 self.ends_for_a_look(before);
             }
             self.cells.stood.remove(&at);
+            self.cells.coming.remove(&at);
             self.does_not_stand(at);
         }
     }
@@ -590,7 +620,7 @@ impl Walk<'_, '_, '_> {
         if stands.contains(&true) {
             self.is_seen_to_stand(at, stands);
             let frame = self.frames.get_mut(&instance).expect("it computes");
-            if frame.column(id).is_none() && value.active[..] == *stands {
+            if frame.computed(id).is_none() && value.active[..] == *stands {
                 frame.share(id, value);
             } else {
                 let mut value = Column::clone(&value);
@@ -652,6 +682,7 @@ impl Walk<'_, '_, '_> {
             return;
         }
         let steps = self.steps + self.looks - open.before;
+        self.cells.coming.remove(&at);
         let mut own = (!open.does_more).then(|| steps.saturating_sub(open.of_others));
         let stood = self.cells.stood.remove(&at);
         if let Some(stood) = stood.as_ref().filter(|_| open.stands) {
@@ -668,11 +699,35 @@ impl Walk<'_, '_, '_> {
             Some(stood) if open.stands && !is_in_vain => stood.computed,
             _ => self.cells.ticks,
         };
-        let stood = self.all_that_stands(at, (open, steps, own, computed), stood);
-        if (is_in_vain || stood.is_none()) && self.does_not_stand(at) {
+        let stands = self.all_that_stands(at, (open, steps, own, computed), stood);
+        if (is_in_vain || stands.is_none()) && self.does_not_stand(at) {
             return;
         }
-        self.cells.stood.extend(stood.map(|stood| (at, stood)));
+        match stands {
+            Some(coming) if coming.value.is_some() || !coming.read.is_empty() => {
+                self.cells.coming.insert(at, coming);
+            }
+            of_now => self.cells.stood.extend(of_now.map(|of| (at, of.stood))),
+        }
+    }
+
+    /// What comes late has come: so all of this stands from now on.
+    pub(super) fn stand_with_what_came(&mut self) {
+        let coming = std::mem::take(&mut self.cells.coming).into_iter();
+        let come = coming.map(|(at, coming)| (at, coming.has_come()));
+        self.cells.stood.extend(come);
+    }
+
+    /// The column of this node, or one that says nothing where its value comes late, and that value.
+    fn shared_or_late(&self, (instance, id): Key) -> Option<(Arc<Column>, Option<Arc<Late>>)> {
+        let frame = &self.frames[&instance];
+        match frame.late(id) {
+            Some(late) => {
+                let nothing = Column::new(Data::Unit(vec![()]), [true]);
+                Some((nothing.into(), Some(Arc::clone(late))))
+            }
+            None => Some((Arc::clone(frame.shared(id)?), None)),
+        }
     }
 
     /// What was computed now, with what stood before in other lanes; none where it does not stand.
@@ -681,9 +736,9 @@ impl Walk<'_, '_, '_> {
         at: Key,
         (mut open, steps, own, computed): (Open, u64, Option<u64>, u64),
         before: Option<Stood>,
-    ) -> Option<Stood> {
-        let (instance, id) = at;
-        let value = Arc::clone(self.frames[&instance].shared(id)?);
+    ) -> Option<Coming> {
+        let instance = at.0;
+        let (value, late) = self.shared_or_late(at)?;
         if open.moves || !can_stand(&value.data) || self.strays.contains(&at) {
             return None;
         }
@@ -696,8 +751,11 @@ impl Walk<'_, '_, '_> {
             }
         }
         let mut read = Vec::with_capacity(open.noted.len());
+        let mut late_ones = Vec::new();
         for noted in open.noted {
             let sees = self.sees(instance, noted.at).ok()?;
+            let (value, late) = self.shared_or_late(noted.at)?;
+            late_ones.extend(late.map(|late| (read.len(), late)));
             read.push(Read {
                 at: noted.at,
                 lanes: match sees {
@@ -706,11 +764,11 @@ impl Walk<'_, '_, '_> {
                 },
                 there: noted.there,
                 sees,
-                value: Arc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
+                value,
                 needed: noted.needed,
             });
         }
-        let now = Stood {
+        let stood = Stood {
             lanes: open.lanes,
             value,
             read,
@@ -719,16 +777,23 @@ impl Walk<'_, '_, '_> {
             own,
             computed,
         };
-        let Some(mut before) = before else {
+        let mut now = Coming {
+            stood,
+            value: late,
+            read: late_ones,
+        };
+        // What comes late has one lane.
+        let is_of_now = now.value.is_none() && now.read.is_empty();
+        let Some(mut before) = before.filter(|_| is_of_now) else {
             return Some(now);
         };
-        before.lanes = without(&before.lanes, &now.lanes);
+        before.lanes = without(&before.lanes, &now.stood.lanes);
         // Lanes that this tick has not come to have not looked at it.
         let is_as_then = before.of_the_tick.iter().all(|of| self.is_as_then(of));
-        match before.lanes.contains(&true) && is_as_then {
-            true => Some(now.beside(before)),
-            false => Some(now),
+        if before.lanes.contains(&true) && is_as_then {
+            now.stood = now.stood.beside(before);
         }
+        Some(now)
     }
 
     /// Notes that what the walk computes now needs this, which a node of this instance asks for: it is then a part of
