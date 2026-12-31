@@ -14,10 +14,11 @@ use fugator::Size;
 use fugator::command::{
     Changed, END, LOSS, Performance, State, Told, Watches, in_short, perform_and_look,
 };
+use fugator::figure::{Corner, Figure, Joint, Lie, Motion, Part};
 use fugator::media::{
     Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Sight, Speaker, Synth,
 };
-use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
 use fugator::play::Seen;
 use fugator::project::{File, Project, Shelved};
@@ -263,7 +264,48 @@ impl Drop for Folder {
     }
 }
 
-/// Reads files with one number: a picture of that grey. It waits as long as that is held up.
+/// A figure of so many joints with a motion, a triangle and a picture of this grey.
+fn figure(joints: usize, grey: f32) -> Figure {
+    let lie = |k: usize| Lie {
+        pos: [0.1 * k as f32, -0.0, 1.0e-9],
+        rot: [0.6, 0.0, -0.8, 0.0],
+        scale: 1.0 / 3.0,
+    };
+    let joint = |k: usize| Joint {
+        name: format!("of {k}"),
+        parent: k as i32 - 1,
+        rest: lie(k),
+    };
+    let corner = |k: u8| Corner {
+        pos: [f32::from(k % 2), f32::from(k / 2), 0.0],
+        normal: [0.0, 0.0, 1.0],
+        uv: [0.0; 2],
+        joints: [0; 4],
+        weights: [1.0, 0.0, 0.0, 0.0],
+    };
+    let onto = Onto {
+        size: [2, 2],
+        fit: Fit::Contain,
+    };
+    Figure {
+        joints: (0..joints).map(joint).collect(),
+        motions: vec![Motion {
+            name: "goes".to_string(),
+            postures: 2,
+            poses: (0..2 * joints).map(lie).collect(),
+        }],
+        parts: vec![Part {
+            corners: (0..3).map(corner).collect(),
+            bind: (0..joints).map(lie).collect(),
+            color: [0.1, 0.2, 0.3, 1.0],
+            image: 0,
+        }],
+        images: vec![Arc::new(Placed::of(&Grey(grey), onto, 1))],
+    }
+}
+
+/// Reads files with one number: a picture of that grey; and with two: a figure of so many joints, with a picture of that
+/// grey. It waits as long as that is held up.
 #[derive(Debug, Default)]
 struct Greys {
     is_held_up: Arc<AtomicBool>,
@@ -307,6 +349,14 @@ impl Media for Greys {
             .opens(None)
             .and_then(|mut file| file.read_to_string(&mut text));
         read.map_err(|e| e.to_string())?;
+        if of.kind == "Model" {
+            let (joints, grey) = text.split_once(' ').ok_or("it is no figure")?;
+            let [joints, grey] = [joints, grey].map(|of| of.trim().parse().unwrap());
+            return Ok(Opened {
+                medium: Medium::figure(Arc::new(figure(joints as usize, grey))),
+                unreadable: Vec::new(),
+            });
+        }
         let grey = text
             .trim()
             .parse()
@@ -776,6 +826,82 @@ fn another_picture_is_told() {
     follows.goes_on(5);
     show_the_same();
     assert_ne!(shown(&leads), before);
+    leads.say(END);
+    for of in [leads, follows] {
+        of.thread.join().unwrap().unwrap();
+    }
+}
+
+/// A figure gives the same numbers everywhere, whatever lies at a follower: another one, or none. Whoever has another one is
+/// told (ZS-10, MODEL-12).
+#[test]
+fn all_read_the_same_figure() {
+    let folder = |name: &str, text: Option<&str>| {
+        let folder = Folder::new(name);
+        if let Some(text) = text {
+            std::fs::write(folder.0.join("a.glb"), text).unwrap();
+        }
+        folder
+    };
+    let there = folder("figure", Some("3 0.25"));
+    let (same, other) = (
+        folder("same", Some("3 0.25")),
+        folder("fewer", Some("2 0.25")),
+    );
+    let empty = folder("none", None);
+    let text = "(Model x :file \"a.glb\" :watch true)
+(let [m (model x)
+      poses (or-else (at (for-each [b m.motions] b.poses) 0) (list (List Pose)))
+      last (or-else (at poses 1) (list Pose))
+      n (+ (prev n 0) (count m.joints))]
+  [(for-each [j m.joints] (str n j.name j.parent j.rest.pos.x j.rest.rot.y j.rest.scale))
+   (for-each [p last] (str p.pos.x p.pos.z p.rot.w))
+   (for-each [p m.parts] (str p.color.b p.image (count p.bind)))
+   [(str (count m.images))]])";
+    let media = || Some(Arc::new(Greys::default()) as Arc<dyn Media>);
+    let in_folder = |of: Project, folder: &Folder| of.in_folder(&folder.0).with_media(media());
+    let leader = leader();
+    let leads = Runs::leads(in_folder(project(text), &there), &leader);
+    let follows = |folder| Runs::follows(leader.port(), &in_folder(Project::empty(), folder));
+    let others = [&same, &other, &empty].map(follows);
+    let is_gone =
+        |of: &Told| matches!(of, Told::Device { name, state: State::Gone(_) } if name == "x");
+    for of in &others[1..] {
+        of.waits_for(1, is_gone);
+    }
+    assert!(!others[0].has_told(is_gone));
+    std::fs::write(there.0.join("a.glb"), "14 0.25").unwrap();
+    let is_new = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains("of 13"));
+    for of in [&leads].into_iter().chain(&others) {
+        of.waits_for(1, is_new);
+        of.goes_on(5);
+        assert!(of.values().iter().flatten().any(|of| of.contains("of 13")));
+    }
+    end(leads, others.into());
+}
+
+/// What a figure shows comes from the file of each computer itself, once that is the same.
+#[test]
+fn each_shows_its_own_skin() {
+    let (there, here) = (Folder::new("skin"), Folder::new("own-skin"));
+    std::fs::write(there.0.join("a.glb"), "3 0.75").unwrap();
+    let text = "(Model x :file \"a.glb\" :watch true)
+(let [m (model x)]
+  (or-else (at m.images 0) (generate (pixels 1 1) (fn [p] (rgba 0.0 0.0 0.0 1.0)))))";
+    let media = || Some(Arc::new(Greys::default()) as Arc<dyn Media>);
+    let in_folder = |of: Project, folder: &Folder| of.in_folder(&folder.0).with_media(media());
+    let leader = leader();
+    let leads = Runs::leads(in_folder(project(text), &there), &leader);
+    let follows = Runs::follows(leader.port(), &in_folder(Project::empty(), &here));
+    follows.goes_on(5);
+    let last = |of: &Runs| of.values().last().cloned().flatten();
+    assert_ne!(last(&leads), last(&follows));
+    std::fs::write(here.0.join("a.glb"), "3 0.75").unwrap();
+    let begun = Instant::now();
+    while last(&leads) != last(&follows) {
+        assert!(begun.elapsed() < LONG, "{:?}", follows.others());
+        sleep(Duration::from_millis(5));
+    }
     leads.say(END);
     for of in [leads, follows] {
         of.thread.join().unwrap().unwrap();

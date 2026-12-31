@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::Key;
+use super::figure;
 use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::{LARGE, MOST_TEXELS};
@@ -244,6 +245,13 @@ impl<'t> Walk<'t, '_, '_> {
                 Data::Audio(voices)
             }
             Look::Texture => return self.compute_texture(at, reads, content, active),
+            Look::Model => {
+                let stands = self.turn.stands_in(self.scoped, of);
+                if stands.is_none() {
+                    self.turn.post.asked.borrow_mut().insert(of);
+                }
+                figure::data(stands, &self.scoped.types).pick(&vec![0; lanes])
+            }
             Look::File => unreachable!("it is read like a port"),
         };
         Ok(Column::new(data, active))
@@ -522,7 +530,7 @@ impl Builder<'_, '_, '_, '_> {
             return self.looked_at_in_a_sample((body, node), reads);
         }
         // It counts the time since an event, and so has state.
-        if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File) {
+        if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File | Look::Model) {
             return Err(NO_KERNEL);
         }
         let of = reads.of.expect("the checker saw the source");

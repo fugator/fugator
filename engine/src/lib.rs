@@ -49,6 +49,7 @@ pub mod edit;
 mod effect;
 mod exact;
 mod fallback;
+pub mod figure;
 pub mod files;
 mod finite;
 pub mod glance;
@@ -1288,10 +1289,7 @@ fn value_beside(
     of: Option<&Declared>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
-    let source::Written {
-        text: value,
-        module,
-    } = *value;
+    let (value, module) = (value.text.as_ref(), value.module);
     // To read a large program again can take longer than a tick.
     let hides = (module == block::last_module(version.text)).then_some(&version.modules.hides);
     let needs_a_definition = of.is_some_and(Declared::names_a_definition);

@@ -9,7 +9,7 @@ value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/R
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 [window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
-([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films, sounds and fonts of a
+([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films, sounds, fonts and models of a
 program that plays, and plays its sound ([ADR-0160](../docs/decisions/ADR-0160.md)).
 [package/](package/README.md) makes a folder of it that starts on Windows with a double click.
 
@@ -245,7 +245,9 @@ the number k; whoever plays gives the pictures themselves (`Inside` in `src/medi
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time, its factor
 and the places where `pan` has put it (FILE-07, FILE-20, STEREO-52); each keeps the way that leads to its `audio`,
-over calls and over the elements of a `for-each` by their keys, by which it goes on in the next tick (FILE-12). In an
+over calls and over the elements of a `for-each` by their keys, by which it goes on in the next tick (FILE-12). A `Model`
+is a device like a `File`: what whoever plays has read (`Figure` in `src/figure.rs`) stands as lists and records without a
+value for each corner (`src/compute/figure.rs`), and a script writes it as a value (MODEL-12). In an
 island on the sample clock a sound is a `Stereo`, the sample at the time of the tick (FILE-07, FILE-19), and silent as
 long as nobody has read the file; `pan` puts it at its place (STEREO-60). With which factors, `src/pan.rs` says for
 both, each rounded once (STEREO-50).
@@ -974,7 +976,7 @@ conformance/          the comparison with the model, on whole and on broken prog
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
 window/               the part that opens a window, a workspace of its own too (ADR-0154)
-media/                the part that reads pictures, films, sounds and fonts and plays sound, a workspace of its own as
+media/                the part that reads pictures, films, sounds, fonts and models and plays sound, a workspace of its own as
                       well (ADR-0160); only these three have crates from outside
 deny.toml             the licences those crates may carry (ADR-0083)
 ```
@@ -1687,11 +1689,15 @@ fugator play --follow 192.168.0.10 pictures/
   sent for that, which without anything from outside is weeks; for a show that has gone on longer nobody can come
   late. A follower ends with the show; where that is gone because the leader has started another one, it begins with
   that, and before there is a leader it waits for one.
-- **Pictures, films, sounds and fonts** do not go over the network: copy them, with their folders, to each follower,
+- **Pictures, films, sounds, fonts and models** do not go over the network: copy them, with their folders, to each follower,
   and name the folder that takes the place of the one in which the program lies. A file that is missing or another one
   is told; of one longer than a megabyte the length and sixteen pieces are looked at. Put another file at the followers
   first, above all a font: the size of a text is a value like others. While a follower catches up, its films lack pictures, and what a program keeps of them can then be
   otherwise.
+- **Of a figure** out of a model file the leader sends all numbers but those of its triangles, as a recording has them, so
+  that all compute the same whatever lies at a follower: 32 bytes for each posture of a joint, such as 2.4 MB for 69
+  joints over 18 seconds. Its triangles and pictures come from the file of each computer. While that is missing, or
+  gives another figure, also because a picture beside it is missing, the figure is not shown there.
 - **Not there.** The picture of a camera and what a microphone hears do not reach the followers, which the leader says
   once: as if nothing came from them. When the leader fails, no other computer takes its place. What someone does with
   keys and fingers in the window of a follower counts nowhere.
