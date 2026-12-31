@@ -427,7 +427,8 @@ impl Performer {
 }
 
 impl Drop for Performer {
-    /// Ends the performance behind the tick that is computed, so that a recording is whole.
+    /// Ends the performance behind the tick that is computed, so that a recording is whole, and behind those of islands that
+    /// are due before that, for which it waits only so long ([`fugator::play::Host::waits_at_the_end`]).
     fn drop(&mut self) {
         self.is_over.store(true, Ordering::Relaxed);
         if self.follows {

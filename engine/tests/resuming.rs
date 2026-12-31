@@ -3,6 +3,9 @@
 //! the other are held against one rehearsal in which the host starts anew between them (ADR-0076), or against one that
 //! did not stop.
 
+#[path = "shared/again.rs"]
+mod again;
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::ops::ControlFlow;
@@ -11,6 +14,8 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
+
+use again::again_if_late;
 
 use fugator::command::{Changed, LOSS, Performance, Placed, State, Told, in_short, perform};
 use fugator::files::Record;
@@ -724,6 +729,7 @@ fn performed_in(
     };
     let mut told = Vec::new();
     let mut hear = |of: Told| {
+        again::hears(&of);
         told.push(of);
         hears(&told, &change);
         Ok(())
@@ -763,6 +769,10 @@ fn goes_on(told: &[Told]) -> (Vec<&str>, Vec<&str>) {
 /// writes nothing goes on, too, and leaves it as it is.
 #[test]
 fn a_performance_goes_on_after_the_one_before() {
+    again_if_late(goes_on_after_the_one_before);
+}
+
+fn goes_on_after_the_one_before() {
     let text = "(Stored z :type Int :else 0)\n\
                 (defisland a :tick 60 :resume true :out [(o (List Int) :init [])]\n\
                 \u{20} (let [n (+ (prev n 0) 1) s (stored z)] (when (< n 25) (Save z (+ s 2))) (send [n s] -> o)))\n\
@@ -810,6 +820,10 @@ fn a_performance_goes_on_after_the_one_before() {
 /// other: each tick here takes long enough for a thread of its own, and reads what the others have sent.
 #[test]
 fn islands_beside_each_other_go_on() {
+    again_if_late(go_on_beside_each_other);
+}
+
+fn go_on_beside_each_other() {
     let mut text = "(Stored z :type Int :else 0)\n".to_string();
     for (name, other, saves) in [
         ("a", "b", ""),
@@ -839,6 +853,10 @@ fn islands_beside_each_other_go_on() {
 /// can.
 #[test]
 fn a_start_in_another_size_destroys_nothing() {
+    again_if_late(starts_in_another_size);
+}
+
+fn starts_in_another_size() {
     let (folder, text) = (Folder::new("another-size"), &*counts("n", 1, ""));
     let performs = |size| {
         let project = folder.project(text);
@@ -862,6 +880,10 @@ fn a_start_in_another_size_destroys_nothing() {
 /// recording holds, until someone lets that go.
 #[test]
 fn the_version_before_performs_until_a_loss_is_confirmed() {
+    again_if_late(performs_until_a_loss_is_confirmed);
+}
+
+fn performs_until_a_loss_is_confirmed() {
     let folder = Folder::new("loss");
     let (first, second) = (&counts("n", 1, "") as &str, &counts("m", 1, "") as &str);
     folder.performed(first, 12);

@@ -87,7 +87,8 @@ impl Room {
     }
 
     /// Performs a program, and does after each tick of `show` what this says, which gets how many there were and what was
-    /// told so far. Those that come while a version is read are none of them. Gives what was told.
+    /// told so far. Those that come while a version is read are none of them, and neither are those that come late: behind a
+    /// standstill of the computer many come at once, before anything that is played in between can. Gives what was told.
     fn performed(&self, text: &str, mut goes_on: impl FnMut(usize, &[Told]) -> Next) -> Vec<Told> {
         let (send, lines) = channel();
         let (change, changes) = channel();
@@ -108,7 +109,7 @@ impl Room {
             };
             assert!(!is_refused(&of), "{of:?}");
             is_read &= !matches!(of, Told::Swapped { .. } | Told::Kept { .. });
-            let counted = matches!(of, Told::Tick { .. }) && !is_read;
+            let counted = matches!(of, Told::Tick { late: None, .. }) && !is_read;
             told.push(of);
             if counted {
                 counts += 1;
