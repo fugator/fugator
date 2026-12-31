@@ -102,9 +102,9 @@ impl Pairs<'_> {
 
     /// The entries of the first value, one after the other.
     fn first_of(&self, data: &Data) -> Data {
-        match self {
-            Pairs::AsTheyLie(many) | Pairs::Alone(many) if *many == data.len() => data.clone(),
-            _ => data.pick(&self.all().map(|(k, _)| k).collect::<Vec<_>>()),
+        match self.len() == data.len() && self.all().enumerate().all(|(k, (of, _))| of == k) {
+            true => data.clone(),
+            false => data.pick(&self.all().map(|(k, _)| k).collect::<Vec<_>>()),
         }
     }
 
@@ -126,6 +126,18 @@ fn numbers<'d>(parts: &'d [&'d Data]) -> Option<Vec<&'d Row<f32>>> {
 /// The same with each part as this says. The walk is as deep as types lie in one another.
 fn parted(how: How, data: &Data, other: Option<&Data>, pairs: &Pairs<'_>) -> Data {
     let other = pairs.other(other);
+    // What lies in lists is laid out anew only where it is not as before.
+    let lies_in_lists = match data {
+        Data::List(_) | Data::Pool(_) => true,
+        Data::Record(of) => of.names().of == Of::Map,
+        _ => false,
+    };
+    if lies_in_lists {
+        let entries: Vec<usize> = pairs.all().map(|(k, _)| k).collect();
+        if !has_one(how, data, Some(&entries)) {
+            return pairs.first_of(data);
+        }
+    }
     match data {
         Data::Float(_) | Data::Away(_) => {
             let mut all = whole(how, (&[data], false), other.map(|of| vec![of]), pairs);
@@ -784,13 +796,35 @@ pub(super) fn taken<'c>(new: &Column, old: impl FnOnce() -> Option<&'c Column>) 
     if !(is_away && go_unasked(new, *old)) && is_finite(&new.data, &new.active) {
         return None;
     }
-    let Some(old) = *old else {
-        return Some(as_the_first(new.data.clone()));
+    let there = |lane: usize| {
+        let is_held = old.is_some_and(|old| old.active.get(lane) == Some(&true));
+        is_held.then_some(lane)
     };
-    let lanes = 0..new.active.len();
-    let places = lanes.map(|lane| (old.active.get(lane) == Some(&true)).then_some(lane));
-    let places: Vec<_> = places.collect();
-    Some(taken_beside(&new.data, &old.data, &places))
+    let held = old.map(|old| &old.data);
+    Some(parted_in(How::Taken, (&new.data, &new.active), held, there))
+}
+
+/// The parts of these values in the lanes that compute, each beside the one in its lane of the others. The other lanes, which
+/// nobody reads, get what one of these has: whether a raster that still lies there is finite nobody has to know.
+fn parted_in(
+    how: How,
+    (data, active): (&Data, &[bool]),
+    other: Option<&Data>,
+    there: impl Fn(usize) -> Option<usize>,
+) -> Data {
+    let on = (0..active.len()).filter(|&lane| active[lane]);
+    let pairs: Vec<_> = on.map(|lane| (lane, there(lane))).collect();
+    let parts = parted(how, data, other, &Pairs::Of(&pairs));
+    if pairs.len() == active.len() {
+        return parts;
+    }
+    let mut next = 0;
+    let from = active.iter().map(|&on| {
+        let from = if on { next } else { 0 };
+        next += usize::from(on);
+        from
+    });
+    parts.pick(&from.collect::<Vec<_>>())
 }
 
 /// The same for these values, each beside the one that a cell holds in this place, if any.
@@ -844,10 +878,7 @@ pub(super) fn raster_in_place(held: Option<Raster>, start: Raster) -> Raster {
 /// (FINITE-16, FINITE-17).
 pub(super) fn shown(held: Data, new: &Column) -> Data {
     match has_never(&held, &new.active) {
-        true => {
-            let pairs = Pairs::AsTheyLie(held.len());
-            parted(How::Filled, &held, Some(&new.data), &pairs)
-        }
+        true => parted_in(How::Filled, (&held, &new.active), Some(&new.data), Some),
         false => held,
     }
 }

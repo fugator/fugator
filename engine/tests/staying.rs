@@ -303,7 +303,7 @@ const BEHIND: [&str; 11] = [
 ];
 
 /// The same where the cell holds a record of rasters, also one in another one and one with a number beside them.
-const IN_RECORDS: [&str; 6] = [
+const IN_RECORDS: [&str; 9] = [
     "(let [o (prev s (W :a b :b b)) s (W :a (+ (* 0.5 o.a) z) :b (+ (* 0.5 o.b) o.a))] (+ s.a s.b))",
     "(let [s (moved (prev s (W :a b :b b)) z r)] (- s.a s.b))",
     "(let [o (prev s (D :w (W :a b :b r) :n 1.0)) u o.w
@@ -312,6 +312,11 @@ const IN_RECORDS: [&str; 6] = [
     "(let [xs (for-each [k (range 3)] (let [s (moved (prev s (W :a b :b r)) (if (= k 1) z r) r)] (+ s.a s.b)))] (at xs 1))",
     "(let [s (if (> (mod t 5) 0) (moved (prev s (W :a b :b b)) z r) (W :a r :b b))] (+ s.a s.b))",
     "(let [o (delay (W :a z :b r) 0.05)] (+ o.a o.b))",
+    // Only one of the elements comes to it.
+    "(let [xs (for-each [k (range 3)] (if (= k 1) (let [s (W :a z :b r) o (prev s (W :a b :b b))] (+ s.a o.b)) b))] (at xs 1))",
+    "(let [xs (for-each [k (range (+ 2 (mod t 2)))] (if (= k 1) (let [o (prev s b) s (+ (* 0.5 o) z)] (- s o)) b))] (at xs 1))",
+    "(let [xs (for-each [k (range (+ 2 (mod t 2)))]
+                (let [s (fold (W :a z :b r) (range 1) (fn [w j] (W :a b :b z))) o (prev s (W :a b :b b))] (+ s.a o.b)))] (at xs 1))",
 ];
 
 fn feedback(of: &str) -> String {
@@ -349,6 +354,48 @@ fn nobody_asks_whether_a_cell_keeps_something() {
         assert_eq!((few.0, few.1[0]), (many.0, many.1[0]), "{text}");
         // What the CPU reads is the picture of each tick at most.
         assert!(many.1[1] - few.1[1] <= 7, "{few:?} {many:?} {text}");
+    }
+}
+
+/// INCR-06, FINITE-16: what shows a cell stands only as long as that holds it. Whether something stands no program can see: a
+/// function gives the same for an argument that it does not read, whether that is one number or another one in each tick, and
+/// with the second one nothing stands.
+#[test]
+fn what_a_cell_shows_stands_only_as_long_as_that_holds_it() {
+    let of_each = [
+        ["x", "b", "s"],
+        ["(W :a x :b b)", "(W :a b :b b)", "s.a"],
+        ["(W :a b :b x)", "(W :a b :b b)", "(+ s.a s.b)"],
+        [
+            "(D :w (W :a x :b b) :n (/ 1.0 (float (- k 1))))",
+            "(D :w (W :a b :b b) :n 1.0)",
+            "(+ s.n s.w.a)",
+        ],
+    ];
+    for [gives, begins, shows] in of_each {
+        // In some of the ticks another texel of it is not finite, and only in some the cell comes to hold it.
+        let of = |argument: &str| {
+            feedback(&format!(
+                "(let [k (/ t 4) f (fn [u] (let [x (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) k) (/ 1.0 0.0) (+ p.uv.x (float k)))))] {gives}))]
+                   (reset-when (= (mod t 4) 2) (let [s (f {argument}) d (if (= t 1) (prev s {begins}) {begins})] {shows})))"
+            ))
+        };
+        let [stands, never] = [of("1"), of("t")].map(|text| {
+            let program = not_finite::program(&text);
+            let recording = Recording::ticks(14);
+            let without = run(&program, &recording);
+            assert!(
+                matches!(without, Outcome::Values { .. }),
+                "{text}: {without:?}"
+            );
+            let with = run_on(&program, &recording, &mut Keeps::that_settles());
+            assert_eq!(shown(&with), shown(&without), "{text}");
+            let Outcome::Values { ticks, .. } = without else {
+                unreachable!("it has values");
+            };
+            format!("{ticks:?}")
+        });
+        assert_eq!(stands, never, "{gives}");
     }
 }
 
