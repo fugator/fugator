@@ -10,7 +10,8 @@
 # fails only where it could not come to its end, and then the issue stays as it is. It begins in the evening, as GitHub
 # started it seven to nine hours late when its time was 04:00 UTC. The night to Sunday does not compute if engine/ and
 # this file read the same as at the last run over all faults that came to its end, any other night not if no fault is to
-# be computed anew; a run by hand always does.
+# be computed anew; a run by hand always does. A run that is started again comes to its end too, but it leaves the issue
+# alone where one of a later state of main already did; if it computed all faults, the next night takes over from it.
 name: engine mutation nightly
 
 on:
@@ -25,7 +26,7 @@ permissions:
 
 concurrency:
   group: engine-mutation-nightly
-  cancel-in-progress: false
+  queue: max                  # otherwise the next night would end one by hand that still waits
 
 defaults:
   run:
@@ -51,16 +52,16 @@ jobs:
         with:
           name: cargo-mutants
           path: tool/bin/cargo-mutants
-          retention-days: 3
+          retention-days: 7      # so long can a part that failed be started again
 
   choose:
     needs: tool
     name: which faults to compute
     runs-on: ubuntu-latest
     outputs:
-      last: ${{ steps.last.outputs.run }}
       count: ${{ steps.choose.outputs.count }}
       parts: ${{ steps.choose.outputs.parts }}
+      kind: ${{ steps.choose.outputs.kind }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,52 +73,58 @@ jobs:
         with:
           name: cargo-mutants
           path: ${{ runner.temp }}/bin
+      - name: Install the Rust of engine/rust-toolchain.toml
+        working-directory: engine
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
       - id: last
         name: Find the last run that came to its end
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # Only a run that came to its end leaves this artifact; a night that does not compute leaves none. A pull
-          # request from a fork could bring one of that name from a branch it calls main, so the repository counts too.
-          gh api "repos/${{ github.repository }}/actions/artifacts?name=engine-mutation-results&per_page=100" \
-            --jq '.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id) | "\(.workflow_run.head_sha) \(.workflow_run.id)"' > runs
-          # The last one is that of the newest state of main, also where an older one was started again after it.
-          run=$(git rev-list --first-parent HEAD | awk 'NR == FNR { if (!($1 in run)) run[$1] = $2; next } $1 in run { print run[$1]; exit }' runs -)
-          echo "The last run that came to its end: ${run:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-      - if: steps.last.outputs.run != ''
+        run: python engine/mutation/last.py HEAD | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+      - if: steps.last.outputs.last != ''
         uses: actions/download-artifact@v8
         with:
-          name: engine-mutation-results
-          path: before
-          run-id: ${{ steps.last.outputs.run }}
+          name: engine-mutation-${{ steps.last.outputs.kind }}
+          path: last
+          run-id: ${{ steps.last.outputs.last }}
+          github-token: ${{ github.token }}
+      - if: steps.last.outputs.whole != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: engine-mutation-all
+          path: whole
+          run-id: ${{ steps.last.outputs.whole }}
           github-token: ${{ github.token }}
       - id: choose
         name: Choose the faults
         env:
-          LAST: ${{ steps.last.outputs.run }}
           CRON: ${{ github.event.schedule }}
         run: |
           chmod +x "$RUNNER_TEMP/bin/cargo-mutants"
           export PATH="$RUNNER_TEMP/bin:$PATH"
-          before=()
-          if [ -n "$LAST" ] && [ "$CRON" = "17 21 * * 6" ]; then
-            all=$(head -1 before/results.jsonl | jq -r .all.commit)
-            if git diff --quiet "$all" HEAD -- engine .github/workflows/engine-mutation-nightly.yml; then
+          known=()
+          if [ -e last ]; then known+=(--before last/results.jsonl); fi
+          if [ -e whole ]; then known+=(--whole whole/results.jsonl); fi
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            known+=(--every)
+          elif [ "$CRON" = "17 21 * * 6" ]; then
+            known+=(--every)
+            # After ninety days the run itself is gone, but the last one still names it.
+            if [ -e whole ]; then of=whole; else of=last; fi
+            if [ -e "$of" ] && git diff --quiet "$(head -1 "$of/results.jsonl" | jq -r .all.commit)" HEAD -- \
+                engine .github/workflows/engine-mutation-nightly.yml; then
               echo "The engine is the same as at the last run over all faults, so nothing is computed." | tee -a "$GITHUB_STEP_SUMMARY"
               { echo "count=0"; echo "parts=[]"; } >> "$GITHUB_OUTPUT"
               exit 0
             fi
-          elif [ -n "$LAST" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            before=(--before before/results.jsonl)
           fi
-          python engine/mutation/run.py --choose chosen.json "${before[@]}" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          python engine/mutation/run.py --choose chosen.json "${known[@]}" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
       - if: steps.choose.outputs.count != '0'
         uses: actions/upload-artifact@v7
         with:
           name: chosen
           path: chosen.json
-          retention-days: 3
+          retention-days: 7
 
   # As in engine.yml, with the same key: what a night on main puts into the cache, every pull request finds there.
   model:
@@ -160,7 +167,7 @@ jobs:
         with:
           name: verdicts
           path: verdicts.jsonl
-          retention-days: 3
+          retention-days: 7
 
   part:
     needs: [choose, model]
@@ -195,18 +202,19 @@ jobs:
           path: ${{ runner.temp }}
       - env:
           PART: ${{ matrix.part }}
-          OF: ${{ strategy.job-total }}
+          PARTS: ${{ needs.choose.outputs.parts }}
         run: |
+          of=$(jq length <<< "$PARTS")
           chmod +x "$RUNNER_TEMP/bin/cargo-mutants"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           python engine/mutation/run.py "$RUNNER_TEMP/verdicts.jsonl" --chosen "$RUNNER_TEMP/chosen.json" \
-            --part "$PART/$OF" --results "part-$PART.jsonl" | tee "part-$PART.txt"
-          { echo "### Part $PART of $OF"; echo '```'; cat "part-$PART.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            --part "$PART/$of" --results "part-$PART.jsonl" | tee "part-$PART.txt"
+          { echo "### Part $PART of $of"; echo '```'; cat "part-$PART.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: part-${{ matrix.part }}
           path: part-${{ matrix.part }}.jsonl
-          retention-days: 3
+          retention-days: 7
 
   issue:
     needs: [choose, part]
@@ -219,9 +227,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      LAST: ${{ needs.choose.outputs.last }}
+      KIND: ${{ needs.choose.outputs.kind }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           pattern: part-*
@@ -230,28 +240,25 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: chosen
-      - if: env.LAST != ''
-        uses: actions/download-artifact@v8
-        with:
-          name: engine-mutation-results
-          path: before
-          run-id: ${{ env.LAST }}
-          github-token: ${{ github.token }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Put the parts and what was kept together
         run: |
-          python engine/mutation/run.py --list now --chosen chosen.json --results results.jsonl \
-            ${LAST:+--before before/results.jsonl} > list.md
+          python engine/mutation/run.py --list now --chosen chosen.json --results results.jsonl > list.md
           cat list.md >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the issue up to date
         run: |
+          last=$(python engine/mutation/last.py origin/main "$GITHUB_SHA" "$GITHUB_RUN_ID" "$KIND" | sed -n 's/^last=//p')
+          if [ "$last" != "$GITHUB_RUN_ID" ]; then
+            echo "The issue stays as run $last left it: that one is the last by the state of main it computed." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           n=$(sed -n '1s/.*unnoticed: //p' list.md)
           new=$(sed -n 's/^New since the last run: //p' list.md)
           at=${GITHUB_SHA::10}
           title="engine mutation: $n faults nobody notices on main at $at"
-          { echo "Built into \`engine/\` on \`main\` at \`$at\`, one at a time, and noticed by no test and at no program of the comparison ($RUN):"
+          { echo "The faults in \`engine/\` on \`main\` at \`$at\` that no test and no program of the comparison noticed when they were computed last, built in one at a time ($RUN):"
             echo; head -c 60000 list.md
             if [ "$(wc -c < list.md)" -gt 60000 ]; then printf '\n```\nCut here: the whole list is in the summary of the run.\n'; fi
             echo
@@ -262,7 +269,7 @@ jobs:
           if [ -n "$open" ]; then
             gh api -X PATCH "repos/$REPO/issues/$open" -f title="$title" -F body=@body.md > /dev/null
             if [ "$n" = 0 ]; then
-              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="Every fault is noticed now ($RUN)." > /dev/null
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="No fault is left that nothing noticed when it was computed last ($RUN)." > /dev/null
             elif [ "${new:-0}" -gt 0 ]; then
               gh api -X POST "repos/$REPO/issues/$open/comments" -f body="$new new since the last run, at the top of the list ($RUN)." > /dev/null
             fi
@@ -271,9 +278,9 @@ jobs:
             gh api -X POST "repos/$REPO/issues" -f title="$title" -F body=@body.md -f "labels[]=kind:engine" \
               --jq '"Issue #\(.number): opened"' | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-      # The job `choose` of a later night looks for this artifact: it says that the run came to its end.
+      # A later run looks for this artifact (engine/mutation/last.py): it says that the run came to its end.
       - uses: actions/upload-artifact@v7
         with:
-          name: engine-mutation-results
+          name: engine-mutation-${{ needs.choose.outputs.kind }}
           path: results.jsonl
           retention-days: 90
