@@ -35,6 +35,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::block;
+use crate::module::{Brings, brought_to};
 
 pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
@@ -420,21 +421,37 @@ impl std::error::Error for Refusal {}
 
 /// Writes a gesture into a text, or says why it cannot be written.
 pub fn change(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
-    gestures::written(text, gesture)
+    gestures::written(&Own::of(text, 0..text.len()), gesture)
+}
+
+/// One module of a text, as it stands by itself.
+pub(crate) struct Own<'t> {
+    pub(crate) text: &'t str,
+    pub(crate) brought: Brings,
+}
+
+impl<'t> Own<'t> {
+    pub(crate) fn of(text: &'t str, module: Range<usize>) -> Self {
+        let brought = brought_to(text, std::slice::from_ref(&module)).pop();
+        Own {
+            text: &text[module],
+            brought: brought.unwrap_or_default(),
+        }
+    }
 }
 
 /// The same in a text of several modules, for the module in which this byte of the text stands: the
 /// places of the gesture count in the tree of that module alone, and what comes back is of the whole
 /// text.
 pub fn change_at(text: &str, at: usize, gesture: &Gesture) -> Result<Change, Refusal> {
-    in_its_module(text, at, |module| change(module, gesture))
+    in_its_module(text, at, |module| gestures::written(module, gesture))
 }
 
 /// A change of the module in which this byte of a text stands, as one of the whole text.
 fn in_its_module(
     text: &str,
     at: usize,
-    changes: impl FnOnce(&str) -> Result<Change, Refusal>,
+    changes: impl FnOnce(&Own<'_>) -> Result<Change, Refusal>,
 ) -> Result<Change, Refusal> {
     let module = module_at(text, at)?;
     let Change {
@@ -444,7 +461,7 @@ fn in_its_module(
         mut moved,
         mut named,
         mut put,
-    } = changes(&text[module.clone()])?;
+    } = changes(&Own::of(text, module.clone()))?;
     let by = module.start;
     let shift = |range: &mut Range<usize>| *range = range.start + by..range.end + by;
     splices.iter_mut().for_each(|of| shift(&mut of.range));

@@ -66,6 +66,8 @@ struct Runs {
     seen: Arc<[AtomicBool; 2]>,
     /// How many milliseconds it takes this computer to show a tick.
     takes: Arc<AtomicU64>,
+    /// How long that really took, for each tick: a computer that has much else to do comes back late.
+    took: Arc<Mutex<Vec<Duration>>>,
     thread: JoinHandle<Result<(), String>>,
 }
 
@@ -90,6 +92,8 @@ impl Runs {
         let (wants, sees) = (Arc::clone(&looks), Arc::<[AtomicBool; 2]>::clone(&seen));
         let takes = Arc::new(AtomicU64::new(0));
         let lasts = Arc::clone(&takes);
+        let took = Arc::new(Mutex::new(Vec::new()));
+        let lasted = Arc::clone(&took);
         let thread = std::thread::spawn(move || {
             let performance = Performance {
                 size,
@@ -103,7 +107,9 @@ impl Runs {
             let mut hear = |of: Told| {
                 if is_a_tick(&of) {
                     let lasts = Duration::from_millis(lasts.load(Ordering::Relaxed));
+                    let begun = Instant::now();
                     sleep(lasts + std::mem::take(&mut first));
+                    lasted.lock().unwrap().push(begun.elapsed());
                 }
                 hears.lock().unwrap().push((Instant::now(), of));
                 Ok(())
@@ -129,6 +135,7 @@ impl Runs {
             looks,
             seen,
             takes,
+            took,
             thread,
         }
     }
@@ -958,15 +965,21 @@ fn a_leader_that_keeps_up_shows_every_picture() {
     let leads = Runs::leads(project(text).with_refresh(Some(here)), &leader);
     leads.takes.store(34, Ordering::Relaxed);
     leads.goes_on(150);
-    // A computer that has much else to do does leave one out now and then, but not every fifth or so.
     let times = seconds_of(&leads);
-    let lasts = times.array_windows().map(|[a, b]| (b - a) * 24.0 > 1.5);
-    let all: Vec<bool> = lasts.collect();
+    let took = leads.took.lock().unwrap().clone();
+    // One may be missing behind pictures that took longer than they were to: then the leader does not keep up.
+    let in_time = Duration::from_millis(36);
+    let is_left_out = |(k, [a, b]): (usize, &[f64; 2])| {
+        let before = &took[k.saturating_sub(1)..=k];
+        (b - a) * 24.0 > 1.5 && before.iter().all(|took| *took < in_time)
+    };
+    let all: Vec<bool> = times.array_windows().enumerate().map(is_left_out).collect();
+    // A computer that has much else to do does leave one out now and then, but not every fifth or so.
     let most = all
         .split(|is_left_out| *is_left_out)
         .map(<[bool]>::len)
         .max();
-    assert!(most > Some(30), "{most:?}");
+    assert!(most > Some(30), "{most:?}: {times:?} {took:?}");
     end(leads, vec![]);
 }
 

@@ -2290,6 +2290,57 @@ fn what_only_changes_the_text_changes_no_value() {
     assert!(written > 300, "{written} gestures were written");
 }
 
+/// COND-04, PURE-01: a condition behind the first is computed only when those before it do not hold. What keeps a value there, or
+/// asks whether its context begins, gets its name there, too, since in the `let` around the `cond` it would see each tick.
+#[test]
+fn what_keeps_a_value_is_named_where_it_is_computed() {
+    let calls = [
+        "(P/rising (= 0 (mod n 2)))",
+        "(P/falling (= 0 (mod n 2)))",
+        "(P/changed? (floor (/ (float n) 5.0)))",
+        "(P/first?)",
+        "(> (seconds (P/time-true (> n 1))) 0.05)",
+        "(> (seconds (P/time-scaled 1.0)) 0.05)",
+        "(> (seconds (P/since-enter)) 0.05)",
+        "(> (P/smooth (float n) 0.1) 3.0)",
+        "(P/debounce (> n 5) 0.04)",
+        "(> (count (P/added [(if (< (mod n 4) 2) 0 1)] :key (fn [k] k))) 0)",
+        "(> (count (P/removed [(if (< (mod n 4) 2) 0 1)] :key (fn [k] k))) 0)",
+        "(P/pulse-rate 20.0)",
+        "(P/pulse-every 3)",
+        "(> (P/delay n 0.05) 3)",
+        // These are forms, and none has a prefix.
+        "(became? (if (= 0 (mod n 2)) (Some n) (None)) Some)",
+        "(> (try (if (= 0 (mod n 4)) (raise \"x\") n) :hold 0) 6)",
+    ];
+    let values = |text: &str| match run(&Program::new(text), &Recording::ticks(14)) {
+        Outcome::Values { ticks, .. } => ticks.into_iter().map(|of| of.value).collect::<Vec<_>>(),
+        other => panic!("{other:?} in\n{text}"),
+    };
+    for call in calls {
+        for prefix in ["", "q/"] {
+            let call = call.replace("P/", prefix);
+            let program = |names: &str, asks: &str| {
+                format!(
+                    "(use core :as q)
+(let [n (+ (prev n 0) 1) x (< (mod n 5) 3){names}]
+  (cond (x 1) ({asks} 2) :else 3))"
+                )
+            };
+            let text = program("", &call);
+            let gesture = Gesture::Name {
+                node: at(&text, &format!("(«{call}» 2)")),
+                name: "neu".to_string(),
+            };
+            let change = changed(&text, &gesture);
+            assert_eq!(values(&change.text), values(&text), "{}", change.text);
+            // Around the `cond` it is another program.
+            let outside = program(&format!(" neu {call}"), "neu");
+            assert_ne!(values(&outside), values(&text), "{outside}");
+        }
+    }
+}
+
 /// Puts each node of a program into a definition of its own, and says how often that was written.
 /// Every other name than these is an `Int`, and the node gives one of the results.
 fn put_into_definitions(program: &str, types: &[(&str, &str)], results: &[&str]) -> usize {
