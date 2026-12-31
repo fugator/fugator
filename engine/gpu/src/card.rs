@@ -529,9 +529,11 @@ impl Card {
         stamps.number = number;
         // Also one without a pass has an answer.
         let took = Duration::ZERO;
-        stamps
-            .known
-            .extend(number.map(|number| Timed { number, took }));
+        stamps.known.extend(number.map(|number| Timed {
+            number,
+            took,
+            is_a_part: false,
+        }));
     }
 
     /// The number for which the passes count that come now.
@@ -562,6 +564,7 @@ impl Card {
             let is_the_same = more.number == of.number;
             if is_the_same {
                 of.took += more.took;
+                of.is_a_part |= more.is_a_part;
             }
             is_the_same
         });
@@ -1018,7 +1021,11 @@ impl Card {
                     shares.iter().map(move |&(number, share)| {
                         let took = took * share as f64 / all as f64;
                         let took = Duration::from_nanos(took as u64);
-                        Timed { number, took }
+                        Timed {
+                            number,
+                            took,
+                            is_a_part: shares.len() > 1,
+                        }
                     })
                 });
                 passes.collect::<Vec<_>>()
