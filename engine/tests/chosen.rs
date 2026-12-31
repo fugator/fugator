@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use fugator::edit::{Change, Refusal};
-use fugator::graph::{Graph, Kind, of_text};
+use fugator::graph::{Entry, Graph, Kind, of_text};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 use specs::programs;
 
@@ -439,6 +439,11 @@ fn no_other_node_goes() {
         if ones.is_empty() {
             continue;
         }
+        let before = heads(text);
+        let has_a_hole = graph.nodes.iter().any(|of| {
+            let is_open = of.inputs.iter().any(|input| input.of == Entry::Hole);
+            is_open || of.title == "_"
+        });
         for goes_on in [false, true] {
             let count = 1 + chance.below(3);
             let nodes: Vec<usize> = (0..count).map(|_| ones[chance.below(ones.len())]).collect();
@@ -459,10 +464,17 @@ fn no_other_node_goes() {
                 let mut steps = found.iter();
                 let is_misplaced = steps.any(|of| ["E-ABLAUF-01", "E-ABLAUF-03"].contains(&&**of));
                 assert!(!is_misplaced, "{nodes:?} of\n{text}\n{}", change.text);
+                // A port can lack what was sent to it, and a hole that goes no longer keeps back that nothing says how large
+                // a picture is (FIND-17).
+                let is_known = |of: &String| match of.as_str() {
+                    "E-PORT-03" => before.contains_key("send"),
+                    "E-GROESSE-02" => has_a_hole,
+                    _ => false,
+                };
                 asked += usize::from(!goes_on);
-                wrong += usize::from(!goes_on && !found.is_empty());
+                wrong += usize::from(!goes_on && !found.iter().all(is_known));
             }
-            let (before, after) = (heads(text), heads(&change.text));
+            let after = heads(&change.text);
             let is_within = |node: usize, others: &[usize]| {
                 let of = &graph.nodes[node].range;
                 let is_in = |&k: &usize| {
@@ -514,7 +526,7 @@ fn no_other_node_goes() {
         }
     }
     assert!(gone > 5000 && refused < 10, "{gone} {refused}");
-    assert!(asked > 1500 && wrong < 10, "{asked} {wrong}");
+    assert!(asked > 1500 && wrong < 5, "{asked} {wrong}");
 }
 
 /// What a program gives in some ticks; none where the engine does not compute it.

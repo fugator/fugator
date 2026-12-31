@@ -11,9 +11,9 @@ desktop.py      what trial.py needs of Windows: windows, the mouse, the screen
 licences/       texts that a crate asks for and does not carry
 LIESMICH.txt    how to start it, in German, as it is for those who use the folder and not for those who build it
 beispiele/      programs to begin with, for the same reason in German, and a film for one of them
-nodes/          effects over pictures as ordinary files of Fuga, which every program finds (../README.md): one module per
-                file, named as the file, with a comment above each node, which the list of nodes in the window shows;
-                nothing is declared in them, as such a name holds in the whole program (MOD-15)
+nodes/          effects, simulations and figures as ordinary files of Fuga, which every program finds (../README.md):
+                one module per file, named as the file, with a comment above each node, which the list of nodes in the
+                window shows; nothing is declared in them, as such a name holds in the whole program (MOD-15)
 beispiele-nodes/  a small program for each of them, which shows every node in it
 my-nodes/       the folder for modules that every program finds (../README.md), with a text on what it is for
 ```

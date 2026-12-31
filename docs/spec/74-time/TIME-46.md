@@ -51,6 +51,19 @@ Von einer anderen Angabe als `:lang` sagt kein Satz etwas; dort hält das Modell
 (format-time 18:30 "HH:mm" :lang "fr")
 ```
 
+Ebenso, wo unter den Argumenten ein Name steht:
+
+```fuga clean open=signatures
+(let [p "HH:mm"]
+  (format-time 18:30 p :sprache "de"))
+```
+
+```fuga clean open=signatures
+(defop anzeige [(x TimeOfDay)] -> String
+  (format-time x "HH:mm" :sprache "de"))
+(anzeige 18:30)
+```
+
 Von einem Wert, den nur die Bibliothek kennt, weiß der Prüfer nicht, welche Teile er hat:
 
 ```fuga clean open=library

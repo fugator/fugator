@@ -44,8 +44,13 @@ impl Walk<'_, '_, '_> {
         (0, of.start.expect("the checker saw its `:else`"))
     }
 
-    pub(super) fn compute_content(&self, at: Key, of: Option<usize>, active: Mask) -> Column {
-        match &self.read[&at] {
+    pub(super) fn compute_content(
+        &self,
+        at: Key,
+        of: Option<usize>,
+        active: Mask,
+    ) -> Result<Column, &'static str> {
+        Ok(match &self.read[&at] {
             Some(content) => content.clone(),
             None => {
                 let start = self.computed(self.start_of(of));
@@ -56,10 +61,10 @@ impl Walk<'_, '_, '_> {
                 // FINITE-18.
                 match is_finite(&start.data, &active) {
                     true => start,
-                    false => Column::new(as_a_start(&start.data), active),
+                    false => Column::new(as_a_start(&start.data)?, active),
                 }
             }
-        }
+        })
     }
 
     pub(super) fn compute_save(

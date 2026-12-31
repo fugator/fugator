@@ -97,6 +97,20 @@ FERTIGE SIMULATIONEN
   MIDI-Pult oder ein Sensor. Für eigene Simulationen gibt es die Teile daraus, dazu sim.near (wer ist in der Nähe?),
   sim.forces (Kräfte) und sim.view (Punkte und Kugeln zeichnen). Zu jeder Datei gibt es eine Show in beispiele-nodes.
 
+FIGUREN UND MARIONETTEN
+  7-marionette im Ordner beispiele ist eine gemalte Marionette an Fäden, geführt mit drei Griffen: kippen, gehen, heben.
+  Eine eigene Figur mit Skelett führt man genauso. Fugator liest FBX und glTF (.fbx, .gltf, .glb); eine USD-Datei vorher
+  in Blender öffnen und als glTF speichern. Die Datei neben die Show legen, dann reicht das hier als ganze Show:
+      (use figure.move)
+      (Model figur :file "meine.fbx")
+      (Control gehen :default 0.0 :range [0.0 4.0])
+      (let [m (model figur)] (show-figure (marionette m 0.3 (control gehen) 0.0) m))
+  Eine Figur aus Mixamo geht so, wie sie ist. Bei einer anderen heißen Kopf, Hände und Füße anders. Die Namen zeigt
+  Blender am Skelett; man schreibt sie dazu, zum Beispiel (marionette m 0.3 0.0 0.0 :head "Kopf" :left-hand "HandL").
+  Alles andere steht in nodes\figure-move.fuga über jedem Node: tanzen lassen, einen Arm beugen, eine Hand an einen Ort
+  ziehen, etwas daran hängen. Die Show dazu liegt in beispiele-nodes. Wie die gemalte Marionette mit einer eigenen Figur
+  spielt, steht oben in 7-marionette.fuga.
+
 EIGENE NODES FÜR ALLE SHOWS
   Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
   liegt, und im Graphen steht es in der Liste der Nodes. Wie eine solche Datei aussieht, steht in

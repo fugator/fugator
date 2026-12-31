@@ -137,7 +137,7 @@ fn summary(tally: &Tally, lists: &Lists) -> Vec<String> {
         .into_iter()
         .collect();
     for source in sources {
-        let counts: Vec<String> = ["values", "error", "open", "crash", "left out"]
+        let counts: Vec<String> = ["values", "error", "open", "refused", "crash", "left out"]
             .iter()
             .filter_map(|kind| {
                 tally

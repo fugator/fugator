@@ -30,7 +30,6 @@ use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
 use crate::island::Lapse;
-use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
 
@@ -834,7 +833,7 @@ impl<'t> Walk<'t, '_, '_> {
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = cell {
-                column = self.shows((callee, param), column);
+                column = self.shows((callee, param), column)?;
                 self.write((callee, name), Arc::clone(&column));
             }
             let frame = self.frames.get_mut(&callee).expect("it computes");
@@ -1018,12 +1017,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Err(INSTANCES);
         }
         self.places += weight(nodes, lanes);
-        if deep > MOST_DEEP {
-            if self.typed.counted.is_unsaid() {
-                return Err(FAULT);
-            }
-            self.reaches_the_limit = true;
-        }
+        self.reaches_the_limit |= deep > MOST_DEEP;
         let is_called = of.name.is_none() && matches!(scoped.roles[base], Role::Defop(_));
         let is_function = of.name.is_some() || matches!(scoped.roles[base], Role::Fn { .. });
         let callee = if stateless {

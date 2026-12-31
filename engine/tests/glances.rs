@@ -280,6 +280,45 @@ fn a_branch_that_does_not_run_rests() {
     }
 }
 
+/// LINE-41: the `fn` of a clip computes wherever something reads its track, and stands once in the text: one sees it there
+/// with what it gives in all these places.
+#[test]
+fn a_clip_is_seen_with_all_that_reads_it() {
+    let clip = "(* 2.0 (seconds x))";
+    let of = |forms: &str| {
+        let text = format!(
+            "(Timeline t (Track v (Clip (fn [x] {clip}) 0 :until 1000)))
+             (defisland other :tick 60 :out [(o Float :init 0.0)] (send (track t.v (seconds 7.0) :else 0.0) -> o))
+             (defop read [(k Duration)] -> Float (track t.v k :else 0.0))
+             {forms}"
+        );
+        let seen = plays(&text, Some(Mode::Develop));
+        let last = looks_at(&seen, &text, clip).last().expect("a look").1;
+        (last.places, last.range)
+    };
+    let alone = of("(track t.v (seconds 1.0) :else 0.0)").0;
+    for (forms, places) in [
+        (
+            "(+ (track t.v (seconds 1.0) :else 0.0) (track t.v (seconds 2.0) :else 0.0))",
+            1,
+        ),
+        (
+            "(+ (read (seconds 1.0)) (* (read (seconds 5.0)) (track t.v (seconds 2.0) :else 0.0)))",
+            2,
+        ),
+        (
+            "(sum (for-each [x (range 4)] (track t.v (seconds (float x)) :else 0.0)))",
+            3,
+        ),
+    ] {
+        assert_eq!(of(forms).0, alone + places, "{forms}");
+    }
+    let (_, range) =
+        of("(+ (track t.v (seconds 1.0) :else 0.0) (track t.v (seconds 9.0) :else 0.0))");
+    let [least, most] = range.expect("numbers");
+    assert!(least < most);
+}
+
 /// What a definition computes is seen once for all its calls, with how many there are and the numbers between which all of
 /// them lie; so are the elements of a `for-each`.
 #[test]

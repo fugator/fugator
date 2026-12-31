@@ -1104,7 +1104,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
             What::Same(of) if is_finite(of.read(), &[true]) => return Ok(start.clone()),
             _ if !self.for_a_device => return Err(NO_KERNEL),
-            What::Same(of) => What::Same(Fixed::new(as_a_start(of.read()))),
+            What::Same(of) => What::Same(Fixed::new(as_a_start(of.read())?)),
             What::Raster(image) => {
                 let raster = self.raster_now(*image).clone();
                 if is_finite(&Data::Raster(vec![raster.clone()]), &[true]) {

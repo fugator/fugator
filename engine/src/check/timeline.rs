@@ -1,9 +1,10 @@
 //! The types of the Keys of a `Timeline` (`95-timeline`) and of the forms that read one.
 
 use super::types::{ANY, BOOL, DURATION, Type};
+use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
-use crate::scope::{Reader, Role, TimelineRead};
-use crate::timeline::{Timeline, Track};
+use crate::scope::{Common, Reader, Role, TimelineRead};
+use crate::timeline::{Clip, Track, named_as};
 
 /// What has a type before anything reads it, which nothing that reads it changes (SRC-25, LINE-07).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,20 +15,8 @@ pub(super) enum OnTop {
     Track(usize, usize),
 }
 
-/// The tracks that have the name of this one, itself among them, also those of another `Timeline` of the same name.
-pub(super) fn named_as(
-    timelines: &[Timeline],
-    (timeline, track): (usize, usize),
-) -> impl Iterator<Item = &Track> {
-    let name = &timelines[timeline].name;
-    let part = &timelines[timeline].tracks[track].name;
-    let of = timelines.iter().filter(move |of| of.name == *name);
-    let tracks = of.flat_map(|of| &of.tracks);
-    tracks.filter(move |track| track.name == *part)
-}
-
 impl<'t> Checker<'t, '_> {
-    fn track(&self, timeline: usize, track: usize) -> &'t Track {
+    pub(super) fn track(&self, timeline: usize, track: usize) -> &'t Track {
         &self.scoped.outside.timelines[timeline].tracks[track]
     }
 
@@ -48,7 +37,11 @@ impl<'t> Checker<'t, '_> {
         let scoped = self.scoped;
         let nodes = match of {
             OnTop::Control(control) => vec![scoped.outside.sources.controls[control].node],
-            OnTop::Track(k, n) => self.track(k, n).keys.iter().map(|key| key.value).collect(),
+            OnTop::Track(k, n) => {
+                let track = self.track(k, n);
+                let values = track.keys.iter().map(|key| key.value);
+                values.chain(track.functions().map(|of| of.1)).collect()
+            }
         };
         let inside = nodes.into_iter().flat_map(|node| node..scoped.ends[node]);
         let read = inside.filter_map(|id| match &scoped.roles[id] {
@@ -73,10 +66,11 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// The type of a track: all its Keys have one, which nothing outside of them fixes (LINE-07).
+    /// The type of a track: all its Keys have one, which nothing outside of them fixes (LINE-07), and so has what the `fn` of
+    /// its Clips give (LINE-49).
     pub(super) fn type_of_a_track(&mut self, timeline: usize, track: usize) -> Type {
         let track = self.track(timeline, track);
-        if track.keys.is_empty() {
+        if track.keys.is_empty() && track.functions().next().is_none() {
             return ANY;
         }
         let before = self.met_so_far();
@@ -84,6 +78,11 @@ impl<'t> Checker<'t, '_> {
         for key in &track.keys {
             self.walk_these([key.value]);
             self.expect(of, self.typ(key.value), key.value, MISFIT);
+        }
+        let computes = self.types.function(&[DURATION], of);
+        for (_, function) in track.functions() {
+            self.walk_these([function]);
+            self.expect(computes, self.typ(function), function, MISFIT);
         }
         self.meet_since(before.names, track.node);
         if self.types.has_function(of) {
@@ -99,6 +98,7 @@ impl<'t> Checker<'t, '_> {
     pub(super) fn reads_a_timeline(&mut self, id: usize, reading: &TimelineRead) -> Type {
         let args = &reading.args;
         let named = reading.of;
+        let gives = self.gives_of_a_timeline(id, reading);
         if named.is_none() {
             let args: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
             self.give_up(&args);
@@ -114,10 +114,43 @@ impl<'t> Checker<'t, '_> {
             }
         } else {
             for &arg in args {
-                self.expect(DURATION, self.typ(arg), arg, MISFIT);
+                let want = match reading.otherwise == Some(arg) {
+                    true if reading.may_be_of_clips => ANY,
+                    true => gives,
+                    false => DURATION,
+                };
+                self.expect(want, self.typ(arg), arg, MISFIT);
             }
         }
-        match (reading.by, named) {
+        let computes = self.types.function(&[DURATION], gives);
+        for &(_, function) in &reading.clips {
+            self.expect(computes, self.typ(function), function, MISFIT);
+        }
+        // LINE-50.
+        if let (Reader::Track, Some((k, n))) = (reading.by, named) {
+            let track = self.track(k, n);
+            let blends = |clip: &Clip| {
+                let mut times = [clip.fade_in, clip.fade_out].into_iter().flatten();
+                times.any(|time| time != 0)
+            };
+            if track.keys.is_empty() && track.clips.iter().any(blends) {
+                self.soon(Later::Lifted {
+                    of: gives,
+                    node: id,
+                });
+                self.soon(Later::Needs {
+                    interface: self.scoped.common(Common::Lerp),
+                    of: gives,
+                    node: id,
+                });
+            }
+        }
+        gives
+    }
+
+    /// The type of what it gives.
+    fn gives_of_a_timeline(&mut self, id: usize, reading: &TimelineRead) -> Type {
+        match (reading.by, reading.of) {
             (Reader::Playhead, _) => DURATION,
             (Reader::Passed, _) => BOOL,
             (_, None) => ANY,
@@ -127,7 +160,15 @@ impl<'t> Checker<'t, '_> {
             {
                 ANY
             }
-            (Reader::Track, Some((k, n))) => self.tracks[k][n].unwrap_or(ANY),
+            (Reader::Track, Some((k, n))) => {
+                let of = self.tracks[k][n].unwrap_or(ANY);
+                // What a hole in it leaves open can still become anything (LINE-07): what reads the track does not say what.
+                match self.types.has_open(of) {
+                    true => ANY,
+                    // It does not stand for the one that the walk through the track has met.
+                    false => self.types.now(of),
+                }
+            }
             (Reader::Texture, _) => self.type_of_a_picture(),
             (Reader::Audio, _) => self.sound(id),
         }

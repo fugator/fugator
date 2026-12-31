@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::{
     Away, Column, Data, Extent, Function, Lists, Names, Of, Origin, Past, Place, Pools, Raster,
-    TexelPlace,
+    Score, TexelPlace,
 };
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::collection::PoolKind;
@@ -41,6 +41,20 @@ in_bytes!(Origin {
     slower
 });
 in_bytes!(Column { data, active });
+
+/// How its clips lie in leaves is found out again.
+impl InBytes for Score {
+    fn puts(&self, out: &mut Out) -> Puts {
+        self.clips().puts(out)?;
+        self.free().puts(out)?;
+        self.reach().puts(out)
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Score> {
+        let (clips, free) = (Data::takes(from)?, InBytes::takes(from)?);
+        Some(Score::restored(&clips, free, InBytes::takes(from)?))
+    }
+}
 
 /// What is known of its texels is found out again when someone asks.
 impl InBytes for Raster {
@@ -113,6 +127,7 @@ impl InBytes for Data {
             Data::Layout(of) => puts(20, of, out),
             Data::ToWrite(of) => puts(21, of, out),
             Data::OscMessage(of) => puts(22, of, out),
+            Data::Score(of) => puts(23, of, out),
             // The next start has them on the CPU, and what computes there brings them to the device again.
             Data::Away(of) => {
                 Away::bring(&[of])?;
@@ -152,6 +167,7 @@ impl InBytes for Data {
             20 => Data::Layout(InBytes::takes(from)?),
             21 => Data::ToWrite(InBytes::takes(from)?),
             22 => Data::OscMessage(InBytes::takes(from)?),
+            23 => Data::Score(InBytes::takes(from)?),
             _ => return None,
         })
     }

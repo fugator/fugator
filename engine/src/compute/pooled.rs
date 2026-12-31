@@ -22,6 +22,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::slice;
 use std::sync::Arc;
 
 use super::cells::{Cells, Element, ElementKey, Key, is_new};
@@ -36,6 +37,7 @@ use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slow
 use super::lifted::Texel;
 use super::outside::Type;
 use super::raster::InBlocks;
+use super::samples::DEEPEST;
 use super::stateful::covered;
 use super::taken::is_finite;
 use super::{Task, Walk, both, raster};
@@ -1330,6 +1332,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// How much of the way the `smooth` at this place goes in this tick if it takes this time (STATE-24), as `covered`
     /// has it. It has a meaning only where the time is above zero.
     fn share_of_the_way(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        if self.is_of_a_tick() {
+            return self.share_in_this_tick(at, time);
+        }
         // Where the length of the tick and the time are the same for all elements the CPU computes it once, rounded
         // exactly.
         let mut covers = |_: &mut Self, times: &[&Data]| match times {
@@ -1348,7 +1353,35 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if !matches!(once, Err(NO_KERNEL)) {
             return once;
         }
-        let length = Held::of_step(self.seconds_of_a_tick(at, |lapse| lapse.dt)?);
+        let length = self.seconds_of_a_tick(at, |lapse| lapse.dt)?;
+        self.goes_in(length, time)
+    }
+
+    /// The same in a tick that is computed ahead, where no two need to have the same length.
+    fn share_in_this_tick(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        // What lies in the body of an `every-when` adds up the lengths.
+        if self.slower(at).is_some() {
+            return Err(NO_KERNEL);
+        }
+        let once = self.found_before(slice::from_ref(time), &mut |builder, _, known| {
+            let [Data::Float(time)] = known else {
+                unreachable!("the checker gives it a Float")
+            };
+            match time[0] > 0.0 {
+                true => builder.covers_in_this_tick(time[0]).map(Held::of_step),
+                false => builder.float(1.0),
+            }
+        });
+        if !matches!(once, Err(NO_KERNEL)) {
+            return once;
+        }
+        let length = self.seconds_of_this_tick()?;
+        self.goes_in(length, time)
+    }
+
+    /// How much of the way it goes in so many seconds.
+    fn goes_in(&mut self, seconds: usize, time: &Held) -> Result<Held, &'static str> {
+        let length = Held::of_step(seconds);
         let back = self.call(Op::Subtract, &[&length])?;
         let exponent = self.call(Op::Divide, &[&back, time])?;
         let left = self.name(Head::Exp, &[&exponent])?;
@@ -1441,6 +1474,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// All that the bodies write down, in the order in which the CPU does: first where state is taken
     /// away, then what ran, then the cells.
     pub(super) fn what_it_writes(&mut self) -> Result<Notes, &'static str> {
+        let mut last = None;
+        let notes = self.what_is_written(&mut last);
+        if let Some(at) = last.filter(|_| notes.is_err()) {
+            self.fails_in_a_tick(at);
+        }
+        notes
+    }
+
+    /// The same, and at which node it is.
+    fn what_is_written(&mut self, last: &mut Option<At>) -> Result<Notes, &'static str> {
         let mut notes = Notes::default();
         let elements = self.elements.as_ref().expect("it has some");
         let marks = elements.marks.clone();
@@ -1448,6 +1491,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (mut ran, mut cells) = (Vec::new(), Vec::new());
         // The first node of a body stands before all others in it.
         for (&at, &mark) in &marks {
+            *last = Some(at);
             let (body, node) = at;
             // The cells of parameters, or of binders, run with the body.
             let with_a_body = |callee: usize| {
@@ -1555,9 +1599,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         for (mark, at) in ran {
+            *last = Some(at);
             self.what_ran(mark, at, &mut notes)?;
         }
         for (mark, at, under, of) in cells {
+            *last = Some(of);
             let held = self.given(of);
             let held = self.with_times_in_words(&held)?;
             // What else counts there counts already: whoever needs the mark needs the value.
@@ -1577,17 +1623,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 notes.add(mark, at, None, Vec::new(), Wrote::Pulse);
                 return Ok(());
             }
-            Role::EveryWhen { branch, .. } => {
-                let context = match branch {
-                    Some(branch) => (self.owner_of(body, *branch)?, *branch),
-                    None => match self.bodies[body].entered {
-                        Entered::In(context, _) => context,
-                        Entered::Outside([None, _]) if self.fed.is_some() => OUTSIDE_ALL,
-                        _ => return Err(NO_KERNEL),
-                    },
-                };
-                let slower = self.slower(at);
-                self.sees_no_gap(at)?;
+            Role::EveryWhen { .. } => {
+                let (context, slower) = self.clock_of(at)?;
                 let elements = self.elements.as_ref().expect("it has some");
                 let [_, due] = elements.every[&at];
                 notes.add(mark, at, None, vec![due], Wrote::Every(context, slower));
@@ -1629,6 +1666,44 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The branch in which this `every-when` runs, and the one around it: where nobody can write them down, or what it
+    /// counts there hangs on a gap, there is no kernel.
+    pub(super) fn clock_of(&self, at: At) -> Result<(At, Option<Slower>), &'static str> {
+        let (body, node) = at;
+        let Role::EveryWhen { branch, .. } = &self.walk.scoped.roles[node] else {
+            unreachable!("an `every-when`")
+        };
+        let context = match branch {
+            Some(branch) => (self.owner_of(body, *branch)?, *branch),
+            None => match self.bodies[body].entered {
+                Entered::In(context, _) => context,
+                Entered::Outside([None, _]) if self.fed.is_some() => OUTSIDE_ALL,
+                _ => return Err(NO_KERNEL),
+            },
+        };
+        let slower = self.slower(at);
+        match &slower {
+            // The row knows how long its ticks were; the first sample behind a gap is in none.
+            None | Some(Slower::Inside(_)) if self.fed.is_some() => self.has_room_to_count(at)?,
+            Some(Slower::Outside(..)) if self.is_of_a_tick() => return Err(NO_KERNEL),
+            _ => self.sees_no_gap(at)?,
+        }
+        Ok((context, slower))
+    }
+
+    /// Whether the row can count for this `every-when`: not where too many others stand around it, each in the body of the
+    /// next one ([`DEEPEST`]).
+    fn has_room_to_count(&self, at: At) -> Result<(), &'static str> {
+        let around = std::iter::successors(Some(at), |&at| match self.slower(at) {
+            Some(Slower::Inside(every)) => Some(every),
+            _ => None,
+        });
+        match around.take(DEEPEST + 1).count() > DEEPEST {
+            true => Err(NO_KERNEL),
+            false => Ok(()),
+        }
     }
 
     /// What an `xfade` with a `:time` keeps of each case.

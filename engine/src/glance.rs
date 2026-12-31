@@ -87,6 +87,8 @@ pub enum Many {
     Events,
     /// The points of a curve or a mesh, or the keys of an animation.
     Points,
+    /// The clips of a score.
+    Clips,
 }
 
 impl Looked {
@@ -188,6 +190,13 @@ impl Glance {
                 let last = events[events.len().saturating_sub(ELEMENTS)..].iter();
                 let last = last.map(Glance::of_a_value).collect();
                 Glance::Many(Many::Events, events.len(), last)
+            }
+            Data::Score(of) => {
+                let (clips, length) = (of[lane].pieces().next(), of[lane].len());
+                match clips {
+                    Some(clips) => Glance::many(Many::Clips, clips, (0, length), depth),
+                    None => Glance::Many(Many::Clips, 0, Vec::new()),
+                }
             }
             Data::Raster(of) => Glance::Picture(of[lane].size.sides().to_vec()),
             Data::Audio(_) => Glance::Other("Audio"),

@@ -2,6 +2,7 @@
 //! between two it can bring another version of the program.
 
 use std::cmp::Reverse;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
@@ -853,7 +854,8 @@ fn plays<'s, 'e, 'v: 's, 'l: 's>(
                 | Incoming::Says(name, _)
                 | Incoming::Turns(name, ..)
                 | Incoming::Picture(name, _)
-                | Incoming::Held(name, _) => is_opened_anew(name),
+                | Incoming::Held(name, _)
+                | Incoming::Draws(name, _) => is_opened_anew(name),
                 Incoming::Line(_) | Incoming::Clock(_) => false,
             };
             let come = incoming
@@ -1631,7 +1633,7 @@ impl Running {
             if version.text.get(node.range()) != Some(node.written()) {
                 return None;
             }
-            Some(Looked {
+            let looked = Looked {
                 at: node.range(),
                 places: of.places,
                 more: of.more,
@@ -1640,9 +1642,18 @@ impl Running {
                 lacks: of.lacks.map(|(text, places)| (text.to_string(), places)),
                 rests: of.rests.map(ago),
                 came: of.came.map(|(came, ticks)| (came, ago(ticks))),
-            })
+            };
+            Some((of.node, looked))
         });
-        looked.collect()
+        // What a clip computes stands once in the text, however many forms read its track.
+        let mut out: BTreeMap<usize, Looked> = BTreeMap::new();
+        for (node, looked) in looked {
+            match out.entry(*version.same.get(&node).unwrap_or(&node)) {
+                Entry::Vacant(place) => _ = place.insert(looked),
+                Entry::Occupied(mut of) => of.get_mut().joins(&looked),
+            }
+        }
+        out.into_values().collect()
     }
 
     /// What it has cost of late; none where nothing is known yet.
@@ -1666,9 +1677,14 @@ impl Version<'_> {
             is_there.then(|| node.range())
         });
         let around = (0..nodes.len()).map(|node| self.tree.parent(node).map(|of| of as u32));
+        let same = self
+            .same
+            .iter()
+            .map(|(&of, &first)| (of as u32, first as u32));
         Arc::new(Stands {
             at: at.collect(),
             around: around.collect(),
+            same: same.collect(),
         })
     }
 
@@ -1680,7 +1696,7 @@ impl Version<'_> {
 
     fn picture_outputs(&self) -> Vec<String> {
         let sinks = self.scoped.outside.sinks.iter();
-        let pictures = sinks.filter(|of| of.shows == Shows::Picture);
+        let pictures = sinks.filter(|of| of.shows.is_a_picture());
         pictures.map(|of| of.name.clone()).collect()
     }
 

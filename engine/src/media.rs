@@ -1,6 +1,6 @@
 //! What reads the pictures, films, sounds and fonts of a program that plays, what plays its sound and what listens for
 //! it, and what opens the cameras and the devices for MIDI. The engine itself has none, as that takes crates from
-//! outside (ADR-0160 sentence 3, ADR-0173 sentence 3): `engine/media/` brings one, and without it such a file is as one
+//! outside (ADR-0160 sentence 3, ADR-0173 sentence 3, ADR-0203 sentence 3): `engine/media/` brings one, and without it such a file is as one
 //! that no one can read, and such a device as one that is not there.
 
 use std::fmt::Debug;
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crate::medium::{Fit, Medium, Placed};
 use crate::named::Named;
 use crate::pan;
+use crate::picture::Picture;
 use crate::typeface::Face;
 
 /// How many units of show time a second has.
@@ -39,11 +40,32 @@ pub trait Media: Debug + Send + Sync {
     /// Opens a microphone, or says why that is not possible.
     fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String>;
 
+    /// Opens a channel of a sound input, counted from 0, for a timecode, or says why that is not possible (TC-12).
+    fn follows(&self, _device: Option<&Named>, _channel: u32) -> Result<Box<dyn Line>, String> {
+        Err("this program hears no sound".to_string())
+    }
+
     /// Opens a camera, or says why that is not possible.
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String>;
 
+    /// Receives the pictures of a source of NDI: of the first one that this means, in the order of their names and without
+    /// what this program sends itself (NDI-04 to NDI-06). Or it says why that is not possible.
+    fn receives(&self, _of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        Err(format!("nothing here reaches {NDI}"))
+    }
+
+    /// Begins to send pictures over NDI, or says why that is not possible.
+    fn transmits(&self, _of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
+        Err(format!("nothing here reaches {NDI}"))
+    }
+
     /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String>;
+
+    /// Opens the same for a timecode: of these, [`Midi::Whole`] may come only here.
+    fn names_times(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+        self.is_played_on(device)
+    }
 
     /// Opens the first device that takes MIDI of those that this means, or says why that is not possible.
     fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String>;
@@ -146,6 +168,9 @@ pub struct Opened {
     pub unreadable: Vec<(String, String)>,
 }
 
+/// NDI where a person reads of it, with whose mark it is and where to find it (ADR-0203).
+pub const NDI: &str = "NDI (NDI® is a registered trademark of Vizrt NDI AB, https://ndi.video)";
+
 /// Why a device is not there that neither opens nor says why.
 pub const NO_ANSWER: &str = "it does not answer";
 
@@ -211,6 +236,29 @@ pub trait Microphone: Send {
     fn problem(&mut self) -> Option<String>;
 }
 
+/// A channel of a sound input that is open.
+pub trait Line: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// How many samples it hears in a second.
+    fn rate(&self) -> u32;
+
+    /// What it has heard since it was asked last, in its order.
+    fn hears(&mut self) -> Vec<Heard>;
+
+    /// Why it hears nothing any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// Samples that follow each other without a gap, and those of the time before.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heard {
+    pub samples: Vec<f32>,
+    /// When the last of them was heard.
+    pub ended: Instant,
+}
+
 /// The time of ticks that follow each other in an island in the clock of samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stretch {
@@ -247,6 +295,33 @@ pub trait Camera: Send {
     fn problem(&mut self) -> Option<String>;
 }
 
+/// An `NdiOut` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Sending<'s> {
+    /// How other programs see it (NDI-10).
+    pub name: &'s str,
+    /// How large the pictures are that go out (NDI-11).
+    pub size: [u32; 2],
+    /// How many go out in a second, more than none (NDI-12).
+    pub rate: f64,
+}
+
+/// An `NdiOut` that is open. It sends the picture that it shows again and again, also where nothing new comes; before the
+/// first one and while `Panic` is on that is a transparent one (NDI-12, NDI-16, NDI-17).
+pub trait Outlet: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// It shows this picture from now on, whatever its size. That does not wait until it is out.
+    fn shows(&mut self, picture: Picture);
+
+    /// `Panic` is on, or no longer.
+    fn is_put_out(&mut self, is_dark: bool);
+
+    /// Why it does not send any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
 /// The instruments that a `MidiIn` stands for.
 pub trait Instruments: Send {
     /// What they are, for a person.
@@ -269,6 +344,15 @@ pub enum Midi {
     Message { from: u32, bytes: [u8; 3] },
     /// This one is gone, while another one is still there (DEVICE-26).
     Gone { from: u32 },
+    /// A message for a quarter of a picture of a timecode, with what stands behind its first byte, and when it came.
+    Quarter { from: u32, says: u8, at: Instant },
+    /// A message that names a whole time of a timecode at once, with its hours, minutes, seconds and picture as they
+    /// stand there (TC-24).
+    Whole {
+        from: u32,
+        says: [u8; 4],
+        at: Instant,
+    },
 }
 
 /// A device that takes MIDI and is open. When it is dropped, what it was given last still goes out.

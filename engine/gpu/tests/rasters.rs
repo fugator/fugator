@@ -5,6 +5,8 @@
 
 #[path = "shared/again.rs"]
 mod again;
+#[path = "../../tests/shared/clips.rs"]
+mod clips;
 #[path = "../../tests/shared/cues.rs"]
 mod cues;
 #[path = "../../tests/shared/drawings.rs"]
@@ -46,7 +48,9 @@ fn every_texel_is_the_same_on_the_gpu() {
         let of_cues = cues::PROGRAMS
             .iter()
             .map(|text| (text.to_string(), cues::TICKS));
-        for (text, ticks) in rasters::all_programs().map(|text| (text, 4)).chain(of_cues) {
+        let of_clips = clips::programs().map(|text| (text, clips::TICKS));
+        let all = rasters::all_programs().map(|text| (text, 4));
+        for (text, ticks) in all.chain(of_cues).chain(of_clips) {
             let recording = Recording::of_block(&text, ticks);
             let before = compared.rasters;
             assert_the_same(&rasters::program(&text), &recording, &mut compared);

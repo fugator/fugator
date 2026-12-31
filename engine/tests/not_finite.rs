@@ -252,6 +252,45 @@ fn nothing_goes_out_that_is_not_finite() {
     }
 }
 
+/// PORT-55, STORE-32: a message for an `OscOut` in which a number is not finite does not go to a port for events and is not
+/// saved, wherever in it the number stands. What a cell keeps then is an open question (NR-254), so there is no value.
+#[test]
+fn a_message_is_finite_where_its_numbers_are() {
+    for bad in NOT_FINITE {
+        for arguments in ["X", "t X", "(vec2 X 1.0) t", "\"a\" true X"] {
+            let message = |x: &str| format!("(osc \"/a\" {})", arguments.replace('X', x));
+            let sent = |x: &str, when: &str| {
+                ticks(&format!(
+                    "(defisland a :tick 60 :out [(e (Events OscMessage))]
+                       (let [t (+ (prev t 0) 1)] (if {when} (send {} -> e) (nothing))))
+                     (port a e)",
+                    message(x)
+                ))
+            };
+            let saved = |x: &str, when: &str| {
+                ticks(&format!(
+                    "(Stored s :type OscMessage :else (osc \"/z\"))
+                     (let [t (+ (prev t 0) 1) v (stored s)] (if {when} (Save s {}) (nothing)) v)",
+                    message(x)
+                ))
+            };
+            let now_and_then = format!("(if (= t 3) {bad} (float t))");
+            for of in [&sent as &dyn Fn(&str, &str) -> Vec<String>, &saved] {
+                assert_eq!(of(&now_and_then, "true"), of("(float t)", "(not= t 3)"));
+                assert_ne!(of("(float t)", "true"), of("(float t)", "(not= t 3)"));
+            }
+            let kept = |x: &str| {
+                let message = message(x);
+                answer(&format!(
+                    "(let [t (+ (prev t 0) 1) m {message}] (prev m (osc \"/z\")))"
+                ))
+            };
+            assert!(matches!(kept("(float t)"), Outcome::Values { .. }));
+            assert!(matches!(kept(&now_and_then), Outcome::Stop { .. }));
+        }
+    }
+}
+
 /// FINITE-19: a literal that is rounded to infinity is found where a cell with a guard begins with it, and nowhere else.
 #[test]
 fn an_infinite_literal_is_no_start_value() {

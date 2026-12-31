@@ -43,11 +43,39 @@ Auch ein Zweig eines `match` ist ein Kontext mit einem Bit ([[ENTER-02]]). Es l�
   (if (= t 1) 0 w))
 ```
 
-Eine Zelle ist ein Anfang eines Wegs: Sie läuft, auch wenn niemand ihren Wert braucht ([[INCR-27]]), und mit ihr, was in ihrer Bindung steht, ebenso eine Wirkung ([[EFFECT-08]]).
+Ein `reset-when` ist kein solcher Kontext ([[ENTER-07]]): `(entered?)` in seinem Körper liest das Bit um das `reset-when`, und das entsteht nicht in der Bindung. Sie wird gerechnet, sobald `main` sie braucht, im dritten Tick:
+
+```pycon
+>>> report('''(let [t (+ (prev t 0) 1)
+...       a (reset-when true [(entered?)])]
+...   (if (< t 3) [] a))''')
+- - L S  [(entered?)]
+L S - -  []
+```
+
+Braucht sie niemand, stört auch nicht, was sie ergäbe, und ein Operator, der sich nur in ihr aufriefe, ruft sich nie auf:
+
+```fuga clean value=1,1
+(let [a (reset-when true (= (/ 1.0 0.0) (if (entered?) 1.0 2.0)))]
+  1)
+```
+
+```fuga clean value=0.5,0.5
+(defop f [(x Float)] -> Float
+  (reset-when true (let [y (f x)] (if (entered?) 0.5 0.5))))
+(f 0.5)
+```
+
+Eine Zelle ist ein Anfang eines Wegs: Sie läuft, auch wenn niemand ihren Wert braucht ([[INCR-27]]), und mit ihr, was in ihrer Bindung steht, ebenso eine Wirkung ([[EFFECT-08]]). Was neben ihr steht, stört niemanden, der es nicht braucht, hier eine Zelle in einem Zweig, der nie läuft, neben einer Zahl, die nicht endlich ist:
+
+```fuga finding=W-ZUSTAND-03@1 value=1,1
+(let [x (+ (if false (prev (+ 1.0 1.0) 0.0) 0.0) (/ 1.0 0.0))]
+  1)
+```
 
 ## Modell
 
-Eine Bindung eines `let` wartet, bis jemand ihren Namen liest, und rechnet dann einmal im Tick ([[LET-05]]); ebenso wartet, was hinter dem `:resize` eines `prev` steht, bis ein Bild umzurechnen ist ([[SWAP-64]]). Welche Bindungen warten, gibt der Prüfer dem Lauf mit den Typen mit: jede, deren Zelle kein `prev` liest und in der kein Anfang eines Wegs liegt, keine Zelle, kein Kontext mit seinem Bit und keine Wirkung, auch nicht im Körper eines Operators, den sie aufruft oder als Funktion nennt. Ein `prev` auf einen Namen, der außerhalb gebunden ist, liest dessen Zelle und legt keine an; ebenso liest `(entered?)` das Bit eines Kontexts, der außerhalb entsteht ([[INCR-09]]). Einen Kontext mit eigenem Bit öffnen ein Zweig, ein Element und der Körper eines `every-when` oder eines `reset-when`; im Körper eines Operators liest `(entered?)` das Bit um den Aufruf ([[ENTER-02]]). Wie eine Funktion schreibt eine Bindung, die wartet, dass die oberste Ebene läuft, denn sie kann deren Bit später im Tick lesen ([[ENTER-03]], [[FN-03]]).
+Eine Bindung eines `let` wartet, bis jemand ihren Namen liest, und rechnet dann einmal im Tick ([[LET-05]]); ebenso wartet, was hinter dem `:resize` eines `prev` steht, bis ein Bild umzurechnen ist ([[SWAP-64]]). Welche Bindungen warten, gibt der Prüfer dem Lauf mit den Typen mit: jede, deren Zelle kein `prev` liest und in der kein Anfang eines Wegs liegt, keine Zelle, kein Kontext mit seinem Bit und keine Wirkung, auch nicht im Körper eines Operators, den sie aufruft oder als Funktion nennt. Ein `prev` auf einen Namen, der außerhalb gebunden ist, liest dessen Zelle und legt keine an; ebenso liest `(entered?)` das Bit eines Kontexts, der außerhalb entsteht ([[INCR-09]]). Einen Kontext mit eigenem Bit öffnen ein Zweig, ein Element und der Körper eines `every-when`; ein `reset-when` öffnet keinen ([[ENTER-07]]), und im Körper eines Operators liest `(entered?)` das Bit um den Aufruf ([[ENTER-02]]). Wie eine Funktion schreibt eine Bindung, die wartet, dass die oberste Ebene läuft, denn sie kann deren Bit später im Tick lesen ([[ENTER-03]], [[FN-03]]).
 
 ```python
 def nodes_in(node):
@@ -70,8 +98,10 @@ def reach(path, facts, leading=leads):
 
 
 def arises(trees, top, place, facts):
-    """Does a context arise between the part at top and the place in it (contexts_between in 50-fn)?"""
-    return bool(contexts_between(node_at(trees, top), node_at(trees, place), facts))
+    """Does a context arise between the part at top and the place in it (contexts_between in 50-fn)? The body of a reset-when
+    is none (ENTER-07)."""
+    return any(text_of(node_at(trees, c.path[:-1]).items[0]) != 'reset-when'
+               for c in contexts_between(node_at(trees, top), node_at(trees, place), facts))
 
 
 def own_bit(path, place, reached, facts, trees, seen=()):

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::{Declared, Defop, Role, Scoped, What};
+use super::{Declared, Role, Scoped, What};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
 use crate::read::Tree;
@@ -335,12 +335,9 @@ impl Scoped {
             .filter(|(_, role)| matches!(role, Role::Fired(_)))
             .map(|(node, _)| node)
             .collect();
-        // Without a reader the signature of an operator may still say that it gives events, as at a native one.
-        let gives_some = |of: &Defop| matches!(of.result, Declared::Events(_));
-        if fired.is_empty()
-            && !scoped.outside.reads.iter().any(|read| read.seen)
-            && !scoped.defops.iter().any(gives_some)
-        {
+        // Without a reader a type may still say that events stand there, such as that of a parameter.
+        let is_named = || roles().any(|(node, _)| tree.name(node) == Some("Events"));
+        if fired.is_empty() && !scoped.outside.reads.iter().any(|read| read.seen) && !is_named() {
             return out;
         }
         let shown = shown(tree, scoped, on_a_hole, by_type);

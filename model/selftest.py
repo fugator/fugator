@@ -1992,6 +1992,61 @@ source: "model/selftest.py"
     sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
 
 
+def number_another_chapter_reads(root):
+    """A chapter with a note that has two numbers, which loading reaches: an example of a later chapter reads one of
+    them, nobody the other (ADR-0206)."""
+    folder = root / 'docs' / 'spec'
+    (folder / '98-selftest-read').mkdir(exist_ok=True)
+    (folder / '98-selftest-read.md').write_text('''---
+type: chapter
+title: "Selbsttest mit einer Zahl, die ein anderes Kapitel liest"
+status: draft
+---
+# Selbsttest mit einer Zahl, die ein anderes Kapitel liest
+
+`model/selftest.py` legt dieses Kapitel nur für einen Aufruf von `mutation.py` an.
+
+![[SELFTEST-13]]
+''', encoding='utf-8')
+    (folder / '98-selftest-read' / 'SELFTEST-13.md').write_text(f'''---
+type: rule
+id: SELFTEST-13
+title: "Zwei Zahlen, von denen ein anderes Kapitel eine liest"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-13 Zwei Zahlen, von denen ein anderes Kapitel eine liest
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+## Modell
+
+{FENCE}python
+READ_LATER = 8
+READ_BY_NOBODY = 8
+{FENCE}
+''', encoding='utf-8')
+    (folder / '99-selftest' / 'SELFTEST-14.md').write_text(f'''---
+type: rule
+id: SELFTEST-14
+title: "Ein Beispiel, das die Zahl eines anderen Kapitels liest"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-14 Ein Beispiel, das die Zahl eines anderen Kapitels liest
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> READ_LATER
+8
+{FENCE}
+''', encoding='utf-8')
+    chapter = planted(root, '99-selftest')
+    sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-read]]"')
+    sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-14]]')
+
+
 def value_an_earlier_chapter_leaves(root):
     """A chapter whose example leaves a value behind, and a note of a later one whose example reads it and so fails on
     its own, with more to say than a pipe takes at a time; the number of that note, which loading reaches, nobody
@@ -2538,6 +2593,9 @@ OTHER_SHARES = ('--share needs shares of what is here: what the drivers read, a 
                 'or they are of other cases than one another')
 HINT = {'code': 'W-SELBST-01', 'line': 2, 'text': 'ein Hinweis', 'error': False}
 FAULT = {'code': 'E-SELBST-01', 'line': 3, 'text': 'ein Fehler', 'error': True}
+# Loading takes the server a second or two for each call, and many times that where a computer has much else to do. A call
+# for a note loads nothing: at one such the time the server gives by itself is asked, too.
+ASKED = ['mcp_server.py', '--limit', '300']
 CALLS = [
     ('run prints the findings, the values and the effects of each tick', ['run', '--ticks', '3', '1'],
      'finding  W-SELBST-01 line 2: ein Hinweis\nvalues   Wert 0, Wert 1, Wert 2\neffects  -, Wirkung 0, Wirkung 0;Wirkung 1',
@@ -2545,7 +2603,7 @@ CALLS = [
     ('run prints what is unfinished and what can fail', ['run', 'falsch'],
      'finding  E-SELBST-01 line 3: ein Fehler\nunfinished  line 4: offen\ncan fail  line 5: wacklig', model_answers),
     ('mcp_server.py gives as data what run prints',
-     ['mcp_server.py', calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
+     [*ASKED, calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
       calls(4, 'run', program='falsch'), calls(5, 'run', program='1', ticks=601), calls(6, 'check', program=' ')],
      {1: gives({'findings': [HINT], 'unfinished': [], 'can_fail': [], 'not_determined': [], 'ticks': [
          {'value': 'Wert 0', 'effects': []}, {'value': 'Wert 1', 'effects': ['Wirkung 0']},
@@ -2557,7 +2615,7 @@ CALLS = [
       5: gives('ticks is a whole number from 1 to 600, start one from 0 on'),
       6: gives('check needs "program", a text that is not empty')}, model_answers),
     ('mcp_server.py names the question a program stops at, and gives a note, a part the model leaves out and the notes that name a word',
-     ['mcp_server.py', calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
+     [*ASKED, calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
       calls(4, 'rule', name='selftest'), calls(5, 'rule', name='KENNT NUR DER SELBSTTEST')],
      {1: gives({'findings': [], 'unfinished': [], 'can_fail': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
       2: {'result': {'structuredContent': {
@@ -2576,7 +2634,7 @@ CALLS = [
       calls(3, 'rule', name='NR-98'), says('notifications/cancelled', requestId=2)],
      {1: gives('no answer within 10 seconds: try fewer ticks or a smaller program'),
       3: {'result': {'structuredContent': {'name': 'NR-98'}}}}, hardly_ends),
-    ('mcp_server.py answers a call that crashes the model', ['mcp_server.py', calls(1, 'check', program='(selftest)')],
+    ('mcp_server.py answers a call that crashes the model', [*ASKED, calls(1, 'check', program='(selftest)')],
      {1: gives('the model crashed, which is a fault of the model and not of the program: LookupError: selftest')}, model_crashes),
     ('mcp_server.py tells a client of its revision what it can, and refuses what it cannot',
      ['mcp_server.py', says('server/discover', 1), says('tools/list', 2), says('server/discover', 3, '1900-01-01'),
@@ -2681,6 +2739,11 @@ CALLS = [
     ('mutation counts no change that loading reaches as noticed by an example of its chapter that fails unchanged without '
      'the examples of an earlier chapter, and ends an endless loop by what one example may compute (ADR-0149)',
      ['mutation.py', '--only', 'SELFTEST-12', '--least', '3'], AN_ENDLESS_LOOP, value_an_earlier_chapter_leaves),
+    ('mutation counts a change that loading reaches as noticed by an example of another chapter before all examples run, the '
+     'one that has to do with it first, and one that nobody notices as survived (ADR-0206)', ['mutation.py', '--only', 'SELFTEST-13'],
+     'Changes: 2 in 1 notes, noticed: 1, survived: 1\nLoaded anew: 2 of 2, 0 of these noticed by an example of their chapter; '
+     'all not loaded anew were noticed in the model loaded once, by an example that reaches them'
+     + ('\nNoticed by an example of another chapter: 1, after at most 0 others' if hasattr(os, 'fork') else ''), number_another_chapter_reads),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],

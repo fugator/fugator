@@ -20,10 +20,12 @@ use fugator::media::{
 };
 use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
+use fugator::pen::{Drawn, Mouse};
 use fugator::play::{Seen, begins_at};
 use fugator::project::{File, Project, Shelved};
 use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader, Together};
+use fugator::touch::Place;
 use fugator::{Outcome, Program, Recording, Size, run};
 
 /// For a test that waits for something: it does not wait for ever.
@@ -64,6 +66,8 @@ struct Runs {
     seen: Arc<[AtomicBool; 2]>,
     /// How many milliseconds it takes this computer to show a tick.
     takes: Arc<AtomicU64>,
+    /// How long that really took, for each tick: a computer that has much else to do comes back late.
+    took: Arc<Mutex<Vec<Duration>>>,
     thread: JoinHandle<Result<(), String>>,
 }
 
@@ -88,6 +92,8 @@ impl Runs {
         let (wants, sees) = (Arc::clone(&looks), Arc::<[AtomicBool; 2]>::clone(&seen));
         let takes = Arc::new(AtomicU64::new(0));
         let lasts = Arc::clone(&takes);
+        let took = Arc::new(Mutex::new(Vec::new()));
+        let lasted = Arc::clone(&took);
         let thread = std::thread::spawn(move || {
             let performance = Performance {
                 size,
@@ -101,7 +107,9 @@ impl Runs {
             let mut hear = |of: Told| {
                 if is_a_tick(&of) {
                     let lasts = Duration::from_millis(lasts.load(Ordering::Relaxed));
+                    let begun = Instant::now();
                     sleep(lasts + std::mem::take(&mut first));
+                    lasted.lock().unwrap().push(begun.elapsed());
                 }
                 hears.lock().unwrap().push((Instant::now(), of));
                 Ok(())
@@ -127,6 +135,7 @@ impl Runs {
             looks,
             seen,
             takes,
+            took,
             thread,
         }
     }
@@ -534,6 +543,45 @@ fn all_compute_the_same_show() {
     end(leads, vec![first, late, latest]);
 }
 
+/// SRC-05, SRC-30: what the mouse draws at the leader comes to each computer, with the same curves, also to one that is
+/// there only later. What it does at a follower nobody hears.
+#[test]
+fn all_get_what_the_mouse_draws() {
+    let text = "(Pen stift)
+        (let [here (for-each [e (port stift pen)] (match e ((Committed s) s)))
+              all  (append (prev all (list PenStroke)) here)]
+          [(float (count all)) (float (count (distinct (for-each [s all] s.id))))
+           (fold 0.0 all (fn [n s] (fold n (points s.curve) (fn [n p] (+ n p.pos.x p.pressure)))))])";
+    let (leader, mouse, other) = (leader(), Mouse::default(), Mouse::default());
+    let leads = project(text).with_mouse(Some(mouse.clone()));
+    let leads = Runs::leads(leads, &leader);
+    let here = Project::empty().with_mouse(Some(other.clone()));
+    let first = Runs::follows(leader.port(), &here);
+    first.goes_on(5);
+    let place = |x: f64| Place {
+        at: [x, 2.0],
+        size: [8, 4],
+    };
+    let draws = || {
+        assert!(mouse.draws(Drawn::Down(place(1.0))));
+        for k in 2..7 {
+            leads.goes_on(5);
+            mouse.draws(Drawn::Moves(place(f64::from(k))));
+        }
+        mouse.draws(Drawn::Up);
+        leads.goes_on(5);
+    };
+    draws();
+    assert!(!other.draws(Drawn::Down(place(1.0))));
+    let late = Runs::follows(leader.port(), &Project::empty());
+    draws();
+    first.goes_on(5);
+    let values = leads.values();
+    let last = values.last().unwrap().as_deref().unwrap();
+    assert!(!last.starts_with("[0.0"), "nothing came: {last}");
+    end(leads, vec![first, late]);
+}
+
 /// CUE-49: Panic puts out the pictures at each computer, wherever it was pressed, also at one that comes later.
 #[test]
 fn panic_puts_out_the_pictures_everywhere() {
@@ -917,15 +965,21 @@ fn a_leader_that_keeps_up_shows_every_picture() {
     let leads = Runs::leads(project(text).with_refresh(Some(here)), &leader);
     leads.takes.store(34, Ordering::Relaxed);
     leads.goes_on(150);
-    // A computer that has much else to do does leave one out now and then, but not every fifth or so.
     let times = seconds_of(&leads);
-    let lasts = times.array_windows().map(|[a, b]| (b - a) * 24.0 > 1.5);
-    let all: Vec<bool> = lasts.collect();
+    let took = leads.took.lock().unwrap().clone();
+    // One may be missing behind pictures that took longer than they were to: then the leader does not keep up.
+    let in_time = Duration::from_millis(36);
+    let is_left_out = |(k, [a, b]): (usize, &[f64; 2])| {
+        let before = &took[k.saturating_sub(1)..=k];
+        (b - a) * 24.0 > 1.5 && before.iter().all(|took| *took < in_time)
+    };
+    let all: Vec<bool> = times.array_windows().enumerate().map(is_left_out).collect();
+    // A computer that has much else to do does leave one out now and then, but not every fifth or so.
     let most = all
         .split(|is_left_out| *is_left_out)
         .map(<[bool]>::len)
         .max();
-    assert!(most > Some(30), "{most:?}");
+    assert!(most > Some(30), "{most:?}: {times:?} {took:?}");
     end(leads, vec![]);
 }
 
