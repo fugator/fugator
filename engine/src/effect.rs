@@ -3,6 +3,7 @@
 //!
 //! The effects of a tick come in the order EFFECT-14 and EFFECT-15 name (`compute/effect.rs`).
 
+use crate::medium::Fit;
 use crate::read::{Bracket, Item, Tree};
 
 /// The box of the model at a form of which no rule names the arguments (`20-expressions`).
@@ -42,6 +43,15 @@ pub(crate) fn head_of<'a>(tree: &Tree<'a>, node: usize) -> Option<&'a str> {
             Item::Leaf(text) => Some(text),
             Item::Seq { .. } => None,
         },
+        _ => None,
+    }
+}
+
+/// How a picture lies on its output, as it stands behind the value of an `output` (RASTER-27); none where nothing or
+/// something else does.
+pub(crate) fn fit_of(tree: &Tree<'_>, output: usize) -> Option<Fit> {
+    match *tree.children(output) {
+        [_, _, _, word, how] if tree.leaf(word) == Some(":fit") => Fit::of(tree.leaf(how)?),
         _ => None,
     }
 }

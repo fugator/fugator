@@ -36,6 +36,9 @@ const READING: f64 = 4.0;
 const PATIENCE: u32 = 30;
 const MOST_WAITING: usize = 8;
 
+/// For how many ticks it knows a pass for which the device can have done more meanwhile.
+const KNOWN_FOR: u32 = 4;
+
 /// Over how many expressions, each by the calls that led there, it keeps a sum at most. Beyond that it begins anew.
 const MOST: usize = 1 << 17;
 
@@ -67,6 +70,18 @@ fn small((body, node): At) -> (u32, u32) {
 pub(super) struct Origins {
     pub(super) of: Vec<Origin>,
     pub(super) called: Vec<Option<At>>,
+}
+
+impl Origins {
+    /// Those of a kernel that has so many steps, as it makes some more before the last one.
+    pub(super) fn with_more_at_the_end(&self, steps: usize) -> Origins {
+        let mut of = self.of.clone();
+        if let Some(&last) = of.last() {
+            of.resize(steps.max(of.len()), last);
+        }
+        let called = self.called.clone();
+        Origins { of, called }
+    }
 }
 
 /// What part of a kernel comes from which node.
@@ -169,7 +184,7 @@ impl OfSmall {
             let mut sums: Vec<((u32, u32), f64)> = Vec::new();
             let mut last = NOWHERE;
             for (k, step) in steps.iter().enumerate() {
-                let is_a_jump = matches!(step.code, Code::Unless | Code::Back);
+                let is_a_jump = matches!(step.code, Code::Unless | Code::Begins | Code::Back);
                 let at = self.places.get(step.to as usize).filter(|_| !is_a_jump);
                 // What belongs to no node goes to the one that stands before it.
                 let at = *at.filter(|at| **at != NOWHERE).unwrap_or(&last);
@@ -236,14 +251,14 @@ struct Parts {
 
 impl Parts {
     /// What each expression has of so much, and how much of that is an estimate, with what makes one of the parts together
-    /// none ([`Spent::guessed`]).
-    fn shares(&self, much: f64) -> impl Iterator<Item = ((u32, u32), f64, f64)> {
-        let is_a_guess = self.of.len() > 1;
+    /// none ([`Spent::guessed`]). Where so much is itself a part of something, all of it is one.
+    fn shares(&self, much: f64, is_a_part: bool) -> impl Iterator<Item = ((u32, u32), f64, f64)> {
+        let is_a_guess = self.of.len() > 1 || is_a_part;
         let parts = self.of.iter().map(move |&(at, part)| {
             let has = part * much;
             (at, has, if is_a_guess { has } else { 0.0 })
         });
-        let all = self.all_for.filter(|_| is_a_guess);
+        let all = self.all_for.filter(|_| is_a_guess && !is_a_part);
         parts.chain(all.map(|at| (at, 0.0, -much)))
     }
 }
@@ -290,6 +305,9 @@ struct Sums {
     /// The show time for which it is known what the device needed.
     covers_there: f64,
     waiting: VecDeque<Waiting>,
+    /// The passes of which the device has said it, each with the number of ticks for which it stays here: where something reads only in
+    /// the next tick what one gives, the device can compute it only then.
+    said: Vec<(u64, Parts, u32)>,
 }
 
 /// How long it takes to read the clock. That is found out only once, so what else the computer does meanwhile must not count:
@@ -579,7 +597,8 @@ impl Sums {
             }
         };
         for (base, took, shares) in &now.kernels {
-            for (at, has, guessed) in whose(*base, Some(shares), chains).shares(f64::from(*took)) {
+            let whose = whose(*base, Some(shares), chains);
+            for (at, has, guessed) in whose.shares(f64::from(*took), false) {
                 let of = of.entry(at).or_default();
                 of.cpu += has;
                 of.guessed += guessed;
@@ -602,6 +621,10 @@ impl Sums {
         self.up += all.up as f64;
         self.down += all.down as f64;
         self.longest = self.longest.max(took);
+        self.said.retain_mut(|(.., known)| {
+            *known -= 1;
+            *known > 0
+        });
         self.waiting.iter_mut().for_each(|of| of.age += 1);
         self.waiting.retain(|of| of.age < PATIENCE);
         match passes.is_empty() {
@@ -619,17 +642,27 @@ impl Sums {
 
     fn hears(&mut self, timed: &[Timed]) {
         for of in timed {
-            for waiting in &mut self.waiting {
+            let took = of.took.as_nanos() as f64;
+            let is_it = |number: u64| number == of.number;
+            let waiting = self.waiting.iter_mut().find_map(|waiting| {
                 let place = waiting
                     .passes
                     .iter()
-                    .position(|(number, _)| *number == of.number);
-                let Some(place) = place else { continue };
-                let (_, whose) = waiting.passes.swap_remove(place);
-                let took = of.took.as_nanos() as f64;
+                    .position(|(number, _)| is_it(*number))?;
+                Some((waiting, place))
+            });
+            if let Some((waiting, place)) = waiting {
+                let (number, whose) = waiting.passes.swap_remove(place);
                 waiting.all += took;
-                waiting.took.extend(whose.shares(took));
-                break;
+                waiting.took.extend(whose.shares(took, of.is_a_part));
+                self.said.push((number, whose, KNOWN_FOR));
+            } else if let Some((_, whose, _)) = self.said.iter().find(|said| is_it(said.0)) {
+                self.took_there += took;
+                for (at, took, guessed) in whose.shares(took, of.is_a_part) {
+                    let of = self.of.entry(at).or_default();
+                    of.gpu += took;
+                    of.guessed_there += guessed;
+                }
             }
         }
         // Only of a tick of which all is known one can say how long it took.
@@ -710,6 +743,10 @@ fn bytes(of: &Data) -> u64 {
             }
             Data::Pool(of) => {
                 todo.push(&of.values.of);
+                0
+            }
+            Data::Score(of) => {
+                todo.extend(of.iter().flat_map(|score| score.pieces()));
                 0
             }
             Data::Raster(of) => {
@@ -803,4 +840,49 @@ pub(super) fn of_small<T>(
         of.shares(steps, times.as_deref())
     };
     costs.kernel(Base::Island, by, computes, shares).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a device computes for a number later than for the others of its tick belongs to the same expression, for some ticks. A part
+    /// of what several share is an estimate, as a whole, too.
+    #[test]
+    fn what_comes_later_belongs_to_the_same() {
+        let (at, costs) = ((0, 3), Costs::new());
+        let mut sums = Sums::default();
+        let timed = |nanos, is_a_part| Timed {
+            number: 7,
+            took: Duration::from_nanos(nanos),
+            is_a_part,
+        };
+        let of = Vec::from([(at, 1.0)]);
+        sums.waiting.push_back(Waiting {
+            passes: vec![(
+                7,
+                Parts {
+                    of,
+                    all_for: Some(at),
+                },
+            )],
+            took: Vec::new(),
+            all: 0.0,
+            covers: 1,
+            age: 0,
+        });
+        sums.hears(&[timed(0, false)]);
+        assert_eq!((sums.took_there, sums.covers_there), (0.0, 1.0));
+        sums.hears(&[timed(200, false)]);
+        let said = |sums: &Sums| (sums.of[&at].gpu, sums.of[&at].guessed_there);
+        assert_eq!((sums.took_there, said(&sums)), (200.0, (200.0, 0.0)));
+        sums.hears(&[timed(100, true)]);
+        assert_eq!((sums.took_there, said(&sums)), (300.0, (300.0, 100.0)));
+        for _ in 0..KNOWN_FOR {
+            sums.takes(&costs.now.borrow(), 1, (0.0, None));
+        }
+        sums.hears(&[timed(100, false)]);
+        assert_eq!(sums.took_there, 300.0);
+        assert!(sums.said.is_empty());
+    }
 }

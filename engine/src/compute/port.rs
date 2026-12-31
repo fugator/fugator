@@ -3,6 +3,7 @@
 use super::cells::Key;
 use super::held::{Held, What};
 use super::instances::TOP;
+use super::kept::Question;
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::outside::Type;
 use super::taken::{as_a_start, is_finite};
@@ -116,12 +117,11 @@ impl Walk<'_, '_, '_> {
                 };
                 let start = Column { active, ..start };
                 start.bring()?;
-                self.turn.hears(self.scoped, read, &start)?;
                 let stays = is_finite(&start.data, &start.active) || !read.has_a_guard(self.scoped);
                 let start = match stays {
                     true => start,
                     false => Column {
-                        data: as_a_start(&start.data),
+                        data: as_a_start(&start.data)?,
                         ..start
                     },
                 };
@@ -199,37 +199,64 @@ pub(super) fn count(events: &[Events]) -> Result<Data, &'static str> {
     Ok(Data::Int(counts.ok_or(MANY_EVENTS)?))
 }
 
+impl Walk<'_, '_, '_> {
+    /// The start value that stands at the port of the reader of this number, once it is computed.
+    pub(super) fn at_the_port(&self, read: usize) -> Result<Option<Data>, &'static str> {
+        let read = &self.scoped.outside.reads[read];
+        let there = self.column(read.start(self.scoped, TOP));
+        let there = there.filter(|column| column.active[0]);
+        let there = there.map(|there| match read.has_a_guard(self.scoped) {
+            true => as_a_start(&there.data),
+            false => Ok(there.data.clone()),
+        });
+        there.transpose()
+    }
+
+    /// Whether the port of this reader takes such a start value.
+    pub(super) fn begins_with(&self, read: usize, any: &Column) -> Result<(), &'static str> {
+        let read = &self.scoped.outside.reads[read];
+        self.turn.begins_with(self.scoped, read, any)
+    }
+}
+
 /// All texels are of one tick, so what a message brings comes from outside. A start value that the reader
 /// names is computed at every read (PORT-40), and so for each texel.
 impl Builder<'_, '_, '_, '_> {
-    /// What the tick reads there; none where that is the start value.
-    fn message(&self, read: &Read) -> Result<Option<Data>, &'static str> {
-        // Of a sample only its kernel says whether it runs the read.
-        if self.fed.is_none() {
-            self.walk.turn.has_run(self.walk.scoped, read);
+    /// What the tick of a sample reads there; none where that is the start value.
+    fn message_of_a_sample(
+        &mut self,
+        read: usize,
+        node: usize,
+    ) -> Result<Option<Held>, &'static str> {
+        // Only the kernel of the sample says whether it runs the read.
+        let of = &self.walk.scoped.outside.reads[read];
+        let Some(there) = self.walk.now().read_from(of, &[true])? else {
+            return Ok(None);
+        };
+        match self.port_of_a_sample(read, &there.data)? {
+            Some(held) => Ok(Some(held)),
+            None => self
+                .held_outside(&there.data, 0, self.type_of(node))
+                .map(Some),
         }
-        let read = self.walk.read_from(read, &[true])?;
-        Ok(read.map(|column| column.data))
     }
 
     pub(super) fn read_a_port(&mut self, at: At, read: usize) -> Result<Held, &'static str> {
         let (body, node) = at;
         let of = &self.walk.scoped.outside.reads[read];
-        let reason = match self.message(of) {
-            Ok(Some(there)) => {
-                return match self.port_of_a_sample(read, &there)? {
-                    Some(held) => Ok(held),
-                    None => self.held_outside(&there, 0, self.type_of(node)),
-                };
-            }
+        let message = match self.fed.is_some() {
+            true => self.message_of_a_sample(read, node),
+            false => self.ask(Question::message(node, read), (TOP, 0)),
+        };
+        let reason = match message {
+            Ok(Some(there)) => return Ok(there),
             Ok(None) => {
                 let start = match of.init {
                     Some(init) => {
                         let start = self.given((body, init));
-                        self.is_heard_as_it_is(of, &start)?;
                         self.start_of_its_own(start)?
                     }
-                    None => self.start_at_the_port(of, node)?,
+                    None => self.start_at_the_port(read, node)?,
                 };
                 if let What::Unknown = start.what {
                     return Ok(start);
@@ -237,7 +264,7 @@ impl Builder<'_, '_, '_, '_> {
                 let any = self.any_of(&start)?;
                 let any = Column::new(any, vec![true]);
                 any.bring()?;
-                match self.walk.turn.begins_with(self.walk.scoped, of, &any) {
+                match self.begins_with(read, any) {
                     Ok(()) => return Ok(start),
                     Err(reason) => reason,
                 }
@@ -269,49 +296,30 @@ impl Builder<'_, '_, '_, '_> {
             return self.as_a_start(&start);
         }
         match self.alike(&start) {
-            Ok(Some(there)) => self.held_outside(&as_a_start(&there), 0, Type::Unknown),
+            Ok(Some(there)) => self.held_outside(&as_a_start(&there)?, 0, Type::Unknown),
             Ok(None) => Ok(What::Unknown.into()),
             Err(_) => self.as_a_start(&start),
         }
     }
 
-    /// A microphone begins only with some values ([`Turn::hears`]), and which one this is, the texels do not say.
-    fn is_heard_as_it_is(&mut self, read: &Read, start: &Held) -> Result<(), &'static str> {
-        if !self.walk.turn.is_heard(self.walk.scoped, read) || matches!(start.what, What::Unknown) {
-            return Ok(());
-        }
-        let there = self.alike(start)?.ok_or(NO_KERNEL)?;
-        let there = Column::new(there, vec![true]);
-        self.walk.turn.hears(self.walk.scoped, read, &there)
-    }
-
     /// The start value that stands at the port, or what stands for it.
-    fn start_at_the_port(&mut self, read: &Read, node: usize) -> Result<Held, &'static str> {
-        let walk = self.walk;
-        let start = read.start(walk.scoped, TOP);
-        match walk.column(start).filter(|column| column.active[0]) {
-            Some(there) => {
-                let start = match read.has_a_guard(walk.scoped) {
-                    true => as_a_start(&there.data),
-                    false => there.data.clone(),
-                };
-                self.held_outside(&start, 0, self.type_of(node))
-            }
-            None => {
-                let active = vec![true];
-                let task = Task {
-                    at: start,
-                    active: active.into(),
-                };
-                self.not_there(task, self.type_of(node))
-            }
+    fn start_at_the_port(&mut self, read: usize, node: usize) -> Result<Held, &'static str> {
+        if let Some(there) = self.ask(Question::at_the_port(node, read), (TOP, 0))? {
+            return Ok(there);
         }
+        let start = self.walk.scoped.outside.reads[read].start(self.walk.scoped, TOP);
+        let active = vec![true];
+        let task = Task {
+            at: start,
+            active: active.into(),
+        };
+        self.not_there(task, self.type_of(node))
     }
 
     /// Some value of the type of this one, as a column of one lane.
     fn any_of(&mut self, held: &Held) -> Result<Data, &'static str> {
         match &held.what {
-            What::Same(data) => Ok(Data::clone(data)),
+            What::Same(of) => Ok(Data::clone(of.read())),
             What::Either(_, two) => self.any_of(&two[0]),
             _ => self.anything_like(held)?.ok_or(NO_KERNEL),
         }
@@ -360,7 +368,7 @@ impl Builder<'_, '_, '_, '_> {
 
 pub(super) fn shows_events(held: &Held) -> bool {
     match &held.what {
-        What::Same(data) => matches!(**data, Data::Events(_)),
+        What::Same(of) => matches!(**of.read(), Data::Events(_)),
         What::Either(_, two) => two.iter().any(shows_events),
         _ => false,
     }

@@ -19,6 +19,7 @@ use super::collections::Loop;
 use super::function::APPLIED;
 use super::held::{Held, What};
 use super::instances::{Callee, TOP, Types};
+use super::kept::From;
 use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
 use super::lacking::{Lacks, first_of_each};
 use super::lifted::{LERP, Texel, common_size, like_lanes, one_of, texels_of};
@@ -63,6 +64,7 @@ pub(super) struct Mixer {
 
 /// A value that comes into a mean in the lanes in which it is active, with this share beside what came before it
 /// there.
+#[derive(Clone)]
 pub(super) struct Portion {
     pub(super) value: Column,
     /// A `Float`, or a raster of them.
@@ -506,7 +508,7 @@ pub(crate) fn mixed_alone(
             && !needed.is_empty()
         {
             walk.compute_these(needed.clone())?;
-            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1016).
+            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1332).
             if !walk.are_there(&needed) {
                 return Err(FAULT);
             }
@@ -563,7 +565,8 @@ impl Walk<'_, '_, '_> {
         self.begin_a_mean(at, mixer, portions)
     }
 
-    /// The same for the mean of the branches of an `xfade` that run, once they are computed.
+    /// The same for the mean of the branches of an `xfade` that run, or of the clips of a track (LINE-48), once they are
+    /// computed.
     pub(super) fn begin_to_mix_the_branches(
         &mut self,
         at: Key,
@@ -575,7 +578,11 @@ impl Walk<'_, '_, '_> {
         let Some(mixer) = self.mixer_at(at) else {
             return Ok(());
         };
-        let Some(all) = self.portions_of_the_branches(at, active) else {
+        let portions = match &self.scoped.roles[at.1] {
+            Role::Reads(reading) => self.portions_of_the_clips(at.0, reading, active),
+            _ => self.portions_of_the_branches(at, active),
+        };
+        let Some(all) = portions else {
             return Ok(());
         };
         let of_a_smooth = false;
@@ -614,7 +621,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Begins to mix these values. Over the texels of rasters it does not where a device computes them.
-    fn begin_a_mean(
+    pub(super) fn begin_a_mean(
         &mut self,
         at: Key,
         mixer: Mixer,
@@ -713,7 +720,7 @@ impl Walk<'_, '_, '_> {
                 _ => {
                     let (texel, args) = portions.texel(lane, way);
                     if self.turn.by.is_a_device() || matches!(way, Way::Library) {
-                        done[lane] = self.raster_over(&texel, &args, lane)?;
+                        done[lane] = self.raster_over(&texel, None, &args, lane)?;
                         continue;
                     }
                     let size = common_size(&args, lane);
@@ -941,6 +948,7 @@ impl Builder<'_, '_, '_, '_> {
                     entered: Entered::Inside,
                     slower: None,
                     call: None,
+                    from: From::Top,
                 };
                 let round = self.round;
                 self.within += 1;

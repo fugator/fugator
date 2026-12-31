@@ -90,6 +90,8 @@ const VALUES: &[&str] = &[
     "[(osc \"/7.0\") (osc \"/a\" 7 0.1 \"b|\" true (vec2 0.1 -0.0))]",
     "(let [] (WriteImage \"a.png\" (fill (pixels 2 1) (rgb 0.1 0.5 7.0))))",
     "(let [n (+ (prev n 0.0) 0.1)] [(layout \"a7 .\" :size n) (layout \"\")])",
+    "[(score Int) (score [(clip 7 (seconds 1)) (clip 1 (seconds 0) :until (Some (seconds 7)))])]",
+    "(let [n (+ (prev n 0.0) 0.1)\n      s (record (prev s (score Float)) (seconds n) n)]\n  s)",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -212,6 +214,11 @@ fn shown(value: &Option<Value>) -> String {
         }
         Some(Value::Curve(vertices)) => {
             String::from("curve") + &in_a_row(vertices.iter().map(one).collect())
+        }
+        Some(Value::Score { clips, free, reach }) => {
+            let reach = reach.iter().map(|reach| format!("@{reach}"));
+            let clips = in_a_row(clips.iter().map(one).collect());
+            format!("score{clips}+{free}{}", reach.collect::<String>())
         }
         Some(Value::Mesh(vertices)) => {
             String::from("mesh") + &in_a_row(vertices.iter().map(one).collect())
@@ -577,6 +584,25 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others
         }
         Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
+        Some(Value::Score { clips, free, reach }) => {
+            let of = |free: i32, reach: Option<i64>| Value::Score {
+                clips: clips.clone(),
+                free,
+                reach,
+            };
+            let ends = [
+                of(free + 1, *reach),
+                of(*free, reach.map_or(Some(0), |reach| Some(reach + 1))),
+                of(*free, reach.xor(Some(0))),
+            ];
+            let mut wrong: Vec<String> = ends.iter().map(one).collect();
+            let row = in_a_row(clips.iter().map(one).collect());
+            let end = one(&of(*free, *reach)).split_off("score".len() + row.len());
+            let list = others(&Some(Value::List(clips.clone())));
+            wrong.extend(list.iter().map(|list| format!("score{list}{end}")));
+            wrong.extend([row.clone() + &end, format!("score{row}"), row]);
+            wrong
+        }
         Some(Value::Mesh(vertices)) => with_other_vertices(vertices, "mesh", "curve"),
         Some(Value::Anim(keys)) => with_other_vertices(keys, "anim", "curve"),
         Some(Value::Case { name, payload }) => {

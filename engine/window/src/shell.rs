@@ -30,6 +30,7 @@ use crate::beamers::{Beamer, Beamers};
 use crate::canvas::{Canvas, MOMENT, PAUSE, Search};
 use crate::desk::{Asked, Desk, Elsewhere, Onto, Projected};
 use crate::kept::{Kept, on_this_computer};
+use crate::mouse::Brush;
 use crate::paint::Target;
 use crate::performer::{Call, News, Parts, Performer};
 use crate::projector::{Projector, Screen, rate_of};
@@ -131,6 +132,7 @@ pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
         dropped: Vec::new(),
         modifiers: ModifiersState::empty(),
         held_before: HashSet::new(),
+        brush: Brush::default(),
         fonts,
         window: None,
         drawing: None,
@@ -188,6 +190,7 @@ struct Shell {
     modifiers: ModifiersState,
     /// The keys that were held already when the window came to the front, and are still.
     held_before: HashSet<PhysicalKey>,
+    brush: Brush,
     fonts: FontDefinitions,
     /// None before the system has given one.
     window: Option<Arc<Window>>,
@@ -368,8 +371,9 @@ impl Shell {
             if let Some(latest) = performer.latest() {
                 desk.takes(&latest);
             }
-            if let Some(picture) = performer.shows() {
-                desk.shows(&picture);
+            if let Some(picture) = performer.shows(desk.place()) {
+                let into = performer.format().unwrap_or(picture.format());
+                desk.shows(&picture, into);
                 if let Err(problem) = drawing.canvas.painter.picture(&picture) {
                     desk.trouble(problem);
                 }
@@ -614,6 +618,16 @@ impl Shell {
             && let Some(touched) = touch::touched(touch, desk, &drawing.context, &output)
         {
             performer.is_touched(touched);
+        }
+    }
+
+    /// Lets the program hear what the mouse draws on its picture.
+    fn is_drawn_on(&mut self, event: &WindowEvent) {
+        let context = self.drawing.as_ref().map(|of| &of.context);
+        if let Some(Stage { desk, performer }) = &self.stage
+            && let Some(drawn) = self.brush.drawn(event, desk, context)
+        {
+            performer.draws(drawn);
         }
     }
 
@@ -886,6 +900,7 @@ impl ApplicationHandler<()> for Shell {
         if let WindowEvent::Touch(touch) = &event {
             self.is_touched(touch);
         }
+        self.is_drawn_on(&event);
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));
         match event {

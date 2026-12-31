@@ -61,6 +61,31 @@ impl Written {
         words.any(|word| word == ANYTHING)
     }
 
+    /// It with what the variables of the operator around it stand for.
+    pub(crate) fn with(&self, given: &HashMap<String, Written>) -> Written {
+        let mut out = self.clone();
+        if !self.variable {
+            return out;
+        }
+        out.variable = false;
+        let words = self.text.split(' ').map(|word| {
+            let name = word.trim_matches(['(', ')']);
+            let Some(of) = given.get(name) else {
+                return word.to_string();
+            };
+            let more = of.named.iter().filter(|named| !self.named.contains(named));
+            out.named.extend(more);
+            out.function |= of.function;
+            out.variable |= of.variable;
+            out.raster |= of.raster;
+            out.is_open |= of.is_open;
+            out.is_cut |= of.is_cut;
+            word.replace(name, &of.text)
+        });
+        out.text = words.collect::<Vec<_>>().join(" ");
+        out
+    }
+
     fn add(&mut self, word: &str) {
         if !self.text.is_empty() && !self.text.ends_with('(') && word != ")" {
             self.text.push(' ');
@@ -105,6 +130,9 @@ impl Written {
             | Declared::Result(_)
             | Declared::Pair(_)
             | Declared::Map(_)
+            | Declared::Score(_)
+            | Declared::Clip(_)
+            | Declared::Edit(_)
             | Declared::Raster(..)
             | Declared::Geometry(..)
             | Declared::Events(_)
@@ -116,21 +144,33 @@ impl Written {
 }
 
 impl Checker<'_, '_> {
-    /// For each call of an operator with type variables what they stand for in it, in their order.
-    pub(super) fn variables_written(&mut self) -> HashMap<usize, Written> {
+    /// For each use of an operator with type variables what each of them stands for in it, by its name.
+    pub(super) fn variables_written(&mut self) -> HashMap<usize, HashMap<String, Written>> {
         let instances = self.instantiated.iter().map(|(&id, fresh)| {
-            let mut variables: Vec<(usize, Type)> = fresh.iter().map(|(&k, &of)| (k, of)).collect();
-            variables.sort_unstable_by_key(|&(k, _)| k);
-            (id, variables)
+            let variables = fresh.iter().map(|(&k, &of)| (k, of));
+            (id, variables.collect())
         });
         let instances: Vec<(usize, Vec<(usize, Type)>)> = instances.collect();
         let mut out = HashMap::new();
         for (id, variables) in instances {
-            let mut written = Written::default();
-            let mut variables = variables.into_iter();
-            let is_written = variables.all(|(_, of)| self.write(of, 0, &mut written).is_some());
-            if is_written && !written.is_open {
-                out.insert(id, written);
+            let variables = variables.into_iter().map(|(variable, of)| {
+                let mut written = Written::default();
+                // One that is cut says so.
+                let _ = self.write(of, 0, &mut written);
+                (self.scoped.variables[variable].name.clone(), written)
+            });
+            out.insert(id, variables.collect());
+        }
+        out
+    }
+
+    /// The expressions that give a function, each with `true`, and those that give a value which holds one.
+    pub(super) fn gives_functions(&mut self) -> HashMap<usize, bool> {
+        let mut out = HashMap::new();
+        for node in (0..self.of.len()).filter(|&node| self.of[node].is_some()) {
+            let of = self.typ(node);
+            if self.types.has_function(of) {
+                out.insert(node, self.types.is_function(of));
             }
         }
         out
@@ -144,8 +184,12 @@ impl Checker<'_, '_> {
         let read = self.types_of_the_readers();
         let bindings = self.scoped.bindings.iter().zip(&self.own).enumerate();
         let names = bindings.filter_map(|(k, (binding, own))| {
-            let of = read.get(&k).copied().or(*own);
-            Some((binding.name, of?))
+            let of = match self.scoped.roles[binding.expression] {
+                // What it answers, also beside a hole (STEP-14).
+                Role::Waits(_) => Some(self.typ(binding.expression)),
+                _ => *own,
+            };
+            Some((binding.name, read.get(&k).copied().or(of)?))
         });
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {
@@ -345,6 +389,9 @@ impl Checker<'_, '_> {
             | Name::Result
             | Name::Pair
             | Name::Map
+            | Name::Score
+            | Name::Clip
+            | Name::Edit
             | Name::Retained
             | Name::Geometry(_)
             // Only a `states` carries events in a cell.

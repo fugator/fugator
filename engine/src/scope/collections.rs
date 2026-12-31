@@ -5,13 +5,12 @@ use super::defop::Reading;
 use super::{Context, Declared, Given, Role, Scoped, Step, Walk};
 use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
-use crate::part::FAULT;
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
-const TYPE_HEADS: [&str; 15] = [
+const TYPE_HEADS: [&str; 18] = [
     "List", "Fn", "Events", "Pool", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
-    "Mesh", "Anim", "Pair", "Map", "Result",
+    "Mesh", "Anim", "Pair", "Map", "Result", "Score", "Clip", "Edit",
 ];
 
 /// The words that name an option of a pool (COLL-14).
@@ -329,6 +328,19 @@ impl Tree<'_> {
         }
         Some((args.to_vec(), options))
     }
+
+    /// The same for a call of a built-in form. An operation over collections has a fixed number of arguments, and a keyword
+    /// that stands at the place of one is a value (DEFOP-25).
+    pub(crate) fn parts_of_a_call(&self, node: usize) -> Option<Parts> {
+        let given = &self.children(node)[1..];
+        let takes = match self.head(node)? {
+            "pool" => 1,
+            head => Operation::of(head).map_or(0, Operation::takes),
+        };
+        let (first, rest) = given.split_at(takes.min(given.len()));
+        let (others, options) = self.options_apart(rest)?;
+        Some(([first, &others].concat(), options))
+    }
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
@@ -367,18 +379,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 _ => self.list(node, given, context),
             };
         }
-        let parts = self.tree.options_apart(given);
+        let parts = self.tree.parts_of_a_call(node);
         let Some(of) = Operation::of(head) else {
             return self.pool(node, given, parts, context);
-        };
-        // The first of a `retain` is its list, whatever stands there, as with any operator that has parameters.
-        let parts = match *given {
-            [list, ref rest @ ..] if of == Operation::Retain && self.keyword(list).is_some() => {
-                let rest = self.tree.options_apart(rest);
-                let rest = rest.filter(|(others, _)| others.is_empty());
-                rest.map(|(_, options)| (vec![list], options))
-            }
-            _ => parts,
         };
         let Some((args, options)) = parts else {
             let counts = of == Operation::Retain;
@@ -444,7 +447,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether the argument of a `list` or a `pool` is written as a type: a name with a capital letter first
     /// that nothing binds but the definition of a record, or a type with others in brackets.
-    fn is_a_type(&self, node: usize) -> bool {
+    pub(super) fn is_a_type(&self, node: usize) -> bool {
         match &self.tree.nodes()[node].item {
             Item::Leaf(text) => {
                 leaf::begins_with_a_capital(text)
@@ -467,17 +470,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether a record or an enum and an operator have the name that stands here; a record also where it is not written as
-    /// it must be.
-    fn is_a_record_and_an_operator(&self, node: usize) -> bool {
-        let Some(name) = self.name(node) else {
-            return false;
-        };
-        let is_one = self.definitions.types.contains_key(name) || self.names_a_record(name);
-        is_one && self.names_an_operator(name)
-    }
-
-    fn type_written(&mut self, node: usize) -> Declared {
+    pub(super) fn type_written(&mut self, node: usize) -> Declared {
         let mut reading = Reading::default();
         let of = self.declared(node, 0, &mut reading);
         self.read_types(&reading);
@@ -545,10 +538,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             return self.children_with(node, &rest, init, context);
         };
-        if first.is_some_and(|first| self.is_a_record_and_an_operator(first)) {
-            // Which one is meant shows only the repair (TYPE-33); the model says that no type stands there.
-            self.unstated_at(node, FAULT);
-        }
         // What stands there and is neither the type nor a word the checker looks at alone.
         let words = words.into_iter().flatten();
         let no_type = given.first().copied().filter(|_| written.is_none());

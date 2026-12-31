@@ -1,6 +1,11 @@
 //! Relations between what a host sees of the expressions of a program while it runs and what the program itself gives.
 //! What a program gives is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/device.rs"]
+mod device;
+#[path = "shared/trusts.rs"]
+mod trusts;
+
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +13,7 @@ use std::time::Duration;
 use fugator::glance::{Glance, Looked, Many};
 use fugator::graph::drawing::Mark;
 use fugator::graph::{self, Layout};
+use fugator::kernel::Device;
 use fugator::mode::Mode;
 use fugator::play::{Host, Incoming, Seen, play};
 use fugator::{Finding, Outcome, Program, Tick, Value};
@@ -68,12 +74,21 @@ impl Looks {
 }
 
 fn plays_from(text: &str, mode: Option<Mode>, from: usize) -> Looks {
+    plays_on(text, mode, from, None)
+}
+
+fn plays_on(
+    text: &str,
+    mode: Option<Mode>,
+    from: usize,
+    device: Option<&mut (dyn Device + 'static)>,
+) -> Looks {
     let mut host = Looks {
         mode,
         from,
         ..Looks::default()
     };
-    let outcome = play(&Program::new(text), None, &mut host);
+    let outcome = play(&Program::new(text), device, &mut host);
     assert!(
         matches!(outcome, Outcome::Values { .. }),
         "{text}: {outcome:?}"
@@ -263,6 +278,45 @@ fn a_branch_that_does_not_run_rests() {
         }
         assert!(rested.is_some());
     }
+}
+
+/// LINE-41: the `fn` of a clip computes wherever something reads its track, and stands once in the text: one sees it there
+/// with what it gives in all these places.
+#[test]
+fn a_clip_is_seen_with_all_that_reads_it() {
+    let clip = "(* 2.0 (seconds x))";
+    let of = |forms: &str| {
+        let text = format!(
+            "(Timeline t (Track v (Clip (fn [x] {clip}) 0 :until 1000)))
+             (defisland other :tick 60 :out [(o Float :init 0.0)] (send (track t.v (seconds 7.0) :else 0.0) -> o))
+             (defop read [(k Duration)] -> Float (track t.v k :else 0.0))
+             {forms}"
+        );
+        let seen = plays(&text, Some(Mode::Develop));
+        let last = looks_at(&seen, &text, clip).last().expect("a look").1;
+        (last.places, last.range)
+    };
+    let alone = of("(track t.v (seconds 1.0) :else 0.0)").0;
+    for (forms, places) in [
+        (
+            "(+ (track t.v (seconds 1.0) :else 0.0) (track t.v (seconds 2.0) :else 0.0))",
+            1,
+        ),
+        (
+            "(+ (read (seconds 1.0)) (* (read (seconds 5.0)) (track t.v (seconds 2.0) :else 0.0)))",
+            2,
+        ),
+        (
+            "(sum (for-each [x (range 4)] (track t.v (seconds (float x)) :else 0.0)))",
+            3,
+        ),
+    ] {
+        assert_eq!(of(forms).0, alone + places, "{forms}");
+    }
+    let (_, range) =
+        of("(+ (track t.v (seconds 1.0) :else 0.0) (track t.v (seconds 9.0) :else 0.0))");
+    let [least, most] = range.expect("numbers");
+    assert!(least < most);
 }
 
 /// What a definition computes is seen once for all its calls, with how many there are and the numbers between which all of
@@ -559,6 +613,45 @@ fn events_are_seen_that_came_between_two_looks() {
         ago.dedup();
         assert!(ago.len() > 2, "{mode:?} {ago:?}");
     }
+}
+
+/// What a tick gives that begins again is seen as it is in the end: what its first go gave does not count
+/// (`Device::was_wrong`).
+#[test]
+fn what_a_first_go_gave_is_not_seen() {
+    let (mut again, mut is_seen) = (0, 0);
+    // A look meets most of these only in the ticks between two of them.
+    for k in 0..6 {
+        let text = format!(
+            "(defrecord V (pos Vec2) (color Color))
+             (let [n (+ (prev n 0) 1) h (* 0.015625 (float n)) g (generate (pixels 8 4) (fn [p] (rgb h 0.25 0.5)))
+                   m (mesh [(V :pos (vec2 h -0.75) :color (rgb 0.0 h 0.5)) (V :pos (vec2 0.9 -0.75) :color (rgb 0.0 0.2 0.5))
+                            (V :pos (vec2 0.0 0.9) :color (rgb 0.0 0.2 h))])
+                   s (every-when (= (mod n 6) {k}) (mean (draw m :into g) :else (rgb 0.0 0.0 0.0)))]
+               (* g s))"
+        );
+        for mode in [Mode::Develop, Mode::Show] {
+            // Each drawing is wrong at first.
+            let mut wrong = trusts::Trusts::new(false, Some(1));
+            let mut right = device::StepByStep::default();
+            let twice = plays_on(&text, Some(mode), 0, Some(&mut wrong));
+            let once = plays_on(&text, Some(mode), 0, Some(&mut right));
+            again += wrong.again;
+            let shown = |of: &Looks| format!("{:?}", of.ticks);
+            assert_eq!(shown(&twice), shown(&once), "{text}");
+            for ((tick, twice), (_, once)) in twice.anew().zip(once.anew()) {
+                for of in twice {
+                    let same = once.iter().find(|same| same.at == of.at);
+                    let same = same.expect("one sees the same expressions");
+                    let is_of = &text[of.at.clone()];
+                    let gives = [of, same].map(|of| format!("{:?}", of.gives));
+                    assert_eq!(gives[0], gives[1], "{mode:?} {tick}: {is_of} in {text}");
+                    is_seen += usize::from(is_of.starts_with("(mean") && of.rests.is_some());
+                }
+            }
+        }
+    }
+    assert!(again > 60 && is_seen > 10, "{again} ticks, {is_seen} seen");
 }
 
 /// Where several islands compute one operator it rests only once all of them have left it, since the last one did.

@@ -65,24 +65,18 @@ pub(crate) struct Ways {
     uses: HashMap<usize, Use>,
 }
 
-/// Which operators count towards the depth of a recursion (PURE-31).
+/// Which operators count towards the depth of a recursion (PURE-31): for each `defop` and each method, whether it lies in a
+/// circle of calls. Which method a name there means says the type at its place alone; where that is a type variable, it can
+/// be each of them.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Counted {
-    /// For each `defop` and each method, whether it lies in a circle of calls.
     of: Vec<bool>,
-    /// The circles are others where the calls around the name of a method say which one it means: the model asks only
-    /// the type at the place of the name, the rules do not say it.
-    is_unsaid: bool,
 }
 
 impl Counted {
     /// Whether this `defop` or method lies in a circle of calls.
     pub(crate) fn holds(&self, defop: usize) -> bool {
         self.of[defop]
-    }
-
-    pub(crate) fn is_unsaid(&self) -> bool {
-        self.is_unsaid
     }
 }
 
@@ -213,12 +207,6 @@ impl Ways {
         let is_sure = of.is_none_or(|of| of.open.is_empty() || !of.mixes && of.forms.len() < 2);
         let found = |ways: &mut Vec<Vec<usize>>| ways.pop().filter(|_| is_sure);
         (ways.len() < 2).then(|| found(&mut ways).unwrap_or_default())
-    }
-
-    /// The methods of which a hole leaves open whether a call computes them.
-    pub(crate) fn left_open(&self) -> impl Iterator<Item = usize> + '_ {
-        let open = self.uses.values().filter(|of| !of.open.is_empty());
-        open.flat_map(|of| of.forms.iter().copied())
     }
 
     /// The places from which a method runs, each with the calls that give its type: by its name, and where the
@@ -419,36 +407,23 @@ impl Checker<'_, '_> {
         if scoped.defops.iter().all(|defop| !defop.free) {
             return Counted {
                 of: scoped.defops.iter().map(|defop| defop.is_counted).collect(),
-                is_unsaid: false,
             };
         }
         let index = scoped.defops.iter().enumerate();
         let index: HashMap<usize, usize> = index.map(|(k, defop)| (defop.node, k)).collect();
-        let (mut by_its_place, mut by_the_calls) = (Vec::new(), Vec::new());
-        for defop in &scoped.defops {
+        let calls = scoped.defops.iter().map(|defop| {
             let inside = defop.node..scoped.ends[defop.node];
             let names = inside.filter(|&node| {
                 let is_a_name = matches!(scoped.roles[node], Role::Call { .. } | Role::Bare { .. });
                 is_a_name || scoped.mixes(tree, node)
             });
-            let (mut here, mut there) = (Vec::new(), Vec::new());
-            for node in names {
-                let of = self.ways.leads_by_its_place(scoped, node);
-                here.extend(of.iter().map(|form| index[form]));
-                let of = self.ways.leads(scoped, node);
-                there.extend(of.iter().map(|form| index[form]));
-            }
-            by_its_place.push(here);
-            by_the_calls.push(there);
-        }
-        let of = |edges: &[Vec<usize>]| {
-            let circles = circles(edges).into_iter();
-            circles.map(|circle| circle.is_some()).collect::<Vec<_>>()
-        };
-        let (here, there) = (of(&by_its_place), of(&by_the_calls));
+            let leads = names.flat_map(|node| self.ways.leads_by_its_place(scoped, node));
+            leads.map(|form| index[&form]).collect()
+        });
+        let calls: Vec<Vec<usize>> = calls.collect();
+        let circles = circles(&calls).into_iter();
         Counted {
-            is_unsaid: here != there,
-            of: here,
+            of: circles.map(|circle| circle.is_some()).collect(),
         }
     }
 

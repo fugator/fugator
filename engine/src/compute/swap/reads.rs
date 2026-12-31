@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::code::Code;
 use super::forms::{Version, VersionOf};
 use super::guide::{Reads, Seen, WHOLE};
-use super::hints::{Into, Start};
+use super::hints::{By, Into, Start};
 use super::wander::Left;
 use super::{NEW, NO_CALL, OLD, Swap};
 use crate::scope::Role;
@@ -61,9 +61,9 @@ impl<'v> Swap<'v, '_> {
             // The two before are the one that only the island tells.
             let number = self.guides.read.len() + 2;
             let hints = Rc::clone(&self.guides.hints);
-            let left = (side == OLD && !hints.kin.left.is_empty()).then(|| {
+            let left = (!hints.kin.left[side].is_empty()).then(|| {
                 let mut told = told.clone();
-                self.tells_the_operators(side, &mut told, &hints.kin.left);
+                self.tells_the_operators(side, &mut told, &hints.kin.left[side]);
                 self.plain.versions[side].code_with(self.codes, &told)
             });
             self.tells_the_operators(side, &mut told, &Left::default());
@@ -208,9 +208,12 @@ impl<'v> Swap<'v, '_> {
             Start::Main => None,
             Start::Island(k) => Some(name(side, scoped(side).outside.islands[k].node)),
             Start::Defop(k) => {
-                let goes_by = self.guides.hints.goes_by(side, k);
-                let (side, k) = goes_by.map_or((side, k), |of| (NEW, of));
-                Some(name(side, scoped(side).defops[k].node))
+                let defop = |side: usize, k: usize| name(side, scoped(side).defops[k].node);
+                Some(match self.guides.hints.goes_by(side, k) {
+                    Some(By::New(k)) => defop(NEW, k),
+                    Some(By::Sign(sign)) => sign.to_string().into(),
+                    None => defop(side, k),
+                })
             }
         }
     }
@@ -307,21 +310,35 @@ impl<'v> Swap<'v, '_> {
                     .filter_map(|node| Some((node, hints.kin.word(version, side, node, but_for)?))),
             );
         }
+        let name = |defop: usize| {
+            let new = self.versions[NEW].side;
+            new.called(new.scoped.defops[defop].node)
+        };
         let defops = 0..version.scoped.defops.len();
-        let defops = defops.filter(|defop| !but_for.operators.contains(defop));
-        let same: HashMap<usize, usize> = defops
-            .filter_map(|defop| Some((defop, hints.goes_by(side, defop)?)))
-            .collect();
+        let same = defops.filter_map(|defop| {
+            // No name of a program has a space before it, and one that goes by its own stands as it is written.
+            let said = match (but_for.operators.get(&defop), hints.goes_by(side, defop)?) {
+                (_, By::New(new)) => Ok(format!(" {}", name(new))),
+                (Some(own), By::Sign(_)) => Err(own),
+                (None, By::Sign(sign)) => Ok(format!(" {sign}")),
+            };
+            Some((defop, said))
+        });
+        let same: HashMap<usize, Result<String, &String>> = same.collect();
         if same.is_empty() {
             return;
         }
-        let name = |defop: usize| {
-            let new = self.versions[NEW].side;
-            format!(" {}", new.called(new.scoped.defops[defop].node))
+        let word = |leaf: usize, said: &Result<String, &String>| match said {
+            Ok(said) => said.clone(),
+            Err(own) => version
+                .tree
+                .word_as_code(leaf, own.as_str().into())
+                .into_owned(),
         };
-        for (&defop, &new) in &same {
+        for (&defop, said) in &same {
             let node = version.scoped.defops[defop].node;
-            told.insert(version.tree.children(node)[1], name(new));
+            let leaf = version.tree.children(node)[1];
+            told.insert(leaf, word(leaf, said));
         }
         for (node, role) in version.scoped.roles.iter().enumerate() {
             let (leaf, defop) = match role {
@@ -329,8 +346,8 @@ impl<'v> Swap<'v, '_> {
                 Role::Bare { defop, .. } => (node, defop),
                 _ => continue,
             };
-            if let Some(&new) = same.get(defop) {
-                told.insert(leaf, name(new));
+            if let Some(said) = same.get(defop) {
+                told.insert(leaf, word(leaf, said));
             }
         }
     }

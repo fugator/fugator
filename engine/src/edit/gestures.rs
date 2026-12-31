@@ -3,21 +3,30 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
-use super::draft::{Draft, Key, Piece, does_something, words};
-use super::{Change, Gesture, Input, Place, Refusal};
+use super::draft::{Draft, Key, Piece, in_a_let, words};
+use super::{Change, Gesture, Input, Own, Place, Refusal};
 use crate::block;
 use crate::leaf::{self, Initial, Kind};
 use crate::meaning::{Home, Meaning, Meanings, Slot, before_the_point, defines_an_operator};
+use crate::module;
 use crate::read::{self, Tree};
 use crate::scope::CORE_FORMS;
 
 /// Writes a gesture into a text.
-pub(super) fn written(text: &str, gesture: &Gesture) -> Result<Change, Refusal> {
-    let tree = alone(text)?;
-    let meanings = Meanings::of(&tree);
-    let mut draft = Draft::new(text, &meanings);
-    draft.gesture(gesture)?;
-    draft.change()
+pub(super) fn written(own: &Own<'_>, gesture: &Gesture) -> Result<Change, Refusal> {
+    let tree = alone(own.text)?;
+    let meanings = Meanings::among(&tree, &own.brought);
+    let write = |takes_along: bool| {
+        let mut draft = Draft::new(own, &meanings);
+        draft.takes_along = takes_along;
+        draft.gesture(gesture)?;
+        draft.change()
+    };
+    match write(true) {
+        // Around another expression a name would mean something else there, so the `let` stays where it is.
+        Err(Refusal::Taken(_)) if matches!(gesture, Gesture::Delete { .. }) => write(false),
+        written => written,
+    }
 }
 
 /// What nodes read from outside, in the order they read it, and in whose place a call of a definition with them would stand.
@@ -28,10 +37,10 @@ pub(crate) struct ReadByThese {
     pub(crate) call: Stands,
 }
 
-pub(crate) fn read_by_these(text: &str, nodes: &[Place]) -> Result<ReadByThese, Refusal> {
-    let tree = alone(text)?;
-    let meanings = Meanings::of(&tree);
-    let mut draft = Draft::new(text, &meanings);
+pub(crate) fn read_by_these(own: &Own<'_>, nodes: &[Place]) -> Result<ReadByThese, Refusal> {
+    let tree = alone(own.text)?;
+    let meanings = Meanings::among(&tree, &own.brought);
+    let mut draft = Draft::new(own, &meanings);
     let of = draft.selected(nodes)?;
     let names = of.names.into_iter().map(|(name, _)| name);
     Ok(ReadByThese {
@@ -77,10 +86,10 @@ pub(crate) struct Given {
 }
 
 /// What the call at this place gives the definition that it calls, and what that gives.
-pub(crate) fn called(text: &str, place: &Place) -> Result<Called, Refusal> {
-    let tree = alone(text)?;
-    let meanings = Meanings::of(&tree);
-    let draft = Draft::new(text, &meanings);
+pub(crate) fn called(own: &Own<'_>, place: &Place) -> Result<Called, Refusal> {
+    let tree = alone(own.text)?;
+    let meanings = Meanings::among(&tree, &own.brought);
+    let draft = Draft::new(own, &meanings);
     let call = draft.call(place)?;
     let (definition, body) = draft.definition_of(call)?;
     let given = draft.parameters(call, definition)?;
@@ -116,10 +125,10 @@ pub(crate) fn called(text: &str, place: &Place) -> Result<Called, Refusal> {
 /// Whether the node at this place can stand outside of the one that reads it under a name: it gives a value, is neither an
 /// effect nor a step of a `sequence`, no `xfade` reads its weights, no `prev` holds it over a `:reset`, and the name would
 /// not stand in the same place.
-pub(crate) fn can_have_a_name(text: &str, place: &Place) -> Result<bool, Refusal> {
-    let tree = alone(text)?;
-    let meanings = Meanings::of(&tree);
-    let draft = Draft::new(text, &meanings);
+pub(crate) fn can_have_a_name(own: &Own<'_>, place: &Place) -> Result<bool, Refusal> {
+    let tree = alone(own.text)?;
+    let meanings = Meanings::among(&tree, &own.brought);
+    let draft = Draft::new(own, &meanings);
     let node = draft.whole(draft.expression(place)?);
     let is_weighed = draft.is_faded(node) && draft.reads_weights(node);
     let is_there = match draft.home(node) {
@@ -203,20 +212,7 @@ pub(crate) fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str
 
 /// Whether a form with this head on the top level declares something, as a control or a device (MOD-15).
 pub(super) fn declares(head: &str) -> bool {
-    leaf::initial(head) == Initial::Capital && !matches!(head, "Save" | "Keep" | "Moved")
-}
-
-/// The bytes of a new node, and those of the hole with this number in it, where a wire goes in; none where the node is
-/// nothing but a hole.
-fn hole(text: &str, tree: &Tree<'_>, number: usize) -> Option<(Range<usize>, usize)> {
-    // On the top level a word that a capital leads declares something, and in a `let` it is a value.
-    let within = format!("(let [] {text}\n)");
-    let within = read::read(&within).ok()?;
-    let meanings = Meanings::of(&within);
-    let first = within.size() - tree.size();
-    let is_one = |&k: &usize| tree.leaf(k) == Some("_") && meanings.is_an_expression(first + k);
-    let hole = (1..tree.size()).filter(is_one).nth(number)?;
-    Some((tree.nodes()[hole].range(), hole))
+    module::declares(head) && !matches!(head, "Save" | "Keep" | "Moved")
 }
 
 impl Draft<'_, '_> {
@@ -570,11 +566,12 @@ impl Draft<'_, '_> {
         let new = one(text)?;
         self.words.extend(words(&new));
         let home = self.home_at(at)?;
-        if does_something(&Meanings::of(&new), 0) {
+        let body = self.in_the_body_of(home)?;
+        if self.will_do_something(text, body) {
             if wanted.is_some() {
                 return Err(Refusal::Effect);
             }
-            return self.act(self.in_the_body_of(home)?, false, pieces);
+            return self.act(body, false, pieces);
         }
         // A node that nobody reads yet comes last: it can read all the others.
         let home = match home {
@@ -592,15 +589,34 @@ impl Draft<'_, '_> {
         self.bind(home, Piece::Name(name, key), pieces)
     }
 
+    /// The bytes of the hole with this number in a new node that sees what this one sees, where a wire goes in, and what it is
+    /// there. A node that is nothing but a hole has none.
+    fn hole(
+        &self,
+        text: &str,
+        tree: &Tree<'_>,
+        number: usize,
+        from: usize,
+    ) -> Result<(Range<usize>, usize), Refusal> {
+        let wrong = || Refusal::Text(text.to_string());
+        let within = in_a_let(text);
+        let within = read::read(&within).map_err(|_| wrong())?;
+        let meanings = self.meanings.coming_in(&within, self.brought, Some(from));
+        let first = within.size() - tree.size();
+        let is_one = |&k: &usize| tree.leaf(k) == Some("_") && meanings.is_an_expression(first + k);
+        let hole = (1..tree.size()).filter(is_one).nth(number);
+        let hole = hole.ok_or_else(wrong)?;
+        Ok((tree.nodes()[hole].range(), hole))
+    }
+
     fn grow(&mut self, from: &Place, at: &Place, text: &str, number: usize) -> Result<(), Refusal> {
         let new = one(text)?;
-        let (at_hole, _) =
-            hole(text, &new, number).ok_or_else(|| Refusal::Text(text.to_string()))?;
+        // What it reads is bound before the body in which it goes.
+        let reader = self.in_the_body_of(self.home_at(at)?)?;
+        let (at_hole, _) = self.hole(text, &new, number, reader)?;
         let own = new.nodes()[0].range();
         self.words.extend(words(&new));
         let mut pieces = vec![Piece::new(&text[own.start..at_hole.start])];
-        // What it reads is bound before the body in which it goes.
-        let reader = self.in_the_body_of(self.home_at(at)?)?;
         pieces.extend(self.source(from, Some(reader))?);
         pieces.push(Piece::new(&text[at_hole.end..own.end]));
         self.add(at, None, text, pieces)
@@ -633,8 +649,7 @@ impl Draft<'_, '_> {
     fn insert(&mut self, at: &Place, text: &str, number: usize) -> Result<(), Refusal> {
         let node = self.expression(at)?;
         let new = one(text)?;
-        let (hole_at, hole) =
-            hole(text, &new, number).ok_or_else(|| Refusal::Text(text.to_string()))?;
+        let (hole_at, hole) = self.hole(text, &new, number, node)?;
         let own = new.nodes()[0].range();
         let is_first = new.around(hole) == Some(0) && new.number(hole) == 1;
         if self.is_a_stage(node) && self.whole(node) == node && is_first {
@@ -694,20 +709,25 @@ impl Draft<'_, '_> {
                 Some(kept.ok_or(Refusal::Place)?)
             }
         };
+        let whole = self.whole(node);
+        // What is nested goes into such a `let` as always, and that around another expression.
+        let around = through.is_none().then(|| self.goes_with(whole)).flatten();
+        let is_beside_others = through.is_none() && self.body_of(whole).len() > 1;
+        let other = is_beside_others.then(|| self.other_home(whole)).flatten();
+        let home = other.or_else(|| self.meanings.home(whole));
         if stage {
             let chain = self.tree.around(node).ok_or(Refusal::Chain)?;
             let before = self.tree.children(chain)[self.tree.number(node) - 1];
             if self.holds_a_node(before) {
-                self.name(before, None, None)?;
+                let is_gone = is_beside_others && self.is_an_effect(whole);
+                match home.filter(|_| is_gone || other.is_some()) {
+                    Some(home) => self.name_at(home, before, None, None)?,
+                    None => self.name(before, None, None)?,
+                };
             }
         }
         let nested = self.tree.children(node).iter().copied();
         let others = nested.filter(|&child| Some(child) != through);
-        let whole = self.whole(node);
-        // What stands in a step is bound there, so where that goes as a whole it needs another place.
-        let steps = self.tree.around(whole).filter(|&k| self.holds_steps(k));
-        let steps = steps.filter(|_| through.is_none() && self.body_of(whole).len() > 1);
-        let home = self.meanings.home(steps.unwrap_or(whole));
         self.leave(&others.collect::<Vec<_>>(), home)?;
         if let Some(kept) = through {
             self.cut(self.range(node), self.value(kept));
@@ -717,10 +737,54 @@ impl Draft<'_, '_> {
                 self.cut(self.range(reader), vec![Piece::new("_")]);
             }
             self.unbind(form, number);
+        } else if let Some((form, last)) = around {
+            self.put_around(last, form, whole);
+            self.stop(form);
         } else if !self.is_an_effect(whole) || !self.stop(whole) {
             self.cut(self.wire(whole), vec![Piece::new("_")]);
         }
         Ok(())
+    }
+
+    /// The body for what is nested in an expression that goes from beside others, where that is a body itself: a step of a
+    /// `sequence` (STEP-05), and each expression on the top level (TICK-06). There it is the last one that stays.
+    fn other_home(&self, whole: usize) -> Option<Home> {
+        if let Some(steps) = self.tree.around(whole).filter(|&k| self.holds_steps(k)) {
+            return self.meanings.home(steps);
+        }
+        if self.meanings.slot(whole) != Slot::Top || !self.is_an_effect(whole) {
+            return None;
+        }
+        let last = self.last_beside(whole)?;
+        let hides = |node: usize| {
+            let name = self.tree.leaf(node).map(before_the_point);
+            name.is_some_and(|name| self.binds(last, name))
+        };
+        let is_free = self.meanings.is_a_let(last) && !(whole..self.tree.end(whole)).any(hides);
+        Some(match is_free {
+            true => Home::Let {
+                form: last,
+                binding: self.pairs(last).len(),
+            },
+            false => Home::Body { first: last, last },
+        })
+    }
+
+    fn last_beside(&self, gone: usize) -> Option<usize> {
+        self.body_of(gone).into_iter().rfind(|&k| k != gone)
+    }
+
+    /// The outermost of the `let`s in which an expression is all there is, where it stands on the top level beside others and
+    /// nobody reads what it gives, and the last one of these: without the expression the `let` goes around that.
+    fn goes_with(&self, whole: usize) -> Option<(usize, usize)> {
+        let mut form = whole;
+        while self.meanings.slot(form) == Slot::Result && self.body_of(form).len() == 1 {
+            form = self.tree.around(form)?;
+        }
+        let is_on_the_top_level = self.meanings.slot(form) == Slot::Top && self.is_an_effect(form);
+        let is_one = self.takes_along && form != whole && is_on_the_top_level;
+        let last = self.last_beside(form).filter(|_| is_one)?;
+        Some((form, last))
     }
 
     /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, an
@@ -1687,7 +1751,7 @@ impl Draft<'_, '_> {
     ) -> Result<(), Refusal> {
         let wrong = || Refusal::Text(text.to_string());
         let new = read::read(text).map_err(|_| wrong())?;
-        let meanings = Meanings::of(&new);
+        let meanings = self.meanings.coming_in(&new, self.brought, None);
         let (Some(&first), Some(&last)) = (new.tops().first(), new.tops().last()) else {
             return Err(wrong());
         };

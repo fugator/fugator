@@ -436,7 +436,7 @@ impl Mapper {
                     let free = |name: &String| of.iter().all(|of| of.name != *name);
                     let name = (1..).map(|k: usize| k.to_string()).find(free);
                     let name = name.unwrap_or_default();
-                    // The first one leaves the wall as it was.
+                    // The first one leaves the wall as it was, where the picture lies there as a whole.
                     let mut surface = match of.is_empty() {
                         true => Surface::whole(name),
                         false => Surface::middle(name),
@@ -579,7 +579,9 @@ impl Mapper {
         let Some((k, surface)) = chosen.and_then(|k| Some((k, self.surfaces().get(k)?.clone())))
         else {
             let says = match self.surfaces() {
-                [] => "Without a surface the wall shows the picture as it is.",
+                [] => {
+                    "Without a surface the wall shows the picture as its output says. Here one sees all of it."
+                }
                 _ => {
                     "Drag a corner, or a surface as a whole. The arrows move what is chosen by one texel."
                 }

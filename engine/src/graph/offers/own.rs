@@ -8,7 +8,7 @@ use super::{Input, Item};
 use crate::edit::module_at;
 use crate::leaf::{Initial, initial};
 use crate::meaning::{Meaning, Meanings};
-use crate::module::carried;
+use crate::module::{brought_to, carried};
 use crate::read::{self, Tree, is_space};
 
 /// What reads a declaration with this head: the node with its name.
@@ -100,7 +100,7 @@ fn gathered(text: &str, at: usize, leads_nowhere: bool) -> Vec<Item> {
     let around = here
         .operator_around(at - range.start)
         .filter(|_| leads_nowhere);
-    let leads = leading_to(&modules, around.map(|name| (own, name)));
+    let leads = leading_to(text, &modules, around.map(|name| (own, name)));
     let leads = |module: usize, name: &str| leads.iter().any(|&of| of == (module, name));
     let mut found = here.items("", |name| !leads(own, name));
     let mut names: HashSet<String> = found.iter().map(|of| of.name.clone()).collect();
@@ -122,6 +122,7 @@ type Operator<'t> = (usize, &'t str);
 
 /// The operators whose calls lead to this one, and it itself.
 fn leading_to<'t>(
+    text: &str,
     modules: &'t [(Range<usize>, Module<'t>)],
     around: Option<Operator<'t>>,
 ) -> HashSet<Operator<'t>> {
@@ -134,8 +135,10 @@ fn leading_to<'t>(
         operators.extend(module.operators().map(|(name, _)| (k, name)));
     }
     let mut calls = Vec::new();
-    for (k, (_, module)) in modules.iter().enumerate() {
-        let (meanings, uses) = (Meanings::of(&module.tree), module.uses());
+    let ranges: Vec<_> = modules.iter().map(|(range, _)| range.clone()).collect();
+    let brought = brought_to(text, &ranges);
+    for (k, ((_, module), brought)) in modules.iter().zip(&brought).enumerate() {
+        let (meanings, uses) = (Meanings::among(&module.tree, brought), module.uses());
         for (name, top) in module.operators() {
             let inside = top + 1..module.tree.end(top);
             // A name that is bound in there means no operator.
@@ -413,5 +416,25 @@ impl<'t> Module<'t> {
         }
         lines.reverse();
         lines.join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MOD-11: an operator that another module brings binds nothing, also where the library has a form of its name that does.
+    #[test]
+    fn a_call_in_one_of_another_module_leads_there() {
+        let leads = |name: &str| {
+            let text = format!(
+                "(use m)\n(defop a [(x Int)] -> Int ({name} x (b (b 1))))\n(defop b [(x Int)] -> Int x)\n\
+                 ;; ---\n(module m)\n(defop {name} [(x Int) (y Int)] -> Int x)"
+            );
+            let modules = modules(&text).unwrap();
+            leading_to(&text, &modules, Some((0, "b"))).contains(&(0, "a"))
+        };
+        assert!(leads("other"));
+        assert!(leads("xfade"));
     }
 }
