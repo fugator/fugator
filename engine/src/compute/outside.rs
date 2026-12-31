@@ -755,10 +755,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
             }
             &Declared::Vector(of) => any_vector(of),
+            // What a raster gives as a whole is one value.
+            Declared::Raster(Dimensions::Zero, of) => return self.anything(of, depth + 1),
             Declared::Raster(dimensions, of) => {
                 let sides = match dimensions {
                     Dimensions::Three => &[1, 1, 1][..],
-                    Dimensions::Two | Dimensions::Zero => &[1, 1],
+                    _ => &[1, 1],
                 };
                 match self.anything(of, depth + 1)? {
                     Some(texel) => {
@@ -781,7 +783,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     pub(super) fn any_outside(&mut self, of: Type<'t>) -> Result<Option<Data>, &'static str> {
         Ok(match of {
             Type::Unknown => None,
-            Type::Of(Declared::Raster(raster, of)) => {
+            Type::Of(Declared::Raster(raster @ (Dimensions::Two | Dimensions::Three), of)) => {
                 let texel = self.anything(of, 0)?;
                 let directions = match raster {
                     Dimensions::Three => 3,
