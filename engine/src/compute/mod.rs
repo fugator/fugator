@@ -1050,7 +1050,11 @@ impl<'t> Walk<'t, '_, '_> {
                 condition, body, ..
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
-            Role::Call { .. } => self.needs_of_the_texels(at).unwrap_or_default(),
+            Role::Call { args, .. } => {
+                let written = || args.iter().copied().filter(|&k| !self.scoped.is_default(k));
+                let needs = self.needs_of_the_texels(at);
+                needs.unwrap_or_else(|| Task::each(instance, written(), active))
+            }
             Role::List(items) | Role::Map(items) => {
                 Task::each(instance, items.iter().copied(), active)
             }

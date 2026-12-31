@@ -684,6 +684,12 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(true)
     }
 
+    /// Whether this node computes a raster now. Where it does not, it may have to begin in other lanes yet.
+    pub(super) fn computes_a_raster(&self, at: Key) -> bool {
+        let generated = self.generated.get(&at);
+        generated.is_some_and(|of| of.current.is_some() || !of.outside.is_empty())
+    }
+
     /// What a `generate`, or a call that lifts a `defop`, needs for the texels it computes now.
     pub(super) fn needs_of_the_texels(&self, at: Key) -> Option<Vec<Task>> {
         let generated = self.generated.get(&at)?;
