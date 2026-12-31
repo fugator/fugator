@@ -10,7 +10,7 @@ decisions:
 
 > `Timeline`, `track`, `playhead` und `passed?` liegen in `media`.
 
-Aus dem Bau des Pakets ([[ADR-0145]], Nachtrag 2), bei `Video` und `texture` ([[FILE-93]]). `Track`, `Key`, `Clip`, `Loop` und `Marker` heißen nur in einer `Timeline` etwas und tragen keinen Vorsatz.
+Aus dem Bau des Pakets ([[ADR-0145]], Nachtrag 2), bei `Video` und `texture` ([[FILE-93]]). `Track`, `Key`, `Clip`, `Loop` und `Marker` heißen in einer `Timeline` etwas und tragen dort keinen Vorsatz; außerhalb ist `Clip` ein Record der Bibliothek ([[SCORE-03]]) und liegt in `time` ([[SCORE-40]]).
 
 ```fuga clean value=0.5
 (use media :as m)

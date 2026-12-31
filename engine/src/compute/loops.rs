@@ -11,7 +11,6 @@
 //! round, whether or not anyone reads it, so that both stop at the same (IF-02). A list that
 //! is handed on where maybe no one goes over it has a loop of its own for that.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::held::{Among, Held, What};
@@ -19,7 +18,7 @@ use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
 use super::outside::Shape;
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
-use crate::kernel::{Field, Kind, Scalar, Step};
+use crate::kernel::{Field, Kind, Scalar, Step, Words};
 use crate::library::Head;
 use crate::op::Op;
 use crate::reading::Edge;
@@ -54,6 +53,12 @@ pub(super) struct List {
     pub(super) has_gaps: bool,
     /// Whether it is a pool on the GPU, so that an aggregate over it gives a value there (GPU-61).
     is_on_the_gpu: bool,
+}
+
+impl List {
+    pub(super) fn lengths(&self) -> &[usize] {
+        &self.lengths
+    }
 }
 
 #[derive(Clone)]
@@ -165,7 +170,7 @@ pub(super) struct Source {
 
 impl Source {
     /// The same, whose elements are of the shape that this makes of theirs.
-    fn made_of(&self, shape: impl FnOnce(Rc<Shape>) -> Shape) -> Move {
+    fn made_of(&self, shape: impl FnOnce(Arc<Shape>) -> Shape) -> Move {
         let of = match &self.of {
             Of::Place => Of::Place,
             Of::Outside {
@@ -174,7 +179,7 @@ impl Source {
                 places,
                 start,
             } => Of::Outside {
-                of: Rc::new(shape(Rc::clone(of))),
+                of: Arc::new(shape(Arc::clone(of))),
                 begin: *begin,
                 places: *places,
                 start: start.clone(),
@@ -193,13 +198,13 @@ enum Of {
     Place,
     /// What stands there in a list from outside, or in a pool.
     Outside {
-        of: Rc<Shape>,
+        of: Arc<Shape>,
         /// The step of the place of its first element, where others have theirs in the same rasters.
         begin: Option<usize>,
         /// Of a pool the raster of the numbers of its places.
         places: Option<usize>,
         /// The start value, where a part of these was never finite: its element at the same place has that part.
-        start: Option<Rc<Source>>,
+        start: Option<Arc<Source>>,
     },
 }
 
@@ -344,7 +349,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     }
                 }
             }
-            return Ok(What::List(Rc::new(List::that_reads(moves))).into());
+            return Ok(What::List(Arc::new(List::that_reads(moves))).into());
         }
         moves.push(Move::Bounded(most));
         let list = List {
@@ -354,7 +359,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // It gives a list.
             is_on_the_gpu: false,
         };
-        Ok(What::List(Rc::new(list)).into())
+        Ok(What::List(Arc::new(list)).into())
     }
 
     /// The list with this mark at its length and at each of its elements ([`Builder::with_its_mark`]).
@@ -374,7 +379,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     places,
                     start,
                 } => Of::Outside {
-                    of: Rc::new(Shape::Late(mark, Rc::clone(of))),
+                    of: Arc::new(Shape::Late(mark, Arc::clone(of))),
                     begin: *begin,
                     places: *places,
                     start: start.clone(),
@@ -460,10 +465,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             ) => List {
                 moves: vec![Move::Source(Source {
                     of: Of::Outside {
-                        of: Rc::clone(of),
+                        of: Arc::clone(of),
                         begin: *begin,
                         places: None,
-                        start: Some(Rc::new(first.clone())),
+                        start: Some(Arc::new(first.clone())),
                     },
                     length: *length,
                 })],
@@ -490,7 +495,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             has_gaps: true,
             is_on_the_gpu: list.is_on_the_gpu,
         };
-        Ok(What::List(Rc::new(list)).into())
+        Ok(What::List(Arc::new(list)).into())
     }
 
     /// The `for-each` at this node over these collections: up to the end of the shortest, or of the
@@ -544,7 +549,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // What it gives lies where the pool does that it goes over.
             is_on_the_gpu: all[0].is_on_the_gpu,
         };
-        Ok(What::List(Rc::new(list)).into())
+        Ok(What::List(Arc::new(list)).into())
     }
 
     /// The first list where the condition holds, else the second. A round goes over both, and only the
@@ -574,7 +579,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         moves.push(Move::Choose(condition));
-        Ok(What::List(Rc::new(List {
+        Ok(What::List(Arc::new(List {
             moves,
             lengths,
             has_gaps: a.has_gaps || b.has_gaps,
@@ -1305,6 +1310,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::Side(..) | Step::Place(Field::Uv, _) => float,
             Step::HashFloat(_) | Step::Noise(..) | Step::Half(_) => float,
             Step::Place(..) | Step::Hash(..) => int,
+            Step::Words(of, _) => match of {
+                Words::Carry | Words::Borrow | Words::Sign | Words::OfSeconds(_) => int,
+                Words::Below => bool,
+                Words::Seconds | Words::Cycle | Words::Sound(..) => float,
+            },
             Step::Same(..) => bool,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {
@@ -1474,7 +1484,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.close(&making)?;
             return self.after(&making, state).map(Held::of_step);
         }
-        // The first of those that are equal.
+        // The first of those that are equal, and not NaN beside a number (COLL-77).
         let zero = match float {
             true => Scalar::Float(0.0),
             false => Scalar::Int(0),
@@ -1487,7 +1497,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => vec![so_far, x],
         };
         let less = self.push(Step::Call(Op::Less, less))?;
-        let better = self.push(Step::If(less, x, so_far))?;
+        let takes = match float {
+            true => {
+                let is_one = self.push(Step::Call(Op::Equal, vec![so_far, so_far]))?;
+                let is_none = self.push(Step::Call(Op::Not, vec![is_one]))?;
+                self.push(Step::Call(Op::Library(Head::Or), vec![less, is_none]))?
+            }
+            false => less,
+        };
+        let better = self.push(Step::If(takes, x, so_far))?;
         let next = self.push(Step::If(any, better, x))?;
         self.set(&mut making, state, next, is_there)?;
         let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
@@ -1652,7 +1670,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 /// element stands there if that is not in front; of a pool also with the raster of the numbers of their
 /// places, and whether it is on the GPU.
 pub(super) fn list_from_outside(
-    of: Rc<Shape>,
+    of: Arc<Shape>,
     begin: Option<usize>,
     pool: Option<(usize, bool)>,
     length: usize,
@@ -1675,13 +1693,13 @@ fn source(of: Of, length: usize, is_on_the_gpu: bool) -> Held {
         has_gaps: false,
         is_on_the_gpu,
     };
-    What::List(Rc::new(list)).into()
+    What::List(Arc::new(list)).into()
 }
 
 /// The list that this is; none where that is not computed yet.
-fn list_of(held: &Held) -> Result<Option<Rc<List>>, &'static str> {
+fn list_of(held: &Held) -> Result<Option<Arc<List>>, &'static str> {
     match &held.what {
-        What::List(list) => Ok(Some(Rc::clone(list))),
+        What::List(list) => Ok(Some(Arc::clone(list))),
         What::Unknown => Ok(None),
         _ => Err(NO_KERNEL),
     }

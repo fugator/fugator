@@ -45,12 +45,18 @@ Program = collections.namedtuple('Program', 'path folder lock')      # lock: all
 Test = collections.namedtuple('Test', 'program name seconds reached')
 
 
+def with_docs(folder):
+    """The folder for copies of the engine, with a copy of `docs/`, as beside the engine: a test may read what is there."""
+    shutil.copytree(HERE.parent.parent / 'docs', folder / 'docs')
+    return folder
+
+
 class Together:
     def __init__(self, folder, root, faults, out, jobs):
         """`faults`: what cargo-mutants says of each; `root`: the crate in `folder` that all others use."""
         self.root, self.jobs, self.out = root, jobs, out
         self.faults = dict(enumerate(faults, ENDS + 1))
-        self.source, self.folder = folder, out / 'together' / folder.name
+        self.source, self.folder = folder, with_docs(out / 'together') / folder.name
         shutil.copytree(folder, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
         toolchain = tomllib.loads((HERE.parent / 'rust-toolchain.toml').read_text(encoding='utf-8'))['toolchain']
         # A switch gives warnings of its own; what the compiler denies it denies in the copy too.
@@ -255,24 +261,23 @@ class Together:
                                     stdout=subprocess.PIPE, check=True).stdout
             for line in listed.splitlines():
                 if line.endswith(': test'):
-                    name, file = line.removesuffix(': test'), pathlib.Path(self.out, f'reached-{len(tests)}')
-                    file.touch()
-                    tests.append((program, name, file))
+                    name = line.removesuffix(': test')
+                    tests.append((program, name))
                     # To write down what it reaches takes a test longer than a fault does.
-                    runs += [(program, name, {'REACHED': str(file)}), (program, name, {'FAULT': str(SILENT)})]
+                    runs += [(program, name, 'REACHED'), (program, name, 'FAULT')]
 
         def one(run):
-            program, name, variables = run
-            kind, _, seconds = self.said(program, [*ALONE, name], 3600, **variables)
-            if kind:
-                raise Stop(f'the test {name} fails without a fault')
-            return seconds
+            program, name, variable = run
+            with tempfile.TemporaryDirectory(dir=self.out) as folder:
+                value = folder if variable == 'REACHED' else str(SILENT)
+                kind, _, seconds = self.said(program, [*ALONE, name], 3600, **{variable: value})
+                if kind:
+                    raise Stop(f'the test {name} fails without a fault')
+                return seconds, {int(n) for n in os.listdir(folder)}
         with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
-            seconds = list(pool.map(one, runs))[1::2]
-        self.tests = []
-        for (program, name, file), took in zip(tests, seconds):
-            self.tests.append(Test(program, name, took, {int(n) for n in file.read_text().split()}))
-            file.unlink()
+            said = list(pool.map(one, runs))
+        self.tests = [Test(program, name, seconds, reached)
+                      for (program, name), (_, reached), (seconds, _) in zip(tests, said[::2], said[1::2])]
         self.tests.sort(key=lambda test: test.seconds)
 
     def test(self):

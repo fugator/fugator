@@ -2,7 +2,6 @@
 //! target each can cover something ([`fugator::drawing::Sheet`]). Several shaders make that, one after the other, and all of it
 //! stays there: `corners.wgsl` looks at each triangle, and `order.wgsl` puts what it says of the tiles into their lists.
 
-use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use fugator::drawing::{Corners, FOR_THE_DEVICE, OF_A_TRIANGLE, Sheet};
@@ -51,7 +50,7 @@ pub(crate) struct Says {
 }
 
 /// What the device makes for a drawing.
-pub(crate) struct Made(Rc<Words>);
+pub(crate) struct Made(Arc<Words>);
 
 impl Made {
     /// None before anyone has waited for the device.

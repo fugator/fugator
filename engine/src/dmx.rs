@@ -113,6 +113,11 @@ impl Universe {
         self.number
     }
 
+    /// Whether the lamps are the same, whoever sends.
+    pub(crate) fn is_the_same(&self, other: &Universe) -> bool {
+        (self.protocol, self.number) == (other.protocol, other.number)
+    }
+
     /// Someone new listens, and is not to wait for the next change.
     pub fn starts_again(&mut self) {
         if let Some((_, _, times)) = &mut self.last {

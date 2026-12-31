@@ -2,7 +2,7 @@
 //! many of them goes there once and not in each tick. What is kept is no state: without it the next tick brings them again.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::cells::Key;
@@ -82,7 +82,7 @@ impl Walk<'_, '_, '_> {
         self.more_on_the_device(&of.ready, lanes)?;
         match self.of_the_device(&of.ready, Extent::of(&[row, 1]), true) {
             Ok(given) => {
-                let mut leaves = given.texels.into_iter().map(Data::computed).map(Rc::new);
+                let mut leaves = given.texels.into_iter().map(Data::computed).map(Arc::new);
                 Ok(Some(self.data_of(&of.value, &mut leaves, lanes)))
             }
             Err(Refusal::Lost(_)) => Err(LOST),

@@ -1,14 +1,14 @@
 //! The GPU as the device of a command, which says on standard error what becomes of it.
 
 use std::any::Any;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::Texels;
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
 use fugator::kernel::{
-    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Parts, Refusal, There,
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Meter, Outside, Parts, Refusal, There,
+    Timed,
 };
 use fugator::line::aside;
 
@@ -53,14 +53,14 @@ impl Teller {
     fn hears_of(&self, texels: &mut [Computed]) {
         for of in texels {
             if let Computed::There(there) = of {
-                *of = Computed::There(self.told(Rc::clone(there)));
+                *of = Computed::There(self.told(Arc::clone(there)));
             }
         }
     }
 
-    fn told(&self, there: Rc<dyn There>) -> Rc<dyn There> {
+    fn told(&self, there: Arc<dyn There>) -> Arc<dyn There> {
         let teller = self.clone();
-        Rc::new(ToldThere { there, teller })
+        Arc::new(ToldThere { there, teller })
     }
 }
 
@@ -117,12 +117,28 @@ impl Device for Told {
         let ended = self.gpu.end_a_tick();
         ended.inspect_err(|why| self.teller.lost(why))
     }
+
+    fn times(&mut self, number: Option<u64>) {
+        self.gpu.times(number);
+    }
+
+    fn timed(&mut self) -> Vec<Timed> {
+        self.gpu.timed()
+    }
+
+    fn tells_time(&self) -> bool {
+        self.gpu.tells_time()
+    }
+
+    fn meter(&self) -> Meter {
+        self.gpu.meter()
+    }
 }
 
 /// Texels on such a GPU.
 #[derive(Debug)]
 struct ToldThere {
-    there: Rc<dyn There>,
+    there: Arc<dyn There>,
     teller: Teller,
 }
 
@@ -139,7 +155,7 @@ impl There for ToldThere {
         self.there.read().inspect_err(|why| self.teller.lost(why))
     }
 
-    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+    fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
         let read = self.there.read_all(all);
         read.inspect_err(|why| self.teller.lost(why))
     }
@@ -148,7 +164,7 @@ impl There for ToldThere {
         self.there.beyond()
     }
 
-    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         let settled = self.there.settled(parts)?;
         let settled = settled.inspect_err(|why| self.teller.lost(why));
         Some(settled.map(|all| {

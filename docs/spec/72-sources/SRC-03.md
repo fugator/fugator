@@ -22,6 +22,5 @@ True
 ## Modell
 
 ```python
-UNTYPED.append('PenEvent')
 DEVICES['Pen'] = Kind((':device', ':api', ':filter', ':fit', ':timeout'), delivers=outputs_named(pen=('(Events PenEvent)',)))
 ```

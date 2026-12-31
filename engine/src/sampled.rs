@@ -4,7 +4,7 @@
 use crate::effect::Goal;
 use crate::island::Clock;
 use crate::media::Samples;
-use crate::port::{Outside, Turn};
+use crate::port::{Outside, Owner};
 use crate::sound::last_value_to;
 use crate::{Effect, Value};
 
@@ -51,7 +51,8 @@ impl Sampled {
             output: self.output.clone(),
             first,
             samples: self.samples[left..].to_vec(),
-            ..*self
+            clock: self.clock.clone(),
+            is_silent: self.is_silent,
         })
     }
 
@@ -79,13 +80,12 @@ impl Blocks {
     pub(crate) fn takes(
         &mut self,
         outside: &Outside,
-        turn: &Turn<'_>,
+        (owner, k, clock): (Owner, u64, &Clock),
         sent: &[(Goal, Effect)],
         is_silent: bool,
         out: &mut Vec<Sampled>,
     ) {
-        let (k, clock) = (turn.k, turn.clock);
-        let given = || outside.sounds.iter().filter(|of| of.by == turn.owner);
+        let given = || outside.sounds.iter().filter(|of| of.by == owner);
         for (n, of) in given().enumerate() {
             // Several places of an island can give something to one output (DEVICE-65).
             if given().take(n).any(|before| before.sink == of.sink) {
@@ -96,7 +96,7 @@ impl Blocks {
                 self.0.retain(|of| of.output != output);
                 self.0.push(Sampled {
                     output: output.to_string(),
-                    clock,
+                    clock: clock.clone(),
                     first: k,
                     is_silent,
                     samples: Vec::new(),

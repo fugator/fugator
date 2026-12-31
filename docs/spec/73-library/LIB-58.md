@@ -10,7 +10,7 @@ decisions:
 
 > `StrokeId` ist ein Typ der Bibliothek mit `=`, ohne Literal, als Schlüssel brauchbar wie `Id`.
 
-Satz N72 zu P17 ([[ADR-0088]]), wie `Id` (`kern.md` 4.6). Seine Werte kommen vom Stift; woher, sagt das Paket „Quellen und Drehbuch“.
+Satz N72 zu P17 ([[ADR-0088]]), wie `Id` (`kern.md` 4.6). Seine Werte kommen vom Stift ([[SRC-05]]).
 
 ```fuga clean value=()
 (defrecord S (id StrokeId))

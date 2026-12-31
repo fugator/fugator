@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::pin::pin;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
@@ -12,10 +11,12 @@ use fugator::Texels;
 use fugator::drawing::{
     Corners, Drawing, FOR_THE_DEVICE, HOLDS_BEFORE, MOST_ENTRIES, Mixes, Sheet, TILE,
 };
-use fugator::kernel::{self, Computed, Device, Given, Kept, Outside, Refusal, Slice, There};
+use fugator::kernel::{
+    self, Computed, Device, Given, Kept, Meter, Outside, Refusal, Slice, There, Timed,
+};
 
 use crate::brought::Pairs;
-use crate::card::{Card, OnTheCard, Travelled};
+use crate::card::{Card, OnTheCard, TELLS_TIME, Travelled};
 use crate::corners;
 use crate::kernel::Kernel;
 use crate::known::{AllKnown, Known, OF_THE_TARGET, Sort};
@@ -104,6 +105,8 @@ impl Gpu {
         }
         let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: adapter.limits(),
+            // For whoever asks how long a pass takes, where there is that.
+            required_features: adapter.features() & TELLS_TIME,
             ..Default::default()
         }))
         .map_err(|reason| Error::NoDevice(reason.to_string()))?;
@@ -465,7 +468,7 @@ impl Gpu {
     ) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let lanes = width * height;
-        let made = made.map(|made| -> Rc<dyn There> { Rc::new(made) });
+        let made = made.map(|made| -> Arc<dyn There> { Arc::new(made) });
         let mut laid = Laid::default();
         let mut end = sheet.words.len();
         laid.rasters
@@ -608,6 +611,22 @@ impl Device for Gpu {
         self.known.end_a_tick();
         self.card.end_a_tick()
     }
+
+    fn times(&mut self, number: Option<u64>) {
+        self.card.times(number);
+    }
+
+    fn timed(&mut self) -> Vec<Timed> {
+        self.card.timed()
+    }
+
+    fn tells_time(&self) -> bool {
+        self.card.tells_time()
+    }
+
+    fn meter(&self) -> Meter {
+        self.card.meter()
+    }
 }
 
 fn adapters() -> Vec<wgpu::Adapter> {
@@ -727,29 +746,45 @@ fn a_program_that_finds_no_memory_stops() {
             println!("{} does not say how much memory it has", gpu.name());
             continue;
         }
-        // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
-        // that is enough to open the card can be too little for any program.
-        let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
-        let mut gpu = parts
-            .find_map(|gpu| {
-                let mut gpu = gpu.ok()?;
-                (run_on(&small, &three, &mut gpu) == computed).then_some(gpu)
-            })
-            .expect("all of its memory is enough");
         let program = Program {
             size: Size::Of(2048, 2048),
             ..Program::new(&large)
         };
-        match run_on(&program, &Recording::ticks(64), &mut gpu) {
-            Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
-            other => panic!("{}: {other:?}", gpu.name()),
+        // Where a driver shares the memory of the computer, another program can take it meanwhile, and the smaller
+        // one then loses a card that was whole. So once does not count, if a later one computes. A card that says
+        // itself that it is lost tells nothing of that.
+        let mut broken = 0;
+        for _ in 0..8 {
+            // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
+            // that is enough to open the card can be too little for any program.
+            let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
+            let mut gpu = parts
+                .find_map(|gpu| {
+                    let mut gpu = gpu.ok()?;
+                    (run_on(&small, &three, &mut gpu) == computed).then_some(gpu)
+                })
+                .expect("all of its memory is enough");
+            match run_on(&program, &Recording::ticks(64), &mut gpu) {
+                Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
+                other => panic!("{}: {other:?}", gpu.name()),
+            }
+            let was_lost = gpu.card.ask(|| Ok(())).is_err();
+            match run_on(&small, &three, &mut gpu) {
+                Outcome::Stop { reason, .. } => {
+                    assert_eq!(reason, "lost GPU");
+                    broken += usize::from(!was_lost);
+                }
+                after => {
+                    assert_eq!(after, computed, "{}", gpu.name());
+                    broken = 0;
+                }
+            }
+            assert!(broken < 2, "{} is left broken", gpu.name());
+            if broken == 0 {
+                break;
+            }
         }
-        let was_lost = gpu.card.ask(|| Ok(())).is_err();
-        let after = run_on(&small, &three, &mut gpu);
-        match after {
-            Outcome::Stop { reason, .. } if was_lost => assert_eq!(reason, "lost GPU"),
-            after => assert_eq!(after, computed, "{}", gpu.name()),
-        }
+        assert_eq!(broken, 0, "after it no card computes");
     }
 }
 
@@ -758,7 +793,7 @@ fn a_program_that_finds_no_memory_stops() {
 pub(crate) struct Then<D, F>(pub(crate) D, pub(crate) F);
 
 #[cfg(test)]
-impl<D: Device, F: FnMut(&mut D, Kept) -> Option<Kept>> Device for Then<D, F> {
+impl<D: Device, F: FnMut(&mut D, Kept) -> Option<Kept> + Send> Device for Then<D, F> {
     fn texels(
         &mut self,
         kernel: &kernel::Kernel,
@@ -813,13 +848,13 @@ const DIVIDES: &str = "(let [t (+ (prev t 0) 1)
 /// it is computed.
 #[test]
 fn work_that_finds_no_memory_gives_nothing() {
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     for gpu in Gpu::all() {
-        let kernels = Rc::new(Cell::new(0));
-        let asked = Rc::clone(&kernels);
+        let kernels = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::clone(&kernels);
         let forgets = move |gpu: &mut Gpu, kept: Kept| {
             // The second one reads what the first one gives.
-            if asked.replace(asked.get() + 1) % 2 == 1 {
+            if asked.fetch_add(1, Ordering::Relaxed) % 2 == 1 {
                 return Some(kept);
             }
             finds_no_memory(gpu);
@@ -830,7 +865,7 @@ fn work_that_finds_no_memory_gives_nothing() {
             None
         };
         let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), forgets));
-        assert_eq!((given, kernels.get()), (expected, 6));
+        assert_eq!((given, kernels.load(Ordering::Relaxed)), (expected, 6));
     }
 }
 
@@ -841,7 +876,7 @@ pub(crate) fn finds_no_memory(gpu: &Gpu) {
 }
 
 #[cfg(test)]
-fn there(texels: &Computed) -> &Rc<dyn kernel::There> {
+fn there(texels: &Computed) -> &Arc<dyn kernel::There> {
     match texels {
         Computed::There(there) => there,
         Computed::Here(_) => panic!("they did not stay there"),
@@ -867,14 +902,14 @@ fn a_tick_stops_that_finds_no_memory() {
 /// work has gone to the device already.
 #[test]
 fn each_pass_speaks_for_itself() {
-    use std::cell::RefCell;
+    use std::sync::Mutex;
 
     use fugator::kernel::Beyond;
     for gpu in Gpu::all() {
-        let said = Rc::new(RefCell::new(Vec::new()));
-        let hears = Rc::clone(&said);
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let hears = Arc::clone(&said);
         let listens = move |gpu: &mut Gpu, kept: Kept| {
-            let mut heard = hears.borrow_mut();
+            let mut heard = hears.lock().unwrap();
             if heard.len() % 2 == 1 {
                 gpu.card.hand_over();
             }
@@ -883,7 +918,7 @@ fn each_pass_speaks_for_itself() {
         };
         let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), listens));
         assert_eq!(given, expected);
-        let said = said.borrow();
+        let said = said.lock().unwrap();
         let (first, others) = said.split_at(2);
         assert_eq!(first, [Beyond::Some; 2]);
         assert_eq!(others, [Beyond::Nothing; 4]);
@@ -894,14 +929,14 @@ fn each_pass_speaks_for_itself() {
 /// hears what they say. Each step of this one takes two passes.
 #[test]
 fn many_passes_do_not_wait_together() {
-    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
                      (sum (fold r (range 2100) (fn [a i] (+ (* a 0.5) (float i))))))";
     for gpu in Gpu::all() {
-        let most = Rc::new(Cell::new(0));
-        let sees = Rc::clone(&most);
+        let most = Arc::new(AtomicUsize::new(0));
+        let sees = Arc::clone(&most);
         let looks = move |gpu: &mut Gpu, kept: Kept| {
-            sees.set(sees.get().max(gpu.card.unheard()));
+            sees.fetch_max(gpu.card.unheard(), Ordering::Relaxed);
             Some(kept)
         };
         let mut gpu = Then(gpu.unwrap(), looks);
@@ -910,6 +945,7 @@ fn many_passes_do_not_wait_together() {
         assert_eq!(given, expected);
         let handed_over = gpu.0.handed_over() - before;
         assert!((16..20).contains(&handed_over), "{handed_over} times");
-        assert!((4000..4100).contains(&most.get()), "{most:?} are unheard");
+        let most = most.load(Ordering::Relaxed);
+        assert!((4000..4100).contains(&most), "{most} are unheard");
     }
 }

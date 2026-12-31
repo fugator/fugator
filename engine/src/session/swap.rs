@@ -2,6 +2,7 @@
 //! were.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{Running, Session, Version};
 use crate::compute::{Ahead, Firm, Roots, SideOf, carried, ended, said};
@@ -87,22 +88,25 @@ pub(super) fn ahead<'v>(versions: [&Version<'v>; 2]) -> Ahead<'v> {
 impl Session {
     /// What an island was before this swap, over which it goes on as the second one.
     fn before(&self, version: &Version<'_>, was: &Running, is: &Running) -> Before {
-        // With one clock and without an `:offset` each tick reads what it would have read without the swap.
-        if was.clock == is.clock && !was.samples && !is.samples {
+        // With one clock and without an `:offset` each tick reads what it would have read without the swap, unless a tick
+        // of before begins only after the swap.
+        let (clock, goes_on) = (was.pulse.clock(), is.pulse.clock());
+        let never_waits = clock.pace.is_none();
+        if clock == goes_on && never_waits && !was.samples && !is.samples {
             return was.before.clone();
         }
         let before = match &was.before {
             Before::Swap(of) if self.post.has_read_all_before(of.at, &was.reads()) => {
-                Before::Read(of.at)
+                Before::Read(of.at, of.first)
             }
             before => before.clone(),
         };
-        Before::Swap(Rc::new(Earlier {
-            clock: was.clock,
+        Before::Swap(Arc::new(Earlier {
+            clock: clock.clone(),
             samples: was.samples,
             before,
-            next: was.begun,
-            first: is.begun,
+            next: was.pulse.begun(),
+            first: is.pulse.begun(),
             at: self.now(),
             offsets: (self.post).offsets(&version.tree, &version.scoped.outside, was.owner),
             latest: self.post.latest(),
@@ -123,7 +127,8 @@ impl Session {
         let sides = [from.side(), to.side()];
         let hints = Rc::new(said(sides)?.hints);
         self.post.fits(sides)?;
-        let mut session = Session::begin(to, self.number, self.now(), true)?;
+        let computer = self.computer_at(self.now());
+        let mut session = Session::begin(to, self.number, self.now(), true, &computer)?;
         let mut lost = Firm::No;
         for before in &self.running {
             let mut islands = session.running.iter_mut();
@@ -132,7 +137,9 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                lost = lost.max(ended(sides[0], node, &before.cells));
+                if ended(sides[0], node, &before.cells.settled()) {
+                    lost = Firm::Yes;
+                }
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
@@ -143,7 +150,7 @@ impl Session {
             let of_island = carried(
                 sides,
                 bodies.roots(),
-                &before.cells,
+                &before.cells.settled(),
                 before.exact,
                 &hints,
                 ahead,
@@ -153,24 +160,29 @@ impl Session {
                 return Err(reason);
             }
             (island.cells, island.ticks) = (of_island.cells, before.ticks);
+            island.last = before.last;
+            (island.long, island.quiet) = (before.long, before.quiet);
             island.before = self.before(from, before, island);
             lost = lost.max(of_island.lost);
         }
-        match lost {
-            _ if confirm => {}
-            Firm::Yes => return Ok(None),
-            Firm::Disputed => return Err(FAULT),
-            Firm::No => {}
+        if !confirm {
+            if lost == Firm::Yes {
+                return Ok(None);
+            }
+            if let Some(reason) = lost.stops() {
+                return Err(reason);
+            }
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
+        session.is_put_out = self.is_put_out;
         session.sounds = match from.says_the_same(to) {
             true => self.sounds.clone(),
             false => {
                 let devices = to.scoped.outside.sources.devices.iter();
-                let devices = devices.zip(device::stay(sides)?);
+                let devices = devices.zip(device::stay(sides));
                 let stay = devices.filter(|(of, last)| of.is_a_source() && last.is_some());
                 let stay: Vec<&str> = stay.map(|(of, _)| of.name.as_str()).collect();
                 self.sounds.of_another_version(&stay)
@@ -186,6 +198,7 @@ mod tests {
     use crate::compute::Ahead;
     use crate::island::Clock;
     use crate::kernel::By;
+    use crate::pace::Computer;
     use crate::session::{self, Session};
     use crate::{Given, Program, Recording, Version, of_versions};
 
@@ -213,8 +226,8 @@ mod tests {
         ];
         let computed = |session: &mut Session, version: &Version<'_>, ticks: u64| {
             let mut given = session::Given::default();
-            while let Some(now) = session.next_before(Clock::DISPLAY.begins(ticks)) {
-                let computed = session.compute(version, now, &mut given, By::of(None));
+            while let Some(now) = session.next_before(Some(Clock::DISPLAY.due(ticks))) {
+                let computed = session.compute(version, now, &mut given, &mut By::of(None), None);
                 assert!(computed.is_ok());
             }
             given.ticks
@@ -222,25 +235,19 @@ mod tests {
         for [from, to] in others.iter().flat_map(|of| [[&first, of], [of, &first]]) {
             let texts = [&**from, &**to];
             let given = Given::new(Program::new(texts[0]));
-            let outcome = of_versions(
-                &texts,
-                &[],
-                given,
-                &Recording::ticks(1),
-                |versions, _, _| {
-                    let versions = [&versions[0], &versions[1]];
-                    let mut session = Session::begin(versions[0], 0, 0, true)?;
-                    let before = computed(&mut session, versions[0], 20);
-                    assert_eq!(before.len(), 20);
-                    let [known, alone] = [ahead(versions), Ahead::default()].map(|mut ahead| {
-                        let after = session.swapped(versions, true, &mut ahead).unwrap();
-                        computed(&mut after.unwrap(), versions[1], 40)
-                    });
-                    assert_eq!(known.len(), 20);
-                    assert_eq!(known, alone, "{from}\n{to}");
-                    Ok(())
-                },
-            );
+            let outcome = of_versions(&texts, &[], given, &Recording::ticks(1), |block, _, _| {
+                let versions = [&block.versions[0], &block.versions[1]];
+                let mut session = Session::begin(versions[0], 0, 0, true, &Computer::default())?;
+                let before = computed(&mut session, versions[0], 20);
+                assert_eq!(before.len(), 20);
+                let [known, alone] = [ahead(versions), Ahead::default()].map(|mut ahead| {
+                    let after = session.swapped(versions, true, &mut ahead).unwrap();
+                    computed(&mut after.unwrap(), versions[1], 40)
+                });
+                assert_eq!(known.len(), 20);
+                assert_eq!(known, alone, "{from}\n{to}");
+                Ok(())
+            });
             assert!(outcome.is_ok(), "{outcome:?}");
         }
     }

@@ -2,7 +2,7 @@
 
 use super::cells::Key;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES, Types};
 use super::late::{Arg, Late};
@@ -88,6 +88,20 @@ impl Walk<'_, '_, '_> {
     ) -> Result<(), &'static str> {
         let given: Vec<Arg> = given.into_iter().map(Into::into).collect();
         let mut parts = self.applied.remove(&at).unwrap_or_default();
+        let done = self.apply_to(at, &mut parts, functions, &given, active);
+        // Also what has begun when it comes to an end, so one can take it away.
+        self.applied.insert(at, parts);
+        done
+    }
+
+    fn apply_to(
+        &mut self,
+        at: Key,
+        parts: &mut Vec<Applied>,
+        functions: &[Function],
+        given: &[Arg],
+        active: &[bool],
+    ) -> Result<(), &'static str> {
         let origins = parts.iter().map(|part| part.of).enumerate();
         let mut numbers: HashMap<Origin, usize> = origins.map(|(k, of)| (of, k)).collect();
         // Most often it is that of the lane before.
@@ -128,16 +142,17 @@ impl Walk<'_, '_, '_> {
                 }
             };
             let mask: Mask = lanes.as_slice().into();
-            let defaults = self.defaults_of(functions[first].origin.node, &lanes);
+            let defaults = self.defaults_of(functions[first].origin.node);
+            let defaults = defaults.into_iter();
+            let defaults = defaults.filter_map(|default| self.default(default, &lanes));
             let given = given.iter().map(|arg| match arg {
                 Arg::Now(column) => Column::in_lanes(column, &mask).into(),
                 // There is only one lane.
-                Arg::Late(late) => Arg::Late(Rc::clone(late)),
+                Arg::Late(late) => Arg::Late(Arc::clone(late)),
             });
-            let given = given.chain(defaults.into_iter().map(Arg::from));
+            let given = given.chain(defaults.map(Arg::from));
             self.give(callee, given.collect::<Vec<_>>())?;
         }
-        self.applied.insert(at, parts);
         Ok(())
     }
 
@@ -167,15 +182,14 @@ impl Walk<'_, '_, '_> {
 
     /// The defaults of the operator whose bare name stands here: a call of the function names none of
     /// its keywords (FN-31).
-    fn defaults_of(&self, node: usize, active: &[bool]) -> Vec<Column> {
-        let Role::Bare { defop, .. } = self.scoped.roles[node] else {
-            return Vec::new();
-        };
-        let defaults = self.scoped.defops[defop].defaults.iter().flatten();
-        let values = defaults.map(|&default| self.default(default, active));
-        values
-            .map(|value| value.expect("it is a literal"))
-            .collect()
+    fn defaults_of(&self, node: usize) -> Vec<usize> {
+        match self.scoped.roles[node] {
+            Role::Bare { defop, .. } => {
+                let defaults = &self.scoped.defops[defop].defaults;
+                defaults.iter().copied().flatten().collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// What the functions that this place calls have to compute for these lanes.
@@ -212,7 +226,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The same, where a function is called in one lane and what it gives comes late.
-    pub(super) fn late_of_the_applied(&self, at: Key) -> Option<Rc<Late>> {
+    pub(super) fn late_of_the_applied(&self, at: Key) -> Option<Arc<Late>> {
         match &self.applied[&at][..] {
             [part] if part.lanes == [true] => {
                 let (instance, node) = self.result_of(part.callee);
@@ -262,6 +276,8 @@ impl Walk<'_, '_, '_> {
             branch: context(of.branch, frame.branch()),
             reader: context(of.reader, frame.reader()),
             slower: context(of.slower, frame.slower()),
+            name: matches!(self.scoped.roles[of.node], Role::Bare { .. }).then_some(of.node),
+            owed: self.owed_by(base, &self.defaults_of(of.node)),
         })
     }
 

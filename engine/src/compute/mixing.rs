@@ -12,7 +12,6 @@
 //! mixed: one branch of an `xfade` alone gives its number, and beside a hole there is no value.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::{Cells, Key};
@@ -28,7 +27,7 @@ use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
 use crate::Value;
 use crate::check::{LARGE_TYPES, Typed};
-use crate::column::{Column, Data, Extent, Raster};
+use crate::column::{Column, Counts, Data, Extent, Raster};
 use crate::half::in_format;
 use crate::library::Head;
 use crate::op::Op;
@@ -44,13 +43,13 @@ pub(super) enum Way {
     Library,
     /// Each field of a record or a pair by itself, in one of them by the program. Two fields of one type share theirs: a type
     /// can have many more parts than types lie in it.
-    Fields(Rc<[Way]>),
+    Fields(Arc<[Way]>),
     /// The method whose definition this node is.
     Own(usize),
     /// The texels of a raster in a field, each like this (IFACE-37).
-    Texels(Rc<Way>),
+    Texels(Arc<Way>),
     /// The value on the GPU in a field, like this (IFACE-37).
-    OnTheGpu(Rc<Way>),
+    OnTheGpu(Arc<Way>),
     /// Nobody: an `Int` has no `Lerp`, but a number whose type only a hole leaves open is one (TYPE-39). The model makes a
     /// `Float` of it ([`FAULT`]).
     Unstated,
@@ -367,7 +366,7 @@ fn are_the_same(a: &Column, b: &Column, left: &mut usize) -> Result<Vec<bool>, &
     let lanes = both(&a.active, &b.active);
     a.data.bring_in(&lanes)?;
     b.data.bring_in(&lanes)?;
-    Ok(like_lanes(&a.data, &b.data, &lanes, true, left))
+    Ok(like_lanes(&a.data, &b.data, &lanes, Counts::Bits, left))
 }
 
 impl Mixer {
@@ -415,12 +414,12 @@ fn way_of(scoped: &Scoped, fields: &[Declared], known: &mut BTreeMap<usize, Way>
         .iter()
         .map(|field| match (field, scoped.own_lerp(field)) {
             (Declared::Raster(Dimensions::Zero, texel), None) => {
-                Way::OnTheGpu(Rc::new(way(scoped, texel, known)))
+                Way::OnTheGpu(Arc::new(way(scoped, texel, known)))
             }
-            (Declared::Raster(_, texel), None) => Way::Texels(Rc::new(way(scoped, texel, known))),
+            (Declared::Raster(_, texel), None) => Way::Texels(Arc::new(way(scoped, texel, known))),
             _ => way(scoped, field, known),
         });
-    let ways: Rc<[Way]> = ways.collect();
+    let ways: Arc<[Way]> = ways.collect();
     match ways.iter().all(|way| matches!(way, Way::Library)) {
         true => Way::Library,
         false => Way::Fields(ways),
@@ -826,6 +825,8 @@ impl Walk<'_, '_, '_> {
                 branch: None,
                 reader: None,
                 slower: None,
+                name: None,
+                owed: Vec::new(),
             };
             let callee = self.make(at, callee, lanes.len())?;
             let given = [a, b, &now.share.data].map(|of| Column::new(of.clone(), lanes.to_vec()));
@@ -936,7 +937,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 let method = kernel::Callee {
                     base: *method,
-                    types: Rc::default(),
+                    types: Arc::default(),
                     around: Around::Outside(TOP, 0),
                     entered: Entered::Inside,
                     slower: None,

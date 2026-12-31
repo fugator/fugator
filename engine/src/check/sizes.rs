@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use super::Checker;
 use super::types::{Name, Type, Types};
 use crate::leaf::{self, Kind};
-use crate::part::{FAULT, ISLAND_RASTERS};
+use crate::part::ISLAND_RASTERS;
 use crate::read::Tree;
 use crate::reading::Filter;
 use crate::scope::{Geometry, Kinds, Parts, Role, Scoped};
@@ -41,9 +41,9 @@ impl Checker<'_, '_> {
         self.rasters_of_islands();
     }
 
-    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
-    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
-    /// which `main` does not reach.
+    /// RASTER-17, RASTER-64, DRAW-22, MEDIA-07: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target and each picture that takes it, but none that another island reaches, or that stands in
+    /// an operator which `main` does not reach.
     fn without_a_size(&mut self) {
         let scoped = self.scoped;
         if scoped.unmeasured.is_empty() {
@@ -52,8 +52,9 @@ impl Checker<'_, '_> {
         let is_defined = |&top: &usize| matches!(scoped.roles[top], Role::Defop(_) | Role::Island);
         let tops = self.tree.tops().iter().copied();
         let main = self.reached(tops.filter(|top| !is_defined(top)).collect());
-        // An output may still come into a hole there (FIND-17).
-        if scoped.lacks_an_output && scoped.may_act.iter().any(|&hole| main[hole]) {
+        // An output may still come into a hole there (FIND-17), and nobody knows what one in a declaration becomes.
+        let mut open = scoped.may_show.iter().chain(&scoped.blank_fields);
+        if scoped.lacks_an_output && open.any(|&hole| main[hole]) {
             return;
         }
         let elsewhere = self.in_other_islands();
@@ -270,51 +271,26 @@ impl Checker<'_, '_> {
         ]
     }
 
-    /// Whether this holds for a type or for one within it, as far as it goes on into one. What a type with the name of another
-    /// definition holds shows only the repair (TYPE-33), and the model takes what the other one holds for it.
+    /// Whether this holds for a type or for one within it, as far as it goes on into one.
     pub(super) fn any_within(
         &mut self,
         of: Type,
         goes_on: impl Fn(Name) -> bool,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
-        let (mut todo, mut unsure, mut met) = (vec![of], Vec::new(), BTreeSet::new());
-        while let Some((of, is_sure)) = todo
-            .pop()
-            .map(|of| (of, true))
-            .or_else(|| unsure.pop().map(|of| (of, false)))
-        {
+        let (mut todo, mut met) = (vec![of], BTreeSet::new());
+        while let Some(of) = todo.pop() {
             if found(&self.types, of) {
-                if !is_sure {
-                    self.unstated.get_or_insert(FAULT);
-                }
-                return is_sure;
+                return true;
             }
-            let (parts, has_two) = match self.types.name(of) {
-                Some(Name::Defined(number)) if !met.insert(number) => continue,
-                Some(Name::Defined(number)) if self.scoped.types[number].has_two => {
-                    (self.parts_of_all(number), true)
-                }
-                Some(Name::Defined(_)) => (self.parts_of(of).unwrap_or_default(), false),
-                Some(name) if !goes_on(name) => continue,
-                _ => (self.types.args(of).to_vec(), false),
-            };
-            match is_sure && !has_two {
-                true => todo.extend(parts),
-                false => unsure.extend(parts),
+            match self.types.name(of) {
+                Some(Name::Defined(number)) if !met.insert(number) => {}
+                Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
+                Some(name) if !goes_on(name) => {}
+                _ => todo.extend(self.types.args(of)),
             }
         }
         false
-    }
-
-    /// The parts of every record and enum that has the name of this one.
-    fn parts_of_all(&mut self, number: usize) -> Vec<Type> {
-        let types = &self.scoped.types;
-        let named = types
-            .iter()
-            .filter(|of| of.names.name == types[number].names.name);
-        let parts = named.flat_map(|of| of.held());
-        parts.map(|held| self.declared(held)).collect()
     }
 
     /// W-HINWEIS-17 at a `sample` that filters a raster of records field by field although the program has an instance

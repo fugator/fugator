@@ -53,6 +53,14 @@ Eine Zeile mit etwas anderem als einem Raster aus `Color` kennt das Modell nicht
 ;; @ 1 kamera image (generate (pixels 1 1) (fn [p] 0.5))
 ```
 
+Auch ein Volumen aus `Color` ist kein Bild:
+
+```fuga clean open=signatures ticks=2 size=2x1
+(Camera kamera :size [1 1])
+(output main (port kamera image))
+;; @ 1 kamera image (fill (vox 1 1 1) (rgb 1.0 0.0 0.0))
+```
+
 Ein Bild ist kein Wert für eine Lampe:
 
 ```fuga finding=E-LIFT-01@2
@@ -63,5 +71,5 @@ Ein Bild ist kein Wert für eine Lampe:
 ## Modell
 
 ```python
-HOLDS[IMAGE] = lambda value, args, holds: isinstance(value, Raster) and isinstance(value.texels[0], Color)
+HOLDS[IMAGE] = lambda value, args, holds: isinstance(value, Raster) and len(value.size) == 2 and isinstance(value.texels[0], Color)
 ```

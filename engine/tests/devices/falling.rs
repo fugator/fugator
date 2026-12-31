@@ -1,6 +1,8 @@
 //! `:fallback` at a lamp: what goes out as light once nothing new comes (FALLBACK-01 to FALLBACK-05, FALLBACK-07,
-//! FALLBACK-10, FALLBACK-11). Where a step says `(value x)` the lamp is held against one that is given `x`.
+//! FALLBACK-10, FALLBACK-11, FALLBACK-14, FALLBACK-16), and once nobody sends any more (FALLBACK-19, FALLBACK-20). Where a step says `(value x)` the lamp is held against one that is given `x`.
 
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fugator::lighting::Lighting;
@@ -100,6 +102,7 @@ fn swapped(first: &str, ticks: usize, versions: &[(usize, String)], mut hears: i
     let (change, changing) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
@@ -196,7 +199,9 @@ fn a_lamp_falls_back_while_the_program_hangs() {
             }
         });
     });
-    let shown = ["(output s.a 1)", "(output s.a 4)", "(output s.a 1)"];
+    // And once more when it ends (FALLBACK-19).
+    let [given, fallen] = ["(output s.a 1)", "(output s.a 4)"];
+    let shown = [given, fallen, given, fallen];
     assert_eq!(levels(&runs(&packets, 0..1)), stand(0..1, &shown));
     let shown = ["", "(output s.b 5)", "(output s.b 6)"];
     assert_eq!(levels(&runs(&packets, 1..2)), stand(1..2, &shown));
@@ -270,49 +275,158 @@ fn a_lamp_that_has_fallen_back_does_so_again() {
     assert!(again < Duration::from_millis(280), "{again:?}");
 }
 
-/// FALLBACK-11: what no rule says the engine does not choose. A lamp whose value hangs on a hole, and one that does not
-/// hold first, keep a program from beginning and a version from taking its place.
+/// FALLBACK-16: a lamp whose value hangs on a hole, such as a case that a `match` lacks, is dark in that step.
 #[test]
-fn a_lamp_of_which_no_rule_says_what_it_shows_ends_the_run() {
-    let _light = port_for_light(5568);
-    let of = |chain: &str| {
-        let lamps = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in ";
-        format!("{lamps}[(a Float :at 1 :fallback\n{chain})])\n1")
-    };
-    for (chain, says) in [
-        ("[:hold 2.0 (value _)]", "holes"),
-        ("[:hold 2.0 (value (match (Some 1) ((None) 4.0)))]", "holes"),
-        ("[:hold 2.0 (value (/ 1.0 0.0))]", "non-finite"),
-        ("[(value 1.0)]", "a lamp that does not hold first"),
-        ("[(value 1.0) 2.0 :hold]", "a lamp that does not hold first"),
-    ] {
-        let told = performed(&of(chain), 3, Vec::new(), |_| {});
-        let Some(Told::Stops(reason)) = told.last() else {
-            panic!("{chain} {told:?}");
-        };
-        assert_eq!(reason.says, says, "{chain}");
-        assert_eq!(reason.at.as_ref().map(|at| at.line), Some(2), "{chain}");
-        assert!(!told.iter().any(|of| matches!(of, Told::Tick { .. })));
+fn a_lamp_is_dark_where_its_value_hangs_on_a_hole() {
+    let lamps = LAMPS.replace("(value 4)", "(value (match (Some 1) ((None) 4)))");
+    assert_ne!(lamps, LAMPS);
+    let of = format!("{lamps}(let [n (+ (prev n 0) 1)] (if (= n 1) (output s.a 1) (nothing)))");
+    let packets = lit(|| {
+        performed(&of, 30, Vec::new(), |_| {});
+    });
+    let shown = ["(output s.a 1)", "(output s.a 0)"];
+    assert_eq!(levels(&runs(&packets, 0..1)), stand(0..1, &shown));
+}
 
-        let version = Changed::Version {
-            project: Ok(project(&of(chain))),
-            confirm: false,
-        };
-        let told = performed(&of("[:hold 2.0]"), 6, vec![version], |_| {});
-        let is_kept = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason.says == says);
-        assert!(told.iter().any(is_kept), "{chain} {told:?}");
+/// FALLBACK-16: a lamp whose value is not written yet is dark in that step, and a program with one performs.
+#[test]
+fn a_lamp_is_dark_where_its_value_is_not_written_yet() {
+    let lamps = LAMPS.replace("(value 4)", "(value _)");
+    assert_ne!(lamps, LAMPS);
+    let of = format!("{lamps}(let [n (+ (prev n 0) 1)] (if (= n 1) (output s.a 1) (nothing)))");
+    let packets = lit(|| {
+        let told = performed(&of, 30, Vec::new(), |_| {});
+        assert!(!told.iter().any(|of| matches!(of, Told::Stops(_))));
+    });
+    let shown = ["(output s.a 1)", "(output s.a 0)"];
+    assert_eq!(levels(&runs(&packets, 0..1)), stand(0..1, &shown));
+}
+
+/// FALLBACK-14: a chain that begins with a value shows it only once nothing has come for a quarter of a second, and what
+/// comes meanwhile does not make the lamp flicker.
+#[test]
+fn a_lamp_holds_before_any_other_step() {
+    let lamps = LAMPS.replace("[:hold 0.3 (value 4)]", "[(value 3) 0.2 (value 4)]");
+    assert_ne!(lamps, LAMPS);
+    let of = format!(
+        "{lamps}(let [n (+ (prev n 0) 1)] \
+         (if (or (= n 1) (= n 6) (= n 11)) (output s.a 1) (nothing)))"
+    );
+    let mut last = None;
+    let packets = lit(|| {
+        performed(&of, 60, Vec::new(), |of| {
+            if let Told::Tick { number: 11, .. } = of {
+                last = Some(Instant::now());
+            }
+        });
+    });
+    let of_a = runs(&packets, 0..1);
+    let shown = ["(output s.a 1)", "(output s.a 3)", "(output s.a 4)"];
+    assert_eq!(levels(&of_a), stand(0..1, &shown));
+    let last = last.unwrap() - Duration::from_millis(40);
+    for (step, falls) in [(1, 250), (2, 450)] {
+        assert!(is_after(last, of_a[step].0, Duration::from_millis(falls)));
     }
 }
 
-/// FALLBACK-03: without a time a step has no end, so what stands behind it never shines, and nobody has to know what it
-/// is.
+/// The channels in the last packet before the one that says that no more come, and in that one.
+fn at_the_end(packets: &[Packet]) -> [&[u8]; 2] {
+    let ends = packets.iter().position(|of| of.is_last).unwrap();
+    [ends - 1, ends].map(|at| &packets[at].levels[..])
+}
+
+/// The lamps of a program whose last steps shine in the first tick already, once nobody sends to them any more.
+const LAST: &str = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in [\
+    (a Int :at 1 :fallback [:hold 60.0 (value 4)]) \
+    (b Int :at 2 :fallback [:hold (value 5)]) \
+    (c Int :at 3 :fallback [(value 6) 60.0 :hold]) \
+    (d Int :at 4)])\n";
+
+/// How the [`LAST`] lamps stand for a program that gives them this.
+fn last(given: &str) -> Vec<u8> {
+    let host = played(&format!("{LAST}(do {given} 1)"), 1, Vec::new());
+    host.lights[0][0].1.to_vec()
+}
+
+const GIVEN: &str = "(output s.a 1) (output s.b 1) (output s.c 2) (output s.d 3)";
+const LEFT: &str = "(output s.a 4) (output s.b 5) (output s.c 2) (output s.d 3)";
+
+/// FALLBACK-19: once `play` ends each lamp with a chain has its last step, also one behind a step that has no end, and each
+/// other one what came last.
+#[test]
+fn the_last_light_is_the_last_step() {
+    let packets = lit(|| {
+        performed(&format!("{LAST}(do {GIVEN})"), 8, Vec::new(), |_| {});
+    });
+    assert_eq!(at_the_end(&packets), [last(LEFT), last(LEFT)]);
+    let shown = packets.iter().map(|of| &of.levels);
+    let shown: Vec<_> = shown.filter(|of| **of != last("")).collect();
+    assert_eq!(*shown[0], last(GIVEN));
+}
+
+/// FALLBACK-20: the same holds of the lamps of a universe to which no device sends any more after a swap, and not of those
+/// to which another one sends.
+#[test]
+fn a_universe_that_nobody_lights_gets_its_last_light() {
+    let first = format!("{LAST}(do {GIVEN})");
+    let packets = lit(|| swapped(&first, 12, &[(6, "1".to_string())], |_| {}));
+    assert_eq!(at_the_end(&packets), [last(LEFT), last(LEFT)]);
+
+    let another = first.replace("(DmxOut s", "(DmxOut t").replace("s.", "t.");
+    let another = another.replace("(value 4)", "(value 7)");
+    let packets = lit(|| swapped(&first, 12, &[(6, another)], |_| {}));
+    assert_eq!(at_the_end(&packets), [last(GIVEN), last(GIVEN)]);
+}
+
+/// FALLBACK-19: `play` ends also where it is broken off and gets to do nothing any more.
+#[test]
+fn the_last_light_goes_out_where_play_is_broken_off() {
+    goes_out_where("broken-off", |play| play.kill().unwrap());
+}
+
+/// FALLBACK-19: and where whoever stops an installation, such as `systemd`, asks each of its processes to end.
+#[cfg(unix)]
+#[test]
+fn the_last_light_goes_out_where_all_of_it_is_asked_to_end() {
+    goes_out_where("asked", |play| {
+        let pid = play.id().to_string();
+        // The one beside it first, so that it would be gone when its time comes.
+        for (command, args) in [("pkill", &["-TERM", "-P"][..]), ("kill", &["-TERM"])] {
+            let asked = Command::new(command).args(args).arg(&pid).status();
+            assert!(asked.unwrap().success(), "{command}");
+        }
+    });
+}
+
+/// Breaks a show off so and looks at what goes out then.
+fn goes_out_where(name: &str, breaks_off: impl Fn(&mut Child)) {
+    let folder = std::env::temp_dir().join(format!("fugator-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let show = folder.join("show.fuga");
+    std::fs::write(&show, format!("{LAST}(do {GIVEN})")).unwrap();
+    let packets = lit(|| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fugator"));
+        let command = command.arg("play").arg(&show).stdin(Stdio::piped());
+        let mut play = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut told = BufReader::new(play.stdout.take().unwrap()).lines();
+        told.nth(9).unwrap().unwrap();
+        breaks_off(&mut play);
+        play.wait().unwrap();
+        std::thread::sleep(LATE);
+    });
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!(at_the_end(&packets), [last(LEFT), last(LEFT)]);
+    let of_the_end = packets.iter().filter(|of| of.is_last);
+    assert_eq!(of_the_end.count(), 3);
+}
+
+/// FALLBACK-03: without a time a step has no end, so what stands behind it does not shine while the program plays, and no run
+/// ends because of it.
 #[test]
 fn what_never_shines_ends_no_run() {
     let _light = port_for_light(5568);
-    for chain in [
-        "[:hold (value (/ 1.0 0.0))]",
-        "[:hold 2.0 (value 0.5) (value (/ 1.0 0.0))]",
-    ] {
+    for chain in ["[:hold LACKS]", "[:hold 2.0 (value 0.5) LACKS]"] {
+        let chain = chain.replace("LACKS", "(value (match (Some 1) ((None) 4.0)))");
         let lamps = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in ";
         let of = format!("{lamps}[(a Float :at 1 :fallback {chain})])\n1");
         let told = performed(&of, 3, Vec::new(), |_| {});

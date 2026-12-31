@@ -53,6 +53,91 @@ Hat `x` schon einen anderen Fehler oder ein Loch, rechnet der Prüfer es nicht:
 (DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [:hold 2.0 (value (/ 1.0 _))])])
 ```
 
+Fehlt erst etwas in einem Operator, den `x` ruft, rechnet der Prüfer `x`, so weit er kommt. Ein falsch geschriebener Operator gilt dabei wie ein Loch ([[FIND-12]]). Braucht `x` ihn, weiß der Prüfer nicht, was `x` ist, und sagt nur, was an der Definition falsch ist:
+
+```fuga finding=E-FORM-03@1
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (halb 0.5))])])
+```
+
+```fuga finding=E-FORM-03@1
+(defop halb [(x Float)] Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (halb 0.5))])])
+```
+
+```fuga finding=E-FORM-03@1
+(defop halb [_] -> Float 0.5)
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (let [f halb] (f 0.5)))])])
+```
+
+Das gilt auch, wo erst ein anderer Operator oder eine Methode ihn ruft:
+
+```fuga finding=E-FORM-03@1
+(defop halb [x] -> Float (* 0.5 x))
+(defop viertel [(y Float)] -> Float (halb (halb y)))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (viertel 0.5))])])
+```
+
+```fuga finding=E-FORM-03@3
+(definterface Teil [t] (teile [(x t)] -> Float))
+(instance Teil Float (teile [x] (halb x)))
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (teile 1.0))])])
+```
+
+```fuga finding=E-FORM-03@3
+(defrecord Mass (w Float))
+(instance Lerp Mass (lerp [a b t] (Mass :w (halb a.w))))
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40
+  :fallback [(value (let [m (mix (Mass :w 1.0) (Mass :w 2.0) 0.5)] m.w))])])
+```
+
+Ebenso ein Name aus einem Modul, das es nicht gibt oder das kein `use` nennt:
+
+```fuga finding=E-MODUL-01@1
+(use fx)
+(defop viertel [(y Float)] -> Float (fx/halb y))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (viertel 0.5))])])
+```
+
+```fuga finding=E-NAME-07@1
+(defop viertel [(y Float)] -> Float (fx/halb y))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (viertel 0.5))])])
+```
+
+Und der Name eines Operators der Bibliothek, den eine Definition an falscher Stelle nennt:
+
+```fuga finding=E-FORM-04@1
+(let [a 1] (defop sin [(x Float)] -> Float 0.5) a)
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (sin (/ 1.0 0.0)))])])
+```
+
+Auch wo ein `try` steht, weiß der Prüfer nicht, was `x` ist: Was in das Loch kommt, kann heilen, was hier scheitert ([[FIND-17]]).
+
+```fuga finding=E-FORM-03@1
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (try (halb 0.5) :else (/ 1.0 0.0)))])])
+```
+
+```fuga clean unfinished=1
+(defop halb [(x Float)] -> Float _)
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (try (halb 0.5) :else (/ 1.0 0.0)))])])
+```
+
+Was ohne ein Loch scheitert, scheitert sicher:
+
+```fuga finding=E-GERAET-02@1
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (try (raise "aus") :else (/ 1.0 0.0)))])])
+```
+
+Braucht `x` das Loch nicht, ändert es nichts daran, dass die Lampe unendlich hell wäre ([[FIND-18]]):
+
+```fuga finding=E-FORM-03@1,E-GERAET-02@2
+(defop halb [x] -> Float (* 0.5 x))
+(DmxOut buehne :universe 1 :in [(nebel Float :at 40 :fallback [(value (if true (/ 1.0 0.0) (halb 0.5)))])])
+```
+
 Hält das Modell beim Rechnen an, sagt auch der Prüfer, dass er es nicht weiß:
 
 ```fuga clean open=unicode
@@ -68,7 +153,7 @@ def value_of_chain(x, facts, program):
     if faulty(x.path, facts):
         return None
     try:
-        value = tried(evaluate, x, defined_env(tuple(facts.top)), Run({}, {}, types=types_of(tuple(facts.top))))
+        value = checked_value(x, facts, program)
     except (Unspecified, RecursionError) as stop:         # the stack of Python ends before the limit of PURE-59
         return leave_open(program, getattr(stop, 'question', 'depth'), f'was {text_of(x)} in Zeile {x.line} wert ist')
     return None if isinstance(value, NoValue) else value

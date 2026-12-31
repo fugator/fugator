@@ -17,6 +17,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'engine/window/**'
+      - 'docs/texts/**'
       - 'engine/gpu/**'
       - 'engine/media/**'
       - 'engine/src/**'
