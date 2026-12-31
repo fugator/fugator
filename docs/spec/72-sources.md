@@ -377,7 +377,7 @@ def by_itself(nodes, facts, computed=True):
 def on_own_lines(node, lines):
     line = next(lines)
     if isinstance(node, Atom):
-        return type(node)(node.text, line)
+        return replace(node, line=line)
     return Seq(node.open, tuple(on_own_lines(item, lines) for item in node.items), line)
 
 
@@ -451,7 +451,7 @@ Was sie aufruft, rechnet das Modell mit:
 Was ein Startwert ist, der endlich sein muss, und welche Literale darin stehen, sagt [[FINITE-19]]; die Funktionen stehen hier, weil sie Köpfe, Leser und Controls lesen:
 
 ```python
-BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim'}    # what makes a value of the values one writes in it, beside records and enums
+BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim', 'clip', 'score', 'Insert', 'Remove', 'Replace'}    # what makes a value of the values one writes in it, beside records and enums
 
 
 def written_starts(facts):

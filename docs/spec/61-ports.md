@@ -984,7 +984,7 @@ def of_known_kind(name, facts):
     found = declaration_of(name, facts)
     written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', [])
                                      or found.items[0].text in NO_PAIRS)
-    return written and len(found.path) == 1 and found.items[0].text in SCANNERS
+    return written and len(found.path) == 1 and found.items[0].text in SCANNERS and found.items[0].text not in LIBRARY_RECORDS.keys() - DEVICES.keys()
 
 
 def named_targets(facts):

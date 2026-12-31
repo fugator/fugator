@@ -35,6 +35,12 @@ class OfLibrary(Prefixed):
 
 
 @dataclass(frozen=True)
+class Beside(Atom):
+    """A word that no text writes: what the reader puts behind it in a form, no text shows (chapter 95)."""
+    step: str = ''            # how a call site goes there (chapter 75)
+
+
+@dataclass(frozen=True)
 class Seq:
     open: str           # '(' or '[' or '{'
     items: tuple
@@ -57,6 +63,8 @@ class ReadError(Exception):
 
 def placed(node, path):
     """The same tree; every node knows its way from the root."""
+    if isinstance(node, Beside):
+        return Beside(node.text, node.line, path, node.step)
     if isinstance(node, Atom):
         return type(node)(node.text, node.line, path)
     return Seq(node.open, tuple(placed(item, path + (i,)) for i, item in enumerate(node.items)), node.line, path)
@@ -87,7 +95,22 @@ def text_of(node, written=lambda atom: atom.text):
     for name in (named(node) for named in AS_WRITTEN):
         if name is not None:
             return written(name)
-    return node.open + ' '.join(text_of(item, written) for item in node.items) + CLOSING[node.open]
+    return node.open + ' '.join(text_of(item, written) for item in as_the_text(node)) + CLOSING[node.open]
+
+
+def ways_beside(path, trees):
+    """How much of this way leads to what stands beside a form, for each time it goes there, from outside in."""
+    node, out = trees[path[0]], []
+    for i, k in enumerate(path[1:], 1):
+        if k and isinstance(node.items[k - 1], Beside):
+            out.append(i + 1)
+        node = node.items[k]
+    return out
+
+
+def as_the_text(node):
+    """What stands in a form without what the reader put there behind it (Beside)."""
+    return node.items[:next((k for k, item in enumerate(node.items) if isinstance(item, Beside)), len(node.items))]
 
 
 def as_code(node):
