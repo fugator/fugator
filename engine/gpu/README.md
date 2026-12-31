@@ -160,12 +160,12 @@ says only once the GPU has drawn, and so does how much room those lists needed. 
 right. So the tick goes on with it and hears of all its drawings together where the CPU waits anyway, at the latest at its end
 (`src/doubts.rs`). For that the engine keeps the state with which the tick began (`Device::draws`, `../src/compute/mod.rs`). Where a
 drawing was wrong, the tick begins again from that state, and what the first go gave is dropped: no effect has gone out by
-then. In the second go each drawing says at once whether the CPU has to do it, and from then on all with the same shader
-do. How much room the lists of a drawing needed at the most is forgotten only slowly, over some ten seconds, so
-that one that beats does not need a second go at each beat. A program whose
-ticks begin again and again asks at once for a while, first for one tick, then for two, four and up to 512. The CPU waits for
-each drawing as before in the first tick that draws, in a tick that a tool looks at, and with lists for which the last tick
-had none. `Gpu::begun_again` counts the ticks that were computed twice.
+then. In the second go each drawing says at once whether the CPU has to do it, and all with the same shader
+do so for the next 64 ticks, and for as many again after each one that the CPU has to draw. Where that comes again and again
+with long pauses, they do so each time for twice as long, up to 16,384 ticks. How much room the lists of a drawing needed at
+the most is forgotten only slowly, over some ten seconds, so that one that beats does not need a second go at each beat. The CPU
+waits for each drawing as before in the first tick that draws, in a tick that a tool looks at, and with lists for which the
+ticks before had none. `Gpu::begun_again` counts the ticks that were computed twice.
 
 A colour takes 8 bytes for each texel, in a raster as in the field of a record: its channels are numbers of binary16
 (RASTER-50), and two of them share a word, first the reds and the greens of all texels and behind these the blues and the

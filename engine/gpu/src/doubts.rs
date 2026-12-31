@@ -6,7 +6,7 @@
 //! wrong the tick fails as if the device were gone, and whoever computes ticks begins this one again
 //! ([`fugator::kernel::Device::was_wrong`]): then nothing is taken for granted.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::card::Said;
@@ -15,13 +15,13 @@ use crate::wgsl::Shader;
 
 /// For so many ticks after a drawing the next ones count as ticks that draw.
 const LATELY: u32 = 60;
-/// For so many shaders it is known that the CPU had to draw, and for so many drawings how much room they need.
+/// For so many shaders it is known that one was wrong, and for so many drawings how much room they need.
 const MOST: usize = 256;
 /// In each tick what a drawing needed at the most loses this part of it.
 const FADES: usize = 512;
-/// After so many ticks without another mistake one is forgotten, and for how many it asks at once at most.
-const FORGOTTEN: u32 = 1 << 10;
-const LONGEST: u32 = 1 << 9;
+/// For so many ticks a shader is asked at once after it was wrong for the first time, and at most.
+const AT_FIRST: u64 = 1 << 6;
+const AT_MOST: u64 = 1 << 14;
 
 /// Why a tick fails that has taken a wrong drawing. The device is not gone.
 pub(crate) const DRAWN_WRONG: &str = "the CPU has to draw";
@@ -38,24 +38,28 @@ pub(crate) enum About {
     Listed(Shader, Corners, usize),
 }
 
+/// How long a shader is asked at once.
+struct Asks {
+    until: u64,
+    /// After it was wrong the last time it was so for so many ticks.
+    lasts: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct Doubts {
+    /// How many ticks have ended.
+    ticks: u64,
     /// Whether this tick can be computed once more.
     goes_on: bool,
     open: Vec<(Arc<Said>, About)>,
     was_wrong: bool,
     /// How many ticks more count as ones that draw.
     lately: u32,
-    /// With these the CPU had to draw: whether it has to once more is asked at once.
-    asks_for: HashSet<Shader>,
+    asks_for: HashMap<Shader, Asks>,
     /// How many entries the lists of a drawing have needed lately; none where the CPU had to draw.
     needs: HashMap<Corners, Option<usize>>,
     /// How many drawings like these the tick has had.
     met: HashMap<[usize; 3], usize>,
-    /// For how many ticks more it asks at once, for how many it did so the last time, and how long that is ago.
-    pause: u32,
-    paused: u32,
-    since: u32,
     /// How many ticks were wrong.
     begun_again: u64,
 }
@@ -63,7 +67,7 @@ pub(crate) struct Doubts {
 impl Doubts {
     /// Whether the tick is worth to be one that can be computed once more.
     pub(crate) fn draws(&self) -> bool {
-        self.lately > 0 && self.pause == 0
+        self.lately > 0
     }
 
     /// A tick begins, perhaps one that can be computed once more.
@@ -74,18 +78,32 @@ impl Doubts {
     }
 
     pub(crate) fn end_a_tick(&mut self) {
+        self.ticks += 1;
         self.lately = self.lately.saturating_sub(1);
-        self.pause = self.pause.saturating_sub(1);
-        self.since = self.since.saturating_add(1);
-        if self.since > FORGOTTEN {
-            self.paused = 0;
-        }
     }
 
     /// Something is drawn with this shader. Whether the CPU goes on without asking what it says.
     pub(crate) fn may_wait(&mut self, shader: &Shader) -> bool {
         self.lately = LATELY;
-        self.goes_on && !self.asks_for.contains(shader)
+        let asks = self.asks_for.get(shader);
+        self.goes_on && asks.is_none_or(|asks| asks.until <= self.ticks)
+    }
+
+    /// The CPU has to draw what this shader was to draw, or its lists had no room, and somebody has asked for that at once: so it
+    /// goes on for a while.
+    pub(crate) fn asks_on(&mut self, shader: &Shader) {
+        let ticks = self.ticks;
+        let asks = self.asks(shader);
+        asks.until = ticks + asks.lasts;
+    }
+
+    fn asks(&mut self, shader: &Shader) -> &mut Asks {
+        if self.asks_for.len() >= MOST && !self.asks_for.contains_key(shader) {
+            self.asks_for.clear();
+        }
+        let (until, lasts) = (0, AT_FIRST);
+        let asks = self.asks_for.entry(shader.clone());
+        asks.or_insert(Asks { until, lasts })
     }
 
     /// Asks that later.
@@ -139,13 +157,12 @@ impl Doubts {
                 }
             };
             let (About::Drawn(shader) | About::Listed(shader, ..)) = about;
-            if has_failed {
-                if self.asks_for.len() >= MOST {
-                    self.asks_for.clear();
-                }
-                self.asks_for.insert(shader);
-            }
             if has_failed || has_no_room {
+                // Where that comes again and again it asks each time for longer.
+                let is_known = self.asks_for.contains_key(&shader);
+                let asks = self.asks(&shader);
+                asks.lasts = (asks.lasts << u32::from(is_known)).min(AT_MOST);
+                self.asks_on(&shader);
                 self.was_wrong = true;
             }
         }
@@ -155,17 +172,11 @@ impl Doubts {
         }
     }
 
-    /// Whether the tick has to be computed once more, now that it has ended. A show in which that comes again and again asks at
-    /// once for a while, each time for longer.
+    /// Whether the tick has to be computed once more, now that it has ended.
     pub(crate) fn was_wrong(&mut self) -> bool {
         self.goes_on = false;
         let was_wrong = std::mem::take(&mut self.was_wrong);
-        if was_wrong {
-            self.pause = self.paused;
-            self.paused = (2 * self.paused).clamp(1, LONGEST);
-            self.since = 0;
-            self.begun_again += 1;
-        }
+        self.begun_again += u64::from(was_wrong);
         was_wrong
     }
 

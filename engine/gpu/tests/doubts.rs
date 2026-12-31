@@ -2,6 +2,8 @@
 //! one could not be drawn there the tick begins again. What a program gives is not stated here (AGENTS.md rule 30), only that it is
 //! the same as on the CPU.
 
+#[path = "shared/asks.rs"]
+mod asks;
 #[path = "shared/gpus.rs"]
 mod gpus;
 
@@ -76,7 +78,8 @@ fn drawings_let_nobody_wait() {
                 assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
                 gpu.handed_over() - begun
             };
-            let [four, nine] = [in_ticks(4), in_ticks(9)];
+            // In the first ticks the GPU asks, as it does not know yet that the show draws, nor how much room that needs.
+            let [_, four, nine] = [2, 4, 9].map(&mut in_ticks);
             assert_eq!(nine - four, 5, "{text}");
         }
         assert_eq!(gpu.begun_again(), 0);
@@ -95,9 +98,9 @@ fn with_a_number(x: &str) -> Vec<String> {
     );
     let gives = [
         "d (draw m :into g)] (+ d (* 0.5 b)))",
-        "d (draw m :fragment (fn [v] (rgba 0.25 x 0.5 1.0)) :into b) e (draw m :into (* 0.5 d))] (+ d e))",
+        "d (draw m :fragment (fn [v i] (rgba 0.25 x 0.5 1.0)) :into b) e (draw m :into (* 0.5 d))] (+ d e))",
         "d (draw m :into g) s (+ (* 0.5 (prev s b)) d) u (+ (* 0.25 (prev u b)) (* (float n) s))] (- s u))",
-        "d (draw m :into g) s (reset-when (= t 5) (+ (* 0.5 (prev s b)) d)) l (for-each [k (range 3)] (+ (prev l b) (* (float (+ k n)) s)))]
+        "d (draw m :into g) s (reset-when (= t 5) (+ (* 0.5 (prev s b)) d)) l (for-each [k (range 3)] (let [o (+ (* 0.5 (prev o b)) (* (float (+ k n)) s))] o))]
            (or-else (at l 1) b))",
         "d (draw m :into (prev e b)) e (+ (* 0.5 d) (* 0.5 g))] (+ d e))",
     ];
@@ -105,35 +108,64 @@ fn with_a_number(x: &str) -> Vec<String> {
 }
 
 /// GPU-09, FINITE-05: where the CPU has to draw, the picture is right, and so are the cells and what comes after it, also where
-/// that is heard only once others have been computed of it. In a show in which it is so in each tick the GPU is asked at once.
+/// that is heard only once others have been computed of it. The GPU is asked at once from then on.
 #[test]
 fn what_the_gpu_could_not_draw_leaves_nothing_behind() {
-    for gpu in gpus() {
-        let mut gpu = gpu.that_waits();
-        // In one tick, in some, and in all.
-        for (x, most) in [
-            ("(/ 1.0 (float (- t 4)))", 1..=2),
-            ("(/ 1.0 (float (mod t 3)))", 1..=2),
-            ("(/ 1.0 0.0)", 0..=2),
-        ] {
-            for text in with_a_number(x) {
-                let program = Program {
-                    text: &text,
-                    size: Size::Of(8, 4),
-                };
-                let recording = Recording::ticks(9);
-                let begun = gpu.begun_again();
+    // In one tick, in some, and in all: then it says so in the first tick, in which it is asked.
+    for (x, least) in [
+        ("(/ 1.0 (float (- t 4)))", 4),
+        ("(/ 1.0 (float (mod t 3)))", 4),
+        ("(/ 1.0 0.0)", 0),
+    ] {
+        let mut begun_again = 0;
+        for text in with_a_number(x) {
+            let program = Program {
+                text: &text,
+                size: Size::Of(8, 4),
+            };
+            let recording = Recording::ticks(9);
+            let without = run(&program, &recording);
+            assert!(
+                matches!(without, Outcome::Values { .. }),
+                "{text}: {without:?}"
+            );
+            // Each time one that has not drawn yet.
+            for gpu in gpus() {
+                let mut gpu = gpu.that_waits();
                 let with = run_on(&program, &recording, &mut gpu);
-                let without = run(&program, &recording);
-                assert!(
-                    matches!(without, Outcome::Values { .. }),
-                    "{text}: {without:?}"
-                );
                 // By what is shown, so that 0.0 and -0.0 are two.
                 assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
-                let again = gpu.begun_again() - begun;
-                assert!(most.contains(&again), "{again} times, {text}");
+                let again = gpu.begun_again();
+                assert!(again <= 2, "{again} times, {text}");
+                begun_again += again;
             }
         }
+        assert!(begun_again >= least, "{begun_again} times where x is {x}");
+    }
+}
+
+/// Where the triangles of a raster suddenly cover far more than in the ticks before, the lists have no room for that. The
+/// picture is the same as where the GPU says so of each drawing at once, and the next time they have it.
+#[test]
+fn what_beats_has_room_the_next_time() {
+    let text = format!("{TYPES} {OF_A_RASTER}");
+    let text = text.replace(
+        "(+ v.pos i.at)",
+        "(+ (* (if (= (mod t 12) 5) 8.0 1.0) v.pos) i.at)",
+    );
+    let program = Program {
+        text: &text,
+        size: Size::Of(96, 64),
+    };
+    let recording = Recording::ticks(60);
+    for (asks, gpu) in gpus().into_iter().zip(gpus()) {
+        let mut asks = asks::Asks(asks.that_waits());
+        let at_once = run_on(&program, &recording, &mut asks);
+        assert!(matches!(at_once, Outcome::Values { .. }), "{at_once:?}");
+        assert_eq!(asks.0.begun_again(), 0);
+        let mut gpu = gpu.that_waits();
+        let later = run_on(&program, &recording, &mut gpu);
+        assert_eq!(format!("{later:?}"), format!("{at_once:?}"));
+        assert_eq!(gpu.begun_again(), 1);
     }
 }
