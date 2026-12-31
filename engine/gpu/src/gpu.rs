@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::panic::resume_unwind;
 use std::pin::pin;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
@@ -483,7 +482,7 @@ impl Gpu {
     ) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let lanes = width * height;
-        let made = made.map(|made| -> Rc<dyn There> { Rc::new(made) });
+        let made = made.map(|made| -> Arc<dyn There> { Arc::new(made) });
         let mut laid = Laid::default();
         let mut end = sheet.words.len();
         laid.rasters
@@ -832,8 +831,8 @@ const DIVIDES: &str = "(let [t (+ (prev t 0) 1)
 fn work_that_finds_no_memory_gives_nothing() {
     use std::cell::Cell;
     for gpu in Gpu::all() {
-        let kernels = Rc::new(Cell::new(0));
-        let asked = Rc::clone(&kernels);
+        let kernels = Arc::new(Cell::new(0));
+        let asked = Arc::clone(&kernels);
         let forgets = move |gpu: &mut Gpu, kept: Kept| {
             // The second one reads what the first one gives.
             if asked.replace(asked.get() + 1) % 2 == 1 {
@@ -858,7 +857,7 @@ pub(crate) fn finds_no_memory(gpu: &Gpu) {
 }
 
 #[cfg(test)]
-fn there(texels: &Computed) -> &Rc<dyn kernel::There> {
+fn there(texels: &Computed) -> &Arc<dyn kernel::There> {
     match texels {
         Computed::There(there) => there,
         Computed::Here(_) => panic!("they did not stay there"),
@@ -888,8 +887,8 @@ fn each_pass_speaks_for_itself() {
 
     use fugator::kernel::Beyond;
     for gpu in Gpu::all() {
-        let said = Rc::new(RefCell::new(Vec::new()));
-        let hears = Rc::clone(&said);
+        let said = Arc::new(RefCell::new(Vec::new()));
+        let hears = Arc::clone(&said);
         let listens = move |gpu: &mut Gpu, kept: Kept| {
             let mut heard = hears.borrow_mut();
             if heard.len() % 2 == 1 {
@@ -915,8 +914,8 @@ fn many_passes_do_not_wait_together() {
     let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
                      (sum (fold r (range 2100) (fn [a i] (+ (* a 0.5) (float i))))))";
     for gpu in Gpu::all() {
-        let most = Rc::new(Cell::new(0));
-        let sees = Rc::clone(&most);
+        let most = Arc::new(Cell::new(0));
+        let sees = Arc::clone(&most);
         let looks = move |gpu: &mut Gpu, kept: Kept| {
             sees.set(sees.get().max(gpu.card.unheard()));
             Some(kept)

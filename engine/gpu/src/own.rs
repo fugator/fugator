@@ -5,7 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ptr;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use fugator::kernel::{self, Raster, Refusal, Slice, Step};
 
@@ -31,7 +31,7 @@ pub(crate) struct Own {
 /// Words that a shader reads where they lie, up to this one.
 #[derive(Clone, Debug)]
 pub(crate) struct Lying {
-    pub(crate) words: Rc<Words>,
+    pub(crate) words: Arc<Words>,
     pub(crate) end: usize,
 }
 
@@ -74,7 +74,7 @@ impl Put<'_> {
             Put::Two(two) => (two.map(|of| of.as_ptr().cast()), two.map(<[f32]>::len)),
             Put::One(of) => match on_the_card(*of) {
                 Some(there) => {
-                    let words = Rc::as_ptr(&there.result).cast();
+                    let words = Arc::as_ptr(&there.result).cast();
                     ([words, ptr::null()], [there.first, there.len])
                 }
                 None => ([memory(*of), ptr::null()], [of.len(), 0]),
@@ -188,12 +188,12 @@ fn in_one(parts: &[Put<'_>]) -> Option<(Lying, Vec<usize>)> {
         let there = on_the_card(*part)?;
         let end = there.first + there.len;
         match &mut lying {
-            Some(lying) if Rc::ptr_eq(&lying.words, &there.result) => {
+            Some(lying) if Arc::ptr_eq(&lying.words, &there.result) => {
                 lying.end = lying.end.max(end)
             }
             Some(_) => return None,
             None => {
-                let words = Rc::clone(&there.result);
+                let words = Arc::clone(&there.result);
                 lying = Some(Lying { words, end });
             }
         }
@@ -269,7 +269,7 @@ pub(crate) fn memory(texels: Slice<'_>) -> *const u8 {
         Slice::Int(texels) => texels.as_ptr().cast(),
         Slice::Float(texels) => texels.as_ptr().cast(),
         Slice::Bool(texels) => texels.as_ptr().cast(),
-        Slice::There(there) => Rc::as_ptr(there).cast(),
+        Slice::There(there) => Arc::as_ptr(there).cast(),
     }
 }
 

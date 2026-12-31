@@ -3,7 +3,6 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::kernel::{Channel, Refusal, There};
@@ -16,7 +15,7 @@ use crate::lanes::Kind;
 use crate::pass::refused;
 
 /// Two channels of a picture that share their words: the reds and the greens, or the blues and the opacities.
-pub(crate) type Two = [Rc<OnTheCard>; 2];
+pub(crate) type Two = [Arc<OnTheCard>; 2];
 
 /// What of a picture lies on a card.
 #[derive(Default)]
@@ -39,14 +38,14 @@ pub(crate) fn brought(
     let kept = channel.kept();
     let kept = kept.and_then(|kept| kept.downcast::<Came>().ok());
     let came = kept.unwrap_or_else(|| {
-        let came = Rc::new(Came::default());
-        channel.keep(Rc::clone(&came) as Rc<dyn Any>);
+        let came = Arc::new(Came::default());
+        channel.keep(Arc::clone(&came) as Arc<dyn Any + Send + Sync>);
         came
     });
     let this = channel.number() / 2;
     let there = came.on(card);
     let are_together = match &there {
-        [Some([a, _]), Some([b, _])] => Rc::ptr_eq(&a.result, &b.result),
+        [Some([a, _]), Some([b, _])] => Arc::ptr_eq(&a.result, &b.result),
         _ => false,
     };
     if let Some(two) = &there[this]
@@ -84,7 +83,7 @@ pub(crate) fn brought(
 /// The two of these numbers in the words of a picture. Of those that came before stays what the card has made of them.
 fn two_in(
     card: &Arc<Card>,
-    words: &Rc<Words>,
+    words: &Arc<Words>,
     number: usize,
     len: usize,
     before: Option<&Two>,
@@ -93,9 +92,9 @@ fn two_in(
         let lies = (Kind::Float, Lay::HALVES[k]);
         let of = OnTheCard::new(card, words, number * len, len, lies);
         if let Some(whole) = before.and_then(|two| two[k].whole.get()) {
-            let _ = of.whole.set(Rc::clone(whole));
+            let _ = of.whole.set(Arc::clone(whole));
         }
-        Rc::new(of)
+        Arc::new(of)
     })
 }
 
@@ -138,7 +137,7 @@ fn together(
         card.is_filled(filled)?;
         Ok(Words { there: words, said })
     });
-    let words = Rc::new(words?);
+    let words = Arc::new(words?);
     let mut place = 0;
     Ok([0, 1].map(|n| {
         read[n].then(|| {

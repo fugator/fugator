@@ -6,7 +6,6 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
@@ -914,26 +913,26 @@ impl Lay {
 #[derive(Debug)]
 pub(crate) struct OnTheCard {
     pub(crate) card: Arc<Card>,
-    pub(crate) result: Rc<Words>,
+    pub(crate) result: Arc<Words>,
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,
     pub(crate) lay: Lay,
     /// The same in all 32 bits, once a shader has asked for that.
-    pub(crate) whole: OnceCell<Rc<OnTheCard>>,
+    pub(crate) whole: OnceCell<Arc<OnTheCard>>,
 }
 
 impl OnTheCard {
     pub(crate) fn new(
         card: &Arc<Card>,
-        result: &Rc<Words>,
+        result: &Arc<Words>,
         first: usize,
         len: usize,
         (kind, lay): (Kind, Lay),
     ) -> OnTheCard {
         OnTheCard {
             card: Arc::clone(card),
-            result: Rc::clone(result),
+            result: Arc::clone(result),
             first,
             len,
             kind,
@@ -949,7 +948,7 @@ impl OnTheCard {
 
     /// Whether they lie in the same words.
     pub(crate) fn shares_words(&self, other: &OnTheCard) -> bool {
-        let words = |of: &OnTheCard| (Rc::as_ptr(&of.result), of.first, of.len);
+        let words = |of: &OnTheCard| (Arc::as_ptr(&of.result), of.first, of.len);
         words(self) == words(other)
     }
 
@@ -1010,7 +1009,7 @@ impl There for OnTheCard {
     }
 
     /// In one go, where all of them lie on this card and one buffer takes them.
-    fn read_all(&self, all: &[&Rc<dyn There>]) -> Result<Vec<Texels>, String> {
+    fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
         let these = all.iter().map(|of| of.as_any().downcast_ref::<OnTheCard>());
         let these: Vec<&OnTheCard> = these.flatten().filter(|of| of.is_on(&self.card)).collect();
         let (apart, _) = OnTheCard::apart(&these);
@@ -1035,7 +1034,7 @@ impl There for OnTheCard {
         }
     }
 
-    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         self.card.settled(parts)
     }
 
