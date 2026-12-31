@@ -102,7 +102,7 @@ Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der 
 
 ```python
 def unseen_type(port, start, events, t):
-    """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
+    """The type of what a reader reads of main or a trigger,
     port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or what start gives where none is: for
     merge (73-library) that of its arguments."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
@@ -444,9 +444,6 @@ def options_known(pairs, known, facts, what):
     if offset is not None and not is_number(offset):
         leave_open(facts, 'signatures', f':offset {text_of(offset)} an {what}')
     how_read(pairs, facts, what)
-
-
-UNTYPED = []              # the types a device delivers that the checker does not know (SRC-03)
 
 
 def reading_stops(facts):

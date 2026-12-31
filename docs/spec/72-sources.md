@@ -877,7 +877,7 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 
 Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
 
-Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Werte vom Typ `PenEvent` kennt das Modell erst mit den Typen von [[SRC-04]] und hält an einer Zeile für den Stift an. Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
+Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Einen Strich liefert ein `Pen` auch, während es weg ist, denn dann zeichnet die Maus ([[SRC-35]]). Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
 
 ```python
 def begin_script(islands, text):
@@ -963,7 +963,7 @@ def deliver(islands, line):
         for out, v in last:
             post_from(islands, g, line.k, out, v)
         return
-    if not there:
+    if not there and islands.heads.devices[g].items[0].text != 'Pen':     # the mouse draws without a tablet, too (SRC-35)
         raise ValueError(f'Zeile {line.line}: {g} ist nicht da und liefert nichts')
     entry = islands.heads.outside[(g, port)]
     known = () if entry.node is islands.heads.devices[g] else islands.trees        # its kind names types of the library
@@ -1008,6 +1008,9 @@ def post_from(islands, sender, k, port, value):
     islands.post(Letter(Message(sender, k, n, SHOW.time(k)), port, value, SHOW.moment(k)))
 
 
+ONLY_IN_SCRIPT = []       # the heads of values that a line of the script writes and no program (86-devices)
+
+
 def script_value(islands, line, own):
     """The value of a line, read as the module of its line reads it, checked as an expression of the program and computed
     like an :init (PORT-22): what reads, has state or acts, also in the body of an operator it calls, and what has a
@@ -1032,7 +1035,7 @@ def script_value(islands, line, own):
     for code in unseen + [f.code for f in findings if f.line == line.line]:     # the line of a script is a comment of the program
         raise ValueError(f'{said} hat den Befund {code} und ist kein Wert des Drehbuchs')
     for open_ in [f'{LIBRARY}: {word} in Zeile {line.line}' for code, p, word, m in forced if code == LIBRARY] + facts.undetermined:
-        if open_ not in own:
+        if open_ not in own and open_ not in [f'{LIBRARY}: Operator {head} in Zeile {line.line}' for head in ONLY_IN_SCRIPT]:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
     for a in atoms(value):
