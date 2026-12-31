@@ -9,12 +9,15 @@
 //! `show` and `system` take ([`TARGETS`]), at `emit`, and at an effect where none may stand ([`PURITY`]).
 //! The findings of such a program hold: an error in it is still an error.
 
+use std::collections::HashSet;
+
 use super::device::is_an_output;
 use super::{Context, Given, Role, Step, Walk};
 use crate::collection::Operation;
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
 use crate::part::FAULT;
 use crate::read::Tree;
+use crate::{meant, module};
 
 /// The box of the model at the hint that an `emit` may have.
 const EMIT: &str = "emit-hint";
@@ -41,6 +44,12 @@ pub(super) struct Effects {
     pub(super) names: Vec<Place>,
     /// Each hole where an expression may stand.
     pub(super) holes: Vec<Place>,
+    /// Each call that lacks its operator (HOLE-03).
+    pub(super) headless: Vec<Place>,
+    /// Each form that is not written as it must be, or that nobody knows (FIND-12).
+    pub(super) unread: Vec<Place>,
+    /// Each call and each reading of the name of a definition that is like a hole, and that name.
+    pub(super) of_holes: Vec<(Place, usize)>,
     /// Each reader of an output of `main` that only a hole may bring: its line, and whether it has nothing before the
     /// first message.
     pub(super) to_come: Vec<(u32, bool)>,
@@ -121,6 +130,7 @@ impl Walk<'_, '_> {
         let Some((at, target, value)) = parts else {
             self.open_at(node, SIGNATURES);
             self.out.roles[node] = Role::Act;
+            self.out.effects.unread.push(place);
             return self.out.order.push(node);
         };
         self.out.effects.acts.push(place);
@@ -322,14 +332,29 @@ impl Walk<'_, '_> {
             }
         }
         // What may come into a hole of `main` (FIND-17).
+        let names = match effects.of_holes.is_empty() {
+            true => HashSet::new(),
+            false => self.unread_names(),
+        };
+        let name_of = |used: usize| module::without_fields(self.leaf(used).expect("a name"));
+        let of_unread = effects.of_holes.iter();
+        let of_unread = of_unread.filter(|&&(_, used)| names.contains(name_of(used)));
+        let unread = effects.unread.iter().chain(of_unread.map(|of| &of.0));
+        let unread = unread.filter(|of| codes(of).is_empty());
+        let unread: Vec<usize> = unread.map(|place| place.node).collect();
         let may_act = effects.holes.iter();
-        let may_act = may_act.filter(|of| codes(of).is_empty() && !self.is_unwritten(of.node));
+        let may_act =
+            may_act.filter(|of| codes(of).is_empty() && !meant::is_written(self.tree, of.node));
         let may_act: Vec<usize> = may_act.map(|place| place.node).collect();
         let holes = may_act.iter();
         let mut holes = holes.map(|&hole| top_of(self.tree, hole)).peekable();
         let main = holes.peek().map(|_| self.out.main(self.tree));
         let main = main.unwrap_or_default();
         let is_sent_there = holes.any(|top| main.contains(&top));
+        // An operator that is missing may have an output, but a `send` in it is none of `main` (PORT-32).
+        let headless = effects.headless.iter().filter(|of| codes(of).is_empty());
+        let mut may_show = may_act;
+        may_show.extend(headless.map(|place| place.node));
         for (code, node) in found {
             self.found(code, self.line(node));
         }
@@ -348,7 +373,8 @@ impl Walk<'_, '_> {
                 output.may_come = false;
             }
         }
-        self.out.may_act = may_act;
+        self.out.unsettled = may_show.iter().copied().chain(unread).collect();
+        self.out.may_show = may_show;
         self.out.effects = effects;
     }
 

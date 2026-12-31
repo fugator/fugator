@@ -29,10 +29,23 @@ impl Walk<'_, '_, '_> {
     }
 
     /// `(catch e)`: in each lane `Ok` with the value of the expression, or `Err` with why it has none (FAIL-21).
-    pub(super) fn compute_catch(&self, caught: Key, active: Mask) -> Column {
-        let why: Lacks = (0..active.len())
+    pub(super) fn compute_catch(&mut self, caught: Key, mut active: Mask) -> Column {
+        let mut why: Lacks = (0..active.len())
             .map(|lane| active[lane].then(|| self.lack(caught, lane)).flatten())
             .collect();
+        if self.catches_no_hole {
+            let is_open = |why: &mut Lack| why.unfinished;
+            let open: Lacks = why.iter_mut().map(|why| why.take_if(is_open)).collect();
+            active = active
+                .iter()
+                .zip(&open)
+                .map(|(&on, open)| on && open.is_none())
+                .collect();
+            let none = self.fails_so(open);
+            if !active.contains(&true) {
+                return none;
+            }
+        }
         let mut payloads = Vec::new();
         // No lane has a payload that is not there.
         if let Some(column) = self.column(caught) {

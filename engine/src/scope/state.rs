@@ -52,12 +52,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             [_, target, start, ..] => {
                 self.found("E-FORM-03", self.line(node));
                 self.out.miswritten.insert(node);
+                self.is_not_read(node);
                 (target, Some(start))
             }
         };
         if start.is_none() {
             // It is like a hole, but what it looks back at is read (FIND-12).
             self.found("E-ZUSTAND-02", self.line(node));
+            self.is_not_read(node);
         }
         let looked = self.looks_back_at(target, context);
         match looked {

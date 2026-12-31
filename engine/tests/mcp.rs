@@ -264,12 +264,13 @@ fn a_line_names_what_is_in_a_module() {
     for (tool, of) in [("play", "viertel"), ("swap", "teil")] {
         let (data, _) = given(&mut server, tool, program(of));
         assert!(data.get("kept").is_none(), "{data}");
-        let lines = [format!("k (b-c/{of})"), format!("k ({of})")];
+        // The module of the Control sees it, and `achtel` nobody (ADR-0186).
+        let lines = [&format!("b-c/{of}"), of, "achtel"].map(|name| format!("k ({name})"));
         let lines = lines.each_ref().map(String::as_str);
         let (data, _) = given(&mut server, "send", Json::object([("lines", list(&lines))]));
         let answers = data.get("lines").and_then(Json::items).unwrap();
         let took = answers.iter().map(|of| of.get("took").is_some());
-        assert_eq!(took.collect::<Vec<_>>(), [true, false], "{data}");
+        assert_eq!(took.collect::<Vec<_>>(), [true, true, false], "{data}");
     }
     given(&mut server, "stop", Json::object([]));
 }

@@ -24,7 +24,7 @@ use super::small::{kind_of, small_of};
 use super::{Task, Walk};
 use crate::check::Unfinished;
 use crate::column::{Column, Data};
-use crate::island::SECOND;
+use crate::island::{Lapse, SECOND};
 use crate::kernel::{By, Scalar, Step};
 use crate::port::Owner;
 use crate::scope::{Role, Stay, Target};
@@ -108,8 +108,8 @@ struct OfATick {
     way: Way,
     /// For each node one more than its number among what the way gives, 0 for all others.
     numbers: Vec<u32>,
-    /// `tick-dt` as it was made.
-    length: i128,
+    /// How long the tick was in which it was made.
+    length: Lapse,
     /// Whether something may ask for what a slower part adds up.
     adds_up: bool,
     /// Those of its cells that the walk reads.
@@ -395,7 +395,7 @@ impl Walk<'_, '_, '_> {
                 }
             },
         };
-        let row = match way.length == self.turn.tick_dt() && self.is_the_same_way(&way.way) {
+        let row = match way.length == self.turn.lapse() && self.is_the_same_way(&way.way) {
             true => {
                 let nodes = || way.way.of_the_time();
                 self.compute_these(nodes().map(of_the_top).collect())?;
@@ -688,7 +688,7 @@ impl Walk<'_, '_, '_> {
                     return Ok(OfATick {
                         way,
                         numbers,
-                        length: self.turn.tick_dt(),
+                        length: self.turn.lapse(),
                         adds_up: !self.scoped.slower.is_empty(),
                         shown,
                     });

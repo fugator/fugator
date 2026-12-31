@@ -27,7 +27,7 @@ use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
 use crate::heard::Heard;
-use crate::island::{Clock, Island};
+use crate::island::{Clock, Island, Lapse, Limit};
 use crate::journal::{Answer, Asked, Book, Known, Told};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -210,6 +210,12 @@ impl Output {
         }
     }
 
+    /// Whether it is an output of `main` that something reads and that nothing brings, not even what comes into a hole.
+    pub(crate) fn is_missing(&self) -> bool {
+        let is_brought = self.first.is_some() || self.is_unread || self.may_come;
+        self.owner == Owner::Main && !is_brought
+    }
+
     /// Whether this is a picture that is not as large as those of the camera (DEVICE-35).
     pub(crate) fn has_another_size(&self, value: &Value) -> bool {
         let Some(device::Before::NoPicture(of)) = &self.before else {
@@ -291,11 +297,14 @@ pub(crate) struct Outside {
     pub(crate) misheard: Vec<usize>,
     /// The walk has met a `Venue` that is written as one.
     pub(crate) has_a_venue: bool,
+    /// The outputs that the first `Venue` names, each with its name.
+    pub(crate) of_pictures: Vec<(usize, String)>,
     /// Each `defisland` that the walk has met with its name, also one that is wrong.
     pub(crate) met: Vec<(usize, String)>,
-    /// The islands whose heads have a fault, each with the line of it, and their names: none of them is
-    /// among the islands, and what one reads of it is like a hole.
+    /// The islands whose heads have a fault, each with the line of it: none of them is among the islands.
     pub(crate) faults: Vec<(usize, u32)>,
+    /// The names of these islands, and each name that two islands have (ISLAND-16): what one reads of them is like a
+    /// hole (TYPE-33, FIND-12).
     pub(crate) hidden: HashSet<String>,
     pub(crate) outputs: Vec<Output>,
     /// Each output by who has it and its name; of two the first.
@@ -316,7 +325,7 @@ impl Outside {
         devices.any(|of| of.kind.ports == device::Ports::Midi)
     }
 
-    /// The output `port` of `source`; of two islands with one name the first is meant (ISLAND-16).
+    /// The output `port` of `source`; none of an island that is like a hole ([`Outside::hidden`]).
     pub(crate) fn output(&self, source: &str, port: &str) -> Option<usize> {
         let key = (source.to_string(), port.to_string());
         let device = || self.sources.device(source)?.output(port);
@@ -328,10 +337,7 @@ impl Outside {
     pub(crate) fn add(&mut self, source: &str, output: Output) {
         let key = (source.to_string(), output.name.clone());
         let hidden = match output.owner {
-            Owner::Island(k) => {
-                let is_second = self.islands[..k].iter().any(|i| i.name == source);
-                source == "main" || is_second || self.hidden.contains(source)
-            }
+            Owner::Island(_) => source == "main" || self.hidden.contains(source),
             Owner::Main | Owner::Show | Owner::Device(_) => false,
         };
         if !hidden {
@@ -345,7 +351,7 @@ impl Outside {
         self.sinks.iter().position(|sink| sink.name == name)
     }
 
-    /// Whether the program writes an island of this name as one.
+    /// Whether the program has just one island of this name, and that is written as one.
     pub(crate) fn is_an_island(&self, source: &str) -> bool {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
@@ -380,13 +386,6 @@ impl Outside {
     pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
         let mut outputs = self.outputs.iter();
         outputs.any(|output| output.owner == Owner::Show && output.name == port)
-    }
-
-    /// Whether an island before this one in the program has its name, too. Of the two the model finds the head of the
-    /// first alone wherever it looks for an island by its name.
-    pub(crate) fn is_a_second_one(&self, island: usize) -> bool {
-        let before = &self.islands[..island];
-        before.iter().any(|of| of.name == self.islands[island].name)
     }
 
     /// The last of these expressions in the heads of islands that begins at a node or before it.
@@ -1284,12 +1283,14 @@ pub(crate) struct Turn<'r> {
     /// The number of the run among those of the block (ID-03).
     pub(crate) run: u64,
     pub(crate) clock: Clock,
+    /// The time of the tick that the island computed before, if there was one (ISLAND-27).
+    pub(crate) last: Option<i128>,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
     /// What the island was before the last swap.
     pub(crate) before: &'r Before,
-    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
-    pub(crate) longest: Option<i128>,
+    /// How long its `tick-dt` can be (ISLAND-28).
+    pub(crate) limit: Limit,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: &'r [Option<Declared>],
     pub(crate) post: &'r mut Post,
@@ -1328,9 +1329,10 @@ impl<'r> Turn<'r> {
             since: 0,
             run: 0,
             clock: Clock::SHOW,
+            last: None,
             samples: false,
             before: &Before::Nothing,
-            longest: None,
+            limit: Limit::USUAL,
             elements: &[],
             post,
             by: By::Cpu(Blocks::NONE),
@@ -1341,9 +1343,9 @@ impl<'r> Turn<'r> {
 }
 
 impl Turn<'_> {
-    /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
-    pub(crate) fn tick_dt(&self) -> i128 {
-        self.clock.tick_dt(self.k, self.longest)
+    /// The time that ends with this tick of the island (ISLAND-27, ISLAND-28).
+    pub(crate) fn lapse(&self) -> Lapse {
+        self.clock.lapse(self.k, self.last, self.limit)
     }
 
     /// The island as it reads.
@@ -1646,7 +1648,8 @@ impl Turn<'_> {
                 },
             };
             let is_seen = match &self.elements[output] {
-                None => false,
+                // What `main` sends has the type of its output, also where a hole leaves that open.
+                None => of.owner == Owner::Main,
                 // Which type a Control without a `:default` has, no rule says (#388), and one of a script may
                 // have another.
                 Some(element) => {
@@ -1721,7 +1724,8 @@ impl Turn<'_> {
     }
 
     /// A start value is computed at every read (PORT-40) and has the type of its port (PORT-17). An output of
-    /// `main` carries only values without parts, and a Control without a `:default` any.
+    /// `main` carries only values without parts, unless only a hole may bring it: then nothing is sent there yet, and the
+    /// start value says what it is. A Control without a `:default` takes any.
     pub(crate) fn begins_with(
         &self,
         scoped: &Scoped,
@@ -1745,7 +1749,8 @@ impl Turn<'_> {
                     let value = start.value(lane);
                     match of.owner {
                         Owner::Main => {
-                            element.is_plain() && element.is_type_of(&value, &scoped.types)
+                            of.may_come
+                                || element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
                         Owner::Show if is_a_control => {
                             element.is_type_of_any(&value, &scoped.types)
@@ -1761,8 +1766,7 @@ impl Turn<'_> {
         };
         match &self.elements[output] {
             Some(element) if takes(element) => Ok(()),
-            None if of.owner == Owner::Show && of.first.is_none() => Ok(()),
-            // Nothing is sent there yet.
+            None if of.owner == Owner::Show && (of.first.is_none() || !holds_none) => Ok(()),
             None if of.may_come || of.is_unread => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
         }

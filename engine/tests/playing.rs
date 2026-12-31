@@ -761,8 +761,8 @@ fn a_line_that_waits_as_the_program_begins_says_that_a_device_is_there() {
     }
 }
 
-/// A line that someone types calls what a module defines by the name of that module, whichever is the last one, and
-/// the recording gives the same again (ZS-10).
+/// A line that someone types calls what a module defines by the name of that module, whichever is the last one, or as the
+/// module of the Control does (ADR-0186), and the recording gives the same again (ZS-10).
 #[test]
 fn the_command_reads_a_line_with_the_names_of_the_modules() {
     let folder = folder("modules");
@@ -782,7 +782,7 @@ fn the_command_reads_a_line_with_the_names_of_the_modules() {
     let args = ["play", &show, &b, &c, "--ticks", "10", "--record", record];
     let played = fugator(
         &args,
-        "k (b/viertel)\nk (viertel)\nk (+ (show/halb) (b/viertel))\n",
+        "k (b/viertel)\nk (viertel)\nk (achtel)\nk (+ (show/halb) (b/viertel))\n",
     );
     assert!(played.status.success(), "{played:?}");
     let told = text(&played.stderr);

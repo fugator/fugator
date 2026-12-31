@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use super::Checker;
@@ -52,6 +53,12 @@ enum Shown {
     /// A hole stands for it: it may come to be any (FIND-17).
     Open,
     Made(First, Rc<[Shown]>),
+    /// Each of these may be it: what an `if` or a `match` gives is the same in two branches only once a hole in them is
+    /// filled so.
+    Either(Rc<[Shown]>),
+    /// What a parameter of an operator gets that only a call in a hole will show, asked for these fields and for the value
+    /// itself or its size: any, but none with this one in it, and none of what the operator itself keeps (FIND-17).
+    Given(usize, Rc<(Vec<String>, bool)>),
 }
 
 /// What tells it from another with the same parts.
@@ -63,8 +70,10 @@ enum First {
     Reading(String),
     /// What this node gives, reached by these calls from the inside out, and no other place.
     At(Vec<usize>),
-    /// The cell of this name, whose form was reached so.
-    Cell(Vec<usize>, String),
+    /// The cell of this name, whose form was reached so, or that of a field of it where only a hole will say which name.
+    Cell(Vec<usize>, Option<String>),
+    /// Each of these may be it: a `prev` looks back at a hole, for which each name around it may stand (FIND-17).
+    AnyOf(Rc<[First]>),
     /// What this binding has.
     Bound(usize),
     /// What the program defines by this name: a record, a case or a method.
@@ -76,6 +85,53 @@ enum First {
 impl Shown {
     fn text(text: &str) -> Shown {
         Shown::Made(First::Text(text.into()), Rc::new([]))
+    }
+
+    /// What it may be.
+    fn may_be(&self) -> &[Shown] {
+        match self {
+            Shown::Either(each) => each,
+            _ => std::slice::from_ref(self),
+        }
+    }
+}
+
+impl First {
+    /// What it may be.
+    fn may_be(&self) -> &[First] {
+        match self {
+            First::AnyOf(each) => each,
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    /// What it and the other one say where they are the same, or may be once the holes are filled.
+    fn and(&self, other: &First) -> Option<First> {
+        match (self, other) {
+            (First::AnyOf(_), _) | (_, First::AnyOf(_)) => {
+                let each = self.may_be().iter();
+                let both = each.flat_map(|of| other.may_be().iter().filter_map(|it| of.and(it)));
+                let both: Rc<[First]> = both.collect();
+                (!both.is_empty()).then_some(First::AnyOf(both))
+            }
+            // Which field of the name it is only the hole says.
+            (First::Cell(place, name), First::Cell(at, None)) if place == at => {
+                Some(First::Cell(at.clone(), name.clone()))
+            }
+            (First::Cell(place, None), First::Cell(at, _)) if place == at => Some(other.clone()),
+            _ => (self == other).then(|| self.clone()),
+        }
+    }
+
+    /// Whether it is something that lies in these nodes, such as a state there.
+    fn is_made_in(&self, inside: &Range<usize>) -> bool {
+        match self {
+            First::At(places) | First::Cell(places, _) => {
+                places.iter().any(|place| inside.contains(place))
+            }
+            First::Again(node) => inside.contains(node),
+            _ => false,
+        }
     }
 }
 
@@ -92,12 +148,13 @@ struct Arg<'a> {
 }
 
 /// What is given at a place: what the last call on the way there gives the parameters, by their bindings; the operator that
-/// it runs, with the places of the calls that lead to it; what is given where that call stands; and what the names that a
-/// `let` binds stand for there.
+/// it runs, with the places of the calls that lead to it; or the operator that only a hole may call; what is given where
+/// that call stands; and what the names that a `let` binds stand for there.
 #[derive(Default)]
 struct Given<'a> {
     args: Vec<(usize, Rc<Arg<'a>>)>,
     places: Option<(usize, Rc<[usize]>)>,
+    by_a_hole: Option<usize>,
     outer: Option<Rc<Given<'a>>>,
     known: Known<'a>,
 }
@@ -111,6 +168,11 @@ impl<'a> Given<'a> {
     fn arg(&self, binding: usize) -> Option<&Rc<Arg<'a>>> {
         let mut args = self.all().flat_map(|given| given.args.iter().rev());
         args.find(|(of, _)| *of == binding).map(|(_, arg)| arg)
+    }
+
+    /// Whether only a call in a hole will give something to the parameters of this operator here.
+    fn is_by_a_hole(&self, operator: usize) -> bool {
+        self.all().any(|given| given.by_a_hole == Some(operator))
     }
 
     fn places_of(&self, operator: usize) -> &[usize] {
@@ -151,9 +213,8 @@ struct Sizes<'c, 't, 'a> {
     islands: Vec<&'a str>,
     /// The names of the records, the cases and the methods that the program defines.
     defined: HashSet<&'a str>,
-    /// Those of the operators that are not written as they must be, and whether one of these was met.
-    broken: HashSet<&'a str>,
-    is_misread: bool,
+    /// The operators and the methods to which a name leads.
+    named: HashSet<usize>,
     looked_at: usize,
     /// Of how many expressions one inside the other the size is asked just now.
     deep: usize,
@@ -165,9 +226,6 @@ pub(super) struct Loose {
     pub(super) calls: Vec<usize>,
     /// There is too much to look at to say it of all of them.
     pub(super) is_large: bool,
-    /// The model takes the name of an operator that is not written as it must be for one that gives another value in each
-    /// tick, though each use of it is like a hole (FIND-12).
-    pub(super) is_misread: bool,
 }
 
 /// The names that the definitions of types and of interfaces give. A `defrecord` gives its name wherever it stands, also
@@ -225,7 +283,6 @@ impl Checker<'_, '_> {
         sites.retain(|&id| sizes.is_loose(id));
         Loose {
             is_large: sizes.is_large(),
-            is_misread: sizes.is_misread,
             calls: sites,
         }
     }
@@ -247,18 +304,11 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let islands = tree.tops().iter();
         let islands = islands.filter(|&&top| tree.head(top) == Some("defisland"));
         let islands = islands.filter_map(|&top| tree.leaf(*tree.children(top).get(1)?));
-        // Of several operators with one name it means the first, also beside a type or a method of that name.
-        let mut operators = HashMap::new();
-        for &top in tree.tops() {
-            let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
-            if let (Some("defop"), Some(name)) = (tree.head(top), name) {
-                operators.entry(name).or_insert(top);
-            }
-        }
-        let mut defined = defined(tree);
-        defined.retain(|name| !operators.contains_key(name));
-        let is_broken = |top: usize| !matches!(scoped.roles[top], Role::Defop(_));
-        let broken = operators.iter().filter(|(_, top)| is_broken(**top));
+        let names = (0..scoped.roles.len()).filter(|&node| {
+            let is_a_name = matches!(scoped.roles[node], Role::Call { .. } | Role::Bare { .. });
+            is_a_name || scoped.mixes(tree, node)
+        });
+        let named = names.flat_map(|node| checker.ways.leads(scoped, node));
         let mut sizes = Sizes {
             checker,
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
@@ -268,9 +318,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             is_its_own: Vec::new(),
             is_reading: Vec::new(),
             islands: islands.collect(),
-            defined,
-            broken: broken.map(|(name, _)| *name).collect(),
-            is_misread: false,
+            defined: defined(tree),
+            named: named.collect(),
             looked_at: 0,
             deep: 0,
         };
@@ -306,18 +355,13 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     }
 
     /// These nodes, and each call and each bare name of an operator with one of them in its body; that of a `fn` stands
-    /// in the text its name stands for. So does one whose name has another definition, too.
+    /// in the text its name stands for.
     fn reaching(&self, nodes: impl Iterator<Item = usize>) -> Vec<bool> {
         let scoped = self.checker.scoped;
         let mut names: HashMap<usize, Vec<usize>> = HashMap::new();
         for (node, role) in scoped.roles.iter().enumerate() {
-            let named = match role {
-                Role::Bare { defop, .. } => std::slice::from_ref(defop),
-                Role::Hole { .. } => scoped.followed_by_the_model(node),
-                _ => &[],
-            };
-            for &defop in named {
-                let function = scoped.defops[defop].node;
+            if let Role::Bare { defop, .. } = role {
+                let function = scoped.defops[*defop].node;
                 names.entry(function).or_default().push(node);
             }
         }
@@ -400,6 +444,22 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let Some(function) = around.filter(|_| !self.is_large()) else {
             return vec![Rc::default()];
         };
+        // Of what an operator gets that no name leads to yet, but a hole may, the text says nothing.
+        let is_an_operator = matches!(self.checker.scoped.roles[function], Role::Defop(_));
+        if is_an_operator
+            && !self.named.contains(&function)
+            && self.is_called_by_holes(function, seen)
+        {
+            let outer = self.ways_to(function, seen).into_iter();
+            let ways = outer.map(|outer| {
+                Rc::new(Given {
+                    by_a_hole: Some(function),
+                    outer: Some(outer),
+                    ..Given::default()
+                })
+            });
+            return ways.collect();
+        }
         let mut ways = Vec::new();
         seen.push(function);
         for call in self.calls_of(function) {
@@ -419,6 +479,39 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
     }
 
+    /// Whether only a hole may call this operator, also through these functions (FIND-17).
+    fn is_called_by_holes(&self, function: usize, through: &[usize]) -> bool {
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        self.checker
+            .meant
+            .is_called_by_holes(tree, scoped, function, through)
+    }
+
+    /// Whether a hole leaves open which instance the call of a method takes (HOLE-03).
+    fn is_left_open(&self, call: usize) -> bool {
+        let named = self.checker.named_by(call);
+        named.is_some_and(|name| self.checker.ways.is_left_open(name))
+    }
+
+    /// The functions that this call may run, in groups of which one runs in any case.
+    fn groups_run(&self, call: usize) -> Vec<Vec<usize>> {
+        let checker = self.checker;
+        match checker.named_by(call).filter(|_| self.is_left_open(call)) {
+            Some(name) => {
+                let groups = checker.ways.alternatives(checker.scoped, name).into_iter();
+                groups
+                    .map(|group| group.into_iter().flatten().collect())
+                    .collect()
+            }
+            None => checker
+                .meant
+                .by(call)
+                .iter()
+                .map(|&form| vec![form])
+                .collect(),
+        }
+    }
+
     /// What this call gives the parameters of the function that it runs, beside what is given where it stands.
     fn given_by(
         &self,
@@ -432,10 +525,17 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         // What a `fn` reads it reads at its own place, whoever calls it (FN-20).
         let is_an_operator = matches!(scoped.roles[function], Role::Defop(_));
         let places = is_an_operator.then(|| (function, self.place_in(call, outer).into()));
-        for &node in &tree.children(call)[1..] {
+        let runs_it = self.checker.meant.by(call).contains(&function);
+        for (k, &node) in tree.children(call)[1..].iter().enumerate() {
             let given = self.checker.meant.given_to(tree, scoped, call, node);
             let given = given.into_iter().filter(|&(of, _)| of == function);
-            for (_, number) in given {
+            // To one of the methods between which a hole leaves the choice goes what stands at its place.
+            let left = if runs_it {
+                None
+            } else {
+                scoped.number_in_method(tree, function, k)
+            };
+            for number in given.map(|(_, number)| number).chain(left) {
                 let param = scoped.params_of(function).get(number);
                 if let Some(&binding) = param.and_then(|param| self.bindings.get(param)) {
                     let arg = Arg {
@@ -451,6 +551,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         Rc::new(Given {
             args,
             places,
+            by_a_hole: None,
             outer: Some(outer.clone()),
             known: RefCell::default(),
         })
@@ -479,9 +580,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let tree = self.checker.tree;
         let parts = tree.children(node);
         // Of an operator that is not chosen yet the text says nothing either.
-        let is_not_chosen = tree.bracket(node) == Some("(")
-            && parts.first().is_some_and(|&head| tree.is_blank(head));
-        if tree.is_blank(node) || is_not_chosen || self.is_large() {
+        let is_not_chosen = self.checker.meant.is_not_chosen(node);
+        if is_not_chosen || asked.whole && self.is_left_open(node) || self.is_large() {
             return Shown::Open;
         }
         let is_known = seen.contains(&node);
@@ -554,9 +654,6 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 let found = branches.iter().filter_map(of);
                 let found = found.map(|branch| self.shown(branch, given, seen, asked));
                 let found: Vec<Shown> = found.collect();
-                if !self.are_unlike(&found) {
-                    return self.either(found);
-                }
                 let mut parts = self.values(&[value], given, seen);
                 if head == "match" {
                     let patterns = branches.iter().map(|&branch| {
@@ -565,8 +662,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                     });
                     parts.extend(patterns);
                 }
-                parts.extend(found);
-                return Shown::Made(First::Text(head.into()), parts.into());
+                return self.one_of(found, |found| {
+                    parts.extend(found);
+                    Shown::Made(First::Text(head.into()), parts.into())
+                });
             }
             _ => {}
         }
@@ -575,11 +674,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 tree.leaf(word).and_then(|word| word.strip_prefix(':')) == Some(field)
             };
             let value = args.windows(2).rev().find(|pair| is_it(pair[0]));
-            let builds = match scoped.roles[node] {
-                Role::Record { .. } => true,
-                Role::Hole { .. } => scoped.is_named_like_a_record(tree, node),
-                _ => head == Some("with"),
-            };
+            let builds = matches!(scoped.roles[node], Role::Record { .. }) || head == Some("with");
             if let Some(pair) = value.filter(|_| builds) {
                 let asked = Asked {
                     fields: further,
@@ -611,20 +706,25 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             _ => {}
         }
         if !asked.whole {
-            let runs = self.checker.meant.by(node).to_vec();
-            if !runs.is_empty() {
-                let found = runs.into_iter().filter_map(|function| {
-                    // What it gets stands outside of the call.
-                    let outside = seen[..seen.len() - 1].to_vec();
-                    let given = self.given_by(node, function, given, &outside);
-                    let last = *tree.children(function).last()?;
-                    Some(self.shown(last, &given, seen, asked))
-                });
-                let found: Vec<Shown> = found.collect();
-                return match self.are_unlike(&found) {
-                    true => self.made(there(self), asked, Vec::new()),
-                    false => self.either(found),
-                };
+            let groups = self.groups_run(node);
+            if !groups.is_empty() {
+                let mut found = Vec::new();
+                for group in groups {
+                    let sizes = group.iter().filter_map(|&function| {
+                        // What it gets stands outside of the call.
+                        let outside = seen[..seen.len() - 1].to_vec();
+                        let given = self.given_by(node, function, given, &outside);
+                        let last = *tree.children(function).last()?;
+                        Some(self.shown(last, &given, seen, asked))
+                    });
+                    let mut sizes: Vec<Shown> = sizes.collect();
+                    found.push(match sizes.len() {
+                        1 => sizes.remove(0),
+                        _ => self.each_of(sizes),
+                    });
+                }
+                let there = self.made(there(self), asked, Vec::new());
+                return self.one_of(found, |_| there);
             }
             let rasters = self.checker.lifted_there(node);
             if let Some(&first) = rasters.first()
@@ -709,8 +809,8 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             let is_other = |&of: &usize| matches!(scoped.roles[of], Role::Other);
             let is_met = !is_other(&node) || !tree.parent(node).is_some_and(|up| is_other(&up));
             let name = text.split('.').next().filter(|_| is_met);
-            if name.is_some_and(|name| self.broken.contains(name)) {
-                self.is_misread = true;
+            // A case behind an `is` that is like a hole says nothing (FIND-17).
+            if name.is_some_and(|name| scoped.like_holes.contains_key(name)) {
                 return Shown::Open;
             }
             let first = match name {
@@ -730,6 +830,10 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             return shown;
         }
         let of = &scoped.bindings[binding];
+        if given.is_by_a_hole(of.form()) {
+            let fields = fields.iter().map(|&field| field.to_string());
+            return Shown::Given(binding, Rc::new((fields.collect(), asked.whole)));
+        }
         if scoped.roles[of.form()].is_let() {
             // What a name stands for is looked at once.
             let key = (of.expression, fields.clone(), asked.whole);
@@ -770,19 +874,43 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
     }
 
-    /// The cell of the `prev` here, which looks back at this.
+    /// The cell of the `prev` here, which looks back at this: of a hole that of each name around it, and of a field of it.
     fn cell(&self, node: usize, target: usize, given: &Given<'a>) -> First {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let Some(&binding) = self.used.get(&target) else {
-            return First::At(self.place_in(node, given));
-        };
+        if tree.is_blank(target) {
+            let bindings = scoped.bindings.iter().enumerate();
+            let around =
+                bindings.filter(|(_, of)| (of.form()..scoped.ends[of.form()]).contains(&node));
+            let cells = around.flat_map(|(binding, of)| {
+                let name = tree.leaf(of.name).map(str::to_string);
+                [name, None].map(|name| self.cell_of(binding, name, given))
+            });
+            let mut each: Vec<First> = Vec::new();
+            for cell in cells {
+                if !each.contains(&cell) {
+                    each.push(cell);
+                }
+            }
+            if !each.is_empty() {
+                return First::AnyOf(each.into());
+            }
+        }
+        match self.used.get(&target) {
+            Some(&binding) => self.cell_of(binding, Some(tree.text(target)), given),
+            None => First::At(self.place_in(node, given)),
+        }
+    }
+
+    /// The cell of what this binding has, or of a field of it.
+    fn cell_of(&self, binding: usize, name: Option<String>, given: &Given<'a>) -> First {
+        let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let of = &scoped.bindings[binding];
-        let (place, name) = (self.place_in(of.form(), given), tree.text(target));
+        let place = self.place_in(of.form(), given);
         let is_let = scoped.roles[of.form()].is_let();
         let is_a_number = tree.leaf(of.expression).is_some() && tree.name(of.expression).is_none();
         match is_let && is_a_number {
             // It looks back on a number, which stays (RASTER-58).
-            true => First::Text(format!("{place:?} {name}")),
+            true => First::Text(format!("{place:?} {name:?}")),
             false => First::Cell(place, name),
         }
     }
@@ -796,14 +924,126 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     /// Whether the two are the same, or may be once the holes are filled.
     fn may_agree(&mut self, a: &Shown, b: &Shown) -> bool {
         self.looked_at += 1;
-        let (Shown::Made(a, of_a), Shown::Made(b, of_b)) = (a, b) else {
-            return true;
-        };
-        if self.is_large() || a == b && Rc::ptr_eq(of_a, of_b) {
+        if self.is_large() {
             return true;
         }
-        let mut pairs = of_a.iter().zip(of_b.iter());
-        a == b && of_a.len() == of_b.len() && pairs.all(|(a, b)| self.may_agree(a, b))
+        match (a, b) {
+            (Shown::Open, _) | (_, Shown::Open) => true,
+            (Shown::Either(..), _) | (_, Shown::Either(..)) => {
+                let mut each = a.may_be().iter();
+                each.any(|a| b.may_be().iter().any(|b| self.may_agree(a, b)))
+            }
+            (Shown::Given(..), Shown::Given(..)) => true,
+            (given @ Shown::Given(binding, _), other)
+            | (other, given @ Shown::Given(binding, _)) => {
+                let scoped = self.checker.scoped;
+                let operator = scoped.bindings[*binding].form();
+                !self.has_part(other, given)
+                    && !self.is_made_in(other, operator..scoped.ends[operator])
+            }
+            (Shown::Made(a, of_a), Shown::Made(b, of_b)) => {
+                if a == b && Rc::ptr_eq(of_a, of_b) {
+                    return true;
+                }
+                let mut pairs = of_a.iter().zip(of_b.iter());
+                a.and(b).is_some()
+                    && of_a.len() == of_b.len()
+                    && pairs.all(|(a, b)| self.may_agree(a, b))
+            }
+        }
+    }
+
+    /// Whether this one is the size, or a part of it.
+    fn has_part(&mut self, size: &Shown, given: &Shown) -> bool {
+        self.looked_at += 1;
+        match (size, given) {
+            (Shown::Given(a, asked), Shown::Given(b, by)) => a == b && asked == by,
+            (Shown::Made(_, parts), _) => {
+                self.is_large() || parts.iter().any(|part| self.has_part(part, given))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether something that lies in these nodes, such as a state there, is a part of this size.
+    fn is_made_in(&mut self, size: &Shown, inside: Range<usize>) -> bool {
+        self.looked_at += 1;
+        let Shown::Made(first, parts) = size else {
+            return false;
+        };
+        let is_first = match first {
+            First::Bound(binding) => {
+                inside.contains(&self.checker.scoped.bindings[*binding].form())
+            }
+            _ => first.is_made_in(&inside),
+        };
+        let mut parts = parts.iter();
+        is_first || self.is_large() || parts.any(|part| self.is_made_in(part, inside.clone()))
+    }
+
+    /// Whether no hole says anything of this size.
+    fn has_no_hole(&mut self, size: &Shown) -> bool {
+        self.looked_at += 1;
+        match size {
+            Shown::Made(First::AnyOf(_), _) => false,
+            Shown::Made(_, parts) => {
+                self.is_large() || parts.iter().all(|part| self.has_no_hole(part))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the two say the same.
+    fn is_the_same(&mut self, a: &Shown, b: &Shown) -> bool {
+        self.looked_at += 1;
+        if self.is_large() {
+            return true;
+        }
+        let mut in_pairs = |a: &Rc<[Shown]>, b: &Rc<[Shown]>| {
+            let mut pairs = a.iter().zip(b.iter());
+            let are_as_many = a.len() == b.len();
+            Rc::ptr_eq(a, b) || are_as_many && pairs.all(|(a, b)| self.is_the_same(a, b))
+        };
+        match (a, b) {
+            (Shown::Open, Shown::Open) => true,
+            (Shown::Made(a, of_a), Shown::Made(b, of_b)) => a == b && in_pairs(of_a, of_b),
+            (Shown::Either(a), Shown::Either(b)) => in_pairs(a, b),
+            (Shown::Given(..), Shown::Given(..)) => self.has_part(a, b),
+            _ => false,
+        }
+    }
+
+    /// Each of these, once.
+    fn each_of(&mut self, sizes: impl IntoIterator<Item = Shown>) -> Shown {
+        let mut each: Vec<Shown> = Vec::new();
+        for size in sizes {
+            for one in size.may_be() {
+                if !each.iter().any(|of| self.is_the_same(of, one)) {
+                    each.push(one.clone());
+                }
+            }
+        }
+        Shown::Either(each.into())
+    }
+
+    /// What one of these gives, of which nobody knows which: what they say together where they are the same, or this other
+    /// thing. Where only what comes into a hole says it, it may be both.
+    fn one_of(&mut self, found: Vec<Shown>, otherwise: impl FnOnce(Vec<Shown>) -> Shown) -> Shown {
+        // What a part of it may be is not said twice: a chain of them would never end.
+        let parts = found.iter().map(|size| match size {
+            Shown::Either(_) => Shown::Open,
+            _ => size.clone(),
+        });
+        let said = otherwise(parts.collect());
+        if self.are_unlike(&found) {
+            return said;
+        }
+        let is_sure = found.iter().all(|size| self.has_no_hole(size));
+        let same = self.either(found);
+        match is_sure {
+            true => same,
+            false => self.each_of([same, said]),
+        }
     }
 
     /// What at least one of these sizes says, which may be the same.
@@ -815,16 +1055,29 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     fn either_of(&mut self, a: &Shown, b: &Shown) -> Shown {
         self.looked_at += 1;
         match (a, b) {
+            (Shown::Either(..), _) | (_, Shown::Either(..)) => {
+                let mut both = Vec::new();
+                for a in a.may_be() {
+                    for b in b.may_be() {
+                        if self.may_agree(a, b) && !self.is_large() {
+                            both.push(self.either_of(a, b));
+                        }
+                    }
+                }
+                self.each_of(both)
+            }
             (Shown::Open, known) | (known, Shown::Open) => known.clone(),
+            (known, Shown::Given(..)) | (Shown::Given(..), known) => known.clone(),
             (Shown::Made(_, of_a), Shown::Made(_, of_b))
                 if self.is_large() || Rc::ptr_eq(of_a, of_b) =>
             {
                 a.clone()
             }
-            (Shown::Made(first, of_a), Shown::Made(_, of_b)) => {
+            (Shown::Made(first, of_a), Shown::Made(other, of_b)) => {
                 let pairs = of_a.iter().zip(of_b.iter());
                 let parts = pairs.map(|(a, b)| self.either_of(a, b));
-                Shown::Made(first.clone(), parts.collect())
+                let parts = parts.collect();
+                Shown::Made(first.and(other).unwrap_or_else(|| first.clone()), parts)
             }
         }
     }
@@ -833,11 +1086,13 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
     fn is_settled(&mut self, size: &Shown) -> bool {
         self.looked_at += 1;
         match size {
-            Shown::Open => true,
-            Shown::Made(First::Text(_), parts) => {
-                self.is_large() || parts.iter().all(|part| self.is_settled(part))
+            Shown::Open | Shown::Given(..) => true,
+            Shown::Either(each) => self.is_large() || each.iter().any(|size| self.is_settled(size)),
+            Shown::Made(first, parts) => {
+                let mut first = first.may_be().iter();
+                first.any(|first| matches!(first, First::Text(_)))
+                    && (self.is_large() || parts.iter().all(|part| self.is_settled(part)))
             }
-            Shown::Made(..) => false,
         }
     }
 }

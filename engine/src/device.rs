@@ -695,6 +695,8 @@ pub(crate) struct Sink {
     pub(crate) shows: Shows,
     /// What stands behind `:fallback` at a picture or a lamp.
     pub(crate) fallback: Option<usize>,
+    /// What stands behind `:rate` at a picture (LAG-22).
+    pub(crate) rate: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

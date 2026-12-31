@@ -161,6 +161,7 @@ use crate::column::{Column, Data, Mask, Pools};
 use crate::drawing::A_SECOND;
 use crate::effect::{Goal, SIGNATURES};
 use crate::half::in_format;
+use crate::island::Lapse;
 use crate::kernel::By;
 use crate::library::{Generic, Head};
 use crate::op::Op;
@@ -316,7 +317,7 @@ struct Walk<'t, 'a, 'r> {
     since: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that is active, the show time since its last run in each lane, which is
     /// `tick-dt` in its body (EVERY-07).
-    lengths: BTreeMap<Key, Vec<i128>>,
+    lapses: BTreeMap<Key, Vec<Lapse>>,
     /// For a call of function values, or an operation that calls them, its instances.
     applied: BTreeMap<Key, Vec<Applied>>,
     /// The instances of the steps that are over, in which a function stands that they gave.
@@ -390,6 +391,8 @@ struct Walk<'t, 'a, 'r> {
     comes_first: BTreeMap<Key, Vec<Task>>,
     /// Whether what has not changed since it was computed stands.
     lets_stand: bool,
+    /// Whether a `catch` has no value either whose expression needs a hole ([`as_the_checker`]).
+    catches_no_hole: bool,
     /// The expressions that may stand and are begun.
     opens: Opens,
     /// How many steps it took beside the others to compare what these have read.
@@ -488,6 +491,25 @@ pub(crate) fn alone(
     Ok(value.expect("it has one expression"))
 }
 
+/// The same as the checker computes it, which does not know what a `catch` gives whose expression needs a hole: what comes
+/// there may heal what fails (FIND-17).
+pub(crate) fn as_the_checker(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    typed: &Typed,
+    node: usize,
+) -> Alone {
+    let post = &mut Post::new(tree, scoped, 0)?;
+    let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
+    let mut walk = Walk::new(tree, scoped, typed, &mut cells, &mut turn);
+    walk.catches_no_hole = true;
+    walk.walk(&[node])?;
+    Ok(match walk.lack((TOP, node), 0) {
+        Some(lack) => Err(lack),
+        None => Ok(walk.computed((TOP, node)).value(0)),
+    })
+}
+
 /// The value of an expression or what it lacks, or the reason to stop at it.
 pub(crate) type Alone = Result<Result<Value, Lack>, &'static str>;
 
@@ -563,7 +585,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             shares: BTreeMap::new(),
             entering: BTreeMap::new(),
             since: BTreeMap::new(),
-            lengths: BTreeMap::new(),
+            lapses: BTreeMap::new(),
             applied: BTreeMap::new(),
             outlived: BTreeMap::new(),
             loops: BTreeMap::new(),
@@ -596,6 +618,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             left_open: Vec::new(),
             comes_first: BTreeMap::new(),
             lets_stand,
+            catches_no_hole: false,
             opens: Opens::default(),
             looks: 0,
             ahead: None,

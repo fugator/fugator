@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Context, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
+use crate::part::NEVER_WAITS;
 use crate::read::Tree;
 
 /// A waiting step (STEP-02): `wait`, `wait-for` or `stay`.
@@ -283,7 +284,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             return;
         }
         let holding = out.holding_sequences(tree);
-        let waits = out.surely_waiting(tree);
+        let waits = out.waiting(tree, true);
+        let may_wait = out.waiting(tree, false);
+        let mut endless = Vec::new();
         for sequence in &out.sequences.all {
             let mut names = HashSet::new();
             // Where each expression stands that a step-wise `let` binds, and where such a `let` binds a name last: the
@@ -300,10 +303,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                             found.push(("E-NAME-02", name));
                         }
                     }
-                    (Role::Repeat { steps, .. }, What::Through) => {
+                    (Role::Repeat { steps, times }, What::Through) => {
                         // STEP-25.
                         if !steps.iter().any(|step| waits[step]) {
                             found.push(("E-ABLAUF-02", node));
+                        } else if times.is_none() && !steps.iter().any(|step| may_wait[step]) {
+                            // The model does not see it, and such a tick never ends (#1226).
+                            endless.push(node);
                         }
                     }
                     (Role::Body { bound: of, .. }, What::Through) if !of.is_empty() => {
@@ -338,6 +344,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for (code, node) in found {
             self.found(code, self.line(node));
+        }
+        for node in endless {
+            self.open_at(node, NEVER_WAITS);
         }
     }
 
@@ -646,11 +655,19 @@ impl Scoped {
         holding
     }
 
-    /// For each step whether a waiting step stands on every way through it (STEP-25).
-    fn surely_waiting(&self, tree: &Tree<'_>) -> HashMap<usize, bool> {
+    /// For each step whether a waiting step stands on every way through it (STEP-25). The model asks no further where one
+    /// way has a hole (`as_the_model`); else it holds only where the sequence stays on every way as the program stands, as
+    /// it does before a hole, but not at one that a `let` binds in an action.
+    fn waiting(&self, tree: &Tree<'_>, as_the_model: bool) -> HashMap<usize, bool> {
         // Where the checker cannot say it, nothing is missing; and a sequence that is met again on the way brings
         // nothing that is missing either.
+        let is_bound = |node: usize| {
+            let form = tree.parent(node).map(|form| &self.roles[form]);
+            matches!(form, Some(Role::Other))
+        };
         self.on_every_way(tree, true, |node, what, of_sequence| match what {
+            What::Unknown if !as_the_model && self.ways(tree, node).is_some() => None,
+            What::Asked if !as_the_model && tree.is_blank(node) && is_bound(node) => Some(false),
             What::Waits | What::Unknown => Some(true),
             What::Lasts(sequence) => Some(of_sequence(sequence)),
             What::Acts => Some(false),
