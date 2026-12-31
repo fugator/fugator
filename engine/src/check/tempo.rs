@@ -32,12 +32,9 @@ const FADED_ON: [&str; 4] = ["*", "+", "max", "min"];
 const FADED_ON_FIRST: [&str; 3] = ["-", "/", "clamp"];
 
 /// To how many places, each with its calls, the engine follows these numbers and what stands beside them, and how many names
-/// and calls it looks at there; and so many more of each for a node of the program.
-const MOST_PLACES: usize = 1 << 16;
-const MOST_LOOKS: usize = 1 << 20;
-const FOR_A_NODE: usize = 1 << 4;
-/// How many expressions it looks at behind all that a `prev` looks back at.
-const MOST_BEHIND: usize = 1 << 25;
+/// and calls it looks at there: a check takes a few seconds for so many.
+const MOST_PLACES: usize = 1 << 22;
+const MOST_LOOKS: usize = 1 << 24;
 
 /// The calls by which a value has gone into the bodies around it, from the outside in.
 type Calls = Vec<usize>;
@@ -70,32 +67,10 @@ struct Following<'s, 'a> {
     /// has its value from.
     places: usize,
     looks: usize,
-    behind: usize,
-    /// What it has found out about expressions: whether they compute with the time that a tick takes, and that nothing
+    /// What it has found out about expressions: whether they compute with the time that a tick takes, and whether something
     /// changes in them.
     by_the_time: HashMap<At, bool>,
-    standing: HashSet<At>,
-}
-
-/// Some nodes and all that stands in them: the first of each and the one behind its last, none in another.
-struct Within(Vec<(usize, usize)>);
-
-impl Within {
-    fn new(mut parts: Vec<(usize, usize)>) -> Within {
-        parts.sort_unstable_by_key(|&(first, end)| (first, std::cmp::Reverse(end)));
-        let mut last = 0;
-        parts.retain(|&(_, end)| {
-            let is_another = end > last;
-            last = last.max(end);
-            is_another
-        });
-        Within(parts)
-    }
-
-    fn holds(&self, node: usize) -> bool {
-        let next = self.0.partition_point(|&(first, _)| first <= node);
-        next.checked_sub(1).is_some_and(|k| node < self.0[k].1)
-    }
+    is_changing: HashMap<At, bool>,
 }
 
 /// Where a node reads something from.
@@ -125,8 +100,7 @@ fn entered(calls: &Calls, call: usize) -> Calls {
 
 impl<'s, 'a> Following<'s, 'a> {
     fn new(tree: &'s Tree<'a>, scoped: &'s Scoped, meant: &'s Meant) -> Following<'s, 'a> {
-        let nodes_in_all = scoped.roles.len();
-        let nodes = 0..nodes_in_all;
+        let nodes = 0..scoped.roles.len();
         let is_changing = |&node: &usize| {
             let form = scoped.form_at(tree, node);
             form.is_some_and(|form| CHANGING.contains(&form))
@@ -184,11 +158,10 @@ impl<'s, 'a> Following<'s, 'a> {
             changing: nodes.clone().filter(is_changing).collect(),
             reaching,
             timed: nodes.filter(is_timed).collect(),
-            places: MOST_PLACES + FOR_A_NODE * nodes_in_all,
-            looks: MOST_LOOKS + FOR_A_NODE * nodes_in_all,
-            behind: MOST_BEHIND,
+            places: MOST_PLACES,
+            looks: MOST_LOOKS,
             by_the_time: HashMap::new(),
-            standing: HashSet::new(),
+            is_changing: HashMap::new(),
         }
     }
 
@@ -222,65 +195,139 @@ impl<'s, 'a> Following<'s, 'a> {
         place: usize,
         calls: &Calls,
     ) -> Result<Option<usize>, &'static str> {
-        let (tree, scoped) = (self.tree, self.scoped);
-        let Some(over) = tree.parent(place) else {
+        let Some(on) = self.may_go_through(number, place) else {
             return Ok(None);
         };
-        let parts = tree.children(over);
-        let form = scoped.form_at(tree, over);
-        let of = |forms: &[&str]| form.is_some_and(|form| forms.contains(&form));
-        let is_first = parts.get(1) == Some(&place);
-        if number == Number::Seconds {
-            let goes_on = of(&PASSED_ON) || of(&["/"]) && is_first;
-            return Ok(goes_on.then_some(over));
-        }
-        if of(&["*", "/"]) {
+        let is_scaled = matches!(self.scoped.form_at(self.tree, on), Some("*" | "/"));
+        if number == Number::Fading && is_scaled {
+            let parts = self.tree.children(on);
             for &part in parts[1..].iter().filter(|&&part| part != place) {
                 if self.is_by_the_time(part, calls)? {
                     return Ok(None);
                 }
             }
         }
+        Ok(Some(on))
+    }
+
+    /// The same, but for a factor or a divisor with the time that a tick takes, through which what fades does not go
+    /// (STATE-58).
+    fn may_go_through(&self, number: Number, place: usize) -> Option<usize> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let over = tree.parent(place)?;
+        let parts = tree.children(over);
+        let form = scoped.form_at(tree, over);
+        let of = |forms: &[&str]| form.is_some_and(|form| forms.contains(&form));
+        let is_first = parts.get(1) == Some(&place);
+        if number == Number::Seconds {
+            let goes_on = of(&PASSED_ON) || of(&["/"]) && is_first;
+            return goes_on.then_some(over);
+        }
         let is_a_branch = of(&["if"]) && parts[1..].iter().skip(1).any(|&part| part == place);
         if of(&FADED_ON) || of(&FADED_ON_FIRST) && is_first || is_a_branch {
-            return Ok(Some(over));
+            return Some(over);
         }
         let Role::Branch { .. } = scoped.roles[over] else {
-            return Ok(None);
+            return None;
         };
         let around = tree.parent(over);
-        Ok(around.filter(|&form| matches!(scoped.roles[form], Role::Match { .. })))
+        around.filter(|&form| matches!(scoped.roles[form], Role::Match { .. }))
     }
 
-    /// Whatever the value of this expression can come from: that itself, what gives the names in it their values, and the
-    /// operators that it calls or names, whoever calls the body around it.
-    fn behind(&mut self, node: usize) -> Result<Within, &'static str> {
-        let mut todo = vec![node];
-        let mut seen: HashSet<usize> = HashSet::from([node]);
-        let mut parts = Vec::new();
-        while let Some(node) = todo.pop() {
-            let part = (node, self.tree.end(node));
-            parts.push(part);
-            for &(used, from) in within(&self.reaching, |(node, _)| node, part) {
-                let values = match from {
-                    From::Name(binding) => self.given_by(used, binding, &Calls::new()),
-                    From::Operator(form) => vec![(form, Calls::new())],
+    /// The function whose body gives what this place gives.
+    fn ended_by(&self, place: usize) -> Option<usize> {
+        let over = self.tree.parent(place)?;
+        let is_last = self.tree.children(over).last() == Some(&place);
+        (is_last && self.is_a_function(over)).then_some(over)
+    }
+
+    /// Where what fades at this place can go in one step, whoever calls the body around it; from a binding, which stands
+    /// behind the last node, to its uses. [`Following::arriving`] knows no other step.
+    fn steps_from(&self, place: usize) -> Vec<usize> {
+        let nodes = self.scoped.roles.len();
+        if let Some(binding) = place.checked_sub(nodes) {
+            return self.program.uses_of(binding).to_vec();
+        }
+        let mut steps = vec![value_place(self.tree, self.scoped, place)];
+        steps.extend(
+            self.program
+                .names
+                .get(&place)
+                .map(|&binding| nodes + binding),
+        );
+        if let Some(to) = self.program.given_to(place) {
+            let params = to.parameters.iter();
+            let params = params.filter_map(|&(of, number)| self.program.param(of, number));
+            steps.extend(params.map(|param| nodes + param));
+        }
+        steps.extend(self.may_go_through(Number::Fading, place));
+        if let Some(function) = self.ended_by(place) {
+            steps.extend(self.meant.calls_of(function));
+        }
+        steps
+    }
+
+    /// Of each place, and behind the last one of each binding, the circle on which it lies, as one place on that: all that
+    /// lead to one another, where the way goes on from what each of these nodes looks back at to the node. None where no way
+    /// from them comes by.
+    fn circles(&self, looking: &[(usize, usize)]) -> Vec<Option<usize>> {
+        let mut back: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &(node, held) in looking {
+            back.entry(held).or_default().push(node);
+        }
+        let steps_from = |place: usize| {
+            let mut steps = self.steps_from(place);
+            steps.extend(back.get(&place).into_iter().flatten());
+            steps
+        };
+        let places = self.scoped.roles.len() + self.scoped.bindings.len();
+        let mut circle = vec![None; places];
+        // When the search came to each of them, counted from 1, and the first of those still open to which a way leads back.
+        let (mut came, mut first) = (vec![0; places], vec![0; places]);
+        let (mut many, mut open) = (0, Vec::new());
+        for &(node, _) in looking {
+            let mut way: Vec<(usize, Vec<usize>)> = Vec::new();
+            let mut next = Some(node).filter(|&node| came[node] == 0);
+            loop {
+                if let Some(place) = next.take() {
+                    many += 1;
+                    (came[place], first[place]) = (many, many);
+                    open.push(place);
+                    way.push((place, steps_from(place)));
+                }
+                let Some((place, steps)) = way.last_mut() else {
+                    break;
                 };
-                self.behind = self.behind.checked_sub(1 + values.len()).ok_or(LARGE)?;
-                let values = values.into_iter().map(|(value, _)| value);
-                todo.extend(values.filter(|&value| seen.insert(value)));
+                let place = *place;
+                match steps.pop() {
+                    Some(to) if came[to] == 0 => next = Some(to),
+                    Some(to) if circle[to].is_none() => first[place] = came[to].min(first[place]),
+                    Some(_) => {}
+                    None => {
+                        way.pop();
+                        if let Some(&(before, _)) = way.last() {
+                            first[before] = first[place].min(first[before]);
+                        }
+                        if first[place] == came[place] {
+                            let from = open.iter().rposition(|&of| of == place);
+                            for of in open.drain(from.expect("it is open")..) {
+                                circle[of] = Some(place);
+                            }
+                        }
+                    }
+                }
             }
         }
-        Ok(Within::new(parts))
+        circle
     }
 
-    /// Wherever this number of this expression arrives, itself the first (STATE-52, STATE-57): of all places, or of those
-    /// alone.
+    /// Wherever this number of this expression arrives, itself the first (STATE-52, STATE-57): at any place, or at those alone
+    /// for which this holds.
     fn arriving(
         &mut self,
         node: usize,
         number: Number,
-        only: Option<&Within>,
+        is_in: impl Fn(usize) -> bool,
     ) -> Result<Vec<At>, &'static str> {
         let mut places = vec![(node, Calls::new())];
         let mut seen: HashSet<At> = places.iter().cloned().collect();
@@ -290,6 +337,7 @@ impl<'s, 'a> Following<'s, 'a> {
             let mut more = vec![(value_place(self.tree, self.scoped, place), calls.clone())];
             if let Some(&name) = self.program.names.get(&place) {
                 let uses = self.program.uses_of(name).iter();
+                let uses = uses.filter(|&&used| is_in(used));
                 more.extend(uses.map(|&used| (used, calls.clone())));
             }
             if let Some(to) = self.program.given_to(place) {
@@ -297,25 +345,23 @@ impl<'s, 'a> Following<'s, 'a> {
                 let params = to.parameters.iter();
                 let params = params.filter_map(|&(of, number)| self.program.param(of, number));
                 let uses = params.flat_map(|param| self.program.uses_of(param));
+                let uses = uses.filter(|&&used| is_in(used));
                 more.extend(uses.map(|&used| (used, inside.clone())));
             }
             if let Some(on) = self.goes_through(number, place, &calls)? {
                 more.push((on, calls.clone()));
             }
-            if let Some(over) = self.tree.parent(place) {
-                let parts = self.tree.children(over);
-                if self.is_a_function(over) && parts.last() == Some(&place) {
-                    // What a call puts in comes out there alone.
-                    match self.last_into(over, &calls) {
-                        Some(last) => more.push((calls[last], calls[..last].to_vec())),
-                        None => {
-                            let all = self.meant.calls_of(over).iter();
-                            more.extend(all.map(|&call| (call, calls.clone())));
-                        }
+            if let Some(function) = self.ended_by(place) {
+                // What a call puts in comes out there alone.
+                match self.last_into(function, &calls) {
+                    Some(last) => more.push((calls[last], calls[..last].to_vec())),
+                    None => {
+                        let all = self.meant.calls_of(function).iter();
+                        more.extend(all.map(|&call| (call, calls.clone())));
                     }
                 }
             }
-            more.retain(|&(place, _)| only.is_none_or(|only| only.holds(place)));
+            more.retain(|&(place, _)| is_in(place));
             for of in more {
                 if seen.insert(of.clone()) {
                     self.goes_on()?;
@@ -329,24 +375,31 @@ impl<'s, 'a> Following<'s, 'a> {
     /// Whether this expression, in the body that these calls run, reads something that changes in the show: itself, in what
     /// gives a name in it its value, or in the body of an operator that it calls (STATE-54).
     fn changes(&mut self, node: usize, calls: &Calls) -> Result<bool, &'static str> {
-        let mut todo = vec![(node, calls.clone())];
-        let mut seen: HashSet<At> = todo.iter().cloned().collect();
-        while let Some((node, calls)) = todo.pop() {
+        // Each with the number of the one that has its value from there.
+        let mut all = vec![((node, calls.clone()), 0)];
+        let mut seen = HashSet::from([(node, calls.clone())]);
+        let mut todo = vec![0];
+        while let Some(k) = todo.pop() {
             self.looks = self.looks.checked_sub(1).ok_or(LARGE)?;
-            if self.standing.contains(&(node, calls.clone())) {
-                continue;
-            }
+            let (node, calls) = all[k].0.clone();
             let part = (node, self.tree.end(node));
-            if !within(&self.changing, |node| node, part).is_empty() {
-                return Ok(true);
+            let mut is_one = !within(&self.changing, |node| node, part).is_empty();
+            match self.is_changing.get(&all[k].0) {
+                Some(false) => continue,
+                Some(true) => is_one = true,
+                None => {}
             }
-            let reaching = within(&self.reaching, |(node, _)| node, part).to_vec();
+            let reaching = match is_one {
+                true => Vec::new(),
+                false => within(&self.reaching, |(node, _)| node, part).to_vec(),
+            };
             for (used, from) in reaching {
                 let values = match from {
                     From::Name(binding) => {
                         let of = self.scoped.bindings[binding].form();
                         if matches!(self.scoped.roles[of], Role::Island) {
-                            return Ok(true);
+                            is_one = true;
+                            break;
                         }
                         self.given_by(used, binding, &calls)
                     }
@@ -356,12 +409,24 @@ impl<'s, 'a> Following<'s, 'a> {
                 for of in values {
                     if seen.insert(of.clone()) {
                         self.goes_on()?;
-                        todo.push(of);
+                        todo.push(all.len());
+                        all.push((of, k));
                     }
                 }
             }
+            if is_one {
+                // So do all on the way there.
+                let mut k = k;
+                while k > 0 {
+                    self.is_changing.insert(all[k].0.clone(), true);
+                    k = all[k].1;
+                }
+                self.is_changing.insert(all[0].0.clone(), true);
+                return Ok(true);
+            }
         }
-        self.standing.extend(seen);
+        self.is_changing
+            .extend(seen.into_iter().map(|of| (of, false)));
         Ok(false)
     }
 
@@ -541,7 +606,7 @@ impl Checker<'_, '_> {
         for node in seconds {
             let following =
                 following.get_or_insert_with(|| Following::new(tree, scoped, &self.meant));
-            for (place, calls) in following.arriving(node, Number::Seconds, None)? {
+            for (place, calls) in following.arriving(node, Number::Seconds, |_| true)? {
                 let Some(form) = tree.parent(place).filter(|form| !found.contains_key(form)) else {
                     continue;
                 };
@@ -594,49 +659,48 @@ impl Checker<'_, '_> {
             _ => None,
         };
         let nodes: Vec<usize> = (0..scoped.roles.len()).collect();
-        let mut looking = nodes.iter().filter_map(looks_back).peekable();
+        let mut looking: Vec<(usize, usize)> = nodes.iter().filter_map(looks_back).collect();
         let mut found = BTreeSet::new();
-        if looking.peek().is_none() {
+        if looking.is_empty() {
             return Ok(found);
         }
         let mut pictures = self.pictures();
         if self.has_a_fixed_rate() {
             return Ok(found);
         }
+        looking.retain(|&(node, _)| pictures.compute(node));
         let mut following = Following::new(tree, scoped, &self.meant);
-        // Whether what a product gives arrives there.
-        let mut products: HashMap<(usize, usize), bool> = HashMap::new();
+        // What does not lie on a circle with them comes back to what they look back at on no way.
+        let circles = following.circles(&looking);
+        let all: HashSet<usize> = looking.iter().map(|&(_, held)| held).collect();
+        // At which of those what a product gives arrives.
+        let mut products: HashMap<usize, HashSet<usize>> = HashMap::new();
         for (node, held) in looking {
-            if !pictures.compute(node) {
+            let circle = circles[node];
+            if circles[held] != circle {
                 continue;
             }
-            // What does not stand behind that comes back to it on no way.
-            let behind = following.behind(held)?;
-            for (place, calls) in following.arriving(node, Number::Fading, Some(&behind))? {
+            let is_in = |place: usize| circles[place] == circle;
+            for (place, calls) in following.arriving(node, Number::Fading, is_in)? {
                 let times = tree.parent(place);
                 let times = times.filter(|&form| scoped.form_at(tree, form) == Some("*"));
-                let Some(times) = times else {
+                let Some(times) = times.filter(|&form| is_in(form)) else {
                     continue;
                 };
-                if !behind.holds(times) {
-                    continue;
-                }
                 if following
                     .goes_through(Number::Fading, place, &calls)?
                     .is_none()
                 {
                     continue;
                 }
-                let arrives = match products.get(&(times, held)) {
-                    Some(&arrives) => arrives,
-                    None => {
-                        let places = following.arriving(times, Number::Fading, Some(&behind))?;
-                        let arrives = places.iter().any(|&(place, _)| place == held);
-                        products.insert((times, held), arrives);
-                        arrives
-                    }
-                };
-                if !arrives {
+                if !products.contains_key(&times) {
+                    let places = following
+                        .arriving(times, Number::Fading, is_in)?
+                        .into_iter();
+                    let places = places.map(|(place, _)| place);
+                    products.insert(times, places.filter(|place| all.contains(place)).collect());
+                }
+                if !products[&times].contains(&held) {
                     continue;
                 }
                 for &factor in tree.children(times)[1..].iter().filter(|&&of| of != place) {
