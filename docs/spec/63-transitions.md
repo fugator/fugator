@@ -400,7 +400,7 @@ def only_run(q, facts):
     """The call of an operator of the library that gets a fn at this place and only runs it, for what it gives holds none;
     None where the fn goes on from there."""
     call = node_at(facts, q[:-1]) if q[:-1] else None
-    of_the_library = any(call is form for form in facts.notes.get('forms', []))
+    of_the_library = any(call is form and form.items[0].text not in KERN_FORMS for form in facts.notes.get('forms', []))
     return call.path if of_the_library and not may_hold_a_fn(final_type(call, typing(facts))) else None
 
 
@@ -964,6 +964,12 @@ Und wo sie der Wert von `main` ist:
     f))
 (defop schlag [] -> Bool (every-when true (let [g (mk)] (g 2))))
 (mk)
+```
+
+Eine Form der Sprache ruft keine Funktion auf, die an ihrer Stelle steht. Hier ist die Bedingung selbst eine Funktion; das ist ein Fehler, und einen Hinweis gibt es dazu nicht:
+
+```fuga finding=E-TYP-09@1 open=fn-flow
+(reset-when true (every-when (fn [y] y) 1))
 ```
 
 Bekommt sie dort ein Operator der Bibliothek, der sie nur aufruft, rechnet es:
