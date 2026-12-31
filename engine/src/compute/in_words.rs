@@ -98,6 +98,11 @@ impl Builder<'_, '_, '_, '_> {
         self.fed.as_ref().is_some_and(|fed| !fed.is_of_a_tick())
     }
 
+    /// Whether this node computes with `now` alone (`Walk::by_the_clock`) and gives the same in all lanes.
+    pub(super) fn goes_by_the_clock(&self, node: usize) -> bool {
+        !self.has_times_in_words() && self.walk.beside().by_the_clock(node).is_some()
+    }
+
     /// The time with these words.
     pub(super) fn of_words(&mut self, words: &[usize]) -> Result<Held, &'static str> {
         let words = words.iter().map(|&word| Held::of_step(word));

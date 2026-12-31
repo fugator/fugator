@@ -1443,7 +1443,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
             // It is asked for as a whole.
-            Role::Timed(_) if self.walk.beside().by_the_clock(node).is_some() => Vec::new(),
+            Role::Timed(_) if self.goes_by_the_clock(node) => Vec::new(),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             Role::Send { value, .. } if self.fed.is_some() => here(&[*value]),
             // Also in a tick that does not read its start value: the kernel should be the same.
@@ -1887,7 +1887,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Rel(k) => self.size(body, &[*k])?,
             Role::Sides(sides) => self.size(body, sides)?,
-            Role::Timed(_) if self.walk.beside().by_the_clock(node).is_some() => {
+            Role::Timed(_) if self.goes_by_the_clock(node) => {
                 let (from, begins) = self.begins(body);
                 let held = self.ask(Question::clock(from, node), begins)?;
                 held.expect("it gives something")
