@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use super::{Carries, End, Entry, Graph, Kind, Wire};
 use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, declared, module_at};
+use crate::meaning::Meanings;
 use crate::read;
 
 impl Graph {
@@ -191,7 +192,7 @@ pub(super) fn module<'t>(text: &'t str, at: &Range<usize>) -> Result<Module<'t>,
 
 /// The module of a text in which a gesture is made.
 pub(super) struct Module<'t> {
-    range: Range<usize>,
+    pub(super) range: Range<usize>,
     tree: read::Tree<'t>,
 }
 
@@ -206,6 +207,51 @@ impl Module<'_> {
         let node = self.tree.nodes().iter().position(is_it);
         // Between two modules no wire lies.
         node.ok_or(Refusal::Place)
+    }
+
+    /// The bytes of the first expression that begins at this byte of the text.
+    pub(super) fn expression_at(&self, at: usize) -> Option<Range<usize>> {
+        let mut nodes = self.tree.nodes().iter().map(read::Node::range);
+        let of = nodes.find(|of| of.start + self.range.start == at)?;
+        Some(of.start + self.range.start..of.end + self.range.start)
+    }
+
+    /// Under which bytes the checker knows what an expression gives. It has a chain as the calls for which that stands, of
+    /// which each begins where its stage does and has no words of its own, and a `cond`, `try` or `hold-when` in the same way.
+    pub(super) fn computed_at(&self, at: &Range<usize>) -> Option<Range<usize>> {
+        let mut node = self.node(at).ok()?;
+        while let &[_, _, .., last] = self.tree.children(node)
+            && self.tree.head(node) == Some("|>")
+        {
+            node = last;
+        }
+        let around = self.tree.around(node);
+        let is_a_stage = around.is_some_and(|of| self.tree.head(of) == Some("|>"));
+        let start = self.tree.nodes()[node].range().start + self.range.start;
+        let is_written_out = self.tree.is_a_rewrite(node);
+        Some(
+            match is_written_out || is_a_stage && self.tree.number(node) > 1 {
+                true => start..start,
+                false => start..start + self.tree.nodes()[node].range().len(),
+            },
+        )
+    }
+
+    /// All expressions in the form on the top level in which these bytes stand.
+    pub(super) fn expressions_around(&self, at: &Range<usize>) -> Vec<Range<usize>> {
+        let by = self.range.start;
+        let tops = self.tree.tops();
+        let nodes = self.tree.nodes();
+        let of = tops.partition_point(|&top| nodes[top].range().start + by <= at.start);
+        let Some(top) = of.checked_sub(1).map(|of| tops[of]) else {
+            return Vec::new();
+        };
+        let meanings = Meanings::of(&self.tree);
+        let is_one = |&node: &usize| meanings.is_an_expression(node);
+        let all = (top..self.tree.end(top)).filter(is_one);
+        let range = |node: usize| nodes[node].range();
+        all.map(|node| range(node).start + by..range(node).end + by)
+            .collect()
     }
 
     pub(super) fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {

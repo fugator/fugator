@@ -929,6 +929,8 @@ struct Named {
     open: Option<Stopped>,
     /// Where the numbers of `random` come from ([`scope::identity::of_random`]).
     places: Vec<String>,
+    /// What it does in a tick, in its order ([`scope::identity::of_effects`]).
+    deeds: Vec<scope::identity::Deed>,
     /// In which order a tick reads what comes at once ([`scope::identity::of_senders`]).
     senders: Vec<usize>,
     /// For each step of a call that an own sign computes, where in the text the call and the sign begin (SIGN-05).
@@ -971,7 +973,8 @@ fn named_or_stops(program: &Program<'_>) -> Result<Named, Stopped> {
     Ok(Named {
         open: version.checked.open.or(lamp).map(|of| version.stopped(of)),
         signs: signs.collect(),
-        places: places.into_iter().map(str::to_string).collect(),
+        places,
+        deeds: scope::identity::of_effects(&version.tree, &version.scoped),
         senders: scope::identity::of_senders(&version.tree, &version.scoped),
         findings: version.checked.findings,
     })
