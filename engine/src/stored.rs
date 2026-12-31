@@ -12,6 +12,7 @@ use crate::Finding;
 use crate::Value;
 use crate::carried;
 use crate::earlier::{Mail, Times};
+use crate::island::Moment;
 use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Load, Turn, read_by_all};
@@ -75,7 +76,7 @@ struct Save {
     /// The name of the island that saves.
     sender: String,
     sent: i128,
-    leaves: i128,
+    leaves: Moment,
     held: Held,
     size: usize,
 }
@@ -135,7 +136,7 @@ impl Store {
         &mut self,
         into: &Stored,
         sender: &str,
-        (sent, leaves): (i128, i128),
+        (sent, leaves): Times,
         value: &Value,
     ) -> Result<(), &'static str> {
         let size = carried::load(value);

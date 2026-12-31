@@ -24,7 +24,7 @@ use super::small::{kind_of, small_of};
 use super::{Task, Walk};
 use crate::check::Unfinished;
 use crate::column::{Column, Data};
-use crate::island::{Lapse, SECOND};
+use crate::island::Lapse;
 use crate::kernel::{By, Scalar, Step};
 use crate::port::Owner;
 use crate::scope::{Role, Stay, Target};
@@ -374,8 +374,7 @@ impl Walk<'_, '_, '_> {
             && !self.is_walked_for_a_look()
             // To make a way asks for all that the program reads, also in a branch that no tick has taken since.
             && !self.turn.post.book.is_read()
-            // Else the ticks have not one length.
-            && SECOND % self.turn.clock.rate == 0
+            && self.turn.clock.is_even(self.turn.k)
             && self.cells.forced.is_empty()
             && self.cells.unread.is_empty()
             && self.typed.unfinished == Unfinished::default();

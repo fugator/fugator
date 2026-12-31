@@ -99,7 +99,7 @@ impl Sounds {
     pub(crate) fn takes_samples(
         &mut self,
         outside: &Outside,
-        of: (Owner, u64, Clock),
+        of: (Owner, u64, &Clock),
         sent: &[(Goal, Effect)],
         out: &mut Vec<Sampled>,
     ) {
@@ -154,7 +154,8 @@ impl Sounds {
         turn: &Turn<'_>,
         silent: Vec<String>,
     ) -> Vec<(String, Played)> {
-        let (at, lasts) = (turn.clock.time(turn.k), turn.clock.time(1));
+        let at = turn.clock.time(turn.k);
+        let lasts = turn.clock.time(turn.k + 1) - at;
         let devices = &scoped.outside.sources.devices;
         let sounding = |run: &Run| {
             let device = devices.iter().position(|of| of.name == run.name);

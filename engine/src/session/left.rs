@@ -10,10 +10,11 @@ use crate::bytes::{In, InBytes, Out, Puts, in_bytes, puts_all};
 use crate::civil::Setting;
 use crate::compute::Cells;
 use crate::earlier::Before;
-use crate::island::Clock;
+use crate::island::{Clock, Display};
 use crate::kept::Saved;
 use crate::kernel::By;
 use crate::module::Called;
+use crate::pace::Computer;
 use crate::play::Snapshot;
 use crate::port::{Outside, Owner, Post};
 use crate::source::Show;
@@ -47,8 +48,15 @@ pub(super) struct Stands {
     pub(super) at: i128,
     /// How the wall clock was set last.
     pub(super) clock: Option<Setting>,
+    /// Where the ticks of its display lie, which another version may have changed (LAG-26).
+    pub(super) display: Display,
 }
-in_bytes!(Stands { run, at, clock });
+in_bytes!(Stands {
+    run,
+    at,
+    clock,
+    display
+});
 
 /// An island as the run before has left it.
 #[derive(Clone)]
@@ -85,7 +93,7 @@ impl Running {
     /// Puts down what it needs to go on as if it had not stopped.
     fn puts(&self, post: &Post, outside: &Outside, out: &mut Out) -> Puts {
         self.name.puts(out)?;
-        self.begun.puts(out)?;
+        self.pulse.begun().puts(out)?;
         self.ticks.puts(out)?;
         self.last.puts(out)?;
         let went: Vec<_> = post.went_out(outside, self.owner).collect();
@@ -142,7 +150,7 @@ impl Rest {
                 let went = post.went_out(outside, island.owner);
                 Rest {
                     name: island.name.clone(),
-                    begun: island.begun,
+                    begun: island.pulse.begun(),
                     ticks: island.ticks,
                     last: island.last,
                     went: went
@@ -169,16 +177,30 @@ impl Version<'_> {
         islands.map(|island| &*island.name)
     }
 
+    /// Whether `show` computes something itself, a fader or a desk. Of what only comes in there, no tick of it makes a
+    /// difference but the one with which it comes.
+    fn moves_at_show(&self) -> bool {
+        let sources = &self.scoped.outside.sources;
+        !sources.controls.is_empty() || sources.board.has_a_desk
+    }
+
     /// The first time from this one on at which `main` and every island but these has a tick: where they begin otherwise no
     /// sentence says (box `time-values`).
-    fn begins_together(&self, from: i128, but: &BTreeSet<&str>) -> Option<i128> {
+    fn begins_together(
+        &self,
+        computer: &Computer,
+        from: i128,
+        but: &BTreeSet<&str>,
+    ) -> Option<i128> {
         let islands = self.scoped.outside.islands.iter();
         let anew = islands.filter(|island| !but.contains(&*island.name));
-        let clocks: Vec<Clock> = anew.map(|island| island.clock).collect();
-        let first = Clock::DISPLAY.first_from(from);
-        let times = (first..first + FAR).map(|k| Clock::DISPLAY.begins(k));
-        let begins = |clock: &Clock, now| clock.begins(clock.first_from(now)) == now;
-        let mut times = times.filter(|&now| begins(&Clock::SHOW, now));
+        let clocks = anew.map(|island| computer.clock(&island.name, &island.clock, 0));
+        let clocks: Vec<Clock> = clocks.collect();
+        let main = computer.clock("main", &Clock::DISPLAY, 0);
+        let first = main.first_from(from);
+        let times = (first..first + FAR).map(|k| main.due(k));
+        let begins = |clock: &Clock, now| clock.due(clock.first_from(now)) == now;
+        let mut times = times.filter(|&now| !self.moves_at_show() || begins(&Clock::SHOW, now));
         times.find(|&now| clocks.iter().all(|clock| begins(clock, now)))
     }
 }
@@ -205,6 +227,7 @@ impl Session {
             run: self.number,
             at,
             clock: self.post.clock.clone(),
+            display: self.computer.display(),
         };
         let called = [called.types.clone(), called.others.clone()];
         let head: Head = ((version.size, stands), called);
@@ -279,16 +302,30 @@ impl Session {
         {
             (rests, stands) = now;
         }
-        let Stands { run, at, clock } = stands;
+        let Stands {
+            run,
+            at,
+            clock,
+            display,
+        } = stands;
+        let computer = Computer::with_display(display);
         let go_on: BTreeSet<&str> = islands.iter().map(|name| &**name).collect();
-        let now = version.begins_together(at, &go_on).ok_or(NOT_TOGETHER)?;
+        let now = version
+            .begins_together(&computer, at, &go_on)
+            .ok_or(NOT_TOGETHER)?;
         let should = version.to_resume().filter(|name| !go_on.contains(name));
         let unkept = should.map(String::from).collect();
-        let mut session = Session::begin(version, number(run), now, true)?;
+        let mut session = Session::begin(version, number(run), now, true, &computer)?;
         session.takes_up(rests).ok_or(BROKEN)?;
-        session.begins_at(now)?;
+        session.begins_at(version, now)?;
         // What comes from outside is there for the ticks before that, too.
-        session.show = Show::begin(&version.tree, &version.scoped, &version.checked, at)?;
+        session.show = Show::begin(
+            &version.tree,
+            &version.scoped,
+            &version.checked,
+            at,
+            computer.clock_of_show(),
+        )?;
         session.show.has_the_clock(clock.clone());
         session.post.clock = clock;
         Ok(GoesOn {
@@ -303,7 +340,8 @@ impl Session {
         for rest in rests {
             let mut islands = self.running.iter_mut();
             let island = islands.find(|island| island.name == rest.name)?;
-            (island.begun, island.ticks) = (rest.begun, rest.ticks);
+            island.pulse.goes_to(rest.begun);
+            island.ticks = rest.ticks;
             island.last = rest.last;
             (island.cells, island.resumed) = (rest.cells, true);
             // No message of the run before arrives.
@@ -313,10 +351,12 @@ impl Session {
         Some(())
     }
 
-    /// Where the ticks of an island that begins anew lie when none begins at this time, no sentence says.
-    pub(super) fn begins_at(&self, now: i128) -> Result<(), &'static str> {
+    /// Where the ticks of an island that begins anew lie when none begins at this time, no sentence says; those of `show`
+    /// make a difference only where it has something to compute.
+    pub(super) fn begins_at(&self, version: &Version<'_>, now: i128) -> Result<(), &'static str> {
         let mut anew = self.running.iter().filter(|island| !island.resumed);
-        let is_so = anew.all(|island| island.begins() == now) && self.show.begins() == now;
+        let is_so = anew.all(|island| island.pulse.is_due() == now);
+        let is_so = is_so && (!version.moves_at_show() || self.show.is_due() == now);
         is_so.then_some(()).ok_or(TIME_VALUES)
     }
 }

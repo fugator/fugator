@@ -10,6 +10,7 @@ use crate::journal::{Journal, Reads, Row, Writes};
 use crate::kept::Saved;
 use crate::kernel::By;
 use crate::light::Lights;
+use crate::pace::Computer;
 use crate::play::Snapshot;
 use crate::port::Owner;
 
@@ -49,12 +50,18 @@ impl Version<'_> {
     /// none where one of them asks for something that does not stand there.
     pub(super) fn computes_again(
         &self,
-        Stands { run, at, clock }: Stands,
+        Stands {
+            run,
+            at,
+            clock,
+            display,
+        }: Stands,
         rests: Vec<Rest>,
         journal: &[Vec<u8>],
         mut by: By<'_>,
     ) -> Option<(Vec<Rest>, Stands)> {
-        let mut session = Session::begin(self, run, at, true).ok()?;
+        let computer = Computer::with_display(display.clone());
+        let mut session = Session::begin(self, run, at, true, &computer).ok()?;
         session.takes_up(rests)?;
         let Session { running, post, .. } = &mut session;
         *post.book.journal() = Journal::Read(Reads::default());
@@ -92,8 +99,9 @@ impl Version<'_> {
         let rests = rests.collect();
         let stands = Stands {
             run,
-            at: Clock::SHOW.begins(next),
+            at: Clock::SHOW.due(next),
             clock: post.clock.take(),
+            display,
         };
         Some((rests, stands))
     }
