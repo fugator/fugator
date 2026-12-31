@@ -6,10 +6,14 @@ mod device;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
+use std::thread::{available_parallelism, sleep};
+use std::time::Duration;
 
 use device::StepByStep;
 use fugator::Size;
-use fugator::command::{Answer, Opened, Performance, Rehearsal, Told, in_short, perform, rehearse};
+use fugator::command::{
+    Answer, Changed, Opened, Performance, Rehearsal, Told, in_short, perform, rehearse,
+};
 use fugator::json::Json;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::mcp::Server;
@@ -108,6 +112,80 @@ fn a_command_computes_on_its_device() {
         assert!(
             again == computed || !is_on_time && again > computed,
             "{text}: {again}"
+        );
+    }
+}
+
+/// A device on which a picture takes longer than several ticks.
+struct Slow;
+
+impl Device for Slow {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        sleep(Duration::from_millis(60));
+        StepByStep::default().texels(kernel, sides, outside)
+    }
+}
+
+/// A performance that does not keep up with the time computes each tick, however long the one before has taken, also where
+/// another version comes meanwhile. One that does leaves out some then (LAG-08).
+#[test]
+fn what_does_not_keep_up_leaves_out_no_tick() {
+    let [text, next] = ["0.0", "0.5"].map(|more| {
+        format!("(let [n (+ (prev n 0) 1)] (generate (pixels 2 1) (fn [p] (+ (float n) {more}))))")
+    });
+    for keeps_up in [false, true] {
+        let (_, lines) = channel();
+        let (change, changes) = channel();
+        let performance = Performance {
+            size: SIZE,
+            keeps_up,
+            ticks: Some(12),
+            lines: &lines,
+            writes: false,
+            confirm: false,
+            changes: Some(&changes),
+        };
+        let (mut ticks, mut from, mut lasted) = (0, None, 0);
+        let mut hear = |of: Told| {
+            match of {
+                Told::Tick { .. } => {
+                    ticks += 1;
+                    if ticks == 1 {
+                        let version = Changed::Version {
+                            project: Ok(project(&next)),
+                            confirm: false,
+                        };
+                        change.send(version).unwrap();
+                    }
+                }
+                Told::Swapped { from: at, .. } => from = Some((at, ticks + 1)),
+                Told::Lasted { .. } => lasted += 1,
+                _ => {}
+            }
+            Ok(())
+        };
+        let project = project(&text);
+        perform(
+            &project,
+            &performance,
+            Some(&mut Slow),
+            in_short,
+            None,
+            &mut hear,
+        )
+        .unwrap();
+        let (from, next) = from.expect("the version came");
+        // With one processor all others wait for the picture.
+        let is_alone = available_parallelism().is_ok_and(|of| of.get() < 2);
+        assert_eq!(
+            [from > next, lasted > 0],
+            [keeps_up, keeps_up && !is_alone],
+            "{from} {next} {lasted}"
         );
     }
 }
