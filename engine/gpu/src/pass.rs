@@ -187,6 +187,9 @@ impl Card {
     }
 
     fn pass(self: &Arc<Card>, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
+        if pass.asks {
+            self.begins_with_all();
+        }
         let (result, said) = self.begun(&pass)?;
         let Pass { lanes, results, .. } = pass;
         let of_all = || said.words.get().expect("the device has done it").clone();

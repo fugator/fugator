@@ -20,6 +20,9 @@ struct Done {
     gave: Vec<Texels>,
 }
 
+/// The numbers of the rasters of a kernel that another one gave, each with which of its values it is.
+type Gives = Vec<(usize, usize)>;
+
 /// One of the values that it gave.
 #[derive(Debug)]
 struct Lies {
@@ -115,7 +118,7 @@ impl Device for Twice {
         };
         let given = computed(kernel, outside.values, &rasters);
         // All that it reads at its own place, of rasters of its size.
-        let mut inner: Vec<(&Arc<Done>, Vec<(usize, usize)>)> = Vec::new();
+        let mut inner: Vec<(&Arc<Done>, Gives)> = Vec::new();
         for k in kernel.at_its_place() {
             let of = lies(outside.rasters[k].texels);
             let of = of.filter(|of| of.of.sides == sides && outside.rasters[k].sides == sides);

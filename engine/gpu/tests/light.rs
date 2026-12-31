@@ -105,11 +105,18 @@ const BODIES: &[(&str, u64)] = &[
     // Each texel chooses its raster: then these lie side by side in a buffer, and the pass does not wait.
     ("(let [a (* 0.5 f) b (* 0.5 g) all [a b f]] (generate (rel 1.0) (fn [p] (+ (texel a p.px) (texel (or-else (at all (mod p.px.x 3)) g) p.px)))))", 0),
     ("(let [all [f g] a (generate (rel 1.0) (fn [p] (texel (or-else (at all (mod p.px.x 2)) f) (+ p.px (ivec2 1 0)))))] (+ a (* 2.0 g)))", 2),
-    // One that is there only now and then, or another one, and one that stands from the second tick on.
-    ("(+ (* 0.9 f) (if (= (mod t 2) 0) (* 0.1 g) (heavy g)))", 3),
+    // One that is there only now and then, whose last raster stays meanwhile, and one that stands from the second tick on.
+    ("(+ (* 0.9 f) (if (= (mod t 2) 0) (* 0.1 g) (heavy g)))", 2),
     ("(+ (* 0.9 f) (* 0.5 (generate (rel 1.0) (fn [p] (heavy p.uv.x)))))", 2),
-    // More than one shader takes by its steps.
+    // More than one shader takes, by its rasters or by its steps, and more than a light one does.
     ("(fold (* 0.5 f) (range 40) (fn [a i] (+ (* 0.5 a) (* (float i) g))))", 236),
+    ("(fold (* 0.5 f) (range 40) (fn [a i] (+ (* 0.5 a) (* (float i) f))))", 236),
+    ("(let [of (fn [k] (fold (* k f) (range 16) (fn [a i] (+ (* 0.5 a) (* k f))))) a (of 0.1) b (of 0.2) d (of 0.3) e (of 0.4) q (of 0.5) r (of 0.6)]
+       (generate (rel 1.0) (fn [p] (fold 0.0 (range 2) (fn [s i]
+         (+ (* 0.5 s) (texel a p.px) (texel b p.px) (texel d p.px) (texel e p.px) (texel q p.px) (texel r p.px)))))))", 576),
+    // One that many read is worth a pass of its own from some of them on.
+    ("(let [a (+ f g) of (fn [k] (generate (rel 1.0) (fn [p] (fold (texel a p.px) (range 2) (fn [s i] (* k (+ s 1.0)))))))]
+       (+ (of 0.1) (of 0.2) (of 0.3) (of 0.4) (of 0.5) (of 0.6)))", 0),
 ];
 
 fn program(body: &str) -> String {
@@ -134,6 +141,7 @@ fn a_light_pass_goes_into_the_one_that_reads_it() {
             gpu: gpu.that_waits(),
             at_once: false,
         };
+        let mut others = Vec::new();
         for (body, saves) in BODIES {
             let text = program(body);
             let program = Program {
@@ -151,8 +159,11 @@ fn a_light_pass_goes_into_the_one_that_reads_it() {
                 single - fewer
             });
             saved[1] -= saved[0];
-            assert_eq!(saved[1], *saves, "{body}");
+            if saved[1] != *saves {
+                others.push((*body, saved[1]));
+            }
         }
+        assert_eq!(others, [], "they save another number of passes");
     }
 }
 
@@ -185,5 +196,24 @@ fn no_tick_waits_for_such_a_shader() {
             sleep(Duration::from_millis(50));
         }
         assert!(counts[0] > fewest, "{counts:?}");
+    }
+}
+
+/// Each pass of a long chain reads the one before at another place, so that none takes in another. They do not all wait: one that
+/// waits for so many others would need much of the stack.
+#[test]
+fn a_long_chain_does_not_wait() {
+    let text = program(
+        "(fold f (range 3000) (fn [a i] (generate (rel 1.0) (fn [p] (+ 0.1 (* 0.5 (texel a (+ p.px (ivec2 1 0)) :edge :wrap)))))))",
+    );
+    let program = Program {
+        size: Size::Of(4, 2),
+        ..Program::new(&text)
+    };
+    let due = run(&program, &Recording::ticks(1));
+    assert!(matches!(due, Outcome::Values { .. }), "{due:?}");
+    for gpu in gpus() {
+        let given = run_on(&program, &Recording::ticks(1), &mut gpu.that_waits());
+        assert_eq!(given, due);
     }
 }

@@ -4,7 +4,7 @@
 //! lets the card compute it as it is ([`Words::buffer`]).
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -29,11 +29,10 @@ const MOST_STEPS: usize = 1 << 9;
 /// So many steps cost as much as to read a word or to write one.
 const OF_A_WORD: usize = 1 << 4;
 
-/// A pass that waits.
+/// A pass that waits, at the latest until the next tick ends.
 pub(crate) struct Light {
     card: Arc<Card>,
-    /// The tick that asked for it, and for whom it counts there.
-    tick: u64,
+    /// For whom it counts.
     shares: Shares,
     sides: Vec<u32>,
     /// It as it is. The light ones that it reads may wait, too.
@@ -197,10 +196,10 @@ impl Light {
         self.whole.as_ref().unwrap_or(&self.alone)
     }
 
-    /// Whether another pass may take it in: what stands from a tick before is worth a pass of its own, and what many read, too.
+    /// Whether another pass may take it in: what many read is worth a pass of its own.
     fn may_go_in(&self) -> bool {
         let weight = self.work().known.weight.expect("it is a light one");
-        self.tick == self.card.ticks() && weight.may_go_in(self.readers.load(Relaxed))
+        weight.may_go_in(self.readers.load(Relaxed))
     }
 
     /// Whether no other pass has taken it in yet.
@@ -212,11 +211,21 @@ impl Light {
         Arc::ptr_eq(&self.card, card)
     }
 
+    /// The rasters on the card that it has, one of them once or twice.
+    fn has(&self) -> impl Iterator<Item = (&Arc<dyn There>, &OnTheCard)> {
+        let works = [Some(&self.alone), self.whole.as_ref()];
+        let rasters = works.into_iter().flatten().flat_map(|work| &work.rasters);
+        rasters.filter_map(|of| match &of.texels {
+            Texels::There(there) => Some((there, there.as_any().downcast_ref()?)),
+            Texels::None(_) => None,
+        })
+    }
+
     /// Lets the card compute it. Where the shader with the steps of the others is not compiled yet, these are passes of their
     /// own, too, and it asks for that shader if this says so.
     pub(crate) fn computed(&self, asks: bool) -> Result<(Lent, Arc<Said>), Error> {
         let whole = self.whole.as_ref();
-        let whole = whole.filter(|whole| self.card.is_ready(&whole.known, asks));
+        let whole = whole.filter(|whole| self.card.is_ready(&whole.known.shader, asks));
         let work = whole.unwrap_or(&self.alone);
         for raster in &work.rasters {
             if let Texels::There(there) = &raster.texels
@@ -225,11 +234,10 @@ impl Light {
                 of.result.are_computed(asks)?;
             }
         }
-        // In a later tick nobody knows these any more, and by itself it only counts for its own.
-        let shares = match (self.tick == self.card.ticks(), whole) {
-            (false, _) => &[][..],
-            (true, Some(_)) => &self.shares,
-            (true, None) => &self.shares[..self.shares.len().min(1)],
+        // By itself it only counts for its own.
+        let shares = match whole {
+            Some(_) => &self.shares[..],
+            None => &self.shares[..self.shares.len().min(1)],
         };
         let rasters = work.rasters();
         let outside = Outside {
@@ -251,6 +259,32 @@ impl Light {
     }
 }
 
+/// How many bytes on the card only these passes that wait still keep there, and which of them do.
+pub(crate) fn kept(all: &[Arc<Light>]) -> (u64, HashSet<*const Light>) {
+    // Of each raster how many others have it, then of the words where all of its numbers lie.
+    let mut rasters = HashMap::new();
+    for (there, of) in all.iter().flat_map(|light| light.has()) {
+        let new = || (Arc::strong_count(there), of);
+        let others = rasters.entry(Arc::as_ptr(there).cast::<()>());
+        others.or_insert_with(new).0 -= 1;
+    }
+    let mut words = HashMap::new();
+    for (_, of) in rasters.values().filter(|(others, _)| *others == 0) {
+        if let Some(bytes) = of.result.bytes() {
+            let new = || (Arc::strong_count(&of.result), bytes);
+            words.entry(Arc::as_ptr(&of.result)).or_insert_with(new).0 -= 1;
+        }
+    }
+    words.retain(|_, (others, _)| *others == 0);
+    let keeps = |light: &Arc<Light>| {
+        let mut has = light.has();
+        has.any(|(_, of)| words.contains_key(&Arc::as_ptr(&of.result)))
+    };
+    let keep = all.iter().filter(|light| keeps(light)).map(Arc::as_ptr);
+    let keep = keep.collect();
+    (words.values().map(|(_, bytes)| bytes).sum(), keep)
+}
+
 /// The light passes that wait whose texels this kernel reads each at its own place, and nowhere else.
 pub(crate) fn found(
     card: &Arc<Card>,
@@ -266,7 +300,7 @@ pub(crate) fn found(
     let mut found: Vec<Found> = Vec::new();
     for &k in &known.at_its_place {
         let is_as_large = outside.rasters[k].sides == sides;
-        let of = there(k).filter(|of| is_as_large && of.is_on(card) && of.len == lanes);
+        let of = there(k).filter(|of| is_as_large && of.is_on(card));
         let Some(of) = of else {
             continue;
         };
@@ -432,7 +466,7 @@ pub(crate) fn later(
     found: &[Found],
 ) -> Result<Option<Vec<OnTheCard>>, Refusal> {
     let whole = joint.known().unwrap_or(known);
-    if known.asks > 0 || whole.weight.is_none_or(|weight| weight.steps > LIGHT) {
+    if whole.weight.is_none_or(|weight| weight.steps > LIGHT) {
         return Ok(None);
     }
     let bytes = (4 * lanes as u64).saturating_mul(known.gives.len() as u64);
@@ -485,7 +519,6 @@ pub(crate) fn later(
     }
     let light = Light {
         card: Arc::clone(card),
-        tick: card.ticks(),
         shares: shares(card, known, found),
         sides: sides.to_vec(),
         alone: Work {
@@ -496,7 +529,8 @@ pub(crate) fn later(
         whole,
         readers: AtomicUsize::new(0),
     };
+    let reads = light.has().map(|(_, of)| 4 * of.len as u64).sum();
     let words = Arc::new(Words::later(Arc::new(light)));
-    card.may_wait(&words);
+    card.may_wait(&words, reads);
     Ok(Some(card.lie(&words, lanes, &known.gives)))
 }

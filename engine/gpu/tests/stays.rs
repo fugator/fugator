@@ -466,6 +466,32 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
     }
 }
 
+/// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and a cell whose name the
+/// tick reads knows what it takes.
+#[test]
+fn who_waits_for_a_drawing_waits_for_all() {
+    let text = "(defrecord V (pos Vec2) (color Color))
+        (let [t (+ (prev t 0) 1) h (* 0.01 (float t))
+              r (generate (rel 1.0) (fn [p] (fold h (range 2) (fn [s i] (+ s p.uv.x)))))
+              m (mesh [(V :pos (vec2 h -0.75) :color (rgba 0.0 h 0.5 0.5)) (V :pos (vec2 0.9 -0.75) :color (rgba 0.0 0.2 0.5 0.5))
+                       (V :pos (vec2 0.0 0.9) :color (rgba 0.0 0.2 h 0.5))])
+              u (* 2.0 r) z (prev u r) y (prev (* 0.5 r) r) d (draw m)]
+          [(size-of z) (size-of y) (size-of d)])";
+    let program = of_size(text, [96, 64]);
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
+        let mut in_ticks = |ticks| {
+            let begun = gpu.handed_over();
+            let recording = Recording::ticks(ticks);
+            let outcome = run_on(&program, &recording, &mut gpu);
+            assert_eq!(outcome, run(&program, &recording));
+            gpu.handed_over() - begun
+        };
+        let [four, five] = [in_ticks(4), in_ticks(5)];
+        assert_eq!(five - four, 2);
+    }
+}
+
 /// Where the CPU makes the rasters of many passes, some of the work goes there before the others: their buffers do not all
 /// wait for the end of the tick.
 #[test]
