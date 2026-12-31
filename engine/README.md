@@ -803,9 +803,8 @@ The program goes through these steps, and the first reason that comes up counts:
 1. A block with a line that begins as `;; ===` and is not written as ADR-0076 says stops before
    reading, for `no line between versions`. From here on each version is taken for itself.
 2. A text that cannot be read gets `E-READ-01` where the first error becomes certain (`10-reading`).
-3. A module behind the first `;; ---` without a `(module …)` stops for `module without a name`, and a
-   recording with a line that ADR-0091 does not allow in a script, or in a block of several versions with one that says
-   more than how the computer keeps up, for `no line of a script`: there the model cannot run the block either.
+3. A module behind the first `;; ---` without a `(module …)` stops for `module without a name`: there the model cannot run
+   the block either.
 4. A leaf that begins, maybe after a minus sign, with a character that Unicode 14.0 does not know or
    that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
    (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
@@ -826,7 +825,10 @@ The program goes through these steps, and the first reason that comes up counts:
    text, for `holes` at a `_` in a declaration, and for `native operator` at the name of one that a `defnative`
    declares, whether something calls it or not. Every other one is computed, and beside a `_` in an expression what
    does not need it (HOLE-01).
-8. What is unfinished in a program, `fugator::unfinished` lists beside the findings, also where one of them is an error
+8. Without an error a recording with a line that ADR-0091 does not allow in a script, or in a block of several versions with
+   one that says more than how the computer keeps up, stops for `no line of a script`: there the model cannot run the block
+   either.
+9. What is unfinished in a program, `fugator::unfinished` lists beside the findings, also where one of them is an error
    (HOLE-02): each hole with what its place expects, and each `match` and `xfade` with the cases that it has no branch
    for (MATCH-06, FADE-12). For this list the checker looks once more (`src/check/listed.rs`): a hole has then the type
    that its place expects, as a `raise` does. Of a part of a declaration that is no expression, such as the number behind

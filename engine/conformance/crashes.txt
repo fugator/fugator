@@ -1,1 +1,0 @@
-ValueError in script_value #1336

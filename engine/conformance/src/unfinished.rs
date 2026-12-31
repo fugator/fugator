@@ -2,7 +2,7 @@
 //! it is, and here that becomes the sentence of the model.
 
 use fugator::unfinished::{Expected, Lacking, Unfinished, Written, unfinished};
-use fugator::{Outcome, Program, Tick, Value};
+use fugator::{Outcome, Program, Recording, Tick, Value, run};
 
 /// What the engine lists of a program: the value of each tick is a text as `model.py` writes it.
 pub fn answer(program: &Program<'_>) -> Outcome {
@@ -26,10 +26,20 @@ pub fn answer(program: &Program<'_>) -> Outcome {
                 ticks: ticks.collect(),
             }
         }
-        Err(reason) => Outcome::Stop {
-            reason,
-            findings: Vec::new(),
-            at: None,
+        // Which line it refuses the engine says where it runs the program.
+        Err(reason) => match run(program, &Recording::default()) {
+            Outcome::Stop {
+                reason: other, at, ..
+            } if other == reason => Outcome::Stop {
+                reason,
+                findings: Vec::new(),
+                at,
+            },
+            _ => Outcome::Stop {
+                reason,
+                findings: Vec::new(),
+                at: None,
+            },
         },
     }
 }
