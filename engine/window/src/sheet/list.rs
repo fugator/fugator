@@ -9,6 +9,7 @@ use egui::{
     Vec2,
 };
 use fugator::Size;
+use fugator::files::beside;
 use fugator::graph::offers::{Offer, Spot};
 
 use super::wire::Drags;
@@ -66,12 +67,13 @@ impl List {
     /// Opens it at this place of the sheet. What fits there it says as soon as that is known.
     pub fn of(drawn: &Drawn, size: Size, spot: Spot, at: Pos2, loose: Option<Drags>) -> List {
         let (out, coming) = channel();
-        let (graph, text) = (drawn.graph.clone(), drawn.project.text().to_string());
+        let (graph, project) = (drawn.graph.clone(), drawn.project.clone());
         let open = Arc::new(());
         let is_open = Arc::downgrade(&open);
         std::thread::spawn(move || {
             let is_wanted = || is_open.strong_count() > 0;
-            let offers = catch_unwind(|| graph.offers_while(&text, size, spot, is_wanted));
+            let (files, text) = (beside(&project), project.text().to_string());
+            let offers = catch_unwind(|| graph.offers_beside(&text, size, spot, &files, is_wanted));
             let offers = offers.map_err(|_| "what fits there cannot be found out".to_string());
             let _ = out.send(offers.and_then(|of| of.map_err(|refusal| refusal.to_string())));
         });
