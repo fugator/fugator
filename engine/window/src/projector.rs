@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use egui::epaint::{ClippedPrimitive, Mesh, Primitive};
 use egui::{Color32, Context, FontDefinitions, Pos2, RawInput, Rect, Vec2};
 use fugator::line::aside;
+use fugator::picture::Format;
 use fugator::touch::Place;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
@@ -17,7 +18,6 @@ use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
 use crate::canvas::{Canvas, MOMENT, PAUSE, Search};
-use crate::desk::fitted;
 use crate::paint::{PICTURE, Painter, Target};
 use crate::performer::View;
 use crate::thrown::Thrown;
@@ -392,12 +392,12 @@ impl Projector {
         held(&self.hall.trouble).take()
     }
 
-    /// Where a place of the window lies on a picture of this size, and whether that is on it; none where the wall shows
-    /// nothing of it.
-    pub fn on_the_picture(&self, at: Pos2, picture: [u32; 2]) -> Option<(Place, bool)> {
-        let stands = stands(picture, self.window.inner_size().into());
+    /// Where a place of the window lies on such a picture, and whether that is on it; none where the wall shows nothing of
+    /// it.
+    pub fn on_the_picture(&self, at: Pos2, picture: Format) -> Option<(Place, bool)> {
         let thrown = held(&self.bell.told).thrown.clone()?;
-        let place = thrown.place_on(stands, picture, at)?;
+        let stands = stands(&thrown, picture, self.window.inner_size().into());
+        let place = thrown.place_on(stands, picture.size, at)?;
         // A surface can reach beyond the picture.
         Some((place, !thrown.is_plain() || stands.contains(at)))
     }
@@ -491,7 +491,7 @@ impl Drop for Farewell {
 fn draws(mut canvas: Canvas, slate: &Slate, bell: &Bell, hall: &Hall, wake: &dyn Fn()) -> End {
     let mut size = [0; 2];
     let (mut heard, mut views, mut seen) = (0, 0, 0);
-    // How large the picture is that stands there.
+    // How large the picture is that stands there, and how it lies.
     let mut picture = None;
     let mut lies = None;
     // The place for the next picture. It is asked for as soon as the last picture is on the screen, and that is what the
@@ -536,10 +536,12 @@ fn draws(mut canvas: Canvas, slate: &Slate, bell: &Bell, hall: &Hall, wake: &dyn
             (views, seen, picture) = (number, 0, None);
             hall.is_stale.store(true, Ordering::Relaxed);
         }
-        if let Some(new) = view.as_ref().and_then(|of| of.shows(&mut seen)) {
+        let is_plain = thrown.as_ref().is_some_and(Thrown::is_plain);
+        let place = is_plain.then_some(size);
+        if let Some(new) = view.as_ref().and_then(|of| of.shows(&mut seen, place)) {
             hall.is_stale.store(true, Ordering::Relaxed);
             picture = match canvas.painter.picture(&new) {
-                Ok(()) => Some(new.size().into()),
+                Ok(()) => Some(new.format()),
                 Err(problem) => {
                     if trouble.as_ref() != Some(&problem) {
                         aside(&format!("{problem}, for the picture\n"));
@@ -579,19 +581,20 @@ fn draws(mut canvas: Canvas, slate: &Slate, bell: &Bell, hall: &Hall, wake: &dyn
     }
 }
 
-/// Where a picture of this size stands in a window of that size, in pixels.
-fn stands(picture: [u32; 2], window: [u32; 2]) -> Rect {
+/// Where such a picture stands by itself in a window of this size, in pixels.
+fn stands(thrown: &Thrown, picture: Format, window: [u32; 2]) -> Rect {
     let sides = Vec2::from(window.map(|side| side as f32));
-    fitted(picture, Rect::from_min_size(Pos2::ZERO, sides), 1.0)
+    thrown.stands(picture, Rect::from_min_size(Pos2::ZERO, sides), 1.0)
 }
 
-/// What [`crate::paint::Painter`] is to draw into a window of that size, so that the picture stands there as large as it fits,
-/// over black, and nothing else does.
-pub fn on_the_wall(picture: Option<[u32; 2]>, window: [u32; 2]) -> Vec<ClippedPrimitive> {
+/// What [`crate::paint::Painter`] is to draw into a window of that size, so that the picture stands there as its output
+/// says, over black, and nothing else does.
+pub fn on_the_wall(picture: Option<Format>, window: [u32; 2]) -> Vec<ClippedPrimitive> {
     let drawn = picture.map(|picture| {
         let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         let mut mesh = Mesh::with_texture(PICTURE);
-        mesh.add_rect_with_uv(stands(picture, window), whole, Color32::WHITE);
+        let stands = stands(&Thrown::default(), picture, window);
+        mesh.add_rect_with_uv(stands, whole, Color32::WHITE);
         ClippedPrimitive {
             clip_rect: Rect::EVERYTHING,
             primitive: Primitive::Mesh(mesh),
@@ -612,12 +615,12 @@ impl Slate {
         Slate { context }
     }
 
-    /// Draws the picture of this size that the painter holds as it is thrown, over black.
+    /// Draws the picture that the painter holds, which is such a one, as it is thrown, over black.
     pub fn draws(
         &self,
         painter: &mut Painter,
         target: Target<'_>,
-        picture: Option<[u32; 2]>,
+        picture: Option<Format>,
         thrown: &Thrown,
     ) {
         let Some(picture) = picture.filter(|_| !thrown.is_plain()) else {
@@ -629,7 +632,7 @@ impl Slate {
             ..RawInput::default()
         };
         let mut output = self.context.run_ui(input, |ui| {
-            thrown.paint(ui.painter(), stands(picture, target.size));
+            thrown.paint(ui.painter(), stands(thrown, picture, target.size));
         });
         let primitives = self.context.tessellate(output.shapes, 1.0);
         painter.take(&mut output.textures_delta);

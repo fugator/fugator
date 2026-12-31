@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use fugator::mapping::Beam;
+use fugator::picture::Format;
 
 use crate::desk::Desk;
 use crate::performer::{Performer, View};
@@ -45,9 +46,9 @@ impl Beamer {
         self.beam.as_ref()
     }
 
-    /// How large the picture is that it throws, in texels.
-    pub fn picture(&self) -> Option<[u32; 2]> {
-        self.view.as_ref()?.size()
+    /// How large the picture is that it throws, and how it lies there.
+    pub fn picture(&self) -> Option<Format> {
+        self.view.as_ref()?.format()
     }
 }
 

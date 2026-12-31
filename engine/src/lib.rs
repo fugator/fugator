@@ -523,6 +523,8 @@ pub struct Effect {
     pub value: Value,
     /// It is a picture that an output shows from now on (DEVICE-62), and no message.
     pub is_shown: bool,
+    /// How that lies on an output of another size (RASTER-27, DEVICE-71).
+    pub fit: medium::Fit,
 }
 
 /// Why an expression has no value in a tick.

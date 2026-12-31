@@ -11,9 +11,10 @@
 //! their surfaces have soft edges: at each side a stretch in which the light goes from nothing to all of it, so that both
 //! together are as bright as one (ADR-0197).
 //!
-//! All places are counted from 0 to 1 across and down, on the wall as the picture would lie there by itself. So a surface
-//! that takes all of the picture and was not moved changes nothing. What lies beyond 0 and 1 on the wall is still to be
-//! seen, where the projector reaches farther than the picture.
+//! All places are counted from 0 to 1 across and down, on the wall as the picture would lie there by itself, as a whole. So
+//! a surface that takes all of the picture and was not moved changes nothing. What lies beyond 0 and 1 on the wall is still
+//! to be seen, where the projector reaches farther than the picture. A mapping says by itself where the picture goes, so
+//! the `:fit` of its output (RASTER-27) moves nothing of it.
 
 use std::collections::BTreeMap;
 use std::fmt;
