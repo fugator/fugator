@@ -91,5 +91,5 @@ def ending(node, facts, seen=()):
 def like_hole(node, facts):
     """Is this a hole, a form the checker does not know, one that is not written as it must be, or a call of a name that
     such a definition gives (FIND-03, FIND-12)?"""
-    return is_blank(node) or node.path in facts.notes.get('apart', {}) or is_call(node) and node.items[0].text in facts.notes.get('like-holes', ())
+    return of_a_hole(node) or node.path in facts.notes.get('apart', {}) or is_call(node) and node.items[0].text in facts.notes.get('like-holes', ())
 ```

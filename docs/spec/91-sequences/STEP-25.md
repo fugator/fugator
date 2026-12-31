@@ -205,7 +205,7 @@ def surely_waits(node, facts, seen=()):
 
 def misread(node, facts):
     """Does the checker not know a step in this form, for another reason than a hole? What is right beside it shows the repair."""
-    return any(what == 'unknown' and ways(s, facts) is None and not is_blank(ending(s, facts)[1]) for what, s in steps_in((node,), facts))
+    return any(what == 'unknown' and ways(s, facts) is None and not of_a_hole(ending(s, facts)[1]) for what, s in steps_in((node,), facts))
 
 
 def passed_through(node):
