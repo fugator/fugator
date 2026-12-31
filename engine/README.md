@@ -1086,7 +1086,8 @@ src/together/         one show on several computers: `log.rs` what the leader wr
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
-                      tests/shared/ programs that the tests of gpu/ use too
+                      tests/shared/ programs that the tests of gpu/ use too, and `again.rs`, which does a test
+                      in real time once more where the computer has stood still
 benches/              how long a tick takes, as a report and no check; its programs in benches/programs/
 speed/                what the engine needs for the programs of benches/programs/, counted each night (ADR-0194)
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of

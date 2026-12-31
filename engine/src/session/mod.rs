@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use crate::behind::{Took, Watch};
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
-use crate::civil::WallClock;
+use crate::civil::{Setting, WallClock};
 use crate::compute::{self, Cells, Costs, Glances, Ways};
 use crate::cost::OfAnIsland;
 use crate::device::Shows;
@@ -226,8 +226,9 @@ impl Running {
 struct Told {
     /// Which of [`Outside::sinks`](crate::port::Outside) it is.
     sink: usize,
-    /// The island that sent it, and when its tick began.
+    /// The island that sent it, when its tick began and when the message leaves.
     island: String,
+    begins: i128,
     leaves: i128,
     /// What the wall clock shows in that tick, once something has set it.
     wall_clock: Option<WallClock>,
@@ -739,6 +740,7 @@ impl Session {
                 let told = told.into_iter().map(|(sink, message)| Told {
                     sink,
                     island: "show".to_string(),
+                    begins: now.begins,
                     leaves: now.begins,
                     wall_clock: post
                         .clock
@@ -858,7 +860,7 @@ impl Session {
 }
 
 /// A tick that has begun.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Begun {
     k: u64,
     begins: i128,
@@ -870,6 +872,8 @@ struct Begun {
     last: Option<i128>,
     /// How many of the island in this run come before it.
     since: u64,
+    /// How the wall clock is set for it: a line can set it anew while the tick computes.
+    wall_clock: Option<Setting>,
 }
 
 /// What a tick has given, before anyone hears of it.
@@ -935,6 +939,7 @@ impl Running {
             left_out,
             last,
             since,
+            wall_clock: post.clock.clone(),
         }
     }
 
@@ -1173,7 +1178,8 @@ impl Running {
                 }
             }
             let of = (&*self.name, clock.sends(k), (begins, leaves));
-            tells(version, of, (&mut *post, &mut *lights, &mut out), sent)?;
+            let to = (&mut *post, &mut *lights, &mut out);
+            tells(version, of, to, sent, begun.wall_clock.as_ref())?;
         }
         let effects = sent.into_iter().map(|(_, effect)| effect).collect();
         if let Some((_, out)) = out {
@@ -1198,12 +1204,13 @@ impl Running {
     }
 }
 
-/// Brings what a tick has sent on its way.
+/// Brings what a tick has sent on its way, at whose begin the wall clock was set like this.
 fn tells(
     version: &Version<'_>,
     (name, sent, (begins, leaves)): (&str, i128, (i128, Moment)),
     (post, lights, out): (&mut Post, &mut Lights, &mut Option<(&mut Sounds, &mut Out)>),
     all: &[(Goal, Effect)],
+    wall_clock: Option<&Setting>,
 ) -> Result<(), &'static str> {
     let outside = &version.scoped.outside;
     post.next_tick();
@@ -1228,11 +1235,10 @@ fn tells(
                     out.told.push(Told {
                         sink,
                         island: name.to_string(),
+                        begins,
                         leaves: leaves.begins,
-                        wall_clock: post
-                            .clock
-                            .as_ref()
-                            .and_then(|clock| clock.tells(leaves.begins)),
+                        // As the program reads it in this tick, also where that takes long (FILE-78, TIME-22).
+                        wall_clock: wall_clock.and_then(|clock| clock.tells(begins)),
                         message: effect.value.clone(),
                     });
                 }

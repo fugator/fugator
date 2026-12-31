@@ -1049,7 +1049,7 @@ impl Disk {
         let mut told = Vec::new();
         for Sent {
             device,
-            at,
+            begins,
             wall_clock,
             message,
             ..
@@ -1064,8 +1064,8 @@ impl Disk {
                     }
                     continue;
                 }
-                // The clock on the wall can be set while the show time goes on.
-                let ago = begun.elapsed().saturating_sub(at);
+                // The clock on the wall can be set while the show time goes on. The begin of the tick counts (FILE-78, TIME-22).
+                let ago = begun.elapsed().saturating_sub(begins);
                 let when = || When::At(SystemTime::now() - ago);
                 let when = wall_clock.map_or_else(when, When::Shown);
                 if let Ok(lines) = &log.by {

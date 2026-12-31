@@ -1781,6 +1781,7 @@ impl Version<'_> {
                 device: self.takes_messages(of.sink)?.to_string(),
                 island: of.island,
                 // What was still to compute from before the begin goes with it.
+                begins: play::lasts((of.begins - begins).max(0)),
                 at: play::lasts((of.leaves - begins).max(0)),
                 wall_clock: of.wall_clock,
                 message: of.message,
