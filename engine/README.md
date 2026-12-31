@@ -1920,12 +1920,15 @@ wires and places as data. Without it the page goes to standard output.
   in a large program, it then gets a short form of each value that the text has (`src/glance.rs`): a number, the fields
   of a record, the first elements of a list, how large a raster is, or why there is no value. What several calls or
   elements compute is one entry with how many there are and the smallest and the largest number. Between two looks it
-  notes events, a `Bool` that was true, and what is computed so seldom that the looks do not meet it. Looking changes
-  nothing of what the program gives, to the bit, and keeps no state (`src/compute/glances.rs`). While someone works on
-  the program, a tick that is looked at computes each expression by itself and not several as one formula. What stands
-  is computed once more if no look knows what lies in it: at most 262 144 steps in a tick, nothing that a kernel
-  computes or that has texels, and it counts towards no limit. In a show and an installation nothing is computed for a
-  look, so there one sees less. Where some places of an expression are not known, the entry says that there may be more.
+  notes events, a `Bool` that was true, and what is computed so seldom that the looks do not meet it, as far as the
+  walk goes through these ticks. Looking changes nothing of what the program gives, to the bit, and keeps no state
+  (`src/compute/glances.rs`). While someone works on the program, the walk computes a tick that is looked at, node by
+  node and nothing ahead of it, and up to 65 536 steps in a tick, those of some 250 expressions, also the ticks in
+  between. In a larger program these go as they do without a look: what is there for only a moment then can be missed.
+  What stands is computed once more if no look knows what lies in it: at most 262 144 steps in a tick, nothing that a
+  kernel computes or that has texels, and it counts towards no limit. In a show and an installation nothing is computed
+  for a look, so there one sees less. Where some places of an expression are not known, the entry says that there may
+  be more.
   Of an island that ticks more than 1000 times in a second nothing is told, nor of what runs on the GPU.
   `src/graph/values.rs` makes a word beside the output of each node of it, and the lines that say more of one.
 - **What the expressions cost** such a host can ask, too (`Host::measures`). Then some ticks of each island are measured,

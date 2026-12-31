@@ -256,7 +256,8 @@ how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the ve
 Beside the output of each other node stands what it gives just now, ten times in a second: a number with four digits, a
 colour as a small field, the size of a list and its first elements, the name of a record, `none` where there is no
 value. An event is bright for a moment and then stays with its value. A `Bool` that was true only between two of these
-times says `true` in the same way for a second. What several calls or elements compute says how many there are, and
+times says `true` in the same way for a second. In a program of more than some 250 expressions, what is there only
+between two of these times can be missed. What several calls or elements compute says how many there are, and
 between which numbers they lie, `×8 0.1…0.9`; `×8+` says that there may be more places, of which nothing is known. A
 node that has given something and that nobody has needed for a second since then, as in a branch that runs no more, says
 `off`. One of a branch that nobody has seen run says nothing. The word takes no place from the graph: it is short where
