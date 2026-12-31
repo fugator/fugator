@@ -287,6 +287,31 @@ fn a_cell_keeps_the_same_where_its_raster_is_too_much_for_the_device() {
     }
 }
 
+/// RASTER-58: a live change gives the cell another size, which the CPU brings about. The cases that it holds lie there then, and
+/// those of the start value on the device. That is asked for, as a number of the raster was never finite (FINITE-08).
+#[test]
+fn a_cell_takes_the_cases_of_an_enum_from_both_sides() {
+    let of = |size: &str| {
+        let body = |x: &str| {
+            format!("(generate (rel {size}) (fn [p] (K :e (if (= p.px.x t) (One) (Two)) :x {x})))")
+        };
+        format!(
+            "(defenum E (One) (Two)) (defrecord K (e E) (x Float))
+             (let [t (+ (prev t 0) 1) b {} s {} d (prev s b)]
+               (generate (size-of d)
+                 (fn [p] (let [b (texel d p.px)] (+ b.x (match b.e ((One) 1.0) ((Two) 2.0)))))))",
+            body("(float t)"),
+            body("(if (= p.px.x 1) (/ 1.0 0.0) (float t))"),
+        )
+    };
+    let text = format!("{}\n;; === swap 4\n{}", of("1.0"), of("0.5"));
+    let program = not_finite::program(&text);
+    let recording = Recording::ticks(8);
+    let with = run_on(&program, &recording, &mut Keeps::default());
+    assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+    assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+}
+
 /// What was too much for the device once is not tried again in each tick, where a kernel stays.
 #[test]
 fn what_was_too_much_once_is_not_tried_again() {

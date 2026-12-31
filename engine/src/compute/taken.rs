@@ -304,6 +304,10 @@ fn without(texels: &Data) -> Data {
 fn of_the_cases(how: How, of: &Cases, other: Option<&Data>, pairs: &Pairs<'_>) -> Data {
     let cases = pairs.all().map(|(k, _)| of.numbers()[k]).collect();
     let payloads = of.payloads().iter().map(|(case, payload)| {
+        // So it is in every raster (E-TYP-09), and there the cases of the other value can lie on a device.
+        if payload.is_empty() {
+            return (*case, Vec::new());
+        }
         let (others, there) = match other {
             Some(other) => other.payload(*case),
             None => (&[][..], &[][..]),
