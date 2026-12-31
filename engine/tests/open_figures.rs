@@ -153,6 +153,16 @@ fn a_joint_comes_to_where_it_is_pulled() {
         let within = if is_too_near { 0.012 } else { 1e-3 };
         assert!(left < within, "{call}: {left}");
     }
+    // From where a bone points the opposite way as well.
+    for bone in ["leg-r", "mixamorig:RightLeg"] {
+        let to = "(vec3 -0.2 0.4 0.3)";
+        let left = numbers(&format!(
+            "(let [there (pull still m \"mixamorig:RightFoot\" {to}) away (bend there m \"{bone}\" :x 0.5)
+                   at (fn [p] (let [h (hang (stand p m) m \"mixamorig:RightFoot\")] (length (- h.pos {to}))))]
+               [(at away) (at (pull away m \"mixamorig:RightFoot\" {to}))])"
+        ));
+        assert!(left[0] > 0.1 && left[1] < 1e-3, "{bone}: {left:?}");
+    }
     for (joint, _, limb, _) in limbs {
         let far = numbers(&format!(
             "(apart (stand (pull still m \"{joint}\" (vec3 0.2 0.9 0.3)) m) (stand still m))"
