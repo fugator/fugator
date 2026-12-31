@@ -646,6 +646,11 @@ fn what_gestures_do(text: &str, name: &str) -> Vec<String> {
 /// Holds what one can do in the graph with what the program names so against the same with another name, in each of these
 /// bodies and frames, and says how many gestures that were.
 fn is_as_with_another_name(name: &str, frames: &[&str], bodies: &[&str]) -> usize {
+    is_as_with_another(name, "", frames, bodies)
+}
+
+/// The same, where the bodies call it by this prefix.
+fn is_as_with_another(name: &str, prefix: &str, frames: &[&str], bodies: &[&str]) -> usize {
     // As long as the name, so that all stands at the same places, and with the same digit or sign at its end, on which it
     // depends what a new name looks like.
     let word = name.trim_end_matches(|c: char| !c.is_alphabetic());
@@ -660,15 +665,17 @@ fn is_as_with_another_name(name: &str, frames: &[&str], bodies: &[&str]) -> usiz
     for frame in frames {
         // What the body needs of the library keeps its name.
         for body in bodies.iter().filter(|of| !of.contains(name)) {
-            let text = frame.replace("BODY", body);
-            let as_other = what_gestures_do(&text.replace("NAME", &other), &other);
+            let body = body.replace("NAME", &format!("{prefix}NAME"));
+            let text = frame.replace("BODY", &body);
+            let called = |name: &str| format!("{prefix}{name}");
+            let as_other = what_gestures_do(&text.replace("NAME", &other), &called(&other));
             let back = |of: String| {
                 let of = of.replace(&of_other, word);
                 of.replace(&of_other.to_lowercase(), &word.to_lowercase())
             };
             let as_other: Vec<_> = as_other.into_iter().map(back).collect();
             let text = text.replace("NAME", name);
-            let as_it_is = what_gestures_do(&text, name);
+            let as_it_is = what_gestures_do(&text, &called(name));
             for (is, should) in as_it_is.iter().zip(&as_other) {
                 assert_eq!(is, should, "of\n{text}");
             }
@@ -699,6 +706,148 @@ fn what_one_does_with_it_is_the_same() {
     for (k, name) in NAMES.iter().enumerate() {
         assert!(is_as_with_another_name(name, &[brought], &CALLS) > 300);
         is_as_with_another_name(name, &others, &[CALLS[k % 5], CALLS[5]]);
+    }
+}
+
+/// MOD-21, MOD-22: with the prefix of its module a word of the library means the same, also for a gesture.
+#[test]
+fn what_one_does_with_a_prefix_is_the_same() {
+    let of_media = [
+        "audio", "duration", "ended?", "model", "passed?", "playhead", "texture", "track",
+    ];
+    let of_core = [
+        "abs",
+        "changed?",
+        "debounce",
+        "delay",
+        "format",
+        "length",
+        "pulse-every",
+        "smooth",
+    ];
+    let modules = [
+        ("media", "(P/Sound lied \"a.wav\")", &of_media[..]),
+        (
+            "text",
+            "(P/Font lied \"a.ttf\")",
+            &["draw-text", "extent", "layout", "text"],
+        ),
+        ("files", "(P/File lied \"a.txt\")", &["file"]),
+        ("core", "(Knob lied)", &of_core),
+    ];
+    let bodies = [
+        "(P/NAME lied)",
+        "(let [a (P/NAME lied)] (+ a 1))",
+        "(let [a (* 2 3)] (P/NAME (+ a 2) lied))",
+        "(|> (+ 1 2) (P/NAME) (+ 1))",
+        "(P/NAME \"a\" :font lied :size (+ 1 2))",
+        "(cond ((> 1 2) 1) ((> (P/NAME 3) 2) 5) :else 3)",
+        "(let [a (pool Hit :capacity 4) b (P/NAME a)] (count b))",
+    ];
+    for (module, declares, names) in modules {
+        for name in names {
+            // The bare word cannot be a new name as well.
+            let word = name.trim_end_matches(|c: char| !c.is_alphabetic());
+            let bare = |of: String| {
+                let of = of.replace("q/", "").replace(&format!("{word}-2"), word);
+                of.replace(&format!("{word}-1"), word)
+            };
+            let mut held = 0;
+            for body in bodies {
+                let body = match module {
+                    "core" => body.replace("Hit", "P/Hit"),
+                    _ => body.to_string(),
+                };
+                let text =
+                    format!("(use {module} :as q)\n{declares}\n{body}").replace("NAME", name);
+                let with = what_gestures_do(&text.replace("P/", "q/"), &format!("q/{name}"));
+                let without = what_gestures_do(&text.replace("P/", ""), name);
+                // What stands there stays, with its prefix.
+                let used = format!("(use {module} :as q)");
+                let calls = |of: &[String], call: &str| -> Vec<usize> {
+                    let new = ["1", "2", "-1", "-2"].map(|end| format!("{word}{end}"));
+                    let of = of.iter().map(|of| {
+                        let of = of.replace(&used, "");
+                        let of = new.iter().fold(of, |of, new| of.replace(new, ""));
+                        of.matches(call).count()
+                    });
+                    of.collect()
+                };
+                let should = calls(&without, name);
+                assert_eq!(
+                    calls(&with, &format!("q/{name}")),
+                    should,
+                    "of {name} in {body}"
+                );
+                let with: Vec<_> = with.into_iter().map(bare).collect();
+                let without: Vec<_> = without.into_iter().map(bare).collect();
+                for (is, should) in with.iter().zip(&without) {
+                    assert_eq!(is, should, "of {name} in {body}");
+                }
+                assert_eq!(with.len(), without.len(), "of {name} in {body}");
+                held += with.len();
+            }
+            assert!(held > 300, "{name}: {held}");
+        }
+    }
+}
+
+/// MOD-11, MOD-21: behind the prefix of a module of the program a word means what stands there, also where the library has one
+/// of that name, and where the module is called as one of the library.
+#[test]
+fn what_one_does_with_the_prefix_of_ones_own_module_is_the_same() {
+    let frames = [
+        "(use media :as q)\nBODY\n;; ---\n(module media)\n(defop NAME [(x Int)] -> Int x)",
+        "(use m :as q)\nBODY\n;; ---\n(module m)\n(defop NAME [(x Int)] -> Int x)",
+    ];
+    for name in ["audio", "track", "playhead", "smooth", "abs", "delay"] {
+        assert!(is_as_with_another(name, "q/", &frames, &CALLS) > 600);
+    }
+}
+
+/// MOD-24: no `let`, parameter or `defop` binds a word with a prefix. Where one does, it is what one works on, and no word of
+/// the library.
+#[test]
+fn a_word_with_a_prefix_that_the_program_binds_is_its_own() {
+    for (word, other, text) in [
+        (
+            "pi",
+            "zz",
+            "(use core :as q)\n(let [q/pi 2 b (+ q/pi 1)] (* b q/pi))",
+        ),
+        (
+            "abs",
+            "zzz",
+            "(use core :as q)\n(defop q/abs [(x Int)] -> Int (+ x 1))\n(let [a (q/abs (+ 1 2))] (* a 2))",
+        ),
+        (
+            "pi",
+            "zz",
+            "(use core :as q)\n(let [f (fn [q/pi] (+ q/pi 1))] (f 3))",
+        ),
+        // Behind the `audio` of the library stands the name of a source and no expression.
+        (
+            "audio",
+            "zzzzz",
+            "(use media :as q)\n(defop q/audio [(x Int)] -> Int x)\n(let [a (q/audio (+ 1 2))] (* a 2))",
+        ),
+    ] {
+        // No module has the other one. What the checker takes for the type of such a word is not asked here.
+        let with_the_other = |of: String| of.replace(word, other).replace("Float", "Int");
+        let call = format!("q/{word}");
+        let is: Vec<_> = what_gestures_do(text, &call)
+            .into_iter()
+            .map(with_the_other)
+            .collect();
+        let should = what_gestures_do(&text.replace(word, other), &format!("q/{other}"));
+        let should: Vec<_> = should.into_iter().map(with_the_other).collect();
+        for (is, should) in is.iter().zip(&should) {
+            // A second name beside it is no name either.
+            if !should.contains(&format!("q/{other}2")) {
+                assert_eq!(is, should, "of {text}");
+            }
+        }
+        assert_eq!(is.len(), should.len(), "of {text}");
     }
 }
 

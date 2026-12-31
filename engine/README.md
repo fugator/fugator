@@ -2161,8 +2161,8 @@ wires and places as data. Without it the page goes to standard output.
   21 instead of 16 µs in a tick here, and 1600 calls 98 instead of 71 µs; of programs whose time goes into rasters or
   long lists nothing was to be seen. `src/graph/costs.rs` makes the words at the nodes of it.
 - A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`
-  (`src/graph/prefixes.rs`): what it is and which wires it has is the same, and only its node is called as the text
-  writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to
+  (`src/graph/prefixes.rs`): what it is, which wires it has and what a gesture does with it is the same, and only its node is
+  called as the text writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to
   something else, a call with the prefix is a call like any other.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an

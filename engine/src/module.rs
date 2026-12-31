@@ -480,6 +480,55 @@ impl Sight<'_> {
     fn chooses(&self, prefix: &str, name: &str) -> bool {
         self.chosen.get(prefix).is_none_or(|of| of.contains(&name))
     }
+
+    fn brings(&self) -> Brings {
+        let brought = self.brought.keys();
+        // MOD-11: what the module defines itself comes first.
+        let brought = brought.filter(|&word| !self.own.contains_key(word));
+        let chosen = |prefix: &str| {
+            let names = self.chosen.get(prefix)?.iter();
+            Some(names.map(|name| name.to_string()).collect())
+        };
+        let library = self.library.iter();
+        Brings {
+            of_the_program: brought.map(|word| word.to_string()).collect(),
+            of_the_library: library
+                .map(|(prefix, &of)| (prefix.to_string(), (of, chosen(prefix))))
+                .collect(),
+        }
+    }
+}
+
+/// What a `use` brings into a module, by the words that mean it there.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Brings {
+    /// Those that come from other modules of the program without a prefix: they mean nothing of the library (MOD-11).
+    of_the_program: HashSet<String>,
+    /// For each prefix of a module of the library its place in [`OF_THE_LIBRARY`], and what a `:only` chooses (MOD-21, MOD-53).
+    of_the_library: HashMap<String, (usize, Option<Vec<String>>)>,
+}
+
+impl Brings {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.of_the_program.is_empty() && self.of_the_library.is_empty()
+    }
+
+    /// Whether another module of the program brings this word.
+    pub(crate) fn has_of_the_program(&self, word: &str) -> bool {
+        self.of_the_program.contains(word)
+    }
+
+    /// Whether a word means with its prefix what a module of the library holds.
+    pub(crate) fn has_of_the_library(&self, word: &str) -> bool {
+        let parts = behind_a_prefix(word).and_then(|name| Some((word.split_once('/')?.0, name)));
+        parts.is_some_and(|(prefix, name)| {
+            let of = self.of_the_library.get(prefix);
+            of.is_some_and(|(of, chosen)| {
+                let is_chosen = |chosen: &Vec<String>| chosen.iter().any(|of| of == name);
+                stands_in(1 << of, name) && chosen.as_ref().is_none_or(is_chosen)
+            })
+        })
+    }
 }
 
 /// A module of the program.
@@ -826,11 +875,7 @@ pub(crate) struct Brought {
 /// Adds the places of a program. There are none where the block does not say which modules it has.
 pub(crate) fn brought_in(text: &str, tree: &Tree<'_>, out: &mut Brought) {
     what_they_see(text, tree, |tree, (m, all), sight, cases| {
-        let view = View { tree };
-        let holds_it = |prefix: &str, name: &str| {
-            let library = sight.library.get(prefix);
-            library.is_some_and(|&of| stands_in(1 << of, name)) && sight.chooses(prefix, name)
-        };
+        let (view, brings) = (View { tree }, sight.brings());
         let case_behind = |prefix: &str, name: &str| {
             let of = sight.prefixed.get(prefix).copied().flatten()?;
             let of = all.iter().find(|u| u.index == of)?;
@@ -855,7 +900,7 @@ pub(crate) fn brought_in(text: &str, tree: &Tree<'_>, out: &mut Brought) {
                 case = names.iter().find_map(|name| cases.get(name)).copied();
             }
             if let Some((prefix, name)) = word.split_once('/').filter(|_| is_prefixed(word)) {
-                if holds_it(prefix, name) {
+                if brings.has_of_the_library(word) {
                     out.of_the_library.insert(at);
                 }
                 case = case_behind(prefix, name);
@@ -870,11 +915,16 @@ pub(crate) fn brought_in(text: &str, tree: &Tree<'_>, out: &mut Brought) {
     });
 }
 
-/// For each of these modules of a text the words that a `use` brings into it from others of the program, without a prefix.
-pub(crate) fn brought_to(text: &str, modules: &[Range<usize>]) -> Vec<HashSet<String>> {
-    let mut out = vec![HashSet::new(); modules.len()];
-    let can_use = |of: &Range<usize>| text[of.clone()].contains("use");
-    if crate::block::separators(text).is_empty() || !modules.iter().any(can_use) {
+/// For each of these modules of a text what a `use` brings into it.
+pub(crate) fn brought_to(text: &str, modules: &[Range<usize>]) -> Vec<Brings> {
+    let mut out = vec![Brings::default(); modules.len()];
+    // One that is alone in its text sees by it only what has a prefix.
+    let is_alone = crate::block::separators(text).is_empty();
+    let can_use = |of: &Range<usize>| {
+        let text = &text[of.clone()];
+        text.contains("use") && (!is_alone || text.contains(":as"))
+    };
+    if !modules.iter().any(can_use) {
         return out;
     }
     // Where another module cannot be read, nobody knows what comes from it.
@@ -886,9 +936,7 @@ pub(crate) fn brought_to(text: &str, modules: &[Range<usize>]) -> Vec<HashSet<St
                 .map(|&form| tree.nodes()[form].range().start);
             let is_it = |of: &Range<usize>| begin.is_some_and(|at| of.contains(&at));
             if let Some(k) = modules.iter().position(is_it) {
-                let brought = sight.brought.keys();
-                let brought = brought.filter(|&word| !sight.own.contains_key(word));
-                out[k].extend(brought.map(|word| word.to_string()));
+                out[k] = sight.brings();
             }
         });
     }
@@ -2329,9 +2377,15 @@ pub(crate) fn without_fields(word: &str) -> &str {
     word.split('.').next().unwrap_or(word)
 }
 
-/// A word without the prefix of a module.
+/// A word without the prefix of a module: its last part, by whose first letter it is a type or a declaration (MOD-22).
 pub(crate) fn without_a_prefix(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
+}
+
+/// What stands in a word behind the prefix of a module, where it has one: the name itself can hold a `/`, as in `c//`.
+pub(crate) fn behind_a_prefix(word: &str) -> Option<&str> {
+    let parts = word.split_once('/').filter(|_| is_prefixed(word))?;
+    Some(parts.1)
 }
 
 /// Whether a form on the top level of a program is a definition of it, a `module` or a `use` (TICK-03). A `defop` named
@@ -2358,9 +2412,12 @@ pub(crate) fn names_derive(tree: &Tree<'_>, forms: &[usize]) -> bool {
 /// Whether it is a declaration (TICK-05): its head is a name with a capital letter first, also behind the
 /// prefix of a module.
 pub(crate) fn is_a_declaration(tree: &Tree<'_>, form: usize) -> bool {
-    let head = tree.head(form);
-    let head = head.filter(|head| leaf::kind(head) == Kind::Name);
-    head.is_some_and(|head| leaf::begins_with_a_capital(without_a_prefix(head)))
+    tree.head(form).is_some_and(declares)
+}
+
+/// Whether this is the head of one.
+pub(crate) fn declares(head: &str) -> bool {
+    leaf::kind(head) == Kind::Name && leaf::begins_with_a_capital(without_a_prefix(head))
 }
 
 /// A name with the prefix of a module of the library (MOD-21, MOD-23): the name, where that module
