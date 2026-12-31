@@ -551,9 +551,8 @@ impl Kernel {
         kernel.steps.push(Step::Give(gives, notes, asked));
         let mut rasters = parts.iter().flatten().map(|&(_, raster)| raster);
         if let Some(first) = rasters.next() {
-            kernel
-                .wholes
-                .push(first..rasters.last().unwrap_or(first) + 1);
+            let last = rasters.next_back().unwrap_or(first);
+            kernel.wholes.push(first..last + 1);
         }
         for part in parts {
             if let [(r, red), (_, green), (_, blue), (_, alpha)] = part[..]

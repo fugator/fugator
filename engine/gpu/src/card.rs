@@ -359,6 +359,11 @@ impl Card {
         false
     }
 
+    /// How many ticks have ended.
+    pub(crate) fn ticks(&self) -> u64 {
+        self.light().ticks
+    }
+
     fn light(&self) -> MutexGuard<'_, Later> {
         self.light.lock().unwrap_or_else(PoisonError::into_inner)
     }

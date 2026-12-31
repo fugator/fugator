@@ -457,6 +457,11 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
             1,
         ),
         (
+            "(let [s (+ (* 0.5 (prev s r)) r) u (+ (* 0.5 (prev u r)) s) v (+ (* 0.5 (prev v r)) u) w (+ (* 0.5 (prev w r)) v)
+                   x (+ (* 0.5 (prev x r)) w) y (+ (* 0.5 (prev y r)) x)] (- y s))",
+            1,
+        ),
+        (
             "(let [c (generate (rel 1.0) (fn [p] (rgba (texel r p.px) p.uv.x 0.5 1.0))) s (+ (* 0.5 (prev s c)) c)
                    u (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev u c) p.px)) (texel s p.px))))] (+ u s))",
             1,

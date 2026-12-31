@@ -41,6 +41,8 @@ pub(crate) struct Light {
     whole: Option<Work>,
     /// How many passes compute it themselves.
     readers: AtomicUsize,
+    /// How many ticks had ended when it came.
+    tick: u64,
 }
 
 /// A kernel with what it takes from outside.
@@ -280,7 +282,9 @@ pub(crate) fn kept(all: &[Arc<Light>]) -> (u64, HashSet<*const Light>) {
     (words.values().map(|(_, bytes)| bytes).sum(), keep)
 }
 
-/// The light passes that wait whose texels this kernel reads each at its own place, and nowhere else.
+/// The light passes that wait whose texels this kernel reads each at its own place, and nowhere else. Those of the tick before are
+/// none: the next value of a feedback would have the steps of the last one in it, with those of the one before, and each tick
+/// would need another shader.
 pub(crate) fn found(
     card: &Arc<Card>,
     known: &Known,
@@ -292,6 +296,7 @@ pub(crate) fn found(
         _ => None,
     };
     let lanes: usize = sides.iter().map(|&side| side as usize).product();
+    let ticks = card.ticks();
     let mut found: Vec<Found> = Vec::new();
     for &k in &known.at_its_place {
         let is_as_large = outside.rasters[k].sides == sides;
@@ -304,7 +309,7 @@ pub(crate) fn found(
             .position(|other| Arc::ptr_eq(&other.words, &of.result));
         let place = place.or_else(|| {
             let light = of.result.light();
-            let light = light.filter(|light| light.may_go_in())?;
+            let light = light.filter(|light| light.tick == ticks && light.may_go_in())?;
             debug_assert_eq!(
                 light.sides, sides,
                 "a raster is as large as the pass that computes it"
@@ -527,6 +532,7 @@ pub(crate) fn later(
         },
         whole,
         readers: AtomicUsize::new(0),
+        tick: card.ticks(),
     };
     let reads = light.has().map(|(_, of)| 4 * of.len as u64).sum();
     let words = Arc::new(Words::later(Arc::new(light)));

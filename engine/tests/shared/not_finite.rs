@@ -52,7 +52,7 @@ const READ: [&str; 10] = [
 ];
 
 /// Rasters whose texels are more than a number, `x`.
-const OF_PARTS: [&str; 5] = [
+const OF_PARTS: [&str; 7] = [
     "(let [r (generate (rel 1.0) (fn [p] (vec2 x p.uv.x)))]
        (+ r (prev r (generate (rel 1.0) (fn [q] (vec2 3.0 4.0))))))",
     "(let [r (generate (rel 1.0) (fn [p] (rgb x 0.5 p.uv.x)))
@@ -69,6 +69,19 @@ const OF_PARTS: [&str; 5] = [
          (let [r (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) k) BAD p.uv.x)))
                s (prev r (generate (rel 1.0) (fn [q] 3.0)))]
            (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel s p.px)))))))",
+    // The rasters that the cell holds are of another size than the new one.
+    "(let [n (if (< t 4) 4 3) b (generate (pixels n 2) (fn [p] p.uv.x))
+           s (generate (pixels n 2) (fn [p] (+ (* 0.5 (texel (prev s b) (ivec2 1 1))) (if (= (mod (+ t p.px.x) 3) 0) BAD (+ h p.uv.x)))))]
+       (generate (rel 1.0) (fn [p] (texel s (ivec2 p.px.y p.px.y)))))",
+    // In the first lane it stands so, too, while the one beside it stands or moves, whose cell was never finite.
+    "(let [e (generate (rel 1.0) (fn [p] 1.0))
+           all (for-each [i (range 2)]
+             (let [first (= i 0) k (if first (/ (+ t 1) 3) 9) d (if (or first (< t 6)) 0.0 h)]
+               (reset-when (and first (= (mod t 4) 3))
+                 (let [r (generate (rel 1.0) (fn [p] (if (or (= (+ p.px.x 1) k) (and (not first) (= p.px.x 0))) BAD (+ d p.uv.x))))
+                       s (prev r (generate (rel 1.0) (fn [q] (if first 3.0 BAD))))]
+                   (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel s p.px))))))))]
+       (+ (or-else (at all 0) e) (or-else (at all 1) e)))",
 ];
 
 /// What the texel `p` reads of cells outside, where `x` is a number.

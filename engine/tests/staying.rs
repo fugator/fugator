@@ -217,13 +217,15 @@ fn a_number_that_is_not_finite_is_the_same_on_a_device() {
     assert!(others > 50, "{others} programs show such a number");
 }
 
-/// Feedbacks over `r` whose names someone reads, `b` over which begin.
+/// Feedbacks over `r` whose names someone reads, `b` over which begin. A colour is also infinite where it is beyond the largest
+/// number of its format (RASTER-50).
 const FEEDBACKS: [&str; 7] = [
     "(let [s (+ (* 0.5 (prev s b)) r)] s)",
     "(let [s (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev s b) p.px)) (/ (texel r p.px) (float (- t p.px.x 5))))))] (* 2.0 s))",
     "(let [c (generate (rel 1.0) (fn [q] (rgba 0.5 0.25 q.uv.x 1.0)))
-           s (+ (* 0.5 (prev s c)) (generate (rel 1.0) (fn [p] (rgba (texel r p.px) 0.5 (/ 1.0 (float (- t p.px.x 5))) 1.0))))]
-       (generate (rel 1.0) (fn [p] (let [c (texel s p.px)] (+ c.r c.b)))))",
+           s (+ (* 0.5 (prev s c)) (generate (rel 1.0) (fn [p]
+               (rgba (texel r p.px) (if (> t p.px.x) 50000.0 0.5) (/ 1.0 (float (- t p.px.x 5))) 1.0))))]
+       (generate (rel 1.0) (fn [p] (let [c (texel s p.px)] (+ (+ c.r c.g) c.b)))))",
     "(let [v (generate (rel 1.0) (fn [q] (vec2 q.uv.x 2.0)))
            s (mix (prev s v) (generate (rel 1.0) (fn [p] (vec2 (texel r p.px) (/ 1.0 (float (- t p.px.y 5)))))) 0.25)]
        (generate (rel 1.0) (fn [p] (length (texel s p.px)))))",
