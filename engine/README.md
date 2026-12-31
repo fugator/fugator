@@ -588,11 +588,12 @@ needs it:
 
 - for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
-  body, since a kernel computes with `Int` and `Float` only; at a source of which each texel, round or element
-  asks for another picture ("Pictures, films and sound" below), or which is on a raster of the size of reference
-  where nobody gave one; at a raster that an element of a pool keeps from tick
-  to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
-  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
+  body, since a kernel computes with `Int` and `Float` only; at a film of which each texel, round or element asks
+  for another time, or a folder with too many pictures of which each asks for another one ("Pictures, films and
+  sound" below), and at a source on a raster of the size of reference where nobody gave one; at a raster that an
+  element of a pool keeps from tick to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an
+  `every-when` or in the payload of a case under an `xfade` with a `:time`; at a list or a function as the value so
+  far of a loop; at `first`,
   `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
   at a `project` with a `:camera`;
   at an `at` in a list that the body computes, as in `(at (for-each [x xs] (* x p.uv.x)) 0)`;
@@ -1052,9 +1053,10 @@ Beside them:
   order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
-  node gives there, `compute/blocks/` computes a kernel on the CPU for many values, `compute/alone.rs` for one,
-  `compute/long.rs` long loops with that, and `compute/trace.rs` one step by step, to compare with.
+  in `compute/same.rs`, which of several rasters a texel reads in `compute/picked.rs`, and what orders records and
+  enums in `compute/ordered.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel
+  on the CPU for many values, `compute/alone.rs` for one, `compute/long.rs` long loops with that, and
+  `compute/trace.rs` one step by step, to compare with.
 - `compute/small.rs` is the machine for the small steps of samples, ticks and blocks: `compute/samples.rs` and
   `compute/ahead.rs` write them down from the kernel of a body, `compute/unrolled.rs` writes its lists out, and
   `compute/alone.rs` those of a kernel for one value.
@@ -1553,8 +1555,13 @@ cameras. What the engine does with them is the same for whoever reads them:
 - What a body of a raster reads of a source, such as `(sample (texture film t) p.uv)`, the CPU finds out before it
   computes the texels, as it is the same in all of them. It does so for each branch of the body, so a film with
   `:preload :on-use` is also read where no texel takes its branch yet. Where each texel, each round of a loop or each
-  element of a pool asks for another picture, as in `(texture bilder p.px.x)`, the body has no kernel: the CPU computes
-  it texel by texel, and a GPU stops (`GPU body without a kernel`, #564), so a program in the window ends there.
+  element of a pool asks for another picture of a folder, as in `(texture bilder p.px.x)`, all pictures of the folder are
+  loaded, and each texel reads only the one that it asks for. That holds for a folder with up to 256 pictures, or 32 where
+  a loop keeps such a picture from round to round, and as long as those of all such folders of a tick have up to
+  67,108,864 texels together, which is 32 pictures on rasters of 1920 x 1080. With more of them, and where each texel asks
+  for another name or another time of a film, the body has no kernel: the CPU computes it texel by texel and loads what it
+  shows, and a GPU stops (`GPU body without a kernel`, #564, or at a loop `larger kernels than the engine counts`), so a
+  program in the window ends there.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.

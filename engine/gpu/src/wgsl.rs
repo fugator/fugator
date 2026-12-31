@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use fugator::drawing::{Are, Drawing, Mixes, OF_A_TRIANGLE, TILE, Takes};
-use fugator::kernel::{Edge, Field, Read, Scalar};
+use fugator::kernel::{Chosen, Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
 use crate::kernel::{self, Gives, Kernel, What};
@@ -65,18 +65,25 @@ pub(crate) fn place(field: Field, direction: usize) -> (What, Kind) {
 /// are given, and its three sides.
 pub(crate) const IN_THE_TABLE: usize = 4;
 
-fn in_the_table(raster: usize, word: usize) -> String {
-    format!("given[rasters + {}u]", IN_THE_TABLE * raster + word)
+fn in_the_table(raster: usize, chosen: Option<Chosen>, word: usize) -> String {
+    let word = IN_THE_TABLE * raster + word;
+    match chosen {
+        None => format!("given[rasters + {word}u]"),
+        Some(of) => format!(
+            "given[rasters + {word}u + {IN_THE_TABLE}u * u32({})]",
+            name(of.place)
+        ),
+    }
 }
 
 /// How many texels a raster has in a direction, as an `i32`.
-pub(crate) fn side(raster: usize, direction: usize) -> String {
-    format!("i32({})", in_the_table(raster, 1 + direction))
+pub(crate) fn side(raster: usize, chosen: Option<Chosen>, direction: usize) -> String {
+    format!("i32({})", in_the_table(raster, chosen, 1 + direction))
 }
 
 /// The word of the texel in a raster of the size that is computed, at the place of the lane.
 pub(crate) fn texel_of_the_lane(raster: usize) -> String {
-    format!("given[{} + lane]", in_the_table(raster, 0))
+    format!("given[{} + lane]", in_the_table(raster, None, 0))
 }
 
 /// The word of a texel that is read at a place (RASTER-42 to RASTER-46). 0 is the neutral value of
@@ -85,7 +92,7 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
     let mut at = Vec::new();
     let mut inside = Vec::new();
     for (direction, &(step, next)) in read.at.iter().enumerate() {
-        let side = side(read.raster, direction);
+        let side = side(read.raster, read.chosen, direction);
         let mut index = name(step);
         if is_whole(step) {
             index = match read.edge {
@@ -104,11 +111,12 @@ pub(crate) fn read(read: &Read, is_whole: impl Fn(usize) -> bool) -> String {
         at.push(format!("u32({edge}({index}, {side}))"));
         inside.push(format!("is_inside({index}, {side})"));
     }
-    let mut texel = in_the_table(read.raster, 0);
+    let mut texel = in_the_table(read.raster, read.chosen, 0);
     let mut step = String::new();
     for (direction, at) in at.iter().enumerate() {
         texel += &format!(" + {step}{at}");
-        step += &format!("{} * ", in_the_table(read.raster, 1 + direction));
+        let side = in_the_table(read.raster, read.chosen, 1 + direction);
+        step += &format!("{side} * ");
     }
     match read.edge {
         Edge::Zero => format!("select(nothing, given[{texel}], {})", inside.join(" && ")),
@@ -546,7 +554,7 @@ fn find_value(entry: Entry, texel: vec2u, middle: vec3f) {
 
 /// What stands for the texel of a raster in a texel that a shape covers.
 pub(crate) fn taken(raster: usize, takes: Takes) -> What {
-    let begins = in_the_table(raster, 0);
+    let begins = in_the_table(raster, None, 0);
     match takes {
         Takes::Between => What::Computed(format!("product(shares, three({begins} + first))")),
         Takes::First => What::Word(format!("given[{begins} + first]")),

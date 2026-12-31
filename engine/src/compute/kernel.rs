@@ -30,6 +30,7 @@ use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::mixing::Way;
 use super::outside::{Image, Shape, Type, numbers_of};
+use super::picked::Pick;
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
 use super::samples::Fed;
@@ -37,7 +38,7 @@ use super::unrolled::Unrolled;
 use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Names, Of, Raster};
-use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
+use crate::kernel::{self, Chosen, Kernel, Note, Read, Scalar, Step};
 use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
 use crate::read::Item;
@@ -45,10 +46,10 @@ use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Dimensions, Role, Stay, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a round or an
-/// element computes; a raster or a time that an element keeps; another picture of a source in each texel, round or
-/// element; a list or a function as the value so far of a loop; a function that puts lists together or looks for an
-/// element; two lists with gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading
-/// with an edge rule or a filter that no text names. The README says all of them.
+/// element computes, also that of a picture of a film; a raster or a time that an element keeps; a list or a
+/// function as the value so far of a loop; a function that puts lists together or looks for an element; two lists
+/// with gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading with an edge rule
+/// or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -152,6 +153,17 @@ impl Ready {
         rasters.collect()
     }
 }
+
+/// A raster of a body.
+enum Which<'h> {
+    /// That of this image.
+    Image(usize),
+    /// One of these two.
+    One(&'h Rc<[Held; 2]>),
+}
+
+/// What a kernel computes over a raster, and none where only each of the two that a choice has gives something.
+type OverARaster<'c, B> = dyn FnMut(&mut B, Which<'_>) -> Result<Option<Held>, &'static str> + 'c;
 
 /// Where the code of a function stands.
 #[derive(Clone, Copy)]
@@ -314,6 +326,13 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     cells: BTreeMap<(usize, usize, usize, &'t str), Held>,
     /// The images of the fields that are read of others, by the number of that one and the path.
     pub(super) fields: BTreeMap<(usize, String), usize>,
+    /// The choices between several rasters ([`super::picked`]), the rasters that stand behind each other for them, by the
+    /// numbers of their images, and which raster each of those stands for.
+    pub(super) picks: Vec<Pick>,
+    pub(super) behind_each_other: BTreeMap<Rc<[usize]>, Option<Rc<Shape>>>,
+    pub(super) copies: Vec<(usize, usize)>,
+    /// The images of a folder from which each texel chooses, by the source and their place.
+    pub(super) pictures: BTreeMap<(usize, usize), usize>,
     pub(super) needs: Vec<Task>,
     /// The readers of ports that have no value.
     pub(super) readers: Vec<Reader>,
@@ -325,6 +344,10 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) most: usize,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
+    /// Whether nothing may take the steps that it makes now, those of which that is so, and how often a texel makes each:
+    /// they count only at the end.
+    pub(super) is_spare: bool,
+    spare: Vec<(usize, u64)>,
     /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
     pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
@@ -529,12 +552,18 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             names: BTreeMap::new(),
             cells: BTreeMap::new(),
             fields: BTreeMap::new(),
+            picks: Vec::new(),
+            behind_each_other: BTreeMap::new(),
+            copies: Vec::new(),
+            pictures: BTreeMap::new(),
             needs: Vec::new(),
             readers: Vec::new(),
             missing: Vec::new(),
             seen: Vec::new(),
             most: MOST,
             parts: 0,
+            is_spare: false,
+            spare: Vec::new(),
             empty: 0,
             elements: None,
             fed: None,
@@ -630,7 +659,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.round = 0;
         self.push(Step::Give(gives, notes, Vec::new()))?;
         // From here on a step has the number of its place.
-        let order = std::mem::take(&mut self.rounds[0].order);
+        let mut order = std::mem::take(&mut self.rounds[0].order);
+        self.keep_what_counts(&mut order);
+        self.count_the_spare(&order)?;
         let mut place = vec![usize::MAX; self.steps.len()];
         for (k, &step) in order.iter().enumerate() {
             place[step] = k;
@@ -652,9 +683,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 .zip(&always)
                 .filter(|(_, always)| **always)
             {
-                if let Step::Read(read) = step {
-                    is_read[read.raster] = true;
+                if let Step::Read(_) = step {
+                    is_read[step.reads()].fill(true);
                 }
+            }
+            for (copy, raster) in self.copies {
+                is_read[raster] |= is_read[copy];
             }
             for (task, mut steps, mut rasters) in self.seen {
                 // A device has all of them computed before.
@@ -672,6 +706,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
             }
         }
+        // The texels of those that no step reads need no way to the device or from there.
+        let mut is_read = vec![false; self.rasters.len()];
+        for step in &kernel.steps {
+            is_read[step.reads()].fill(true);
+        }
+        let unread = self.rasters.iter_mut().zip(is_read);
+        let unread = unread.filter(|(_, is_read)| !is_read);
+        unread.for_each(|(raster, _)| *raster = Raster::none());
         Ok(Ready {
             kernel,
             values: self.outside,
@@ -680,6 +722,59 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             missing,
             made: self.made,
         })
+    }
+
+    /// Takes the steps away whose values nobody takes, such as the comparisons of a choice that one step reads, or the
+    /// channels of a colour of which only one counts. A loop stays, and so does a mark, which others know by its number.
+    fn keep_what_counts(&mut self, order: &mut Vec<usize>) {
+        // What only stands beside a value says nothing where it hangs on no mark. But which steps every texel needs says
+        // also which values from outside do (`seen`), except on a device, which has all of them and wants the same kernel
+        // in every tick.
+        if self.for_a_device || self.seen.is_empty() {
+            let is_mark = |&step: &usize| matches!(self.steps[step], Step::Mark);
+            let has_marks = order.iter().any(is_mark);
+            let mut hangs = vec![false; self.steps.len()];
+            for &step in &*order {
+                hangs[step] = match &mut self.steps[step] {
+                    Step::Mark => true,
+                    Step::State(..) | Step::After(..) => has_marks,
+                    of => {
+                        if let Step::With(_, beside) = of {
+                            beside.retain(|&by| hangs[by]);
+                        }
+                        of.takes().iter().any(|&(by, _)| hangs[by])
+                    }
+                };
+            }
+        }
+        let mut counts = vec![false; self.steps.len()];
+        for &step in order.iter().rev() {
+            let of = &self.steps[step];
+            counts[step] |= matches!(
+                of,
+                Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Mark | Step::Give(..)
+            );
+            if counts[step] {
+                of.takes().iter().for_each(|&(by, _)| counts[by] = true);
+            }
+            if let Step::Give(_, notes, _) = of {
+                let told = notes.iter().flat_map(|note| &note.gives);
+                told.for_each(|&by| counts[by] = true);
+            }
+        }
+        order.retain(|&step| counts[step]);
+    }
+
+    /// Counts those of the spare steps that something takes: only now it is known how large the kernel is.
+    fn count_the_spare(&mut self, order: &[usize]) -> Result<(), &'static str> {
+        let mut is_taken = vec![false; self.steps.len()];
+        order.iter().for_each(|&step| is_taken[step] = true);
+        let taken = self.spare.iter().filter(|(step, _)| is_taken[*step]);
+        self.made = taken.fold(self.made, |made, (_, times)| made.saturating_add(*times));
+        match order.len() > MOST || self.made > MOST_MADE {
+            true => Err(self.too_large()),
+            false => Ok(()),
+        }
     }
 
     /// What the column has in this lane for each texel: a raster its texel at the same place, and
@@ -845,23 +940,33 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             _ => return Err(NO_KERNEL),
         };
-        let texel = self.over_a_raster(raster, &mut |builder, image| {
-            let shape = Rc::clone(&builder.images[image].shape);
-            builder.read_at(&shape, &place_of, how)
+        let texel = self.over_a_raster(raster, &mut |builder, which| {
+            let (shape, chosen) = match which {
+                Which::Image(image) => (Rc::clone(&builder.images[image].shape), None),
+                Which::One(two) => match builder.picked(two)? {
+                    Some(picked) => (picked.shape, Some(picked.chosen)),
+                    None => return Ok(None),
+                },
+            };
+            builder.read_at(&shape, chosen, &place_of, how).map(Some)
         })?;
         self.with(texel, raster.step.into_iter().chain(place.step))
     }
 
-    /// What this gives over a raster from outside, or over the one that a texel chooses (IF-01).
+    /// What this gives over a raster from outside, or over the one that a texel chooses (IF-01). It is asked for a choice
+    /// first, and then for each of the two.
     fn over_a_raster(
         &mut self,
         raster: &Held,
-        of: &mut dyn FnMut(&mut Self, usize) -> Result<Held, &'static str>,
+        of: &mut OverARaster<'_, Self>,
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
         match &raster.what {
-            What::Raster(number) => of(self, *number),
+            What::Raster(number) => of(self, Which::Image(*number))?.ok_or(NO_KERNEL),
             What::Either(condition, two) => {
+                if let Some(held) = of(self, Which::One(two))? {
+                    return Ok(held);
+                }
                 let a = self.over_a_raster(&two[0], of)?;
                 let b = self.over_a_raster(&two[1], of)?;
                 self.either(*condition, &a, &b)
@@ -874,12 +979,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     fn read_at(
         &mut self,
         shape: &Shape,
+        chosen: Option<Chosen>,
         place: &[usize],
         how: Reading,
     ) -> Result<Held, &'static str> {
         let read = |raster: usize, at: Vec<(usize, bool)>| {
             Step::Read(Read {
                 raster,
+                chosen,
                 edge: how.edge,
                 at,
             })
@@ -896,7 +1003,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         // In each direction the texel at or before the place, and how far it is to the next one.
         let (mut texel, mut way) = (Vec::new(), Vec::new());
         for (direction, &u) in place.iter().enumerate() {
-            let side = self.push(Step::Side(first, direction))?;
+            let side = self.push(Step::Side(first, direction, chosen))?;
             let mut t = self.push(Step::Call(Op::Multiply, vec![u, side]))?;
             if how.filter == Filter::Linear {
                 let half = self.push(Step::Literal(Scalar::Float(0.5)))?;
@@ -951,10 +1058,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         of: Operation,
         raster: &Held,
     ) -> Result<Held, &'static str> {
-        let value = self.over_a_raster(raster, &mut |builder, image| {
+        let value = self.over_a_raster(raster, &mut |builder, which| {
+            let Which::Image(image) = which else {
+                return Ok(None);
+            };
             let raster = &builder.images[image].raster;
             let value = builder.walk.aggregate_of_texels(node, of, raster)?;
-            builder.held_outside(&value, 0, Type::Unknown)
+            builder.held_outside(&value, 0, Type::Unknown).map(Some)
         })?;
         self.with(value, raster.step)
     }
@@ -2239,8 +2349,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// One more step, and its number.
     pub(super) fn push(&mut self, step: Step) -> Result<usize, &'static str> {
         let round = &mut self.rounds[self.round];
-        self.made = self.made.saturating_add(round.times);
-        if self.steps.len() >= self.most || self.made > MOST_MADE {
+        match self.is_spare {
+            true => self.spare.push((self.steps.len(), round.times)),
+            false => self.made = self.made.saturating_add(round.times),
+        }
+        if self.steps.len() - self.spare.len() >= self.most || self.made > MOST_MADE {
             return Err(self.too_large());
         }
         round.order.push(self.steps.len());
