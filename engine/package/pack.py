@@ -32,6 +32,8 @@ LICENCE = re.compile(r'(un)?licen[cs]e|copying|copyright|notice', re.I)
 # allow Apache-2.0, whose text names nobody, and what more has to stand beside a program lies in licences/<name>.txt.
 BARE = {'accesskit', 'dasp_sample', 'ecolor', 'egui', 'egui-winit', 'egui_tiles', 'emath', 'epaint',
         'nokhwa-bindings-linux', 'nokhwa-bindings-macos', 'nokhwa-bindings-windows', 'nokhwa-core', 'profiling', 'spirv'}
+# The crates that carry no text of their licence either, but whose repository has it: that text lies in licences/<name>.txt.
+ELSEWHERE = {'ufbx'}
 APACHE = re.compile(r'Apache License\s+Version 2\.0, January 2004.*END OF TERMS AND CONDITIONS', re.S)
 
 
@@ -113,7 +115,7 @@ def licences(crates, target):
                        if file.is_file() and LICENCE.match(file.name) and 'GPL' not in file.name)
         for file in files:
             holds(file.read_text(encoding='utf-8'), f'{name} {version}')
-        if not files:
+        if not files and name not in ELSEWHERE:
             if name not in BARE or 'Apache-2.0' not in (crate['license'] or '').split(' OR '):
                 sys.exit(f'{name} {version} ({crate["license"]}) carries no licence; read it, then see BARE')
             apache.append(f'{name} {version}')

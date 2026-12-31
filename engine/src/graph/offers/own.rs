@@ -12,12 +12,13 @@ use crate::module::carried;
 use crate::read::{self, Tree, is_space};
 
 /// What reads a declaration with this head: the node with its name.
-const READ_BY: [(&str, &str); 6] = [
+const READ_BY: [(&str, &str); 7] = [
     ("Control", "control"),
     ("Trigger", "fired?"),
     ("Image", "texture"),
     ("Video", "texture"),
     ("Sound", "audio"),
+    ("Model", "model"),
     ("Stored", "stored"),
 ];
 
