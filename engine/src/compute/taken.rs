@@ -9,7 +9,6 @@
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::Ordering::Relaxed;
 
 use super::Walk;
 use super::cells::{Cells, Key};
@@ -22,10 +21,6 @@ use crate::row::Row;
 use crate::scope::{Declared, Defined, Dimensions, Role, Scoped};
 use crate::stateful::Stateful;
 use crate::{Value, carried};
-
-/// How often a cell takes the same raster without a question at most. In one tick several cells can, such as a `smooth` and the name
-/// around it.
-const MOST_UNASKED: u32 = 4;
 
 fn never() -> f32 {
     f32::from_bits(NEVER)
@@ -478,12 +473,15 @@ fn of_the_rasters(
         let texels = raster.texels();
         let other = other.zip(there).map(|(of, there)| &of[there]);
         let how = match how {
-            How::Taken if other.is_some_and(|of| goes_unasked(raster, of)) => {
-                raster.known().went_unasked.fetch_add(1, Relaxed);
-                How::Unasked
-            }
+            How::Taken if other.is_some_and(|of| goes_unasked(raster, of)) => How::Unasked,
             how => how,
         };
+        // Of a raster that comes again and again, as it stands, the cell holds already what it takes.
+        if let (How::Unasked, Some(held)) = (how, other)
+            && raster.known().gave(held)
+        {
+            return held.computed_again();
+        }
         if !lies_in(how, raster) {
             return raster.clone();
         }
@@ -508,7 +506,11 @@ fn of_the_rasters(
                 Some(_) => Pairs::AsTheyLie(texels.len()),
                 None => Pairs::Alone(texels.len()),
             };
-            Raster::new(raster.size, Arc::new(parted(how, texels, other, &pairs)))
+            let anew = Raster::new(raster.size, Arc::new(parted(how, texels, other, &pairs)));
+            if let How::Unasked = how {
+                raster.known().gives(&anew);
+            }
+            anew
         });
         anew.clone()
     });
@@ -627,13 +629,9 @@ pub(super) fn is_a_finite_raster(raster: &Raster) -> bool {
 }
 
 /// Whether a cell that holds the other raster takes this one without a question to the device: what stands there in place of a
-/// number that is not finite lies there, too, so that the device does it by itself. That is a pass more, and what comes of it
-/// another raster. So of one that comes again and again, as it stands, the device is asked.
+/// number that is not finite lies there, too, so that the device does it by itself, in a pass more.
 fn goes_unasked(raster: &Raster, held: &Raster) -> bool {
-    raster.size == held.size
-        && is_to_tell(raster.texels())
-        && raster.known().went_unasked.load(Relaxed) < MOST_UNASKED
-        && is_a_finite_raster(held)
+    raster.size == held.size && is_to_tell(raster.texels()) && is_a_finite_raster(held)
 }
 
 /// Whether some of these values are such rasters, and of no other one that computes only a device can say whether it is finite.

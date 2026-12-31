@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::slice;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
@@ -2780,8 +2780,28 @@ pub(crate) struct Known {
     pub(crate) has_never: OnceLock<bool>,
     /// The raster that stands for it as a start value (FINITE-15).
     pub(crate) start: OnceLock<Raster>,
-    /// How often a cell has taken it without a question to the device that has it.
-    pub(crate) went_unasked: AtomicU32,
+    /// What cells have taken of it without a question to the device that has it.
+    gave: Mutex<Vec<Identity>>,
+}
+
+/// Of so many of them it knows that at most.
+const MOST_GIVEN: usize = 8;
+
+impl Known {
+    /// Whether a cell that holds this one has taken it of the raster of which this is known.
+    pub(crate) fn gave(&self, held: &Raster) -> bool {
+        let gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        gave.iter().any(|of| of.has_the_texels_of(held))
+    }
+
+    /// A cell takes this one.
+    pub(crate) fn gives(&self, taken: &Raster) {
+        let mut gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        gave.retain(|of| !of.is_gone());
+        if gave.len() < MOST_GIVEN {
+            gave.push(taken.identity());
+        }
+    }
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2851,6 +2871,15 @@ impl Raster {
             fields: self.fields.clone(),
             other: self.other.as_ref().map(Arc::downgrade),
             laid: self.laid,
+        }
+    }
+
+    /// One that has just been computed and has the same texels.
+    pub(crate) fn computed_again(&self) -> Raster {
+        Raster {
+            other: None,
+            laid: None,
+            ..self.clone()
         }
     }
 

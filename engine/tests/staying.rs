@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use fugator::glance::Looked;
 use fugator::kernel::{
-    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Raster, Refusal, Slice, There,
+    Beyond, Computed, Device, Given, Goes, Kept, Kernel, Kind, NEVER, Outside, Parts, Raster,
+    Refusal, Slice, There,
 };
 use fugator::mode::Mode;
 use fugator::play::{Host, Incoming, Seen, play};
@@ -41,6 +42,9 @@ struct Counts {
     texels: AtomicUsize,
     /// How often someone has asked whether a number is not finite.
     wondered: AtomicUsize,
+    /// Whether it puts others in the place of such numbers itself, and for how many rasters it has.
+    settles: AtomicBool,
+    settled: AtomicUsize,
     /// Whether it computes nothing in a single row.
     refuses_rows: AtomicBool,
     /// From how many rasters on it computes nothing, where it does not.
@@ -100,12 +104,65 @@ impl There for Mine {
         Beyond::of(&self.texels)
     }
 
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
+        if !self.counts.settles.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.counts.settled.fetch_add(1, Ordering::Relaxed);
+        let rows = |of: &[Slice<'_>]| -> Vec<Vec<f32>> {
+            let rows = of.iter().map(|&of| match here(of) {
+                Slice::Float(row) => row.to_vec(),
+                _ => unreachable!("they are numbers of `Float`"),
+            });
+            rows.collect()
+        };
+        let (mut of, others) = (rows(parts.of), parts.others.map(rows));
+        let goes = |x: f32| match parts.goes {
+            Goes::NotFinite => !x.is_finite(),
+            Goes::Never => x.to_bits() == NEVER,
+        };
+        for texel in 0..self.len() {
+            if of.iter().any(|row| goes(row[texel])) {
+                for (k, row) in of.iter_mut().enumerate() {
+                    let other = others.as_ref().map(|others| others[k][texel]);
+                    row[texel] = other.unwrap_or(parts.instead);
+                }
+            }
+        }
+        let of = of.into_iter().map(|row| {
+            let counts = Arc::clone(&self.counts);
+            Arc::new(Mine {
+                texels: Texels::Float(row),
+                counts,
+            }) as Arc<dyn There>
+        });
+        Some(Ok(of.collect()))
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
 }
 
+/// These texels, wherever they lie.
+fn here(of: Slice<'_>) -> Slice<'_> {
+    match of {
+        Slice::There(there) => {
+            let mine = there.as_any().downcast_ref::<Mine>();
+            mine.expect("it is").slice()
+        }
+        of => of,
+    }
+}
+
 impl Keeps {
+    /// One that puts others in the place of numbers that are not finite itself.
+    fn that_settles() -> Keeps {
+        let device = Keeps::default();
+        device.counts.settles.store(true, Ordering::Relaxed);
+        device
+    }
+
     fn computes(
         &self,
         kernel: &Kernel,
@@ -121,16 +178,9 @@ impl Keeps {
             return Err(Refusal::TooLarge);
         }
         let rasters = outside.rasters.iter();
-        let rasters = rasters.map(|&raster| match raster.texels {
-            Slice::There(there) => Raster {
-                texels: there
-                    .as_any()
-                    .downcast_ref::<Mine>()
-                    .expect("it is")
-                    .slice(),
-                ..raster
-            },
-            _ => raster,
+        let rasters = rasters.map(|&raster| Raster {
+            texels: here(raster.texels),
+            ..raster
         });
         let outside = Outside {
             rasters: &rasters.collect::<Vec<_>>(),
@@ -271,15 +321,21 @@ fn nobody_asks_whether_a_cell_keeps_something() {
     for of in FEEDBACKS.into_iter().chain(BEHIND) {
         let text = feedback(of);
         let program = not_finite::program(&text);
-        let asked_in = |ticks| {
-            let mut device = Keeps::default();
+        let asked_in = |mut device: Keeps, ticks| {
             let recording = Recording::ticks(ticks);
             let with = run_on(&program, &recording, &mut device);
             assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
             assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
-            device.counts.wondered.load(Ordering::Relaxed)
+            [&device.counts.wondered, &device.counts.asked].map(|of| of.load(Ordering::Relaxed))
         };
-        assert_eq!(asked_in(2), asked_in(9), "{text}");
+        let asked_in_both = |ticks| {
+            let [wondered, _] = asked_in(Keeps::default(), ticks);
+            (wondered, asked_in(Keeps::that_settles(), ticks))
+        };
+        let (few, many) = (asked_in_both(2), asked_in_both(9));
+        assert_eq!((few.0, few.1[0]), (many.0, many.1[0]), "{text}");
+        // What the CPU reads is the picture of each tick at most.
+        assert!(many.1[1] - few.1[1] <= 7, "{few:?} {many:?} {text}");
     }
 }
 
@@ -962,7 +1018,13 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
             "(generate (vox 3 2 1) (fn [p] (+ (seconds tick-dt) (seconds (seconds 0.5)))))",
             1,
         ),
-        // A `prev` reads its name, so what it gives hangs also on what the cell held.
+        // A `prev` reads its name, so what it gives hangs also on what the cell held. An `if` that moves gives the same raster in
+        // each tick, and no number of that is read anew.
+        (
+            "(let [s (if (< n 100) (generate (vox 3 2 1) (fn [p] (* late p.uvw.x))) r) \
+             u (generate (vox 3 2 1) (fn [p] (+ 1.0 (texel s p.px))))] [u (prev s r)])",
+            5,
+        ),
         (
             "(let [s (generate (vox 3 2 1) (fn [p] (* late p.uvw.x)))] [s (prev s r)])",
             3,

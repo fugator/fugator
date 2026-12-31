@@ -466,6 +466,18 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
                    u (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev u c) p.px)) (texel s p.px))))] (+ u s))",
             1,
         ),
+        // So it is where another form stands between the name and what computes the raster, and for other states over one.
+        (
+            "(let [s (if (> (mod t 3) 0) (+ (* 0.5 (prev s r)) r) (* 2.0 r)) u (let [k (* 0.5 h)] (+ (* k (prev u r)) s))
+                   v (reset-when (= t 3) (+ (* 0.5 (prev v r)) u)) w (match (or-else (at [(Some h)] 0) (None))
+                     ((Some x) (+ (* 0.5 (prev w r)) (* x v))) ((None) r))] (- w s))",
+            1,
+        ),
+        (
+            "(let [k (+ (* 0.5 (prev s r)) r) s k u (smooth (+ (* 0.5 (prev u r)) s) 0.05) v (delay (+ u r) 0.05)
+                   w (or-else (at (history (+ v r) :depth 2) 1) r)] (- w s))",
+            1,
+        ),
     ];
     for mut gpu in gpus() {
         for (body, times) in bodies {

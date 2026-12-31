@@ -144,7 +144,8 @@ pub(crate) fn weight(kernel: &Kernel, pairs: &Pairs, gives: usize) -> Option<Wei
             Noise(..) | Words(..) | Loop(_) | State(..) | While(..) | Next(..) | After(..) | Mark
         )
     };
-    let is_heavy = kernel.is_for_a_cell() || kernel.calls_near() || kernel.steps().iter().any(is_heavy);
+    let is_heavy =
+        kernel.is_for_a_cell() || kernel.calls_near() || kernel.steps().iter().any(is_heavy);
     (!is_heavy).then(|| {
         let used = kernel.steps().iter().zip(kernel.used());
         let used: Vec<&Step> = used
