@@ -1832,9 +1832,20 @@ fugator play --follow 192.168.0.10 pictures/
   Two commands on one computer told each tick within 0.3 milliseconds of each other. What a network between them and
   the clocks of two projectors add, only real computers can show; projectors do not change their pictures in the same
   moment.
-- **No tick is left out** on any of them (#1313), for else one would compute others than the next: what `68-lag` says of a
-  computer that does not keep up holds for one alone. Where `main` takes too long, the show gets later on all until it
-  catches up, and all wait for an island whose tick takes long. It has as many pictures a second as the `:rate` of its `Output` says, or 60, and not as many as a screen.
+- **All leave out the same ticks.** Where the leader does not keep up, all of them leave out what `68-lag` says of a
+  computer that stands still, and its recording has the line for it (`:stands`). The followers have to hear of it before
+  they compute those ticks, so the leader says it four ticks of `show` ahead: for as long as it will be late by then, if
+  the ticks until then take as long as the last ones or, where those were quicker, the ones before them. Where it will
+  have caught up before the next picture behind that, or all but a sixtieth of a second, it says nothing and no picture
+  is lost. So a `main` whose pictures take too long is some of them late, where a computer alone is one late, and shows
+  about as many as a computer alone. All wait for an island whose tick takes long, also where a computer alone would go
+  on beside it. Another version is said at least 50 milliseconds ahead, and from then on nobody leaves out a tick until
+  the next picture behind that, with which it comes; so a leader that is late gets later still until then. A follower
+  that is slower than its leader leaves out nothing of itself: it falls behind, and catches up as soon as it can.
+- **The screen of the leader** gives the time in which the pictures of the show come, with or without a `:rate` (LAG-21,
+  LAG-23); where it has none, as with `play` without a window, that does `:rate`, or there are 60 a second. A follower
+  shows the same ones on whatever screen it has. Where another version is seen on another screen first, all go by that
+  one about five ticks of `show` later.
 - **33 milliseconds.** With `--lead` what comes in counts four ticks of `show` later than without, for the leader,
   too, so that it is with the followers in time. Where the network is slower, a follower is late and catches up.
 - **Another version** takes its place in the same tick everywhere, once each follower has read it. Whoever takes
