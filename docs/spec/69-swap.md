@@ -150,7 +150,7 @@ class Body:
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
-        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s
+        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s and b.at is not None    # not the name of a defop, which is bound around it
                         and (s is self.element or head_of(s.node) != 'for-each') and not is_blank(s.node)]
         bound = [(s, b.name) for s, b in self.binders if (() if s is self.element else s.node.path, b.name) not in self.moved]
         self.names = by_stelle([(s, n) for s, n in bound if s is not self.element])
@@ -474,11 +474,8 @@ def as_written(labels):
 
 def bound_in(body, way):
     """Each name bound in a body, with its Stelle and what a hint names by it."""
-    own = [b for d, b in body.side.facts.notes.get('defops', [])]
     order = {s: i for i, s in enumerate([body.element] + body.spots)}            # first the names of an element
     for s, b in sorted(body.binders, key=lambda binder: order[binder[0]]):
-        if any(b is o for o in own):                     # the name of a defop is bound around it, not in its body
-            continue
         labels, bound, _ = stelle(s.labels, s.bound, b.name)
         yield labels, bound, b.name, Named(way, (() if s is body.element else s.node.path, b.name), bound_value(s.node, b.name), bound=b)
 
@@ -1246,7 +1243,8 @@ def port_types(trees):
 def sent_typed(s, trees):
     """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
     enum it names (STORE-14), E17 decides (box shapes). Where a hole leaves the type of an output of main open, each
-    message says its own; where nobody reads the output, it does no harm."""
+    message says its own; where nobody reads the output, it does no harm. So a message whose type the model does not know
+    was never at an output that is open: it has the type of its port."""
     old = s.islands.trees
     before, after, read = port_types(old), port_types(trees), {n.text for n in read_of_main(trees)}
     for (sender, port), letters in s.islands.letters.items():
@@ -1258,12 +1256,12 @@ def sent_typed(s, trees):
             same = was == now and named_definitions(old, was) == named_definitions(trees, was)
             said = f'hat den Typ {was}, der Port in der neuen Fassung einen anderen'
             if same and sender == 'main' and port in read:
-                same = all(has_type(letter.value, now, trees) is not False for letter in letters)
+                same = all(has_type(letter.value, now, trees) or type_of_value(letter.value, trees) is None for letter in letters)
                 said = f'ist älter als der Typ des Ports und hat ihn nicht: {now}'
         elif port in read and ANY.name in words_in(was) and port not in {n.text for n in read_of_main(old)}:
             same, said = False, 'kommt von einem Ausgang, den niemand las und dessen Typ ein Loch offen ließ'
         else:
-            same = port not in read or all(fits_main(typ, port, old, trees) for typ in types_in(letters, trees))
+            same = all(typ is not None and (port not in read or fits_main(typ, port, old, trees)) for typ in types_in(letters, trees))
             said = f'passt nicht zur neuen Fassung, oder das Modell kennt ihren Typ nicht; der Port hat dort den Typ {now}'
         if not same:
             raise Unspecified('shapes', f'eine Nachricht an {port} {said}')
@@ -1279,7 +1277,7 @@ def fits_main(typ, port, old, trees):
     """May a message of this type wait at this output of main in the new version? It fits what main sends there and its
     readers name (open_outputs in 61-ports); the checker says of the program with this type what it says without; and the
     definitions it names stay."""
-    if typ is None or named_definitions(old, show_type(typ)) != named_definitions(trees, show_type(typ)):
+    if named_definitions(old, show_type(typ)) != named_definitions(trees, show_type(typ)):
         return False
     facts, found = said_by_rules(trees)
     t = typing(facts)
@@ -1730,6 +1728,20 @@ Eine Nachricht kann älter sein als der Typ ihres Ports. Hier schickt die erste 
 (port w y)
 ```
 
+Ebenso, wo der neue Typ einer ist, dessen Werte das Modell nicht erkennt:
+
+```fuga clean unfinished=3 open=shapes ticks=6
+(send 5 -> q)
+;; === swap 2
+(send _ -> q)
+;; === swap 3
+(when false (send (id-of 1) -> q))
+;; === swap 4
+(defisland w :tick 60 :out [(n Int :init 0)] (send (count (port main q :read :all)) -> n))
+(when false (send (id-of 1) -> q))
+(port w n)
+```
+
 Auch der Wert einer Nachricht kann einen Record oder ein Enum des Programms nennen, dessen Definition der Swap ändert:
 
 ```fuga clean unfinished=8 value=0,0,1,1 ticks=4
@@ -1766,6 +1778,42 @@ Von welchem Typ manche Werte sind, weiß das Modell nicht, so bei einer `Id`; au
 (defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
 (send _ -> p)
 (port a n)
+```
+
+Es hält auch an, wo den Ausgang in der neuen Fassung niemand liest, denn ein späterer Swap kann dem Port wieder einen festen Typ geben. Bleibt der Typ des Ports, wie er war, ist jede Nachricht von diesem Typ, auch wo das Modell ihn nicht nachprüfen kann:
+
+```fuga clean unfinished=3 open=shapes ticks=3
+(send (id-of 1) -> p)
+;; === swap 2
+(send _ -> p)
+```
+
+```fuga clean value=(),(),0,1 ticks=4
+(send (id-of 1) -> p)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (id-of 1) -> p)
+(port a n)
+```
+
+Ebenso, wo der Typ in einem anderen Modul steht; die Nachrichten aus der alten Fassung sind ein `Punkt` von dort:
+
+```fuga clean value=(),(),0,1 ticks=4
+(module haupt)
+(use formen)
+(send (Punkt :x 1) -> p)
+;; ---
+(module formen)
+(defrecord Punkt (x Int))
+;; === swap 2
+(module haupt)
+(use formen)
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (Punkt :x 1) -> p)
+(port a n)
+;; ---
+(module formen)
+(defrecord Punkt (x Int))
 ```
 
 Eine Definition, die kein Port nennt, darf der Swap ändern:
