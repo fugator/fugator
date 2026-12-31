@@ -1992,6 +1992,61 @@ source: "model/selftest.py"
     sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
 
 
+def number_another_chapter_reads(root):
+    """A chapter with a note that has two numbers, which loading reaches: an example of a later chapter reads one of
+    them, nobody the other (ADR-0206)."""
+    folder = root / 'docs' / 'spec'
+    (folder / '98-selftest-read').mkdir(exist_ok=True)
+    (folder / '98-selftest-read.md').write_text('''---
+type: chapter
+title: "Selbsttest mit einer Zahl, die ein anderes Kapitel liest"
+status: draft
+---
+# Selbsttest mit einer Zahl, die ein anderes Kapitel liest
+
+`model/selftest.py` legt dieses Kapitel nur für einen Aufruf von `mutation.py` an.
+
+![[SELFTEST-13]]
+''', encoding='utf-8')
+    (folder / '98-selftest-read' / 'SELFTEST-13.md').write_text(f'''---
+type: rule
+id: SELFTEST-13
+title: "Zwei Zahlen, von denen ein anderes Kapitel eine liest"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-13 Zwei Zahlen, von denen ein anderes Kapitel eine liest
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+## Modell
+
+{FENCE}python
+READ_LATER = 8
+READ_BY_NOBODY = 8
+{FENCE}
+''', encoding='utf-8')
+    (folder / '99-selftest' / 'SELFTEST-14.md').write_text(f'''---
+type: rule
+id: SELFTEST-14
+title: "Ein Beispiel, das die Zahl eines anderen Kapitels liest"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-14 Ein Beispiel, das die Zahl eines anderen Kapitels liest
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> READ_LATER
+8
+{FENCE}
+''', encoding='utf-8')
+    chapter = planted(root, '99-selftest')
+    sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-read]]"')
+    sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-14]]')
+
+
 def value_an_earlier_chapter_leaves(root):
     """A chapter whose example leaves a value behind, and a note of a later one whose example reads it and so fails on
     its own, with more to say than a pipe takes at a time; the number of that note, which loading reaches, nobody
@@ -2681,6 +2736,11 @@ CALLS = [
     ('mutation counts no change that loading reaches as noticed by an example of its chapter that fails unchanged without '
      'the examples of an earlier chapter, and ends an endless loop by what one example may compute (ADR-0149)',
      ['mutation.py', '--only', 'SELFTEST-12', '--least', '3'], AN_ENDLESS_LOOP, value_an_earlier_chapter_leaves),
+    ('mutation counts a change that loading reaches as noticed by an example of another chapter before all examples run, and '
+     'one that nobody notices as survived (ADR-0206)', ['mutation.py', '--only', 'SELFTEST-13'],
+     'Changes: 2 in 1 notes, noticed: 1, survived: 1\nLoaded anew: 2 of 2, 0 of these noticed by an example of their chapter; '
+     'all not loaded anew were noticed in the model loaded once, by an example that reaches them'
+     + ('\nNoticed by an example of another chapter: 1' if hasattr(os, 'fork') else ''), number_another_chapter_reads),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],

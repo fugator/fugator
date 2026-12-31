@@ -26,8 +26,9 @@ unchanged model takes the changed code into its functions and runs the examples 
 reach the statement, those of the changed note first. If the first of them that does not
 pass, run on its own, passes unchanged and not with the change, the change is noticed.
 Where loading reaches the statement, the model is loaded with the change, and before all
-examples run, those of the chapter do, those of the changed note first; one that does not
-pass counts in the same way (ADR-0149). That proves nothing about the changes left over,
+examples run, those of the chapter do, those of the changed note first (ADR-0149), and then all
+others, those first that have to do with the change and are quick (ADR-0206); one that does not
+pass counts in the same way. That proves nothing about the changes left over,
 those that take too long among them: each of them runs as the next paragraphs say, and
 only there a change survives. So do all where Python cannot fork, on Windows, or where an
 example fails unchanged.
@@ -63,6 +64,7 @@ import hashlib                               # noqa: E402
 import inspect                               # noqa: E402
 import json                                  # noqa: E402
 import os                                    # noqa: E402
+import re                                    # noqa: E402
 import select                                # noqa: E402
 import signal                                # noqa: E402
 import subprocess                            # noqa: E402
@@ -227,6 +229,58 @@ def traced(model):
         else:
             sys.settrace(old)
     return reach, sound, seconds
+
+
+def related(model, reach, seconds):
+    """What orders all examples for the lines of a statement: those first that most likely notice a change there, for the
+    seconds they take (ADR-0206). An example has the more to do with it the fewer others reach a line that it reaches,
+    or have a word that it has: a line of the statement or of a function named there, a word in quotes there. What stands
+    in the whole statement on the top level around it counts a fifth, a line of a function that such a function names a
+    tenth. The order decides how long it takes until an example notices, nothing else."""
+    examples = model.examples()
+    tops, bodies, calls, texts = {}, {}, {}, {}
+
+    def on(note, first, last):                           # one list of examples for all lines that the same ones reach
+        found = [reach.get(f'{note.path}:{n}', ()) for n in range(first, last + 1)]
+        return {(len(s), s[-1]): s for s in found if s and s[-1] >= 0}
+
+    def words(note, first, last):
+        return set(re.findall(r'[^\W\d]\w*', '\n'.join(note.lines[first - 1:last])))
+
+    def holding(text):                                   # the examples in which this text stands as a word
+        if text not in texts:
+            word = re.compile(rf'(?<![\w-]){re.escape(text)}(?![\w-])')
+            texts[text] = [i for i, (_, b) in enumerate(examples) if word.search(b.text)]
+        return texts[text]
+
+    for note in model.loaded:
+        tree = tool.python_tree(note)
+        tops[note.name] = [(s.lineno, s.end_lineno) for s in tree.body]
+        for d in ast.walk(tree):
+            if isinstance(d, (ast.FunctionDef, ast.ClassDef)):
+                bodies.setdefault(d.name, {}).update(on(note, d.body[0].lineno, d.end_lineno))
+                calls.setdefault(d.name, set()).update(words(note, d.body[0].lineno, d.end_lineno))
+
+    def order(note, first, last):
+        score = dict.fromkeys(range(len(examples)), 1e-4)
+
+        def count(lists, weight):
+            for s in lists:
+                for i in s:
+                    if i >= 0:
+                        score[i] += weight / len(s)
+
+        around = [t for t in tops[note.name] if t[0] <= first <= t[1] and t != (first, last)]
+        for (a, b), weight in [((first, last), 1), *((t, 0.2) for t in around)]:
+            count(on(note, a, b).values(), weight)
+            for w in words(note, a, b) & bodies.keys():
+                count(bodies[w].values(), weight)
+                for v in calls[w] & bodies.keys():
+                    count(bodies[v].values(), weight / 10)
+            count(filter(None, map(holding, set(re.findall(r"'([^'\n]+)'", '\n'.join(note.lines[a - 1:b]))))), weight)
+        return sorted(score, key=lambda i: -score[i] / (seconds[i] + 0.002))
+
+    return order
 
 
 def code_lines(note):
@@ -515,9 +569,10 @@ def run_one(vault, name, wanted, each, first):
     the first that notices do not run. A change that wants more than MOST bytes is noticed by that, whether the model
     or the tool meets the MemoryError, and its line says so. If loading or one example computes longer than the seconds
     each, SIGPROF ends the process, which notices the change too (ADR-0149).
-    With the seconds first, the examples of the chapter of the note run before all others, in a fork that may take so
-    long, those of the note itself first. If the first of them that does not pass does not pass on its own either, that
-    is all: the exit code is 2, and the number of that example comes first in the line."""
+    With the seconds first, the examples whose numbers come on standard input run before that, in their order there and
+    in a fork that may take so long. If the first of them that does not pass does not pass on its own either, that is
+    all: the exit code is 2, and the number of that example comes first in the line."""
+    near = json.loads(sys.stdin.read()) if first is not None else []
     lift = limited()
     model = tool.Spec(vault)
     target = model.notes[name]
@@ -532,9 +587,7 @@ def run_one(vault, name, wanted, each, first):
         why = str(model.problems) if model.problems else None
         if why is None:
             examples = model.examples()
-            if first is not None:
-                near = sorted((i for i, (note, _) in enumerate(examples) if home(note) == home(target)),
-                              key=lambda i: (examples[i][0] is not target, i))
+            if near:
                 seen = forked(first, noticed, model, [examples[i] for i in near], each)
                 if seen:
                     alone = forked(first, noticed, model, [examples[near[seen[0]]]], each) and near[seen[0]]
@@ -656,6 +709,7 @@ def main(argv):
     limit = max(least, TIMES * took)
     each = max(least, TIMES * max(seconds, default=0), TIMES * (took - sum(seconds)))       # one example, or loading
     owners = [note for note, _ in model.examples()]
+    order = related(model, reach, seconds)
     notes = [n for n in model.loaded if any(b.lang == 'python' for b in n.blocks) and only in (None, n.name)]
     every = [(n, k, span) for n in notes for k, span in enumerate(spans(n))]
     made = f'Changes made: all {len(every)}'
@@ -691,18 +745,22 @@ def main(argv):
         numbers = {i for n in range(first, last + 1) for i in reach.get(f'{note.path}:{n}', ())}
         forks = hasattr(os, 'fork') and sound
         if forks and numbers and -1 not in numbers:
-            where = asked(note.name, k, sorted(numbers, key=lambda i: (owners[i].name != note.name, i)))
+            where = asked(note.name, k, sorted(numbers, key=lambda i: (owners[i].name != note.name, seconds[i])))
             if where:
                 return note, where, 'noticed', 'loaded once'
         cmd = [sys.executable, '-I', __file__, '--vault', vault, '--one', note.name, str(k), str(each)]
         try:
             if forks and -1 in numbers:
-                near = within([i for i, owner in enumerate(owners) if home(owner) == home(note)])
-                out = subprocess.run([*cmd, str(near)], capture_output=True, text=True, timeout=near + limit)
+                near = sorted((i for i, owner in enumerate(owners) if home(owner) == home(note)),
+                              key=lambda i: (owners[i].name != note.name, seconds[i]))
+                near += [i for i in order(note, first, last) if home(owners[i]) != home(note)]
+                most = within(near)
+                out = subprocess.run([*cmd, str(most)], input=json.dumps(near), capture_output=True, text=True,
+                                     timeout=most + limit)
                 if out.returncode == 2:
                     i, _, where = out.stdout.strip().split('\n')[-1].partition('\t')
                     if asked(None, None, [int(i)]):
-                        return note, where, 'noticed', 'chapter'
+                        return note, where, 'noticed', 'chapter' if home(owners[int(i)]) == home(note) else 'other'
                     out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
             else:
                 out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
@@ -729,6 +787,8 @@ def main(argv):
     way = [how for *_, how in results]
     print(f"Loaded anew: {len(way) - way.count('loaded once')} of {len(way)}, {way.count('chapter')} of these noticed by an example of "
           'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them')
+    if 'other' in way:
+        print(f"Noticed by an example of another chapter: {way.count('other')}")
     print(f'Noticed by a limit: computing {long}, time {endless}, memory {large}')
     print(f'Computing limit: {each:.0f} s for loading and for each example, {TIMES} times the longest of them with the unchanged '
           f'model and at least {least:g}' if hasattr(signal, 'setitimer') else 'Computing limit: none, Windows has no such timer')
