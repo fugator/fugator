@@ -60,9 +60,13 @@ fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
     let head = tree.head(top)?;
     let defines =
         defines_an_operator(head) || matches!(head, "defrecord" | "defenum" | "definterface");
-    let declares = head == "defisland" || leaf::initial(head) == Initial::Capital;
     let name = tree.name(*tree.children(top).get(1)?)?;
-    (defines || declares && !matches!(head, "Save" | "Keep" | "Moved")).then_some((defines, name))
+    (defines || head == "defisland" || declares(head)).then_some((defines, name))
+}
+
+/// Whether a form with this head on the top level declares something, as a control or a device (MOD-15).
+pub(super) fn declares(head: &str) -> bool {
+    leaf::initial(head) == Initial::Capital && !matches!(head, "Save" | "Keep" | "Moved")
 }
 
 /// The bytes of a new node, and those of the hole with this number in it, where a wire goes in; none where the node is
@@ -122,6 +126,7 @@ impl Draft<'_, '_> {
             Gesture::Delete { node, through } => self.delete(node, *through),
             Gesture::Name { node, name } => self.rename(node, name),
             Gesture::Unname { node } => self.unname(node),
+            Gesture::Pass { node } => self.pass(node),
             Gesture::Copy { node } => self.copy(node),
             Gesture::Parameter {
                 definition,
@@ -525,6 +530,11 @@ impl Draft<'_, '_> {
         let stage = self.is_a_stage(node);
         let through = match through {
             None => None,
+            Some(_)
+                if self.is_an_effect(self.whole(node)) || self.gives_a_step(self.whole(node)) =>
+            {
+                return Err(Refusal::Effect);
+            }
             // The first input of a stage is the value before it.
             Some(1) if stage => {
                 return self.delete_stage(node, children.get(1..).unwrap_or(&[]));
@@ -563,14 +573,62 @@ impl Draft<'_, '_> {
         Ok(())
     }
 
-    /// Keeps the nodes nested in one that goes.
+    /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, an
+    /// effect only for the body that it stands in, and a step only for its `sequence` (STEP-05).
     fn leave(&mut self, inputs: &[usize]) -> Result<(), Refusal> {
         for &child in inputs {
-            if self.holds_a_node(child) && self.meanings.slot(child) == Slot::Value {
+            let is_its_own = self.meanings.form(child) == Some("fn")
+                || self.is_an_effect(self.whole(child))
+                || self.is_a_step(child);
+            if !is_its_own && self.holds_a_node(child) && self.meanings.slot(child) == Slot::Value {
                 self.name(child, None, None)?;
             }
         }
         Ok(())
+    }
+
+    /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
+    fn is_a_step(&self, node: usize) -> bool {
+        let waits = self.meanings.form(node);
+        if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
+            return true;
+        }
+        let Some(around) = self.tree.around(node) else {
+            return false;
+        };
+        let before = self.tree.children(around)[self.tree.number(node).max(1) - 1];
+        // Behind `:times` stands a value.
+        let is_a_value = self.tree.keyword(before).is_some();
+        let holds = self.meanings.form(around);
+        matches!(holds, Some("sequence" | "repeat" | "together")) && !is_a_value
+    }
+
+    /// Whether a step of a `sequence` stands there, also in a branch or a body with steps (STEP-05).
+    fn gives_a_step(&self, mut node: usize) -> bool {
+        loop {
+            if self.binding_of(node).is_some() {
+                return false;
+            }
+            if self.is_a_step(node) {
+                return true;
+            }
+            let Some(mut around) = self.tree.around(node) else {
+                return false;
+            };
+            if self.meanings.slot(around) == Slot::Part {
+                around = self.tree.around(around).unwrap_or(around);
+            }
+            let form = self.meanings.form(around);
+            let is_one = match self.meanings.slot(node) {
+                Slot::Result => true,
+                Slot::Body { .. } => matches!(form, Some("if" | "when" | "cond" | "match")),
+                _ => form == Some("do"),
+            };
+            if !is_one {
+                return false;
+            }
+            node = around;
+        }
     }
 
     /// Takes a stage out of its chain.
@@ -792,6 +850,27 @@ impl Draft<'_, '_> {
             return Err(Refusal::Nested);
         }
         self.cut(self.range(reader), self.value(value));
+        self.unbind(form, number);
+        Ok(())
+    }
+
+    fn pass(&mut self, place: &Place) -> Result<(), Refusal> {
+        let node = self.expression(place)?;
+        let (form, number) = self.binding_of(node).ok_or(Refusal::Place)?;
+        let (binder, value) = self.pairs(form)[number];
+        if self.meanings.slot(binder) != Slot::Binder || !self.is_a_name(value) {
+            return Err(Refusal::Place);
+        }
+        let is_a_path = self.tree.name(value).is_none();
+        let readers = self.readers(binder);
+        // A `prev` looks back at a name, and one stands at the head of a call.
+        let is_no_expression = |&reader: &usize| !self.meanings.is_an_expression(reader);
+        if is_a_path && readers.iter().any(is_no_expression) {
+            return Err(Refusal::Nested);
+        }
+        for reader in readers {
+            self.cut(self.first_part(reader), vec![self.read_again(value)]);
+        }
         self.unbind(form, number);
         Ok(())
     }

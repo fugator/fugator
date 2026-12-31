@@ -610,7 +610,15 @@ impl<'t, 'a> Draft<'t, 'a> {
                 self.meanings.slot(around) == Slot::Part
                     || matches!(
                         form,
-                        Some("if" | "when" | "cond" | "catch" | "try" | "prev" | "readback")
+                        Some(
+                            "if" | "when"
+                                | "cond"
+                                | "catch"
+                                | "try"
+                                | "prev"
+                                | "readback"
+                                | "hold-when"
+                        )
                     )
             })
     }
