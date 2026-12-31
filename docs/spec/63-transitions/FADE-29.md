@@ -99,7 +99,7 @@ def timed(node, value, t, run):
         stored[case] = (value, stored[case][1])                                     # FADE-35
     held = {c: v for c, (v, w) in (before or {}).items()}
     run.fresh[(node.path, TIME)] = {c: (into_cell(v, held.get(c), run), w) for c, (v, w) in stored.items()}     # STATE-43
-    order = sorted(stored, key=lambda c: run.types[('case', c)])
+    order = sorted((c for c, (v, w) in stored.items() if w > 0.0), key=lambda c: run.types[('case', c)])     # FADE-33
     total = stored[order[0]][1]
     for c in order[1:]:
         total = apply_operator('+', [total, stored[c][1]])
