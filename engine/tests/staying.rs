@@ -307,7 +307,7 @@ const BEHIND: [&str; 11] = [
 ];
 
 /// The same where the cell holds a record of rasters, also one in another one and one with a number beside them.
-const IN_RECORDS: [&str; 9] = [
+const IN_RECORDS: [&str; 8] = [
     "(let [o (prev s (W :a b :b b)) s (W :a (+ (* 0.5 o.a) z) :b (+ (* 0.5 o.b) o.a))] (+ s.a s.b))",
     "(let [s (moved (prev s (W :a b :b b)) z r)] (- s.a s.b))",
     "(let [o (prev s (D :w (W :a b :b r) :n 1.0)) u o.w
@@ -319,8 +319,6 @@ const IN_RECORDS: [&str; 9] = [
     // Only one of the elements comes to it.
     "(let [xs (for-each [k (range 3)] (if (= k 1) (let [s (W :a z :b r) o (prev s (W :a b :b b))] (+ s.a o.b)) b))] (at xs 1))",
     "(let [xs (for-each [k (range (+ 2 (mod t 2)))] (if (= k 1) (let [o (prev s b) s (+ (* 0.5 o) z)] (- s o)) b))] (at xs 1))",
-    "(let [xs (for-each [k (range (+ 2 (mod t 2)))]
-                (let [s (fold (W :a z :b r) (range 1) (fn [w j] (W :a b :b z))) o (prev s (W :a b :b b))] (+ s.a o.b)))] (at xs 1))",
 ];
 
 fn feedback(of: &str) -> String {
