@@ -11,7 +11,8 @@
 # started it seven to nine hours late when its time was 04:00 UTC. The night to Sunday does not compute if engine/ and
 # this file read the same as at the last run over all faults that came to its end, any other night not if no fault is to
 # be computed anew; a run by hand always does. A run that is started again comes to its end too, but it leaves the issue
-# alone where one of a later state of main already did; if it computed all faults, the next night takes over from it.
+# as it is where one of a later state of main already did; if it computed all faults, it says so there in a comment, and
+# the next night that computes takes over from it.
 name: engine mutation nightly
 
 on:
@@ -249,14 +250,21 @@ jobs:
           cat list.md >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the issue up to date
         run: |
-          last=$(python engine/mutation/last.py origin/main "$GITHUB_SHA" "$GITHUB_RUN_ID" "$KIND" | sed -n 's/^last=//p')
-          if [ "$last" != "$GITHUB_RUN_ID" ]; then
-            echo "The issue stays as run $last left it: that one is the last by the state of main it computed." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           n=$(sed -n '1s/.*unnoticed: //p' list.md)
           new=$(sed -n 's/^New since the last run: //p' list.md)
           at=${GITHUB_SHA::10}
+          open=$(gh api "repos/$REPO/issues?state=open&labels=kind:engine&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '[.[] | select(.title | startswith("engine mutation: "))][0].number // empty')
+          # The checkout has put origin/main at the commit of this run; main itself can be further.
+          git fetch --quiet origin main
+          last=$(python engine/mutation/last.py FETCH_HEAD "$GITHUB_SHA" "$GITHUB_RUN_ID" "$KIND" | sed -n 's/^last=//p')
+          if [ "$last" != "$GITHUB_RUN_ID" ]; then
+            echo "The issue stays as run $last left it: that one is the last by the state of main it computed." | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$KIND" = all ] && [ -n "$open" ]; then
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="A run over all faults at \`$at\` came to its end late, after one of a later state of \`main\`: $n faults nobody notices there. Its list is in its summary ($RUN); the next night that computes takes over what it found." > /dev/null
+            fi
+            exit 0
+          fi
           title="engine mutation: $n faults nobody notices on main at $at"
           { echo "The faults in \`engine/\` on \`main\` at \`$at\` that no test and no program of the comparison noticed when they were computed last, built in one at a time ($RUN):"
             echo; head -c 60000 list.md
@@ -264,8 +272,6 @@ jobs:
             echo
             echo "Each needs a test of a relation that notices it (AGENTS.md rule 30) or a program in the model's examples; or the code it changes makes no difference and goes; or its line, with the reason, stands in \`engine/.cargo/mutants.toml\` (ADR-0137). How to run one by hand: \`engine/mutation/README.md\`."
           } > body.md
-          open=$(gh api "repos/$REPO/issues?state=open&labels=kind:engine&creator=github-actions%5Bbot%5D&per_page=100" \
-            --jq '[.[] | select(.title | startswith("engine mutation: "))][0].number // empty')
           if [ -n "$open" ]; then
             gh api -X PATCH "repos/$REPO/issues/$open" -f title="$title" -F body=@body.md > /dev/null
             if [ "$n" = 0 ]; then

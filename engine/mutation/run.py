@@ -454,19 +454,20 @@ def choose(args):
     (head, last), (first, whole) = results_of(args.before), results_of(args.whole)
     kept = {} if args.every else to_keep(marks, last, whole)
     compute = [name for name in marks if name not in kept]
+    parts = list(range(1, math.ceil(len(compute) / ENOUGH) + 1))
     # The state counts the commits of main: of two results the one of the later state is the later one.
     now = {'commit': git('rev-parse', 'HEAD'), 'state': int(git('rev-list', '--count', '--first-parent', 'HEAD')),
            'day': datetime.datetime.now(datetime.UTC).date().isoformat()}
     before = [some['all'] for some in (head, first) if some]
     about = {'version': VERSION, **now, 'all': max(before, key=lambda run: run['state']) if kept else now}
-    chosen = {'about': about, 'compute': compute,
+    chosen = {'about': about, 'compute': compute, 'parts': parts,
               'kept': {name: [result['summary'], result['state']] for name, result in kept.items()},
               'faults': {name: [everything[name]['package'], mark] for name, mark in marks.items()},
               'unnoticed': [without_place(f'{fault["package"]} {fault["name"]}') for fault in last
                             if fault['summary'] == 'MissedMutant'] if head else None}
     pathlib.Path(args.choose).write_text(json.dumps(chosen, ensure_ascii=False), encoding='utf-8')
     print(f'count={len(compute)}')
-    print(f'parts={json.dumps(list(range(1, math.ceil(len(compute) / ENOUGH) + 1)))}')
+    print(f'parts={parts}')
     print(f'kind={"night" if kept else "all"}')
 
 
@@ -475,8 +476,8 @@ def listed(args):
     chosen = json.loads(pathlib.Path(args.chosen).read_text(encoding='utf-8'))
     about, faults, before = chosen['about'], chosen['faults'], chosen['unnoticed']
     found = {}
-    for part in sorted(pathlib.Path(args.list).glob('part-*.jsonl')):
-        for some in read_lines(part):
+    for part in chosen['parts']:      # there can be more of them, from before the whole run was started again
+        for some in read_lines(pathlib.Path(args.list) / f'part-{part}.jsonl'):
             found |= {name: [summary, about['state']] for name, summary in some.items()}
     if set(found) != set(chosen['compute']):
         raise Stop(f'the parts judged {len(found)} faults, not the {len(chosen["compute"])} chosen')

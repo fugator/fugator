@@ -28,8 +28,9 @@ tries its choice at a copy of `probe/` (below) in which something has changed, a
 little.
 
 A part that failed can be started again for seven days, and then the run comes to its end late. If a night of a later
-state of `main` was there before it, the issue stays as that one left it. Nothing is lost: the next night that computes
-takes over from a late run over all faults what that has computed at a later state than the result it would keep.
+state of `main` was there before it, the issue keeps the list of that one, and a late run over all faults only says in a
+comment where its own is. The next night that computes takes over what it found of every fault that was last computed at
+an earlier state; as long as nothing changes in the engine, no night does.
 
 ## All faults in one engine
 
