@@ -965,6 +965,14 @@ Aus einer Liste kommt der Pool, den der Körper in sie bringt:
   (for-each [p (for-each [i [1]] qs)] (range (count p))))
 ```
 
+Bringt er einen Pool des Programms in sie, ist der Fehler sicher, auch neben einem Loch ([[FIND-18]]):
+
+```fuga finding=E-GPU-02@3 unfinished=1
+(let [qs _
+      y (pool Int :capacity 2)]
+  (for-each [p (for-each [i [1]] y)] (range (count p))))
+```
+
 Ruft das Programm etwas auf, das erst in ein Loch kommt, weiß niemand, was der Aufruf gibt. Er bringt nicht den Pool, den er bekommt:
 
 ```fuga clean value=_ unfinished=1
