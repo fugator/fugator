@@ -13,9 +13,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use fugator::Texels;
-use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed, narrowed, widened_in};
+use fugator::kernel::{Beyond, Channel, Meter, Parts, Slice, There, Timed, narrowed, widened_in};
 use wgpu::BufferUsages;
 
+use crate::beside::Beside;
 use crate::bound::{Bound, For, Wish};
 use crate::doubts::Doubts;
 use crate::gpu::{Error, wait};
@@ -100,6 +101,9 @@ struct Waiting {
     /// How many passes these are, and how many bytes the buffers have that the queue fills before any of them begins.
     passes: usize,
     filled: u64,
+    /// What other threads write for them: it goes before them. Until then nobody else gets these buffers to fill, also where
+    /// nobody has them any more ([`Card::lend_to_fill`]).
+    written: Vec<Beside<wgpu::QueueWriteBufferView>>,
     /// What passes say, also those of work that went already, for the next time that the CPU waits.
     said: Vec<Told>,
 }
@@ -708,7 +712,10 @@ impl Card {
         usage: BufferUsages,
         bytes: u64,
     ) -> Result<Lent, Error> {
-        let work_waits = self.waiting().work.is_some();
+        let work_waits = {
+            let waiting = self.waiting();
+            waiting.work.is_some() || !waiting.written.is_empty()
+        };
         self.lend_one(wish, usage, bytes, work_waits)
     }
 
@@ -877,6 +884,47 @@ impl Card {
         self.has_travelled(bytes, 0);
     }
 
+    /// The same as [`Card::write_halves`] for two channels of a picture. Where they are many, another thread writes them.
+    pub(crate) fn write_channels(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        picture: &Channel,
+        numbers: [usize; 2],
+    ) {
+        let words = picture.len();
+        if words < WORTH_A_THREAD {
+            let two = numbers.map(|number| picture.halves(number));
+            return self.write_halves(to, first, two);
+        }
+        // Without what the card has made of the picture, as that holds the card.
+        let picture = Arc::clone(picture.placed());
+        self.write_beside(to, first, words, move |there| {
+            let two = numbers.map(|number| picture.halves(number));
+            copy_two(two, |half| half, there);
+        });
+    }
+
+    /// Another thread writes so many words there, and the work that waits goes to the device only once that has ended.
+    fn write_beside(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        words: usize,
+        writes: impl FnOnce(wgpu::WriteOnly<'_, [u8]>) + Send + 'static,
+    ) {
+        let bytes = 4 * words as u64;
+        let size = wgpu::BufferSize::new(bytes).expect("these are many");
+        let there = self.queue.write_buffer_with(to, 4 * first as u64, size);
+        let mut there = there.expect("the buffer takes them");
+        self.has_travelled(bytes, 0);
+        let written = Beside::new(move || {
+            writes(there.slice(..));
+            there
+        });
+        self.waiting().written.push(written);
+    }
+
     fn has_travelled(&self, up: u64, down: u64) {
         let so_far = &mut self.counts().travelled;
         so_far.up += up;
@@ -960,7 +1008,14 @@ impl Card {
             return;
         };
         (waiting.passes, waiting.filled) = (0, 0);
+        let written = std::mem::take(&mut waiting.written);
         drop(waiting);
+        // From the last one on, as the other threads begin with the first.
+        written.iter().rev().for_each(Beside::helps);
+        for of in written {
+            // The queue takes them once they are let go.
+            drop(of.ends());
+        }
         self.takes_the_stamps(&mut work);
         self.queue.submit([work.finish()]);
         let counts = &mut *self.counts();
@@ -1329,6 +1384,9 @@ fn read<T>((bytes, from): (u64, &wgpu::Buffer), take: impl FnOnce(&[[u8; 4]]) ->
     from.unmap();
     taken
 }
+
+/// From so many words on it is worth that another thread writes them: this takes about a tenth of a millisecond.
+const WORTH_A_THREAD: usize = 1 << 18;
 
 /// Writes these there, each as a word.
 fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> u32, there: wgpu::WriteOnly<'_, [u8]>) {
@@ -1705,5 +1763,64 @@ mod packed {
                 .flat_map(|x| x.to_bits().to_le_bytes());
             assert_eq!(there, words.collect::<Vec<u8>>());
         }
+    }
+}
+
+/// What another thread writes comes into no buffer that somebody else has got meanwhile: neither where nobody has it any more
+/// before that is there, nor where the work that waits for it is dropped, as memory ran out.
+#[test]
+fn what_another_thread_writes_comes_to_nobody_else() {
+    use std::sync::mpsc::channel;
+    use std::thread;
+
+    use crate::gpu::{Gpu, finds_no_memory};
+
+    const MANY: usize = 1 << 12;
+    let wait = Duration::from_millis(50);
+    for (gpu, finds_none) in (0..Gpu::all().len()).flat_map(|k| [(k, false), (k, true)]) {
+        let gpu = Gpu::all().remove(gpu).unwrap();
+        let card = &gpu.card;
+        let lends = || {
+            let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+            card.ask(|| card.lend_to_fill(Wish::default(), usage, 4 * MANY as u64))
+                .unwrap()
+        };
+        let first = lends();
+        let (begins, has_begun) = channel();
+        let (goes_on, may_go_on) = channel::<()>();
+        card.write_beside(&first, 0, MANY, move |there| {
+            begins.send(()).unwrap();
+            let _ = may_go_on.recv();
+            copy(&[1; MANY], |word| word, there);
+        });
+        // Where all threads are at something else, nobody has begun it: that is as good.
+        let _ = has_begun.recv_timeout(20 * wait);
+        drop(first);
+        let later = thread::spawn(move || {
+            thread::sleep(wait);
+            drop(goes_on);
+        });
+        if finds_none {
+            finds_no_memory(&gpu);
+        }
+        let second = lends();
+        card.write_words(&second, &[2; MANY]);
+        for _ in 0..3 {
+            let words = card.ask(|| {
+                card.answer(&[(&second, 0, MANY)], |words| {
+                    words
+                        .iter()
+                        .map(|&word| u32::from_le_bytes(word))
+                        .collect::<Vec<_>>()
+                })
+            });
+            assert!(
+                words.unwrap().iter().all(|&word| word == 2),
+                "{}",
+                gpu.name()
+            );
+            thread::sleep(wait);
+        }
+        later.join().unwrap();
     }
 }
