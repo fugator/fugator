@@ -65,6 +65,21 @@ impl Picture for Parts {
     }
 }
 
+/// Texels of which a buffer of the software of Mesa holds all of one channel and not all of four.
+struct Many;
+
+impl Picture for Many {
+    fn size(&self) -> [u32; 2] {
+        [4099, 2161]
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        for (x, texel) in texels.iter_mut().enumerate() {
+            *texel = [x, y as usize, x + 1, x + y as usize].map(|part| (part % 64) as f32);
+        }
+    }
+}
+
 /// What stands in a file: these pictures.
 #[derive(Debug)]
 struct Shows(fn(usize) -> Box<dyn Picture>);
@@ -79,11 +94,11 @@ impl Inside for Shows {
     }
 }
 
-/// Plays a program for so many ticks of `show`, whose picture `x` holds this, or whose camera `x` gives a new picture
-/// before each.
+/// Plays a program for so many ticks of `show`, whose pictures `x` and `y` hold these, or whose camera `x` gives a new
+/// picture before each.
 struct Plays {
     ends: u64,
-    medium: Option<Medium>,
+    media: Vec<Medium>,
     ticks: Vec<Tick>,
 }
 
@@ -91,9 +106,9 @@ impl Host for Plays {
     fn begins(&mut self, _: &[Finding]) {}
 
     fn loaded(&mut self, _: bool) -> Option<Vec<Incoming>> {
-        let medium = self.medium.clone();
-        let medium = medium.map(|medium| Incoming::Medium("x".to_string(), Some(medium)));
-        Some(medium.into_iter().collect())
+        let media = ["x", "y"].into_iter().zip(self.media.clone());
+        let media = media.map(|(name, medium)| Incoming::Medium(name.to_string(), Some(medium)));
+        Some(media.collect())
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -102,9 +117,9 @@ impl Host for Plays {
             fit: Default::default(),
         };
         let sees = || Arc::new(Placed::of(&Every(k as usize), onto, 1));
-        let picture = match self.medium {
-            Some(_) => None,
-            None => Some(Incoming::Picture("x".to_string(), sees())),
+        let picture = match self.media.is_empty() {
+            false => None,
+            true => Some(Incoming::Picture("x".to_string(), sees())),
         };
         (k < self.ends).then(|| picture.into_iter().collect())
     }
@@ -135,7 +150,7 @@ fn played(
 fn played_on(
     [width, height]: [u32; 2],
     text: &str,
-    medium: Option<Medium>,
+    media: impl IntoIterator<Item = Medium>,
     device: Option<&mut (dyn Device + 'static)>,
 ) -> Vec<Tick> {
     let program = Program {
@@ -144,7 +159,7 @@ fn played_on(
     };
     let mut host = Plays {
         ends: ENDS,
-        medium,
+        media: media.into_iter().collect(),
         ticks: Vec::new(),
     };
     let outcome = play(&program, device, &mut host);
@@ -177,10 +192,10 @@ const BODIES: &[(&str, u64)] = &[
            (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
         1,
     ),
-    // It goes up while a kernel waits that reads as many bytes as a channel of it has.
+    // It goes up while a kernel waits whose buffer the card fills with as many bytes as a channel of it has.
     (
-        "(let [a (generate (pixels 200 160) (fn [p] p.uv.x))
-               b (generate (pixels 200 160) (fn [p] (* 2.0 (texel a p.px))))
+        "(let [a (generate (pixels 200 160) (fn [p] p.uv.x)) all [a]
+               b (generate (pixels 200 160) (fn [p] (* 2.0 (texel (or-else (at all p.px.x) a) p.px))))
                d (generate (rel 1.0) (fn [p] (+ (sample b p.uv) (texel c.r p.px))))]
            (generate (rel 1.0) (fn [p] (+ (texel d p.px) (sample b p.uv)))))",
         1,
@@ -247,6 +262,68 @@ fn a_picture_goes_up_as_it_came_and_once() {
     }
 }
 
+/// RASTER-50, GPU-09: the channels of a picture that no buffer holds together go up each for itself.
+#[test]
+fn a_large_picture_goes_up_too() {
+    let photo = Medium::image(Many.size(), Arc::new(Shows(|_| Box::new(Many))));
+    let channel = |of: &str| format!("(texel c.{of} (ivec2 (* 9 p.px.x) (* 8 p.px.y)))");
+    let sum = ["r", "g", "b", "a"].map(channel).join(" ");
+    let text = format!(
+        "(Image x :file \"a.png\" :size :original)
+         (let [c (texture x)] (generate (pixels 450 270) (fn [p] (+ {sum}))))"
+    );
+    let without = played(&text, Some(photo.clone()), None);
+    for mut gpu in gpus() {
+        let begun = gpu.travelled();
+        let with = played(&text, Some(photo.clone()), Some(&mut gpu));
+        assert!(with == without, "{text}");
+        let up = gpu.travelled().up - begun.up;
+        let [width, height] = Many.size().map(u64::from);
+        assert_eq!(up / (width * height * 2), 4, "{up} bytes go up");
+    }
+}
+
+/// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one that reads others with it. The
+/// card copies it to these, once.
+#[test]
+fn the_channels_of_a_picture_come_together_once() {
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(EVERY));
+    let text = "(Video x :file \"a.mp4\")
+        (let [c (texture x)
+              one (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (- q.r (+ q.g (texel c.r (ivec2 p.px.y 0)))))))
+              two (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (max q.b (max q.g q.a)))))
+              three (generate (rel 1.0) (fn [p] (let [q (texel c p.px)] (min q.g (min q.a q.b)))))
+              four (generate (rel 1.0) (fn [p] (- (texel c.g p.px))))]
+          (+ one two three four))";
+    let channel = u64::from(SIZE[0] * SIZE[1] * 2);
+    let without = played(text, film.clone(), None);
+    for mut gpu in gpus() {
+        let begun = gpu.travelled().up;
+        let with = played(text, film.clone(), Some(&mut gpu));
+        assert!(with == without);
+        let pictures = with.len() as u64;
+        let up = gpu.travelled().up - begun;
+        assert_eq!(up / channel, 4 * pictures, "{up} bytes go up");
+        // It has four bytes for a number there.
+        let copied = gpu.copied();
+        assert_eq!(copied / (2 * channel), pictures, "{copied} bytes copied");
+    }
+}
+
+/// RASTER-50, GPU-09: a kernel that reads two pictures of other sizes gets the texels of each.
+#[test]
+fn a_kernel_reads_two_pictures() {
+    let photos = [SIZE, [63, 41]].map(|size| Medium::image(size, Arc::new(EVERY)));
+    let text = "(Image x :file \"a.png\")\n(Image y :file \"b.png\" :size :original)
+        (let [c (texture x) d (texture y)] (generate (rel 1.0) (fn [p]
+          (let [q (texel d (ivec2 p.px.y p.px.x) :edge :wrap) r (texel c p.px)] (rgba q.b r.g r.r q.a)))))";
+    let without = played_on(SIZE, text, photos.clone(), None);
+    for mut gpu in gpus() {
+        let with = played_on(SIZE, text, photos.clone(), Some(&mut gpu));
+        assert!(with == without);
+    }
+}
+
 /// FILE-34, GPU-09: each texel, each element of a pool and each instance of a drawing reads of another picture of a folder
 /// what the CPU reads there. Every picture goes up once, only with the channels that are read.
 #[test]
@@ -292,6 +369,29 @@ fn each_one_chooses_its_picture_of_a_folder() {
             let is_once = (pictures..pictures + 2).contains(&(up / channel));
             assert!(is_once, "{text}: {up} bytes go up");
         }
+    }
+}
+
+/// GPU-09: of a list in which a picture is twice, and from which each texel chooses, the card copies it once.
+#[test]
+fn a_list_may_hold_a_picture_twice() {
+    let names = ["a.png", "b.png"].map(String::from);
+    let folder = Medium::images(&names, &[], SIZE, Arc::new(EVERY));
+    for mut gpu in gpus() {
+        let copied = ["[a b]", "[a b a b a]"].map(|list| {
+            let text = format!(
+                "(Images x :folder \"x/\" :size :original)
+                 (let [a (texture x 0) b (texture x 1) all {list}]
+                   (generate (rel 1.0) (fn [p] (let [c (texel (or-else (at all (mod p.px.x (count all))) a) p.px)] c.g))))"
+            );
+            let without = played(&text, Some(folder.clone()), None);
+            let begun = gpu.copied();
+            let with = played(&text, Some(folder.clone()), Some(&mut gpu));
+            assert!(with == without, "{text}");
+            gpu.copied() - begun
+        });
+        assert!(copied[0] > 0);
+        assert_eq!(copied[0], copied[1]);
     }
 }
 

@@ -64,9 +64,10 @@ pub(crate) fn unpacked(card: &Arc<Card>, picture: &Packed) -> Result<Arc<Words>,
     }
     let shader = include_str!("blocks.wgsl").replace("WORKGROUP", &WORKGROUP.to_string());
     let (results, _) = card.run(Pass {
-        shader: format!("{BUFFERS}{HALF}{shader}"),
+        shader: format!("{BUFFERS}{HALF}{shader}").into(),
         given: &given,
         rasters: &rasters,
+        own: &[],
         groups: texels.div_ceil(WORKGROUP),
         lanes: texels,
         results: &[Kind::Float; 4],

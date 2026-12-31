@@ -28,6 +28,9 @@ pub const TILE: usize = 8;
 /// table of what the target holds before. The last two are for the device ([`FOR_THE_DEVICE`]).
 const BEFORE_ALL: usize = 15;
 
+/// The word that says where the table of what the target holds before begins.
+pub const HOLDS_BEFORE: usize = 12;
+
 /// The first of two words that say nothing here: the device lays out what the kernel of `:fragment` takes from outside, and
 /// keeps there where it lies.
 pub const FOR_THE_DEVICE: usize = 13;
@@ -49,8 +52,9 @@ pub const FOR_THE_DEVICE: usize = 13;
 /// - for each tile the word where its list begins, with [`STAYS`], and one where the last one ends;
 /// - these lists. For each part that can cover something in a tile, one shape after the other and of one shape the last part
 ///   first: where it lies, with [`BEGINS`] and [`WHOLE`], then of how many pieces it needs to know, then where these lie;
-/// - a table with two words for each part of what the target holds before, that of the depths last: where it begins, and 1, or
-///   0 where it is the same for all texels. Where some tiles keep the last picture, the same follows for the parts of that;
+/// - a table with two words for each part of what the target holds before, that of the depths last: where it begins, and 0,
+///   where it is the same for all texels; or 0 and 1, and the device puts there where it begins in one of its buffers. Where
+///   some tiles keep the last picture, the same follows for the parts of that;
 /// - these parts that are the same for all.
 ///
 /// Of triangles whose corners lie on the device ([`crate::drawing::Corners`]) that makes the parts, the word for each tile and
@@ -228,7 +232,7 @@ impl Drawn<'_> {
                 kept.for_each(|(_, word)| *word |= STAYS);
             }
         }
-        let table = self.put_before(&mut words, 0)?;
+        let table = self.put_before(&mut words)?;
         self.put_first(&mut words, [tiles, table]);
         Some(Sheet {
             words,
@@ -247,7 +251,7 @@ impl Drawn<'_> {
         let parts = self.there.checked_mul(OF_A_TRIANGLE)?;
         let made = parts.checked_add(tiles + 1 + OF_AN_ENTRY * entries)?;
         let mut words = self.first_words();
-        let table = self.put_before(&mut words, made)?;
+        let table = self.put_before(&mut words)?;
         let begin = words.len() + parts;
         // Two bits of the place of a part say something else.
         if words.len() + made >= WHOLE as usize {
@@ -275,31 +279,27 @@ impl Drawn<'_> {
         words
     }
 
-    /// Adds the table of what the target holds before, and what of that is the same for all texels; the rest lies behind all
-    /// words, also behind so many that are still to come. Gives where the table begins.
-    fn put_before(&self, words: &mut Vec<u32>, to_come: usize) -> Option<usize> {
+    /// Adds the table of what the target holds before, and what of that is the same for all texels. Gives where the table
+    /// begins.
+    fn put_before(&self, words: &mut Vec<u32>) -> Option<usize> {
         let one_depth = self.before.last().copied().flatten();
         let one_depth = one_depth.filter(|_| self.has_depths).map(f32::from_bits);
         if one_depth.is_some_and(|depth| !depth.is_finite()) {
             return None;
         }
         let table = words.len();
-        let ones = self.before.iter().flatten();
         // Each texel of the last picture is one of its own.
         let last = self.changes.map_or(0, |_| self.before.len());
         let before = self.before.iter().chain(repeat_n(&None, last));
-        let mut at = table + 2 * (self.before.len() + last);
-        // What each texel has for itself lies behind all words.
-        let mut behind = at + ones.clone().count() + to_come;
+        let mut next = (table + 2 * (self.before.len() + last)) as u32;
         for one in before {
-            let (next, texels) = match one {
-                Some(_) => (&mut at, 1),
-                None => (&mut behind, self.rays.width * self.rays.height),
-            };
-            words.extend([*next as u32, one.is_none().into()]);
-            *next += texels;
+            words.extend(match one {
+                Some(_) => [next, 0],
+                None => [0, 1],
+            });
+            next += u32::from(one.is_some());
         }
-        words.extend(ones);
+        words.extend(self.before.iter().flatten());
         Some(table)
     }
 

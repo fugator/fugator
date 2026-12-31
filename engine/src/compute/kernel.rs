@@ -324,6 +324,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) made: u64,
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
+    /// Those that are the parts of one image each.
+    pub(super) wholes: Vec<Range<usize>>,
     pub(super) images: Vec<Image>,
     /// What it reads in the place of rasters, as some of their texels were not finite.
     pub(super) in_place: Vec<InPlace>,
@@ -559,6 +561,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             made: 0,
             outside: Vec::new(),
             rasters: Vec::new(),
+            wholes: Vec::new(),
             images: Vec::new(),
             in_place: Vec::new(),
             names: BTreeMap::new(),
@@ -688,7 +691,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             step.renumber(&place);
             steps.push(step);
         }
-        let mut kernel = Kernel { steps };
+        let mut kernel = Kernel {
+            steps,
+            wholes: self.wholes,
+        };
         let (mut readers, mut missing) = (self.readers, self.missing);
         if !readers.is_empty() || !missing.is_empty() || !self.seen.is_empty() {
             let always = kernel.always_needed(&self.outside);
@@ -722,14 +728,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
             }
         }
-        // The texels of those that no step reads need no way to the device or from there.
+        // The texels that no step reads need no way to the device or from there. Of some of these rasters the size counts.
         let mut is_read = vec![false; self.rasters.len()];
         for step in &kernel.steps {
-            is_read[step.reads()].fill(true);
+            if !matches!(step, Step::Side(..)) {
+                is_read[step.reads()].fill(true);
+            }
         }
         let unread = self.rasters.iter_mut().zip(is_read);
         let unread = unread.filter(|(_, is_read)| !is_read);
-        unread.for_each(|(raster, _)| *raster = Raster::none());
+        unread.for_each(|(raster, _)| *raster = raster.without_texels());
         Ok(Ready {
             kernel,
             values: self.outside,

@@ -698,7 +698,8 @@ needs it:
   programs that a device computes, also for `more elements than the engine counts`; what compares them
   is the same kernel over fewer texels;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
-  it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
+  it takes each raster that one kernel gets, but not all those together that have to lie in one buffer
+  (`gpu/README.md`);
 - for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
   after a crash of its driver, or where it has no memory left: nothing moves to the CPU in its place
   (GPU-09);
