@@ -651,7 +651,7 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
         let mut happens = happens.into_iter();
         happens.try_for_each(|of| show.take(of, version))
     };
-    let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
+    let takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
         let mut one = |line: String| {
             let judged = judged(version, show, k, &line);
             Judged::Lines(vec![(line, judged)])
@@ -718,7 +718,7 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
         });
         Judged::Lines(lines.collect())
     };
-    let ended = session::play(version, &mut findings, by, host, &mut load, &mut takes);
+    let ended = session::play(version, &mut findings, by, host, &mut load, &takes);
     match ended {
         Ok(()) => Outcome::Values {
             findings,

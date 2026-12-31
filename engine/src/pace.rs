@@ -4,7 +4,7 @@
 //! screen (LAG-21 to LAG-26).
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::device::Shows;
 use crate::island::{Busy, CATCHUP, Clock, Display, FAST, Moment, SECOND, Takes};
@@ -176,10 +176,10 @@ fn is_nothing(number: &str) -> bool {
 /// The computer on which a run goes on over its versions.
 #[derive(Clone, Debug)]
 pub(crate) struct Computer {
-    says: Rc<Vec<Host>>,
+    says: Arc<Vec<Host>>,
     /// When the version that runs began, and by their islands the ticks before it that compute for a while.
     begun: i128,
-    busy: Rc<BTreeMap<String, Vec<Busy>>>,
+    busy: Arc<BTreeMap<String, Vec<Busy>>>,
     /// The clock of the display of the version that runs.
     display: Clock,
 }
@@ -194,9 +194,9 @@ impl Computer {
     /// One of which a script says this, in the order of its lines.
     pub(crate) fn of(says: Vec<Host>) -> Computer {
         Computer {
-            says: Rc::new(says),
+            says: Arc::new(says),
             begun: 0,
-            busy: Rc::default(),
+            busy: Arc::default(),
             display: Clock::DISPLAY,
         }
     }
@@ -248,10 +248,10 @@ impl Computer {
         now: i128,
         clocks: impl Iterator<Item = (&'c str, &'c Clock)>,
     ) -> Computer {
-        let mut busy = Rc::clone(&self.busy);
+        let mut busy = Arc::clone(&self.busy);
         for (name, clock) in clocks.filter(|(_, clock)| !clock.busy().is_empty()) {
             let before = clock.busy().iter().filter(|of| of.tick.due < now);
-            Rc::make_mut(&mut busy).insert(name.to_string(), before.copied().collect());
+            Arc::make_mut(&mut busy).insert(name.to_string(), before.copied().collect());
         }
         Computer {
             busy,
@@ -333,7 +333,7 @@ impl Computer {
     /// measured who plays.
     pub(crate) fn stood(&mut self, who: Option<&str>, [from, to]: [i128; 2]) {
         let who = who.map(str::to_string);
-        Rc::make_mut(&mut self.says).push(Host::Stands(who, from, to));
+        Arc::make_mut(&mut self.says).push(Host::Stands(who, from, to));
     }
 
     /// Whether it has stood still, or one of its islands has, at this time or behind it.
@@ -344,14 +344,14 @@ impl Computer {
 
     /// This tick of the island of this name has computed until then, as someone has measured who plays.
     pub(crate) fn has_computed(&mut self, name: &str, tick: Moment, ends: i128) {
-        let busy = Rc::make_mut(&mut self.busy);
+        let busy = Arc::make_mut(&mut self.busy);
         let of_it = busy.entry(name.to_string()).or_default();
         of_it.push(Busy::measured(tick, ends));
     }
 
     /// The screen of this output shows so many pictures a second from this time on, or there is none.
     pub(crate) fn shows(&mut self, output: &str, rate: Option<Rate>, now: i128) {
-        Rc::make_mut(&mut self.says).push(Host::Shows(now, output.to_string(), rate));
+        Arc::make_mut(&mut self.says).push(Host::Shows(now, output.to_string(), rate));
     }
 
     /// The display goes on with the rate of that screen, where the text says this one (LAG-26).
@@ -377,12 +377,12 @@ impl Computer {
         let computed = |who: &str, of: &Busy| is_old(Some(who), [of.tick.begins, of.ends]);
         let has_stood = self.says.iter().any(stood);
         if has_stood {
-            Rc::make_mut(&mut self.says).retain(|of| !stood(of));
+            Arc::make_mut(&mut self.says).retain(|of| !stood(of));
         }
         let mut busy = self.busy.iter();
         let has_computed = busy.any(|(who, all)| all.iter().any(|of| computed(who, of)));
         if has_computed {
-            for (who, all) in Rc::make_mut(&mut self.busy) {
+            for (who, all) in Arc::make_mut(&mut self.busy) {
                 all.retain(|of| !computed(who, of));
             }
         }

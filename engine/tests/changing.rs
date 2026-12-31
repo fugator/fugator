@@ -14,7 +14,7 @@ use fugator::files::{
     ANOTHER_TEXT, NOTHING_IN_IT, Record, Rewritten, Watched, as_recorded, files_of, put_all_back,
 };
 use fugator::media::Played;
-use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
+use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, script_line, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 
@@ -56,6 +56,8 @@ struct Stage {
     lie: Vec<[Duration; 2]>,
     /// What an output for sound got with each.
     heard: Vec<Played>,
+    /// The lines on how long a tick has computed beside the others, and of how many versions something was told by then.
+    took: Vec<(usize, String)>,
 }
 
 impl Host for Stage {
@@ -103,6 +105,11 @@ impl Host for Stage {
 
     fn goes_on_beside(&self) -> bool {
         self.is_beside
+    }
+
+    fn took(&mut self, k: u64, line: &str) {
+        let line = script_line(k, line).unwrap();
+        self.took.push((self.came.len(), line));
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
@@ -273,7 +280,8 @@ fn played_beside(text: &str, later: &[&str]) -> Stage {
 }
 
 /// SWAP-01, SWAP-03: the ticks can go on while a version is read and checked. Then it takes its place a little later, and
-/// the run is that of the block with a swap there.
+/// the run is that of the block with a swap there. A tick of `main` with which a version was tried has computed for longer
+/// than the others wait, and a line says so (LAG-29).
 #[test]
 fn the_ticks_go_on_beside_a_version() {
     // It takes a while to read so many.
@@ -289,9 +297,20 @@ fn the_ticks_go_on_beside_a_version() {
                 panic!("{from}: {:?}", stage.came);
             };
             meanwhile += 2 * first - stage.asked[0];
+            // Of a version that has not come something was told, too, and the one before it goes on.
+            let is_of = |of: &&(usize, String), version| match second {
+                Came::Kept(_) => of.0.min(1) == version,
+                _ => of.0 == version,
+            };
+            let with_lines = |text: &str, version: usize| {
+                let lines = stage.took.iter().filter(|of| is_of(of, version));
+                lines.fold(text.to_string(), |all, (_, line)| all + "\n" + line)
+            };
+            let [before, to, again] =
+                [with_lines(from, 0), with_lines(&to, 1), with_lines(from, 2)];
             let mut later = vec![(*first, to.as_str(), true)];
             match second {
-                Came::Swapped(second) => later.push((*second, *from, true)),
+                Came::Swapped(second) => later.push((*second, again.as_str(), true)),
                 Came::Kept(why) => {
                     // The block stops for that, too.
                     let whole = block(from, &[later[0], (first + 1, from, true)]);
@@ -302,7 +321,7 @@ fn the_ticks_go_on_beside_a_version() {
                 }
                 other => panic!("{from}: {other:?}"),
             }
-            let whole = block(from, &later);
+            let whole = block(&before, &later);
             assert_eq!(stage.ticks, rehearsed(&whole, ticks), "{whole}");
         }
     }

@@ -270,6 +270,14 @@ impl Glances {
         self.keeps == keeps
     }
 
+    /// New ones for someone who looks in the same way.
+    pub(crate) fn anew(&self) -> Glances {
+        Glances {
+            keeps: self.keeps,
+            ..Glances::default()
+        }
+    }
+
     /// Whether they are for someone who looks in the same way as these.
     pub(crate) fn is_like(&self, other: &Glances) -> bool {
         self.keeps == other.keeps
