@@ -20,6 +20,8 @@ use fugator::named::Named;
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
+#[path = "room/again.rs"]
+mod again;
 #[path = "room/cameras.rs"]
 mod cameras;
 #[path = "room/learning.rs"]
@@ -108,6 +110,7 @@ impl Room {
                 _ => false,
             };
             assert!(!is_refused(&of), "{of:?}");
+            again::hears(&of);
             is_read &= !matches!(of, Told::Swapped { .. } | Told::Kept { .. });
             let counted = matches!(of, Told::Tick { late: None, .. }) && !is_read;
             told.push(of);
