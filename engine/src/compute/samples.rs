@@ -2693,6 +2693,25 @@ mod tests {
         }
     }
 
+    /// A sample may need far more steps than one kernel on a device has.
+    #[test]
+    fn many_voices_are_computed_at_once() {
+        let voices = (0..120).map(|k| format!(" (voice {}.0)", 100 + k));
+        let voices: String = voices.collect();
+        let text = format!(
+            "(AudioOut boxen)
+             (defop saw [(hz Float)] -> Float
+               (let [phase (fract (+ (prev phase 0.0) (/ hz 48000.0)))] (- (* 2.0 phase) 1.0)))
+             (defop low [(x Float) (k Float)] -> Float (let [y (+ (prev y 0.0) (* k (- x (prev y 0.0))))] y))
+             (defop voice [(hz Float)] -> Float (low (low (+ (saw hz) (saw (* hz 1.01))) 0.1) 0.1))
+             (defisland klang :tick 48000 :block 256 (output boxen (* 0.01 (+{voices}))))
+             1.0"
+        );
+        let ticks = 4;
+        let many = at_once(&text, ticks);
+        assert!(many > ticks * 700, "{many}");
+    }
+
     /// TIME-02: a sample computes with times, and reads a file at one that it computes (FILE-07).
     #[test]
     fn times_are_computed_at_once() {
