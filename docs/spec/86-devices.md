@@ -36,7 +36,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `Gpio` | `:pin`, `:invert` | `:pin` | `:pin` |
 | `Keyboard` | `:device` | keine | `:device` |
 | `Touch` | `:device`, `:output` | keine; ohne `:output` jedes Bild ([[PLUG-07]]) | `:device` |
-| `Camera` | `:device`, `:size`, `:fps` | keine; ohne `:device` das Standardgerät | `:device` |
+| `Camera` | `:device`, `:size` (sonst `[1920 1080]`, [[DEVICE-35]]), `:fps` | keine; ohne `:device` das Standardgerät | `:device` |
 | `Tracker` | `:api`, `:device`, `:filter` | keine; ohne `:api` der erste Sensor, den der Host findet | `:api`, `:device` |
 | `NdiIn` | `:device`, `:size` | keine; ohne `:device` die erste Quelle ([[NDI-04]]) | `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
@@ -130,7 +130,7 @@ MORE_DEVICES = {
         pressed=EVENTS_STRING, released=EVENTS_STRING, text=EVENTS_STRING, held=('(List String)', '(list String)'))),
     'Touch': Kind((':device', ':output', ':timeout'), delivers=outputs_named(
         pressed=('(Events TouchPoint)',), released=('(Events TouchPoint)',), held=('(List TouchPoint)', '(list TouchPoint)'))),
-    'Camera': Kind((':device', ':size', ':fps', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
+    'Camera': Kind((':device', ':size', ':fps', ':timeout'), left_out={':size': '[1920 1080]'}, delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
     'Tracker': Kind((':api', ':device', ':filter', ':timeout'), known_by=(':api', ':device'), delivers=outputs_named(bodies=('(List Body)', '(list Body)'))),
     'Timecode': Kind((':source', ':device', ':channel', ':freewheel', ':timeout'), (':source',), (':source', ':device', ':channel'), {':channel': '1', ':freewheel': '2'},
                      delivers=delivered_by(clock=('ClockReading', lambda tree: f'(ClockReading :at (seconds {BEFORE_SHOW}) :speed 0.0)'))),
