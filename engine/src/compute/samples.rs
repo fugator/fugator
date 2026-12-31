@@ -21,6 +21,7 @@ use super::held::{Held, What};
 use super::identity::before_the_salts;
 use super::instances::TOP;
 use super::kernel::{At, Body, Builder, NO_KERNEL, Ready};
+use super::medium::{Reads, duration, time_of};
 use super::outside::{Shape, Type};
 use super::pooled::{After, Elements, OUTSIDE_ALL, State, Wrote};
 use super::renew::OUTERMOST;
@@ -33,7 +34,8 @@ use crate::half::half;
 use crate::identity::{Hash, bits, word_of};
 use crate::island::SECOND;
 use crate::kernel::{Kind, Need, Scalar, Step};
-use crate::library::Head;
+use crate::library::{Head, Vector};
+use crate::medium::{Look, Medium};
 use crate::noise::noise;
 use crate::op::Op;
 use crate::port::Turn;
@@ -63,12 +65,26 @@ enum Feed {
     Port(usize, usize),
     /// What this reader of a microphone hears, on the left side or, with a 1, on the right one.
     Hears(usize, usize),
+    /// What this place hears of a source, on the left side or, with a 1, on the right one.
+    Plays(Plays, usize),
+    /// Whether that source is over by now.
+    IsOver(usize),
+    /// Whether an event has come to the `:on` of this `audio` before.
+    GoesOn(At),
     /// Whether the island enters this branch if it takes it.
     Enters(At),
     /// Whether a `pulse-every` beats: every so many times, and which of them.
     Beats(At, u64, u64),
     /// What a `random` at this call site mixes before its salts.
     Salts(u32),
+}
+
+/// The source of an `audio`, by its number, and the `audio` itself where the time counts from an event on (FILE-17), else
+/// from the start of the show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Plays {
+    of: usize,
+    on: Option<At>,
 }
 
 /// What the builder notes while it makes the kernel of a sample.
@@ -81,6 +97,8 @@ pub(super) struct Fed {
     /// The readers of ports, by their numbers, and those of them that get nothing but numbers.
     reads: BTreeSet<usize>,
     numbers: BTreeSet<usize>,
+    /// The sources that it reads.
+    sources: BTreeSet<usize>,
 }
 
 /// Whether it is made of numbers and `Bool` alone, whatever the cell holds later.
@@ -159,6 +177,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
         !self.walk.turn.is_known_to_run(self.walk.scoped, read)
     }
 
+    /// Whether a sample that reads this source asks someone to open its file ([`Walk::content_of`]).
+    pub(super) fn asks_for(&self, of: usize) -> bool {
+        self.walk.turn.content(self.walk.scoped, of).is_none()
+    }
+
     /// What a port gives, if that is made of numbers alone: another message does not ask for another kernel then.
     pub(super) fn port_of_a_sample(
         &mut self,
@@ -187,6 +210,88 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let fed = self.fed.as_mut().expect("it is one of a sample");
         fed.numbers.insert(read);
         held.map(Some)
+    }
+
+    /// `(silence)`: a sample in which nothing is heard (FILE-21).
+    pub(super) fn silent_in_a_sample(&mut self) -> Result<Held, &'static str> {
+        if self.fed.is_none() {
+            return Err(NO_KERNEL);
+        }
+        let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
+        self.stereo_of([zero; 2])
+    }
+
+    fn stereo_of(&mut self, sides: [usize; 2]) -> Result<Held, &'static str> {
+        let sides = sides.map(Held::of_step).to_vec();
+        self.record(Vector::STEREO.names(), sides)
+    }
+
+    /// What a read of a source gives. The time since the start of the show is another one in each sample, and so is that
+    /// since the last event; one that the program computes has no kernel.
+    pub(super) fn looked_at_in_a_sample(
+        &mut self,
+        at: At,
+        reads: Reads<'_>,
+    ) -> Result<Held, &'static str> {
+        let (body, _) = at;
+        let of = reads.of.expect("the checker saw the source");
+        let content = self.walk.turn.content(self.walk.scoped, of);
+        let fed = self.fed.as_mut().expect("it is one of a sample");
+        fed.sources.insert(of);
+        let args: Vec<Held> = reads.args.iter().map(|&k| self.given((body, k))).collect();
+        match reads.look {
+            Look::Audio if args.is_empty() => {
+                let (mut also, mut on) = (None, None);
+                if let Some(events) = reads.on {
+                    let events = self.given((body, events));
+                    // The walk computes a sample that reads one.
+                    let is_quiet = match &events.what {
+                        What::Same(data) => {
+                            matches!(&**data, Data::Events(of) if of[0].values.is_empty())
+                        }
+                        _ => false,
+                    };
+                    // The runs of an `every-when` are the ticks in its body (EVERY-07).
+                    if !is_quiet || self.slower(at).is_some() {
+                        return Err(NO_KERNEL);
+                    }
+                    (also, on) = (events.step, Some(at));
+                }
+                let plays = Plays { of, on };
+                let side = |builder: &mut Self, side: usize| {
+                    builder.fed_by(Feed::Plays(plays, side), Data::Float(vec![0.0].into()))
+                };
+                let mut sides = [side(self, 0)?, side(self, 1)?];
+                if on.is_some() {
+                    let goes_on = self.fed_by(Feed::GoesOn(at), Data::Bool(vec![false].into()))?;
+                    let goes_on = self.unless_reset(at, goes_on, false)?;
+                    let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
+                    for side in &mut sides {
+                        *side = self.push(Step::If(goes_on, *side, zero))?;
+                    }
+                }
+                let held = self.stereo_of(sides)?;
+                self.with(held, also)
+            }
+            Look::Ended if args.is_empty() => {
+                let is_over = self.fed_by(Feed::IsOver(of), Data::Bool(vec![false].into()))?;
+                Ok(Held::of_step(is_over))
+            }
+            Look::Ended => {
+                let loops = self.walk.loops(of);
+                self.computed_before(&args, &mut |_, args| {
+                    let time = time_of(args[0], 0);
+                    let is_over = |of: &Arc<Medium>| of.is_over(time, loops);
+                    Ok(Data::Bool(
+                        vec![content.as_ref().is_none_or(is_over)].into(),
+                    ))
+                })
+            }
+            Look::Duration => self.computed_before(&args, &mut |_, _| {
+                Ok(Data::Duration(vec![duration(content.as_ref())]))
+            }),
+            _ => Err(NO_KERNEL),
+        }
     }
 
     pub(super) fn beats_of_a_sample(
@@ -241,6 +346,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             | Role::Pulse { .. }
             | Role::Stateful { .. }
             | Role::Nothing
+            | Role::Look { .. }
+            | Role::Silence
             | Role::Send { .. }
             | Role::Timed(_)
             | Role::Make(_)
@@ -575,6 +682,15 @@ struct OfAPulse {
     counted: u32,
 }
 
+/// An `audio` whose time counts from an event on.
+struct OfASince {
+    at: At,
+    goes_on: u32,
+    /// How many samples have computed it, and whether one has, since its state began.
+    counted: u32,
+    written: u32,
+}
+
 struct OfAnEvery {
     at: At,
     context: At,
@@ -649,6 +765,53 @@ fn scalar(bits: u32, kind: Kind) -> Scalar {
     }
 }
 
+/// What a microphone hears from the first sample of a segment on, of that a side, and where it goes.
+type Hearing<'h> = (&'h [[f32; 2]], usize, u32);
+
+/// What the samples of a segment read of a source.
+struct Sound<'w> {
+    content: &'w Arc<Medium>,
+    loops: bool,
+    rate: u32,
+    /// How long after its beginning the first of them is, or, where the time counts from an event on, the sample before the
+    /// first; and then the places that say whether it does and how many samples have counted.
+    begins: i128,
+    counts: Option<[u32; 2]>,
+    /// The length of a sample.
+    length: i128,
+    to: To,
+}
+
+/// Where what a sample reads of a source goes: a side of it, or whether it is over.
+enum To {
+    Sides([Option<u32>; 2]),
+    IsOver(u32),
+}
+
+impl Sound<'_> {
+    /// Brings what the sample of this number reads into its row.
+    fn feeds(&self, t: usize, row: &mut [u32]) {
+        let count = match self.counts {
+            None => t as i128,
+            // Where no event has come, no step takes it.
+            Some([goes_on, _]) if row[goes_on as usize] == 0 => return,
+            Some([_, counted]) => i128::from(row[counted as usize]) + 1,
+        };
+        let time = self.begins + count * self.length;
+        match self.to {
+            To::Sides(places) => {
+                let sample = self.content.sample_at(time, self.loops, self.rate);
+                for (side, to) in sample.unwrap_or_default().iter().zip(places) {
+                    if let Some(to) = to {
+                        row[to as usize] = side.to_bits();
+                    }
+                }
+            }
+            To::IsOver(to) => row[to as usize] = self.content.is_over(time, self.loops).into(),
+        }
+    }
+}
+
 /// How the samples of an island are computed one after the other, in place of the walk.
 pub(crate) struct Way {
     /// The row of the first sample, but for what it reads anew.
@@ -667,18 +830,23 @@ pub(crate) struct Way {
     branches: Vec<OfABranch>,
     pulses: Vec<OfAPulse>,
     everies: Vec<OfAnEvery>,
+    sinces: Vec<OfASince>,
     /// Each `reset-when`: the body, the nodes in it, and whether a sample has reset it.
     resets: Vec<(usize, std::ops::Range<usize>, u32)>,
     /// The bodies that a call has begun, where another version may ask for that.
     called: Vec<(usize, u32)>,
     /// The reads of events that had not run before.
     heard: Vec<(usize, u32)>,
+    /// The sources in which nothing stood, for each read of one.
+    asked: Vec<(usize, u32)>,
     sends: Vec<OfASend>,
     calls: Vec<Option<At>>,
     /// The readers of ports.
     reads: Vec<usize>,
     /// What those got as it was made that get something else than numbers.
     others: Vec<(usize, Option<Value>)>,
+    /// The sources, each with what stood in it as it was made.
+    sources: Vec<(usize, Option<Arc<Medium>>)>,
 }
 
 /// What a node leaves for the next sample: where it lies, when, what it is, and where its parts stand.
@@ -1006,13 +1174,16 @@ impl Way {
             branches: Vec::new(),
             pulses: Vec::new(),
             everies: Vec::new(),
+            sinces: Vec::new(),
             resets: Vec::new(),
             called: Vec::new(),
             heard: Vec::new(),
+            asked: Vec::new(),
             sends: Vec::new(),
             calls,
             reads: Vec::new(),
             others: Vec::new(),
+            sources: Vec::new(),
         };
         // Of each note how many of the steps that it gives are taken.
         let (_, notes) = ready.kernel.gives();
@@ -1035,7 +1206,12 @@ impl Way {
             let parts = match &of.what {
                 Wrote::Cell(_, parts) | Wrote::Sent(.., parts) => next(*parts),
                 Wrote::Branch | Wrote::Every(..) => next(1),
-                Wrote::Reset | Wrote::Pulse | Wrote::Called | Wrote::Heard(_) => Vec::new(),
+                Wrote::Reset
+                | Wrote::Pulse
+                | Wrote::Called
+                | Wrote::Heard(_)
+                | Wrote::Asked(_)
+                | Wrote::Since => Vec::new(),
                 Wrote::Cases(_) | Wrote::Elements(_) => return Err(NO_KERNEL),
             };
             // A `send` reads the row before the sample leaves anything.
@@ -1220,6 +1396,23 @@ impl Way {
                         ran,
                     });
                 }
+                Wrote::Since => {
+                    let goes_on = self.fed(Feed::GoesOn(at), Kind::Bool, writer);
+                    let [counted, written] = [0; 2].map(|of| writer.lasting(of));
+                    let one = writer.place(1);
+                    updates.push(Box::new(move |writer| {
+                        let next = writer.place(0);
+                        writer.behind(Code::AddInt, [counted, one, 0], next);
+                        writer.leaves(when, next, counted);
+                        writer.sets(when, written);
+                    }));
+                    self.sinces.push(OfASince {
+                        at,
+                        goes_on,
+                        counted,
+                        written,
+                    });
+                }
                 Wrote::Called => {
                     let called = writer.lasting(0);
                     updates.push(Box::new(move |writer| writer.sets(when, called)));
@@ -1229,6 +1422,11 @@ impl Way {
                     let heard = writer.lasting(0);
                     updates.push(Box::new(move |writer| writer.sets(when, heard)));
                     self.heard.push((read, heard));
+                }
+                Wrote::Asked(of) => {
+                    let asked = writer.lasting(0);
+                    updates.push(Box::new(move |writer| writer.sets(when, asked)));
+                    self.asked.push((of, asked));
                 }
                 Wrote::Sent(goal, held, _) => {
                     let value = Made::of(&held, &mut parts.into_iter()).ok_or(NO_KERNEL)?;
@@ -1253,6 +1451,9 @@ impl Way {
             }
             for of in self.pulses.iter().filter(|of| self.lies_in(inside, of.at)) {
                 all.extend([(zero, of.phase), (zero, of.counted)]);
+            }
+            for of in self.sinces.iter().filter(|of| self.lies_in(inside, of.at)) {
+                all.extend([(zero, of.goes_on), (zero, of.written)]);
             }
             for &(body, called) in &self.called {
                 if self.calls[body].is_some_and(|call| self.lies_in(inside, call)) {
@@ -1389,7 +1590,10 @@ impl Walk<'_, '_, '_> {
                 let read = &walk.scoped.outside.reads[read];
                 walk.turn.reads_the_same_until(walk.tree, walk.scoped, read)
             });
-            reads.fold(k + most, u64::min)
+            let sources = way.sources.iter();
+            let sources =
+                sources.map(|&(of, _)| walk.turn.has_the_same_content_until(walk.scoped, of));
+            reads.chain(sources).fold(k + most, u64::min)
         };
         let is_long = |end: u64| end >= k + FEWEST;
         // A new kernel, too, needs enough samples that read the same.
@@ -1423,6 +1627,7 @@ impl Walk<'_, '_, '_> {
         if !is_long(end) {
             return Ok(None);
         }
+        let sounds = way.sounds(self);
         let heard = way.feeds.iter().filter_map(|&(feed, to, _)| match feed {
             Feed::Hears(read, side) => {
                 let read = &self.scoped.outside.reads[read];
@@ -1432,7 +1637,7 @@ impl Walk<'_, '_, '_> {
             _ => None,
         });
         let heard: Vec<_> = heard.collect();
-        let (sent, row) = way.go(row, &heard, self.turn.since, (end - k) as usize);
+        let (sent, row) = way.go(row, (&heard, &sounds), self.turn.since, (end - k) as usize);
         if sent.ends.is_empty() {
             return Ok(None);
         }
@@ -1451,8 +1656,11 @@ impl Walk<'_, '_, '_> {
                     let others = of.fed.reads.difference(&of.fed.numbers);
                     let others = others.map(|&read| Ok((read, self.reads_now(read)?)));
                     let others = others.collect::<Result<_, &'static str>>()?;
+                    let sources = of.fed.sources.iter();
+                    let sources = sources.map(|&of| (of, self.turn.content(self.scoped, of)));
+                    let sources = sources.collect();
                     let mut way = Way::of(*of, self)?;
-                    (way.reads, way.others) = (reads, others);
+                    (way.reads, way.others, way.sources) = (reads, others, sources);
                     return Ok(way);
                 }
                 Built::Needs(tasks) => {
@@ -1485,10 +1693,29 @@ impl Walk<'_, '_, '_> {
         Ok(there.map(|there| there.value(0)))
     }
 
-    /// Whether the ports give the same as when it was made, but for the numbers.
+    /// Whether the ports give the same as when it was made, but for the numbers, and the sources, too.
     fn is_the_same_way(&self, way: &Way) -> bool {
         let mut others = way.others.iter();
+        let mut sources = way.sources.iter();
         others.all(|(read, was)| self.reads_now(*read).as_ref() == Ok(was))
+            && sources.all(
+                |(of, was)| match (self.turn.content(self.scoped, *of), was) {
+                    (Some(now), Some(was)) => Arc::ptr_eq(&now, was),
+                    (now, was) => now.is_none() && was.is_none(),
+                },
+            )
+    }
+
+    /// What an `audio` has counted since its last event, if there was one.
+    fn since_an_event(&self, at: Key) -> Option<i128> {
+        match self.cells.values.get(&at).map(|cell| &**cell) {
+            Some(Column {
+                data: Data::ShowTime(sums),
+                active,
+                ..
+            }) if active[..] == [true] => Some(sums[0]),
+            _ => None,
+        }
     }
 
     /// The instance of a body, if it has one by now.
@@ -1547,8 +1774,14 @@ impl Walk<'_, '_, '_> {
                     }
                     number_of(value)
                 }
-                // These the pulses say, and the number of the sample.
-                Feed::Beats(..) | Feed::Salts(_) => 0,
+                Feed::GoesOn(at) => {
+                    let since = place(at).and_then(|at| self.since_an_event(at));
+                    since.is_some().into()
+                }
+                // These the pulses say, the sources and the number of the sample.
+                Feed::Beats(..) | Feed::Salts(_) | Feed::Plays(..) => 0,
+                // One that is not there is over (FILE-16).
+                Feed::IsOver(_) => 1,
             };
         }
         for of in &way.pulses {
@@ -1595,6 +1828,11 @@ impl Walk<'_, '_, '_> {
                 self.turn.has_run(self.scoped, read);
             }
         }
+        for &(of, asked) in &way.asked {
+            if holds(asked) {
+                self.content_of(of);
+            }
+        }
         for of in way
             .cells
             .iter()
@@ -1622,6 +1860,19 @@ impl Walk<'_, '_, '_> {
             counts.or_insert_with(|| vec![0])[0] += number(of.counted);
         }
         let length = self.turn.tick_dt();
+        for of in way.sinces.iter().filter(|of| holds(of.written)) {
+            let at = place(self, of.at);
+            if self.cells.keeps {
+                self.cells.computes(at, &[true]);
+            }
+            let goes_on = holds(of.goes_on);
+            let sum = match self.since_an_event(at) {
+                Some(before) if goes_on => before + i128::from(number(of.counted)) * length,
+                _ => 0,
+            };
+            let sum = Column::new(Data::ShowTime(vec![sum]), vec![goes_on]);
+            self.cells.values.insert(at, Rc::new(sum));
+        }
         let adds_up = !self.scoped.slower.is_empty() || self.cells.keeps;
         for of in way.everies.iter().filter(|of| holds(of.known)) {
             let at = place(self, of.at);
@@ -1654,13 +1905,60 @@ impl Walk<'_, '_, '_> {
 }
 
 impl Way {
+    /// What the next samples read of the sources that are there; of one that is not, what is in the row by now stays.
+    fn sounds(&self, walk: &Walk<'_, '_, '_>) -> Vec<Sound<'_>> {
+        let clock = walk.turn.clock;
+        let place = |feed: Feed| {
+            let mut feeds = self.feeds.iter();
+            feeds.find_map(|&(of, place, _)| (of == feed).then_some(place))
+        };
+        let mut sounds = Vec::new();
+        let mut done: Vec<Plays> = Vec::new();
+        for &(feed, to, _) in &self.feeds {
+            let (of, on, to) = match feed {
+                Feed::IsOver(of) => (of, None, To::IsOver(to)),
+                Feed::Plays(plays, _) if !done.contains(&plays) => {
+                    done.push(plays);
+                    let sides = [0, 1].map(|side| place(Feed::Plays(plays, side)));
+                    (plays.of, plays.on, To::Sides(sides))
+                }
+                _ => continue,
+            };
+            let content = self.sources.iter().find(|(source, _)| *source == of);
+            let content = content.and_then(|(_, content)| content.as_ref());
+            let (Some(content), Ok(rate)) = (content, u32::try_from(clock.rate)) else {
+                continue;
+            };
+            let since = self.sinces.iter().find(|of| Some(of.at) == on);
+            let begins = match on {
+                None => clock.time(walk.turn.k),
+                Some((body, node)) => {
+                    let instance = walk.instance_now(self, body);
+                    let since = instance.and_then(|of| walk.since_an_event((of, node)));
+                    since.unwrap_or_default()
+                }
+            };
+            sounds.push(Sound {
+                content,
+                loops: walk.loops(of),
+                rate,
+                begins,
+                counts: since.map(|of| [of.goes_on, of.counted]),
+                length: walk.turn.tick_dt(),
+                to,
+            });
+        }
+        sounds
+    }
+
     /// Computes at most so many samples from this row on, up to one that brings a number which the walk has to look at;
     /// what they have sent, and the row behind them. The first one is of this number since the start of the island. Of
-    /// what microphones hear come the samples from the first one on, each with the side and with where that goes.
+    /// what microphones hear come the samples from the first one on, each with the side and with where that goes, and
+    /// beside them what it reads of sources.
     fn go(
         &self,
         mut row: Row,
-        heard: &[(&[[f32; 2]], usize, u32)],
+        (heard, sounds): (&[Hearing<'_>], &[Sound<'_>]),
         since: u64,
         many: usize,
     ) -> (Sent, Row) {
@@ -1678,6 +1976,9 @@ impl Way {
             }
             for &(samples, side, to) in heard {
                 row[to as usize] = samples[t][side].to_bits();
+            }
+            for of in sounds {
+                of.feeds(t, &mut row);
             }
             go(&self.steps, &mut row);
             let is_so = |when: When| match when {
