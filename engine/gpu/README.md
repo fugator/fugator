@@ -39,6 +39,7 @@ src/trial.rs        the program with NaN and infinity that a device has to compu
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/standing.rs     which buffers of passes stay as they are, as what these read stands
+src/bound.rs        which buffers a pass had in the ticks before, and what it is bound to
 src/brought.rs      rasters that lie otherwise than a shader reads them, made so
 src/came.rs         a picture of a file or a camera on its way to a device
 src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
@@ -219,11 +220,13 @@ A tenth to a fifth of the time goes into rounding as the CPU does. No graphics c
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
 one of that size takes it, with whatever stands in it: a shader writes every word of what it gives, and gets
-no more of a buffer than that. Where a new buffer has to be made, the oldest free ones go until no more
-bytes are free than in use, and all of them where memory runs out. So a show that changes its sizes does not
-fill the card, but what it needed at one time can stay reserved until it needs something of another size. A
-raster in a cell takes its place on the card until the cell gets another one, and two of them at 3840 × 2160
-take 64 MiB, so memory can run out there earlier than it did.
+no more of a buffer than that. First of all it is the pass that had it in the ticks before (`src/bound.rs`): so the
+same buffers come together again and again, and wgpu and the driver have to hear of them only once, not in each
+tick. A pass that reads a picture some ticks old meets others for longer. Where a new buffer has to be made, the
+oldest free ones go until no more bytes are free than in use, and all of them where memory runs out. So a show that
+changes its sizes does not fill the card, but what it needed at one time can stay reserved until it needs something
+of another size. A raster in a cell takes its place on the card until the cell gets another one, and two of them at
+3840 × 2160 take 64 MiB, so memory can run out there earlier than it did.
 
 ## From a delegate to a shader
 

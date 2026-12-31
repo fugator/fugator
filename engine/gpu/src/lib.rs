@@ -8,6 +8,7 @@
 //! leaves them to the GPU.
 
 mod blocks;
+mod bound;
 mod brought;
 mod came;
 mod card;
