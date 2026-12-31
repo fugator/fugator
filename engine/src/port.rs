@@ -1436,8 +1436,85 @@ impl Turn<'_> {
         sample.filter(|_| self.is_there(scoped, device))
     }
 
+    /// Whether a microphone brings the samples of this reader, another one to each tick.
+    pub(crate) fn is_heard(&self, scoped: &Scoped, read: &Read, output: usize) -> bool {
+        !read.events && scoped.outside.sources.is_a_microphone(output)
+    }
+
+    /// The first tick from this one on that reads something else from a port than the one before it, or that reads an
+    /// event; this one where it is not worth a look.
+    pub(crate) fn reads_the_same_until(
+        &self,
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+        read: &Read,
+    ) -> u64 {
+        let output = read.output.expect("the checker saw the output");
+        let of = &scoped.outside.outputs[output];
+        let mail = Mail {
+            sender: scoped.outside.name_of(of.owner),
+            port: &of.name,
+            is_own: of.owner == self.owner,
+            offset: of.events.then(|| read.offset_written(tree)),
+        };
+        let (letters, reader) = (&self.post.letters[output], self.reader());
+        let is_of_one_version = letters
+            .front()
+            .is_none_or(|letter| !reader.was_before(letter.times()));
+        if is_of_one_version && !self.post.mixed.contains(&output) {
+            let Ok((clock, offset)) = reader.counts(&mail) else {
+                return self.k;
+            };
+            let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
+            let next = letters.partition_point(|letter| tick(letter) <= self.k);
+            let last = next.checked_sub(1).map(|last| tick(&letters[last]));
+            return match read.events && last == Some(self.k) {
+                true => self.k,
+                false => letters.get(next).map_or(u64::MAX, tick),
+            };
+        }
+        // Behind a swap those of the version before lie there, too: as [`Turn::come`] finds them.
+        let now = i128::from(self.k);
+        let (mut next, mut past) = (u64::MAX, None);
+        for letter in letters.iter().rev() {
+            if past.is_some_and(|left| letter.sent <= left) {
+                break;
+            }
+            match reader.arrival(&mail, letter.times()) {
+                Ok(tick) if tick > now => {
+                    next = next.min(u64::try_from(tick).unwrap_or(u64::MAX));
+                }
+                Ok(tick) if tick < now => past = past.or(Some(letter.leaves)),
+                Ok(_) if !read.events => {}
+                _ => return self.k,
+            }
+        }
+        next
+    }
+
+    /// That a tick has run this read of events, which a swap asks for ([`Post::offsets`]).
+    pub(crate) fn has_run(&self, scoped: &Scoped, read: &Read) {
+        if self.samples
+            && read
+                .output
+                .is_some_and(|of| scoped.outside.outputs[of].events)
+        {
+            let mut heard = self.post.heard.borrow_mut();
+            heard.insert((self.owner, read.node));
+        }
+    }
+
+    /// Whether a swap knows of this read by now, or never asks for it.
+    pub(crate) fn is_known_to_run(&self, scoped: &Scoped, read: &Read) -> bool {
+        let is_of_events = read
+            .output
+            .is_some_and(|of| scoped.outside.outputs[of].events);
+        !(self.samples && is_of_events)
+            || self.post.heard.borrow().contains(&(self.owner, read.node))
+    }
+
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
-    /// that has brought none yet.
+    /// that has brought none yet. Whether it runs the read, it says apart ([`Turn::has_run`]).
     pub(crate) fn read(
         &self,
         tree: &Tree<'_>,
@@ -1503,10 +1580,6 @@ impl Turn<'_> {
             is_own: of.owner == self.owner,
             offset: of.events.then(|| read.offset_written(tree)),
         };
-        if of.events && self.samples {
-            let mut heard = self.post.heard.borrow_mut();
-            heard.insert((self.owner, read.node));
-        }
         let come = self.come(output, &mail)?;
         if !read.events {
             // Of those of one tick the last one (PORT-04).
