@@ -95,6 +95,7 @@ const BODIES: &[(&str, u64)] = &[
     ("(blur (* 0.5 c))", 0),
     ("(blur (* 0.5 (* 0.5 c)))", 2),
     ("(let [a (* 0.5 f)] (generate (rel 1.0) (fn [p] (+ (texel a (ivec2 p.px.y p.px.x)) (texel g (ivec2 p.size.x p.px.y))))))", 0),
+    ("(let [a (+ 1.0 f)] (generate (rel 1.0) (fn [p] (+ h (texel a (ivec2 p.size.x p.px.y) :edge :clamp)))))", 0),
     ("(let [a (* 0.5 c)] (+ a (blur a)))", 2),
     ("(+ f (sum (* 0.5 g)))", 0),
     ("(+ f (sum (* 0.5 c.g)))", 0),

@@ -1298,6 +1298,12 @@ impl Words {
     pub(crate) fn said(&self) -> Result<&Arc<Said>, Error> {
         self.made(true).map(|made| &made.said)
     }
+
+    /// The first word of that, where the CPU has heard it already.
+    fn has_said(&self) -> Option<u32> {
+        let made = self.made.get().filter(|_| !self.are_gone())?;
+        made.said.words.get()?.first().copied()
+    }
 }
 
 /// How the numbers of a raster lie in words, one word for each texel.
@@ -1454,6 +1460,10 @@ impl There for OnTheCard {
             Some(1) => Beyond::Some,
             None | Some(_) => Beyond::Never,
         }
+    }
+
+    fn are_known_as_finite(&self) -> bool {
+        self.result.has_said() == Some(0)
     }
 
     fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {

@@ -821,6 +821,11 @@ pub trait There: fmt::Debug + Send + Sync {
     /// are gone it takes for [`Beyond::Never`], so that whoever asks looks at them and hears that.
     fn beyond(&self) -> Beyond;
 
+    /// Whether it is known by now that every number among them is finite. Nobody waits for that.
+    fn are_known_as_finite(&self) -> bool {
+        false
+    }
+
     /// These parts, of which these texels are the numbers of one, with others in the place of those that go; or why the
     /// device is gone. None where the CPU has to do it, for which it reads them.
     fn settled(&self, _: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
