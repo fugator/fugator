@@ -12,7 +12,7 @@ use crate::row::Row;
 
 /// One channel of such a picture, a `Float` for each texel. Whoever does not know it reads it with
 /// [`There::read`].
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Channel {
     placed: Arc<Placed>,
     number: usize,
@@ -36,6 +36,11 @@ impl Channel {
     /// Which of the four channels of its picture this is.
     pub fn number(&self) -> usize {
         self.number
+    }
+
+    /// The picture, without what a device has made of it.
+    pub fn placed(&self) -> &Arc<Placed> {
+        &self.placed
     }
 
     /// The blocks in which the picture came, where a device can unpack it itself.

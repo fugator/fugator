@@ -116,11 +116,15 @@ fn together(
     let words = card.ask(|| {
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
         let words = card.lend_to_fill(Wish::default(), usage, bytes(twos))?;
-        let (mut copies, mut writes) = (Vec::new(), Vec::new());
+        let mut copies = Vec::new();
+        let mut filled = 0;
         for (place, n) in (0..2).filter(|&n| read[n]).enumerate() {
             match &there[n] {
                 Some([of, _]) => copies.push((of.result.buffer()?, of.first, place)),
-                None => writes.push((place * len, [2 * n, 2 * n + 1])),
+                None => {
+                    card.write_channels(&words, place * len, channel, [2 * n, 2 * n + 1]);
+                    filled += bytes(1);
+                }
             }
         }
         let said = card.add_a_pass(0, Wish::default(), |work, _, _| {
@@ -130,15 +134,10 @@ fn together(
             }
         })?;
         card.has_copied(bytes(copies.len()));
-        let words = Arc::new(Words::new((words, said)));
-        // Another thread writes there from here on, so nothing may fail before the card knows of that.
-        for &(first, two) in &writes {
-            card.write_channels(&words, first, channel, two)?;
-        }
-        card.is_filled(bytes(writes.len()))?;
-        Ok(words)
+        card.is_filled(filled)?;
+        Ok(Words::new((words, said)))
     });
-    let words = words?;
+    let words = Arc::new(words?);
     let mut place = 0;
     Ok([0, 1].map(|n| {
         read[n].then(|| {

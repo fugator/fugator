@@ -285,7 +285,7 @@ impl Placed {
     }
 
     /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite.
-    pub(crate) fn halves(&self, number: usize) -> &[u16] {
+    pub fn halves(&self, number: usize) -> &[u16] {
         &self.read()[number]
     }
 

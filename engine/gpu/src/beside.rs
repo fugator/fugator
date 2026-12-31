@@ -6,8 +6,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
-/// Something that another thread does, or whoever waits for it. Where that is nobody any more and no thread has begun it, it is
-/// not done.
+/// Something that another thread does, or whoever waits for it. Where that is nobody any more, it is not done unless a thread
+/// has begun it; and once this is gone, no thread is at it any more, nor has anything of it.
 pub(crate) struct Beside<T>(Arc<Task<T>>);
 
 struct Task<T> {
@@ -36,38 +36,40 @@ impl<T: Send + 'static> Beside<T> {
         Beside(task)
     }
 
+    /// Does it here, unless someone has begun with it.
+    pub(crate) fn helps(&self) {
+        self.0.runs();
+    }
+
     /// Waits for what it gives, or does it here if nobody has begun with it. A panic goes on in this thread.
     pub(crate) fn ends(self) -> T {
-        self.0.runs();
-        let mut is_at = self.0.is_at();
-        loop {
-            match std::mem::replace(&mut *is_at, At::Gone) {
-                At::Done(done) => {
-                    drop(is_at);
-                    return done.unwrap_or_else(|fault| resume_unwind(fault));
-                }
-                still => *is_at = still,
-            }
-            let waits = self.0.is_done.wait(is_at);
-            is_at = waits.unwrap_or_else(PoisonError::into_inner);
+        self.helps();
+        match self.0.is_over() {
+            At::Done(done) => done.unwrap_or_else(|fault| resume_unwind(fault)),
+            _ => unreachable!("only this takes what it gave"),
         }
     }
 }
 
 impl<T> Drop for Beside<T> {
     fn drop(&mut self) {
-        let mut is_at = self.0.is_at();
-        if !matches!(*is_at, At::Runs) {
-            let gone = std::mem::replace(&mut *is_at, At::Gone);
-            drop(is_at);
-            drop(gone);
-        }
+        drop(self.0.is_over());
     }
 }
 
 impl<T> Task<T> {
     fn is_at(&self) -> MutexGuard<'_, At<T>> {
         self.is_at.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What there is of it once no thread is at it: that is gone from here then.
+    fn is_over(&self) -> At<T> {
+        let mut is_at = self.is_at();
+        while matches!(*is_at, At::Runs) {
+            let waits = self.is_done.wait(is_at);
+            is_at = waits.unwrap_or_else(PoisonError::into_inner);
+        }
+        std::mem::replace(&mut *is_at, At::Gone)
     }
 }
 
@@ -141,11 +143,7 @@ impl Threads {
                 }
             };
             drop(tasks);
-            // Where nobody waits any more, what it gave goes here.
-            let _ = catch_unwind(AssertUnwindSafe(|| {
-                task.runs();
-                drop(task);
-            }));
+            task.runs();
         }
     }
 
@@ -197,7 +195,33 @@ mod tests {
         assert_eq!(Beside::new(|| 7).ends(), 7);
     }
 
-    /// What nobody waits for any more goes, whether it was done or not.
+    /// Whoever helps does those that are left while the threads are at others.
+    #[test]
+    fn one_more_thread_helps() {
+        let (sender, ends) = channel::<()>();
+        let ends = Arc::new(Mutex::new(ends));
+        let first = (0..MOST).map(|_| {
+            let ends = Arc::clone(&ends);
+            Beside::new(move || {
+                let _ = ends.lock().unwrap().recv();
+                thread::current().id()
+            })
+        });
+        let first: Vec<_> = first.collect();
+        let last: Vec<_> = (0..9)
+            .map(|_| Beside::new(|| thread::current().id()))
+            .collect();
+        // Those of the first that no thread has begun yet would wait here, so only the last ones.
+        last.iter().rev().for_each(Beside::helps);
+        drop(sender);
+        assert!(
+            last.into_iter()
+                .all(|of| of.ends() == thread::current().id())
+        );
+        assert!(first.into_iter().map(Beside::ends).count() == MOST);
+    }
+
+    /// What nobody waits for any more goes, whether it was done or not, and at once.
     #[test]
     fn nothing_stays_of_what_nobody_wants() {
         struct Counts(Arc<AtomicUsize>);
@@ -211,10 +235,6 @@ mod tests {
             let of = Counts(Arc::clone(&gone));
             drop(Beside::new(move || of));
         }
-        let begun = std::time::Instant::now();
-        while gone.load(Relaxed) < 200 {
-            assert!(begun.elapsed().as_secs() < 60, "{}", gone.load(Relaxed));
-            thread::yield_now();
-        }
+        assert_eq!(gone.load(Relaxed), 200);
     }
 }
