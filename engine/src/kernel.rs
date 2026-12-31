@@ -364,6 +364,8 @@ pub struct Kernel {
     pub(crate) wholes: Vec<Range<usize>>,
     pub(crate) colors: Vec<[usize; 4]>,
     pub(crate) gives_colors: Vec<usize>,
+    /// See [`Kernel::is_for_a_cell`].
+    pub(crate) is_for_a_cell: bool,
 }
 
 /// A kernel that gives another one some of its rasters, each of the size that this other one computes.
@@ -462,6 +464,12 @@ impl Kernel {
         there.difference(&elsewhere).copied().collect()
     }
 
+    /// Whether a cell takes what it gives when the tick ends, so that somebody has it until the next one at least. Whoever computes
+    /// it can do so at once: that cannot be left out.
+    pub fn is_for_a_cell(&self) -> bool {
+        self.is_for_a_cell
+    }
+
     /// The same kernel, but it computes itself what these ones give it, of which it reads only the texel at the place of its own
     /// ([`Kernel::at_its_place`]). No step reads those rasters any more, but they keep their numbers. From outside it takes so many
     /// values and rasters as before, and behind them those of each of these, one after the other.
@@ -473,6 +481,7 @@ impl Kernel {
             wholes: self.wholes.clone(),
             colors: self.colors.clone(),
             gives_colors: self.gives_colors.clone(),
+            is_for_a_cell: self.is_for_a_cell,
         };
         // Which step stands for the texel of a raster.
         let mut texels = BTreeMap::new();
@@ -522,9 +531,11 @@ impl Kernel {
 
     /// The same kernel, but where a value of one of these parts is not finite, each of that part is the texel at the same place in the
     /// raster that is named beside it. These rasters come behind the others from outside, are numbers of `Float` and as large as the
-    /// one that it computes, and in their format as what it gives is ([`Kernel::gives_colors`]).
-    pub(crate) fn or_else(&self, parts: &[Part]) -> Kernel {
+    /// one that it computes, and in their format as what it gives is ([`Kernel::gives_colors`]). That holds only where the `Bool` of
+    /// this number does, which comes behind the other values from outside; else nothing needs these rasters.
+    pub(crate) fn or_else(&self, parts: &[Part], holds: usize) -> Kernel {
         let mut kernel = self.clone();
+        kernel.is_for_a_cell = true;
         let Some(Step::Give(mut gives, notes, asked)) = kernel.steps.pop() else {
             unreachable!("a kernel ends with what it gives")
         };
@@ -532,6 +543,8 @@ impl Kernel {
             kernel.steps.push(step);
             kernel.steps.len() - 1
         };
+        let holds = push(Step::Outside(holds));
+        let always = push(Step::Literal(Scalar::Bool(true)));
         for part in parts {
             // What is taken from itself leaves zero, and NaN where it is not finite (NUM-22), which stays in every sum.
             let left = part
@@ -543,9 +556,10 @@ impl Kernel {
                 .reduce(|sum, x| push(Step::Call(Op::Add, vec![sum, x])));
             let Some(sum) = sum else { continue };
             let are_finite = push(Step::Call(Op::Equal, vec![sum, sum]));
+            let stays = push(Step::If(holds, are_finite, always));
             for &(k, raster) in part {
                 let there = push(Step::Texel(raster));
-                gives[k] = push(Step::If(are_finite, gives[k], there));
+                gives[k] = push(Step::If(stays, gives[k], there));
             }
         }
         kernel.steps.push(Step::Give(gives, notes, asked));
