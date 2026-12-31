@@ -510,13 +510,14 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
 
     /// Counts the steps that so many texels make on a device.
     pub(super) fn more_on_the_device(
-        &mut self,
+        &self,
         ready: &Ready,
         texels: usize,
     ) -> Result<(), &'static str> {
         let more = ready.made.saturating_mul(texels as u64);
-        self.on_the_device = self.on_the_device.saturating_add(more);
-        match self.on_the_device > MOST_ON_THE_DEVICE {
+        let all = self.on_the_device.get().saturating_add(more);
+        self.on_the_device.set(all);
+        match all > MOST_ON_THE_DEVICE {
             true => Err(collections::STEPS),
             false => Ok(()),
         }
@@ -524,7 +525,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
 
     /// How many more steps the texels of this tick may make on a device.
     pub(super) fn steps_left_on_the_device(&self) -> u64 {
-        MOST_ON_THE_DEVICE.saturating_sub(self.on_the_device)
+        MOST_ON_THE_DEVICE.saturating_sub(self.on_the_device.get())
     }
 
     /// A function that stands outside the delegate.
@@ -1016,7 +1017,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
-    fn read_at(
+    pub(super) fn read_at(
         &mut self,
         shape: &Shape,
         chosen: Option<Chosen>,

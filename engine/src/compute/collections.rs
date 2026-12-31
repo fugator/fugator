@@ -1264,8 +1264,11 @@ fn aggregate(
     active: &[bool],
     float: bool,
 ) -> Data {
-    // They may be the texels of a raster.
-    let elements = elements.here();
+    // They may be the texels of a raster, of which nobody needs to know more than how many there are.
+    let elements = match of {
+        Operation::Count => elements,
+        _ => elements.here(),
+    };
     let lanes = 0..active.len();
     let on = |lane: usize| match active[lane] {
         true => spans[lane],
@@ -1313,31 +1316,47 @@ fn aggregate(
             let most = |lane| ints(lane).iter().copied().max().unwrap_or(0);
             Data::Int(lanes.map(most).collect())
         }
+        Operation::Mean => {
+            let sums = aggregate(Operation::Sum, (spans, elements), active, float);
+            mean_of(sums, |lane| on(lane).1)
+        }
         _ if float => {
-            let value = |lane| {
-                let values = floats(lane);
-                let sum = tree(values, |a, b| a + b).unwrap_or(0.0);
-                match of {
-                    Operation::Mean if !values.is_empty() => sum / values.len() as f32,
-                    _ => sum,
-                }
-            };
-            Data::Float(lanes.map(value).collect())
+            let sum = |lane| tree(floats(lane), |a, b| a + b).unwrap_or(0.0);
+            Data::Float(lanes.map(sum).collect())
         }
         _ => {
-            let value = |lane| {
-                let values = ints(lane);
-                let sum = tree(values, arithmetic::add).unwrap_or(0);
-                match of {
-                    Operation::Mean if !values.is_empty() => {
-                        let many = i32::try_from(values.len()).expect("far fewer elements");
-                        arithmetic::quotient(sum, many)
-                    }
-                    _ => sum,
+            let sum = |lane| tree(ints(lane), arithmetic::add).unwrap_or(0);
+            Data::Int(lanes.map(sum).collect())
+        }
+    }
+}
+
+/// The mean of so many elements in each lane, of numbers or of vectors component by component, from their sum (COLL-53).
+pub(super) fn mean_of(sums: Data, many: impl Fn(usize) -> usize + Copy) -> Data {
+    match sums {
+        Data::Float(sums) => {
+            let mean = |(lane, sum): (usize, &f32)| match many(lane) {
+                0 => *sum,
+                many => sum / many as f32,
+            };
+            Data::Float(sums.iter().enumerate().map(mean).collect())
+        }
+        Data::Int(sums) => {
+            let mean = |(lane, sum): (usize, &i32)| match many(lane) {
+                0 => *sum,
+                many => {
+                    let many = i32::try_from(many).expect("far fewer elements");
+                    arithmetic::quotient(*sum, many)
                 }
             };
-            Data::Int(lanes.map(value).collect())
+            Data::Int(sums.iter().enumerate().map(mean).collect())
         }
+        Data::Record(sums) => {
+            let means = sums.fields().iter().map(|sums| mean_of(sums.clone(), many));
+            let lanes = sums.fields()[0].len();
+            Data::record(sums.names(), means.collect(), lanes)
+        }
+        _ => unreachable!("only numbers have a mean"),
     }
 }
 

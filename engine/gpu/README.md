@@ -14,8 +14,8 @@ rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` ove
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
 `fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
 with them the body of a `for-each` over a pool on the GPU (GPU-05), the triangles and strokes of a
-drawing with their `:fragment`, and texts. All else stays on the CPU: a `texel`, a
-`sample`, an aggregate or a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
+drawing with their `:fragment`, and texts, and what an aggregate needs of a raster that lies there. All else
+stays on the CPU: a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
 and what comes back, the next section says.
 
 ```
@@ -102,14 +102,15 @@ elements of a pool with their state, the shapes of a drawing whose corners the c
 many corners, twice at most as long as it stands, the probes that a text covers, and a raster that the CPU has
 computed, which only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are,
 and the places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
-pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a pool, and
-a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
+pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a pool, the
+last 256 numbers at most of an aggregate over a raster, the texels that the CPU reads alone, and a raster of which it needs
+them all (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
 moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back while each raster came to the
 CPU. `Gpu::travelled` counts them.
 
 All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
-work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: the
-texels of a raster that it reads itself, such as those for a `sum`, what a pass for a pool gives, whether a drawing or a mark
+work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: what
+it needs of a raster itself, such as for a `sum` or a `texel`, what a pass for a pool gives, whether a drawing or a mark
 of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16). So a chain
 of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something reads, or a few times
 more where numbers in it are not finite. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64 MiB

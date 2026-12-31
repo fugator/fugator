@@ -412,15 +412,13 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The same, or why the device does not compute them. Nobody has counted their steps.
     pub(super) fn of_the_device(
-        &mut self,
+        &self,
         ready: &Ready,
         size: Extent,
         stay: bool,
     ) -> Result<Kept, Refusal> {
         let number = self.costs_a_pass(Some(ready));
-        let By::Device(device) = &mut self.turn.by else {
-            unreachable!("a device computes it")
-        };
+        let mut device = self.turn.by.device();
         device.times(number);
         let rasters = ready.rasters_of_a_kernel();
         let outside = Outside {
@@ -434,8 +432,9 @@ impl<'t> Walk<'t, '_, '_> {
                 given.map(Kept::from)
             }
         };
+        drop(device);
         if let Some(costs) = self.turn.costs {
-            costs.goes_on_beside(&mut self.turn.by);
+            costs.goes_on_beside(&self.turn.by);
         }
         given
     }

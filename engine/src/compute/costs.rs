@@ -393,9 +393,9 @@ impl Costs {
     }
 
     /// The next passes of the device belong to no expression.
-    pub(super) fn goes_on_beside(&self, by: &mut By<'_>) {
-        if let By::Device(device) = by {
-            device.times(self.beside.get());
+    pub(super) fn goes_on_beside(&self, by: &By<'_>) {
+        if by.is_a_device() {
+            by.device().times(self.beside.get());
         }
     }
 
@@ -432,9 +432,9 @@ impl Costs {
     }
 
     /// The tick is over, which computed for so many units of show time.
-    pub(crate) fn ends(&self, by: &mut By<'_>, covers: i128) {
-        if let By::Device(device) = by {
-            device.times(None);
+    pub(crate) fn ends(&self, by: &By<'_>, covers: i128) {
+        if by.is_a_device() {
+            by.device().times(None);
         }
         let now = &mut *self.now.borrow_mut();
         now.charges(by);

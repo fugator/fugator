@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::slice;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
@@ -104,7 +105,12 @@ pub(crate) struct Away {
     /// The names of the enum, where they are the numbers of its cases.
     pub(crate) cases: Option<Arc<Names>>,
     here: OnceLock<Data>,
+    /// How often the CPU has asked the device for some of them alone, in all ticks.
+    asked: AtomicUsize,
 }
+
+/// So often the CPU asks a device for some texels of a raster alone, as each time it waits; then it takes all, which stay.
+const ASKED: usize = 8;
 
 impl Away {
     pub(crate) fn new(there: Arc<dyn There>) -> Away {
@@ -112,6 +118,7 @@ impl Away {
             there,
             cases: None,
             here: OnceLock::new(),
+            asked: AtomicUsize::new(0),
         }
     }
 
@@ -2372,6 +2379,26 @@ impl Data {
         Away::bring(&away)
     }
 
+    /// Whether these texels are numbers of which the CPU has none yet, or only as they came from a file or a camera.
+    pub(crate) fn is_away(&self) -> bool {
+        match self {
+            Data::Away(of) => of.here.get().is_none(),
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::is_away),
+            _ => false,
+        }
+    }
+
+    /// Whether the CPU asks the device that computed these texels for some of them alone, as it does now, and not for all.
+    pub(crate) fn gives_some(&self) -> bool {
+        match self {
+            Data::Away(of) if of.here.get().is_none() && !of.there.as_any().is::<Channel>() => {
+                of.asked.fetch_add(1, Relaxed) < ASKED
+            }
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::gives_some),
+            _ => false,
+        }
+    }
+
     /// Finds what of these texels lies on a device or came from outside.
     fn find_away<'d>(&'d self, away: &mut Vec<&'d Away>) {
         match self {
@@ -2781,6 +2808,11 @@ impl Raster {
         });
         all.push(Arc::clone(&known));
         known
+    }
+
+    /// Whether both have the same texels, in one place of the memory.
+    pub(crate) fn is_one_with(&self, other: &Raster) -> bool {
+        self.size == other.size && std::ptr::eq(self.texels(), other.texels())
     }
 
     /// What holds its texels. As long as someone has it, they lie where they are.

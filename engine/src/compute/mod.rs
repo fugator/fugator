@@ -30,6 +30,7 @@
 //! - [`raster`]: sizes and rasters (`67-rasters`);
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
+//! - [`gathered`]: what of that a device computes, so that not all texels come to the CPU;
 //! - [`readback`]: `readback` (`66-gpu`);
 //! - [`resized`]: the rasters whose size a swap changes (`69-swap`);
 //! - [`draw`]: `draw` and `draw-strokes` (`77-draw`), with [`triangles`], [`strokes`] and their [`target`],
@@ -87,6 +88,7 @@ mod figure;
 mod filled;
 mod fragment;
 mod function;
+mod gathered;
 mod generic;
 mod glances;
 mod grain;
@@ -354,7 +356,7 @@ struct Walk<'t, 'a, 'r> {
     a_way_ends: u64,
     one_by_one: HashSet<usize>,
     /// How many steps the texels that a device computes make at most.
-    on_the_device: u64,
+    on_the_device: Cell<u64>,
     /// How many the CPU has made to say what the texts cover that a device draws ([`Drawing::sheet`]). They have a limit of
     /// their own, as many as the tick may make: beyond that the CPU draws the texts, and stops where it does without a device.
     for_the_sheets: u64,
@@ -478,11 +480,11 @@ pub(crate) fn tick(
     walk.ends_the_look();
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
-    if let By::Device(device) = &mut turn.by {
-        device.end_a_tick().map_err(|_| LOST)?;
+    if turn.by.is_a_device() {
+        turn.by.device().end_a_tick().map_err(|_| LOST)?;
     }
     if let Some(costs) = turn.costs {
-        costs.ends(&mut turn.by, turn.clock.lasts(turn.k));
+        costs.ends(&turn.by, turn.clock.lasts(turn.k));
     }
     Ok((value, effects, unsent))
 }
@@ -613,7 +615,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             trials: Vec::new(),
             a_way_ends: u64::MAX,
             one_by_one: HashSet::new(),
-            on_the_device: 0,
+            on_the_device: Cell::new(0),
             for_the_sheets: 0,
             in_its_place: A_SECOND,
             in_blocks: blocks::MOST_STEPS,
