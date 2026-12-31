@@ -293,6 +293,15 @@ impl Glances {
         self.of.len()
     }
 
+    /// What the tick has given so far does not count, as it is computed once more. What it has taken the place of is not known
+    /// any more.
+    pub(super) fn begins_again(&mut self) {
+        let now = self.now;
+        self.of.retain(|_, of| of.last != now);
+        self.came.retain(|_, (tick, _)| *tick != now);
+        self.were_true.retain(|_, tick| *tick != now);
+    }
+
     /// The next tick is looked at, or it is not.
     pub(crate) fn look(&mut self, looks: bool) {
         self.looks = looks;

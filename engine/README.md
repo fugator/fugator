@@ -436,7 +436,8 @@ for each picture; [gpu/README.md](gpu/README.md) says how much.
 
 Whether the CPU has to draw after all a device may say only when the tick ends (`Device::was_wrong`), so that nobody waits for
 each drawing. Then `tick` in `src/compute/mod.rs` computes the tick once more, from the state with which it began
-(`Cells::as_a_tick_begins`), and nothing is left of the first go: what a tick sends goes out only when it has ended. That costs
+(`Cells::as_a_tick_begins`), and nothing is left of the first go: what a tick sends goes out only when it has ended, and nobody
+sees what an expression gave there. Where the device went in the first go the program stops as ever. That costs
 little: the columns of the state and the elements of its loops are shared, and only what an operator holds beside them for each
 element is copied, such as which branch of an `if` ran.
 

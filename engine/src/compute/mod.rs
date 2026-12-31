@@ -450,7 +450,7 @@ pub(crate) fn tick(
     // Whoever looks at the tick takes note of one go.
     let is_looked_at = turn.glances.as_ref().is_some_and(|of| of.looks());
     let begins = (!is_looked_at && turn.by.draws()).then(|| cells.as_a_tick_begins());
-    let mut go = |cells: &mut Cells, can_begin_again: bool| {
+    let mut go = |cells: &mut Cells, turn: &mut Turn<'_>, can_begin_again: bool| {
         if turn.by.is_a_device() {
             turn.by.device().begins_a_tick(can_begin_again);
         }
@@ -463,13 +463,18 @@ pub(crate) fn tick(
             turn,
         );
         let was_wrong = can_begin_again && turn.by.device().was_wrong();
-        (!was_wrong).then_some(given)
+        // Where the device gave nothing back, zeros stand for that in the state, too, and nothing begins with these.
+        let is_lost = matches!(given, Err(why) if why == LOST);
+        (!was_wrong || is_lost).then_some(given)
     };
-    match (go(cells, begins.is_some()), begins) {
+    match (go(cells, turn, begins.is_some()), begins) {
         (Some(given), _) => given,
         (None, begins) => {
             cells.begin_again(begins.expect("only then it can"));
-            go(cells, false).expect("it says of each drawing at once whether it can")
+            if let Some(glances) = &mut turn.glances {
+                glances.begins_again();
+            }
+            go(cells, turn, false).expect("it says of each drawing at once whether it can")
         }
     }
 }

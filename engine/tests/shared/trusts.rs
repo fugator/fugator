@@ -13,6 +13,8 @@ pub struct Trusts {
     kernels: StepByStep,
     is_always_wrong: bool,
     one_of: Option<usize>,
+    /// In which of the ticks that have begun it is gone as that ends, if in any.
+    pub goes_in: Option<usize>,
     can_begin_again: bool,
     is_wrong: bool,
     /// How many ticks have begun, how many of these again, and how many drawings there were.
@@ -65,6 +67,13 @@ impl Device for Trusts {
         self.begun += 1;
         self.can_begin_again = can_begin_again;
         self.is_wrong = can_begin_again && self.is_always_wrong;
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        match self.goes_in == Some(self.begun) {
+            true => Err("gone".into()),
+            false => Ok(()),
+        }
     }
 
     fn was_wrong(&mut self) -> bool {

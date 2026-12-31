@@ -1214,6 +1214,23 @@ fn begins_again(programs: impl Iterator<Item = String>) {
     );
 }
 
+/// GPU-09: where the device gives nothing back in a tick with a wrong drawing the program ends, too, and does not go on with what
+/// stands for that.
+#[test]
+fn what_is_lost_does_not_begin_again() {
+    let text = whole("(let [s (+ (* 0.5 (prev s r)) r)] s)");
+    let program = Program::new(&text);
+    for goes_in in 1..6 {
+        let mut device = trusts::Trusts::new(true, None);
+        device.goes_in = Some(goes_in);
+        match run_on(&program, &Recording::ticks(3), &mut device) {
+            Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
+            other => panic!("{goes_in}: {other:?}"),
+        }
+        assert_eq!(device.begun, goes_in);
+    }
+}
+
 #[test]
 fn a_tick_that_begins_again_leaves_nothing_behind() {
     let specs = specs::programs().into_iter();

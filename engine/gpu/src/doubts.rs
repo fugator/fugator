@@ -49,11 +49,14 @@ struct Asks {
     until: u64,
     /// After it was wrong the last time it was so for so many ticks.
     lasts: u64,
+    /// The last tick in which it was, by [`Doubts::begun`].
+    wrong_in: Option<u64>,
 }
 
 #[derive(Default)]
 pub(crate) struct Doubts {
-    /// How many ticks have ended.
+    /// How many ticks have begun, each once more where it began again, and how many have ended.
+    begun: u64,
     ticks: u64,
     /// Whether this tick can be computed once more.
     goes_on: bool,
@@ -78,6 +81,7 @@ impl Doubts {
 
     /// A tick begins, perhaps one that can be computed once more.
     pub(crate) fn begin(&mut self, goes_on: bool) {
+        self.begun += 1;
         self.open.clear();
         self.met.clear();
         (self.goes_on, self.was_wrong) = (goes_on, false);
@@ -108,9 +112,11 @@ impl Doubts {
         if self.asks_for.len() >= MOST_WRONG && !self.asks_for.contains_key(shader) {
             self.asks_for.clear();
         }
-        let (until, lasts) = (0, AT_FIRST);
-        let asks = self.asks_for.entry(shader.clone());
-        asks.or_insert(Asks { until, lasts })
+        self.asks_for.entry(shader.clone()).or_insert(Asks {
+            until: 0,
+            lasts: AT_FIRST,
+            wrong_in: None,
+        })
     }
 
     /// Asks that later.
@@ -168,10 +174,13 @@ impl Doubts {
             };
             let (About::Drawn(shader) | About::Listed(shader, ..)) = about;
             if has_failed || has_no_room {
-                // Where that comes again and again it asks each time for longer.
+                // Where that comes again and again it asks each time for longer, but once for all of its drawings in a tick.
                 let is_known = self.asks_for.contains_key(&shader);
+                let now = Some(self.begun);
                 let asks = self.asks(&shader);
-                asks.lasts = (asks.lasts << u32::from(is_known)).min(AT_MOST);
+                let is_new = asks.wrong_in != now;
+                asks.lasts = (asks.lasts << u32::from(is_known && is_new)).min(AT_MOST);
+                asks.wrong_in = now;
                 self.asks_on(&shader);
                 self.was_wrong = true;
             }
@@ -211,6 +220,35 @@ mod tests {
         }
         doubts.begin(true);
         assert!(!doubts.may_wait(&shader), "it is asked at once now");
+    }
+
+    /// However many drawings of a tick are wrong with one shader, it is asked at once for the same while. Where that comes again,
+    /// it is for twice as long.
+    #[test]
+    fn a_wrong_tick_counts_once() {
+        for many in [1, 10] {
+            let (mut doubts, shader) = (Doubts::default(), Shader::new(String::new(), 0));
+            for lasts in [AT_FIRST, 2 * AT_FIRST] {
+                doubts.begin(true);
+                assert!(doubts.may_wait(&shader));
+                for _ in 0..many {
+                    let said = Arc::new(Said::already(vec![1]));
+                    doubts.wait(said, About::Drawn(shader.clone()));
+                }
+                doubts.end_a_tick();
+                assert!(doubts.was_wrong());
+                let mut asked = 0;
+                loop {
+                    doubts.begin(true);
+                    if doubts.may_wait(&shader) {
+                        break;
+                    }
+                    asked += 1;
+                    doubts.end_a_tick();
+                }
+                assert_eq!(asked, lasts, "{many} drawings");
+            }
+        }
     }
 
     /// What a drawing needed is found again in the next tick, also where nobody tells of its beginning.
