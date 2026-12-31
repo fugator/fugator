@@ -382,6 +382,18 @@ Am Kopf von `list` oder `pool` ist nur ein Name mit großem Anfangsbuchstaben ei
 (count (list Int 1))
 ```
 
+Ein kleiner Name am Kopf eines Pools ist deshalb kein Typ, auch wenn nichts ihn bindet, und das ist `E-TYP-03`. Was er sonst heißt, weiß das Modell nicht:
+
+```fuga finding=E-TYP-03@1 open=library
+(let [a (pool nt :capacity 2)]
+  (count a))
+```
+
+```fuga finding=E-TYP-03@1 open=library unfinished=2
+(let [a (pool nt :capacity 2)]
+  (+ (count a) _))
+```
+
 Ein Argument zu viel passt nicht zu den Parametern; was es enthält, liest der Prüfer trotzdem:
 
 ```pycon
