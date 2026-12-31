@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::Texels;
-use crate::kernel::{Kind, There};
+use crate::kernel::{Beyond, Kind, There};
 use crate::medium::Placed;
 use crate::row::Row;
 
@@ -64,6 +64,10 @@ impl There for Channel {
 
     fn read(&self) -> Result<Texels, String> {
         Ok(Texels::Float(self.row().into()))
+    }
+
+    fn beyond(&self) -> Beyond {
+        Beyond::Nothing
     }
 
     fn as_any(&self) -> &dyn Any {

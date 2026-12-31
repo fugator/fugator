@@ -65,10 +65,11 @@ STORE-32). `src/compute/taken.rs` says all of that in one place, for the cells, 
 the swaps. A part that was never finite lies in the cell as a NaN with bits of its own, and who reads the cell puts
 there what the start value has at that place, or the neutral value (FINITE-13, FINITE-14); a cell knows whether it can
 hold such a part, so that it is looked for only there. In an island with `:nan-guard false` a cell takes everything
-(ISLAND-43), and once a swap brings the guard, what is not finite there counts as never taken (SWAP-68). A kernel on the
-CPU computes with these numbers like the walk, but knows nothing of what a cell takes: where one would get such a number
-or holds a part that was never finite, the walk computes the raster, the elements or the loop. A device computes with
-none of them yet (#657).
+(ISLAND-43), and once a swap brings the guard, what is not finite there counts as never taken (SWAP-68). A kernel computes
+with these numbers like the walk. One for the CPU knows nothing of what a cell takes: where one would get such a number or
+holds a part that was never finite, the walk computes the raster, the elements or the loop. One for a device knows it, as
+nothing takes its place there: `src/compute/filled.rs` puts into its steps what the start value has for such a part and
+what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`).
 
 **Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
 of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a
@@ -534,7 +535,8 @@ nothing there and is written down nowhere. So the kernel says as well of each re
 any texel needs it, once for all of them, and where one reads a start value, it needs what was computed
 on the way to that too. The kernel stays the same from tick to tick while the program does, also when
 the first message comes to a port. Three things make another one, which a device has to compile: a `prev`
-in the delegate, which gives its start value in the first tick (PREV-06); a keyword that comes in and
+in the delegate, which gives its start value in the first tick (PREV-06), and as long as a part of what the cell holds was
+never finite (FINITE-13); a keyword that comes in and
 does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
 at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
@@ -544,8 +546,8 @@ record, and the next kernel gets just that, in this tick or in a later one. So o
 another by where it lies. The CPU asks for the texels once it reads one of them, all of that raster together
 and only once: for the value of `main`, for what is sent or an event carries, at a `texel`, a `sample` or an
 aggregate outside a GPU body, so also for a `readback` of one, and in the body of a `for-each` for each
-element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether a
-number is not finite the kernel says at once, so that stops the program in the tick in which it arises.
+element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether one of
+them is not finite the device says at once (`There::beyond`), so a cell asks for no texel to know that it takes all.
 What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
@@ -556,8 +558,7 @@ the CPU writes down for it, such as what the cells hold from then on, where a `r
 away, which branches ran and where an `every-when` was due. The CPU writes that down only where it
 computes the form for the element, which it does not in a branch that the element does not take or for a
 name that nothing reads, and in a `fn` it writes nothing down (FN-02). The kernel computes everything,
-and knows of each step whether the element needs it, since only what is needed stops a device where it
-is not finite; so it says that of each such form as well (`Note` in `src/kernel.rs`). So an element that
+and says of each such form whether the element needs it (`Note` in `src/kernel.rs`). So an element that
 comes or goes makes no other kernel, a swap finds the state as on the CPU, and the device keeps nothing
 between two ticks. `:init`, `append`, `filter` and the aggregates over a pool are no GPU bodies
 (GPU-05), so the CPU computes them.
@@ -578,6 +579,8 @@ needs it:
   at an `at` in a list that the body computes, as in `(at (for-each [x xs] (* x p.uv.x)) 0)`;
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
+  at a list in a cell with a part that was never finite, where the start value beside it is computed in the body or one
+  of the two comes of a pool; at a raster in a cell to which a swap gives another size;
   in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
   that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
   branches they came, and where the pool goes over to the CPU, which ones they were; and at a reading with an
@@ -591,10 +594,6 @@ needs it:
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them
   is the same kernel over fewer texels;
-- for `non-finite` (#657) where a texel, a round or an element needs a number that is not finite, and where one comes to
-  them from outside, needed or not: a device computes with finite numbers only, and with a cell that holds another one
-  in no lane. So it does in place of `signatures` at a `sum` over nothing of which no one knows whether it is `0` or
-  `0.0`, because a kernel says there what it says of a number that is not finite;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
 - for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
