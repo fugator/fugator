@@ -64,6 +64,7 @@ fn it_gives_what_its_nodes_give() {
     let without_standing = Blocks::NONE;
     let with = Blocks {
         stands: true,
+        samples: true,
         ..Blocks::NONE
     };
     for body in BODIES {
