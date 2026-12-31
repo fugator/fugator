@@ -735,22 +735,27 @@ def time_in(clip, k):
     return k - field_of_clip(clip, 'at').units + field_of_clip(clip, 'from').units
 
 
+OF_THE_SCORE = {}         # name of the score -> its Signature
+
+
 def score_signature(name, positional, named, result, where=()):
     """The signature of a name of the score: a what a clip holds, t what play gives."""
-    sig = Signature(name, positional, named, result, {'a': Con('a'), 't': Con('t')}, list(where))
+    sig = OF_THE_SCORE[name] = Signature(name, positional, named, result, {'a': Con('a'), 't': Con('t')}, list(where))
     library_calls(name)
     TYPERS[name] = lambda node, t: call_with(sig, node, t, pure=True)
 
 
 def score_values(node, env, run):
-    """The arguments of a call of a name of the score, and what stands behind its words."""
-    args, options = call_parts(node)
-    return [evaluate(a, env, run) for a in args], {word: evaluate(x, env, run) for word, x in options.items()}
+    """The arguments of a call of a name of the score, and what stands behind its words. As many as it has positional
+    parameters come first, and there a keyword is a value (DEFOP-25)."""
+    n, args = len(OF_THE_SCORE[node.items[0].text].positional), node.items[1:]
+    return [evaluate(a, env, run) for a in args[:n]], {word.text: evaluate(x, env, run) for word, x in zip(args[n::2], args[n + 1::2])}
 
 
 SCORE_A, CLIP_A, CARRIED = Con(SCORE, (Con('a'),)), Con(CLIP, (Con('a'),)), Con('a')
 WITH_ONE_TYPE.extend([SCORE, CLIP, EDIT])
 LIBRARY_RECORDS[CLIP] = fields_of_clip
+POOL_PARTS.append(lambda typ, t: {CLIP: typ.args, EDIT: (Con(CLIP, typ.args),)}.get(typ.name))      # a pool of them waits until it is known what they carry (COLL-73)
 ```
 
 ### Was sie ist

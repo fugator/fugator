@@ -43,6 +43,14 @@ Der Wert hat den Typ des `Stored`; eine Zahl ohne Punkt ist ein `Float`, wo er e
 ;; @ 0 laeufe :stored [(lauf 2) (lauf 3)]
 ```
 
+Was der Wert von seinem Typ offen lässt, sagt das `Stored`:
+
+```fuga clean value=0
+(Stored laeufe :type (List Int) :else [1])
+(count (stored laeufe))
+;; @ 0 laeufe :stored []
+```
+
 Der Name darf auch ein früherer sein, den ein `:was` nennt ([[STORE-18]]). Liegt unter beiden etwas, gilt der eigene:
 
 ```fuga clean value=7

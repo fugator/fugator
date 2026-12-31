@@ -26,4 +26,10 @@ Nach dem positionellen Argument ist `:modus` ein Parametername, und `:hart` sein
 (stufe 1.0 :modus :hart)
 ```
 
+Ebenso bei einem Operator der Bibliothek: `fold` hat drei positionelle Parameter, und der erste, `:leise`, ist der Startwert:
+
+```fuga clean value=:leise
+(fold :leise [1 2] (fn [stand x] stand))
+```
+
 `tonemap` gehört der Bibliothek; daran hält das Modell an (Kasten `library` in [[20-expressions]]).

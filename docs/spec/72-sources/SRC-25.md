@@ -51,6 +51,14 @@ Jeder Leser liest diesen Typ, auch mit `(port show c)` ([[PORT-26]]) und über e
 (port a n)
 ```
 
+Auch was das Drehbuch an den Fader schickt, hat ihn; was `(None)` offen lässt, sagt das Control:
+
+```fuga clean value=1.0,9.0,9.0
+(Control c :default (Some 1.0))
+(match (control c) ((Some x) x) ((None) 9.0))
+;; @ 1 c (None)
+```
+
 Der andere Zweig eines `if` und das andere Element einer Liste haben ihn mit:
 
 ```fuga clean value=0.0,0.0,0.0
