@@ -78,7 +78,7 @@ fn enough(most: usize) -> usize {
 }
 
 /// After how many ticks what they have left comes to the cells at the latest, so that no count is too large for 32 bits.
-const MOST_OPEN: u32 = 1 << 20;
+pub(super) const MOST_OPEN: u32 = 1 << 20;
 
 /// Of an expression of the time that has more nodes than these nobody looks whether another one says the same.
 const MOST_WORDS: usize = 64;
@@ -1431,6 +1431,7 @@ mod tests {
             "(if (> n 7) (count-by 1) 0)",
             "(reset-when (= n 9) (count-by 1))",
             "(every-when (= (mod n 3) 0) (count-by 1))",
+            "(every-when (= (mod n 2) 0) (every-when (= (mod n 3) 0) (count-by 1)))",
             "(sum (for-each [k [1 2 n]] (count-by k)))",
             "(random n)",
             "(iterate n 100 (fn [a i] (mod (+ (* a 5) i) 1001)))",
@@ -1491,7 +1492,7 @@ mod tests {
             "(let [xs (append (prev xs (list Int)) [n])] (+ (sum xs) (count-by n)))",
             "[(str n) (str (count-by n))]",
             "(do (when (> (count-by 1) 3) (send n -> tap)) (count (port main tap :read :all)))",
-            // One clock in another one, where the program asks for the time.
+            // One clock in another one, in a program that asks for the time.
             "[(seconds tick-dt) (float (every-when (> n 2) (every-when (> n 3) n))) (float (count-by n))]",
         ] {
             let text = format!("{COUNT}(let [n (+ (prev n 0) 1)] {body})");
@@ -1637,6 +1638,15 @@ mod tests {
             (
                 "(defop beat [(k Int)] -> Int (every-when (> k 3) k))".to_string(),
                 "[(every-when (> n 2) (beat n)) (count-by n)]".to_string(),
+            ),
+            // More of them in one another than a tick can count for.
+            (
+                String::new(),
+                format!(
+                    "[{} n{} (count-by n)]",
+                    many(9, " (every-when (> n K)"),
+                    ")".repeat(9)
+                ),
             ),
             // They call themselves.
             (

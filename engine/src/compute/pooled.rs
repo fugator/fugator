@@ -37,6 +37,7 @@ use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slow
 use super::lifted::Texel;
 use super::outside::Type;
 use super::raster::InBlocks;
+use super::samples::DEEPEST;
 use super::stateful::covered;
 use super::taken::is_finite;
 use super::{Task, Walk, both, raster};
@@ -1683,13 +1684,26 @@ impl<'t> Builder<'_, 't, '_, '_> {
             },
         };
         let slower = self.slower(at);
-        match (self.is_of_a_tick(), &slower) {
-            // The row knows how long its ticks were.
-            (true, None | Some(Slower::Inside(_))) => {}
-            (true, Some(Slower::Outside(..))) => return Err(NO_KERNEL),
-            (false, _) => self.sees_no_gap(at)?,
+        match &slower {
+            // The row knows how long its ticks were, and that none of its samples lies behind a gap (`Walk::block`).
+            None | Some(Slower::Inside(_)) if self.fed.is_some() => self.has_room_to_count(at)?,
+            Some(Slower::Outside(..)) if self.is_of_a_tick() => return Err(NO_KERNEL),
+            _ => self.sees_no_gap(at)?,
         }
         Ok((context, slower))
+    }
+
+    /// Whether the row can count for this `every-when`: not where too many others stand around it, each in the body of the
+    /// next one ([`DEEPEST`]).
+    fn has_room_to_count(&self, at: At) -> Result<(), &'static str> {
+        let around = std::iter::successors(Some(at), |&at| match self.slower(at) {
+            Some(Slower::Inside(every)) => Some(every),
+            _ => None,
+        });
+        match around.take(DEEPEST + 1).count() > DEEPEST {
+            true => Err(NO_KERNEL),
+            false => Ok(()),
+        }
     }
 
     /// What an `xfade` with a `:time` keeps of each case.

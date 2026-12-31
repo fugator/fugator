@@ -14,7 +14,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::ahead::{Ahead, Beside};
+use super::ahead::{Ahead, Beside, MOST_OPEN};
 use super::alone::{self, List};
 use super::cells::{Branch, Cells, ElementKey, Key, off};
 use super::collections::empty_lists;
@@ -130,9 +130,8 @@ impl Feed {
 /// it had, takes the bit over with the count.
 #[derive(Clone, Default)]
 pub(super) struct Lasted {
-    /// So long was each one since then, and so many were they.
+    /// So long was each one since then.
     length: Lapse,
-    many: u32,
     /// What each `every-when` of the way had added up before.
     so_far: Vec<Lapse>,
     /// Whether a gap is among these that one in the body of another takes over.
@@ -142,9 +141,10 @@ pub(super) struct Lasted {
 /// A count of ticks has so many bits, and those above stand for the sums before, that of an outermost `every-when` first.
 const OF_A_COUNT: u32 = 23;
 /// So deep lie `every-when` in one another at most.
-const DEEPEST: u32 = 31 - OF_A_COUNT;
-/// After so many ticks of one length the count begins again.
-const MOST_COUNTED: u32 = 1 << (OF_A_COUNT - 1);
+pub(super) const DEEPEST: usize = 31 - OF_A_COUNT as usize;
+/// So many samples or ticks a row counts at most before the cells take over what it has added up.
+const MOST_COUNTED: u32 = 1 << OF_A_COUNT;
+const _: () = assert!(MOST_OPEN < MOST_COUNTED);
 
 impl Lasted {
     /// Whether the last tick was as long.
@@ -157,19 +157,17 @@ impl Lasted {
         // Of what begins to compute behind a gap only the row of that tick says it, and of what takes one over the row of the
         // tick in which it does.
         let is_alone = self.length.gap() > 0 || self.has_a_gap;
-        if is_alone || self.length != length || self.many == MOST_COUNTED {
+        if is_alone || self.length != length {
             *self = Lasted::behind(self.added_up(way, row).collect(), way, length);
             way.begins_to_count(row);
         }
-        self.many += 1;
     }
 
-    /// Before the first of the ticks of this length.
+    /// The same before the first of the ticks of this length.
     fn behind(so_far: Vec<Lapse>, way: &Way, length: Lapse) -> Lasted {
         let mut sums = way.everies.iter().zip(&so_far);
         Lasted {
             length,
-            many: 0,
             has_a_gap: sums.any(|(of, so_far)| of.is_around && so_far.gap() > 0),
             so_far,
         }
@@ -1904,9 +1902,6 @@ impl Way {
             let mut around = vec![k];
             while let Some(at) = self.everies[around[around.len() - 1]].slower {
                 around.push(*numbers.get(&at).ok_or(NO_KERNEL)?);
-                if around.len() > DEEPEST as usize {
-                    return Err(NO_KERNEL);
-                }
             }
             for &of in &around[1..] {
                 self.everies[of].is_around = true;
@@ -2089,6 +2084,7 @@ impl Walk<'_, '_, '_> {
         most: u64,
     ) -> Result<Option<Sent>, &'static str> {
         let k = self.turn.k;
+        let most = most.min((MOST_COUNTED - 1).into());
         // Up to the sample that reads something else.
         let end = |walk: &Self, way: &Way| {
             let reads = way.reads.iter().map(|&read| {
@@ -2101,6 +2097,11 @@ impl Walk<'_, '_, '_> {
             reads.chain(sources).fold(k + most, u64::min)
         };
         let is_long = |end: u64| end >= k + FEWEST;
+        // What an `every-when` adds up is known where no gap is among it: which branches begin behind that only the walk says.
+        let adds_up = |walk: &Self, way: &Way| {
+            let length = walk.turn.lapse();
+            way.everies.is_empty() || length.gap() == 0 && !walk.cells.lasted(way, length).has_a_gap
+        };
         // A new kernel, too, needs enough samples that read the same.
         if ways
             .way
@@ -2112,6 +2113,7 @@ impl Walk<'_, '_, '_> {
         let mut row = None;
         if let Some(way) = &ways.way
             && self.is_the_same_way(way)
+            && adds_up(self, way)
         {
             row = self.row_of(way);
         }
@@ -2124,7 +2126,8 @@ impl Walk<'_, '_, '_> {
                 }
                 Err(_) => None,
             };
-            row = ways.way.as_ref().and_then(|way| self.row_of(way));
+            let way = ways.way.as_ref().filter(|way| adds_up(self, way));
+            row = way.and_then(|way| self.row_of(way));
         }
         let (Some(way), Some(row)) = (&ways.way, row) else {
             ways.failed = (ways.failed + 1).min(MOST_BLOCKS);
@@ -2472,10 +2475,7 @@ impl Cells {
             };
             so_far.extend(way.everies.iter().map(|of| sum(of).unwrap_or_default()));
         }
-        Lasted {
-            many: 1,
-            ..Lasted::behind(so_far, way, length)
-        }
+        Lasted::behind(so_far, way, length)
     }
 
     /// What the samples have left in this row that lasted so long, before the first of which there were so many ticks.
@@ -2935,6 +2935,32 @@ mod tests {
         let ticks = 4;
         let many = at_once(&text, ticks);
         assert!(many > ticks * 700, "{many}");
+    }
+
+    /// EVERY-07: what an `every-when` in the body of another one adds up keeps no sample from that, whoever asks for it later.
+    #[test]
+    fn every_whens_in_one_another_are_computed_at_once() {
+        let ticks = 16;
+        let two = |body: &str| {
+            format!("(every-when (= (mod n 2) 0) (every-when (= (mod n 6) 0) {body}))")
+        };
+        for (defops, gives) in [
+            (String::new(), two("(sin (* 0.1 (float n)))")),
+            (
+                format!(
+                    "(defop blip [(n Int) (f Float)] -> Float {})",
+                    two("(* f (float n))")
+                ),
+                "(sum (for-each [k (range 4)] (blip n (* 0.01 (float k)))))".to_string(),
+            ),
+        ] {
+            let text = format!(
+                "(AudioOut boxen)\n{defops}\n(defisland klang :tick 48000 :block 256
+                   (let [n (+ (prev n 0) 1)] (output boxen {gives})))\n1.0"
+            );
+            let steady = at_once(&text, ticks);
+            assert!(steady > ticks * 700, "{gives}: {steady}");
+        }
     }
 
     /// TIME-02: a sample computes with times, and reads a file at one that it computes (FILE-07).

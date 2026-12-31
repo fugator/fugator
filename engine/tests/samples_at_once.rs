@@ -346,6 +346,16 @@ const VERSIONS: &[&[&str]] = &[
         "(reset-when R (every-when B (let [c (+ (prev c 0.0) 0.1)] c)))",
         "(reset-when R (every-when B (if (entered?) (/ tick-rate 100.0) 0.1)))",
     ],
+    // One in the body of another, which takes over how long that has rested.
+    &[
+        "(every-when A (every-when B x))",
+        "(every-when A (every-when B (/ tick-rate 100.0)))",
+        "(every-when A (every-when B (let [c (+ (prev c 0.0) (/ 1.0 tick-rate))] c)))",
+    ],
+    &[
+        "(reset-when R (every-when A (if B (every-when B x) 0.0)))",
+        "(reset-when R (every-when A (if B (every-when B (/ tick-rate 100.0)) 0.0)))",
+    ],
     &[
         "(reset-when R (if A (if (pulse-every 5) x 0.3) 0.0))",
         "(reset-when R (if A (if (pulse-every 5) 1.0 0.3) 0.0))",

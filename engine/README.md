@@ -598,7 +598,8 @@ one later than a short one. How long a tick is it reads again wherever that is a
 with 59.94 pictures a second no two need to have the same length, and one behind a gap has a longer one. So `tick-dt` is
 two words there, as in a sample, the numbers that come of the time alone are computed before the steps, and so is how
 far a `smooth` goes. What an `every-when` adds up for its next run the list counts in ticks, also for one in the body of
-another; the sums are noted beside the row wherever the length changes. A longer list takes longer to make, all of it in one tick: about ten times as long as a tick of the
+another; the sums are noted beside the row wherever the length changes. Where more than eight lie in one another, the walk
+computes that expression. A longer list takes longer to make, all of it in one tick: about ten times as long as a tick of the
 walk. A program that is larger than one list has one all the same: it holds as many expressions as it has room for, or
 parts of a large one, and the walk computes the others. To find out which takes a few tries that together look at a
 bounded number of parts: some tenths of a second, and about one second where every bound is reached.
