@@ -996,6 +996,22 @@ mod tests {
         }
     }
 
+    /// A program may have far more expressions than one kernel on a device: its ticks are computed ahead all the same.
+    #[test]
+    fn a_long_program_is_computed_ahead() {
+        let names = (1..1500).map(|k| format!(" a{k} (+ a{} 1)", k - 1));
+        let names: String = names.collect();
+        let calls = (0..700).map(|k| format!(" (count-by {k})"));
+        let calls: String = calls.collect();
+        for text in [
+            format!("(let [a0 (mod (+ (prev a0 0) 1) 1000){names}] a1499)"),
+            format!("{COUNT}(+ 0{calls})"),
+        ] {
+            let [ticks, _] = ahead(&text, 8);
+            assert_eq!(ticks, 7, "{text}");
+        }
+    }
+
     /// Many lists over operators, of which only some have room, or none has: over all tries it writes out no more than
     /// twice what a tick has room for.
     #[test]
