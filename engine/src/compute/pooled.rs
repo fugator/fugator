@@ -1685,7 +1685,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let slower = self.slower(at);
         match &slower {
-            // The row knows how long its ticks were, and that none of its samples lies behind a gap (`Walk::block`).
+            // The row knows how long its ticks were; the first sample behind a gap is in none.
             None | Some(Slower::Inside(_)) if self.fed.is_some() => self.has_room_to_count(at)?,
             Some(Slower::Outside(..)) if self.is_of_a_tick() => return Err(NO_KERNEL),
             _ => self.sees_no_gap(at)?,

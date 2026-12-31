@@ -565,6 +565,43 @@ fn another_version_goes_on_with_the_same() {
     }
 }
 
+/// EVERY-07, LAG-15: blocks are left out while the outer of two `every-when` has yet to run, and behind a swap the inner one says
+/// how long that was: with the gaps, or without them where its branch was entered only as the outer one ran.
+#[test]
+fn a_gap_counts_for_the_same() {
+    for (inner, outer) in [
+        ("(every-when (= (mod n 7) 1) E)", 230),
+        (
+            "(if (> (mod n 40) 20) (every-when (= (mod n 3) 1) E) 0.0)",
+            230,
+        ),
+        (
+            "(if (> (mod n 40) 3) (every-when (= (mod n 200) 9) E) 0.0)",
+            41,
+        ),
+        ("(if (> n 150) (every-when (> n 420) E) 0.0)", 110),
+        (
+            "(every-when (> (mod n 5) 2) (if (> (mod n 9) 4) (every-when (= (mod n 4) 1) E) 0.0))",
+            170,
+        ),
+    ] {
+        for (swap, clock) in [(6, SLOW[0]), (9, SLOW[1]), (11, SLOW[2])] {
+            let version = |gives: &str| {
+                let body = inner.replace('E', gives);
+                island(
+                    clock,
+                    &format!("(every-when (= (mod n {outer}) 5) {body})"),
+                    0,
+                )
+            };
+            let gaps = "\n;; @ 3 klang :stands 0.03\n;; @ 5 klang :stands 0.05\n";
+            let (first, then) = (version("x"), version("(seconds tick-dt)"));
+            let text = format!("{first}{gaps};; === swap {swap}\n{then}");
+            both_ways(&text, 16);
+        }
+    }
+}
+
 /// A read of events that no sample has run is none for the version after it, which reads them at another offset; one that
 /// has run is one (ISLAND-33, SWAP-01).
 #[test]
