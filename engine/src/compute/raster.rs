@@ -487,16 +487,13 @@ impl<'t> Walk<'t, '_, '_> {
         if ready.readers.iter().any(|reader| reader.always) {
             return InBlocks::Never;
         }
-        let rasters = ready.rasters_of_a_kernel();
+        let rasters = ready.rasters_here();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
         };
         let how = How {
-            threads: match &self.turn.by {
-                By::Cpu(blocks) => blocks.threads,
-                By::Device(_) => 1,
-            },
+            threads: self.turn.by.on_the_cpu().threads,
             made: ready.made,
             traces_all,
             idle,

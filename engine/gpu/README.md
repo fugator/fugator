@@ -93,7 +93,8 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one that
 its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a pool
-with their state, the shapes of a drawing whose instances do not lie there, the probes that a text covers, and a raster that the CPU has computed, which
+with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very many corners, twice at
+most as long as it stands, the probes that a text covers, and a raster that the CPU has computed, which
 only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are, and the places of the
 noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come
 the few words that the shader says for all lanes together, what it gives for a
@@ -112,7 +113,8 @@ lie ready to go up for them, they go over without a wait, so that the next ones 
 waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
 reads the cell.
 
-Where the instances of a mesh are a raster on the GPU, their triangles need not come to the CPU; `../README.md` says when they
+Where the instances of a mesh are a raster on the GPU, or where a mesh has very many corners, its triangles need not come from
+the CPU or go to it; `../README.md` says when they
 do. A kernel gives the vertices of all instances, and eight small shaders make of them what the shader that draws reads. One
 cuts each triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something, which are those
 of the rectangle around it; the others sort these places by their tiles, four bits at a time, and those of one tile stay in the

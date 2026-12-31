@@ -105,6 +105,7 @@ mod loops;
 mod maps;
 mod matching;
 mod medium;
+mod meshes;
 mod mixing;
 mod names;
 mod operators;
@@ -123,6 +124,7 @@ mod same;
 mod samples;
 mod sequence;
 mod sides;
+mod slots;
 mod small;
 mod spatial;
 mod stands;
@@ -1463,6 +1465,7 @@ impl<'t> Walk<'t, '_, '_> {
             !all.is_empty()
         });
         self.cells.pictures.end_a_tick(self.cells.ticks);
+        self.cells.meshes.end_a_tick(self.cells.ticks);
         self.cells.ticks += 1;
         self.cells.frames = self.frames.at_the_end();
         Ok(())
