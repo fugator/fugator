@@ -45,6 +45,12 @@ Liefert ein `send` an den Ausgang, was `main` selbst von ihm liest, sagt dieses 
 (send (port main z :init "a") -> z)
 ```
 
+Nimmt der Wert das Gelesene mit einer Liste zusammen, passt schon das nicht zum `:init`:
+
+```fuga finding=E-TYP-06@1
+(send (+ (port main z :init 0) []) -> z)
+```
+
 Auch über zwei Ausgänge und durch einen Operator:
 
 ```fuga finding=E-TYP-09@2

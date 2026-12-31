@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::slice;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
@@ -104,7 +105,13 @@ pub(crate) struct Away {
     /// The names of the enum, where they are the numbers of its cases.
     pub(crate) cases: Option<Arc<Names>>,
     here: OnceLock<Data>,
+    /// How often the CPU has asked the device for some of them alone, in all ticks.
+    asked: AtomicUsize,
 }
+
+/// So often the CPU asks a device for some texels of a raster alone, as each time costs a pass and often it waits; then it
+/// takes all, which stay.
+const ASKED: usize = 8;
 
 impl Away {
     pub(crate) fn new(there: Arc<dyn There>) -> Away {
@@ -112,6 +119,7 @@ impl Away {
             there,
             cases: None,
             here: OnceLock::new(),
+            asked: AtomicUsize::new(0),
         }
     }
 
@@ -148,6 +156,16 @@ impl Away {
             }
         }
         Ok(())
+    }
+
+    /// They are gone with their device: zeros stand for them.
+    fn is_none(&self) {
+        let count = self.there.len();
+        self.has_come(match self.there.kind() {
+            Kind::Int => Data::Int(vec![0; count].into()),
+            Kind::Float => Data::Float(Row::all(0.0, count)),
+            Kind::Bool => Data::Bool(vec![false; count].into()),
+        });
     }
 
     fn has_come(&self, texels: Data) {
@@ -2372,6 +2390,70 @@ impl Data {
         Away::bring(&away)
     }
 
+    /// The same in one go for all of these, and for the texels of the rasters in a value of one lane beside them. Where a device
+    /// is gone, zeros stand for what lay there.
+    pub(crate) fn bring_all<'d>(
+        all: impl Iterator<Item = &'d Data>,
+        beside: Option<&'d Data>,
+    ) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        all.for_each(|of| of.find_away(&mut away));
+        let done = match beside {
+            None => Away::bring(&away),
+            Some(value) => {
+                let mut away = away.clone();
+                value.find_away_in(&[true], &mut away);
+                Away::bring(&away)
+            }
+        };
+        if done.is_err() {
+            away.iter().for_each(|of| of.is_none());
+        }
+        done
+    }
+
+    /// These numbers, or vectors of them, which the CPU has by now, without what gave them.
+    pub(crate) fn as_the_cpu_has_it(&self) -> Data {
+        match self {
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(Data::as_the_cpu_has_it);
+                Data::record(of.names(), fields.collect(), self.len())
+            }
+            of => of.here().clone(),
+        }
+    }
+
+    /// Whether these texels are numbers, or vectors of them.
+    pub(crate) fn is_of_numbers(&self) -> bool {
+        match self {
+            Data::Away(of) => of.cases.is_none(),
+            Data::Record(of) => {
+                of.names().of == Of::Vector && of.fields.iter().all(Data::is_of_numbers)
+            }
+            of => of.kind().is_some(),
+        }
+    }
+
+    /// Whether these texels are numbers of which the CPU has none yet, or only as they came from a file or a camera.
+    pub(crate) fn is_away(&self) -> bool {
+        match self {
+            Data::Away(of) => of.here.get().is_none(),
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::is_away),
+            _ => false,
+        }
+    }
+
+    /// Whether the CPU asks the device that computed these texels for some of them alone, as it does now, and not for all.
+    pub(crate) fn gives_some(&self) -> bool {
+        match self {
+            Data::Away(of) if of.here.get().is_none() && !of.there.as_any().is::<Channel>() => {
+                of.asked.fetch_add(1, Relaxed) < ASKED
+            }
+            Data::Record(of) => !of.fields.is_empty() && of.fields.iter().all(Data::gives_some),
+            _ => false,
+        }
+    }
+
     /// Finds what of these texels lies on a device or came from outside.
     fn find_away<'d>(&'d self, away: &mut Vec<&'d Away>) {
         match self {
@@ -2711,6 +2793,14 @@ impl Raster {
         Raster::new(Extent::default(), Arc::new(Data::Int(Row::default())))
     }
 
+    /// Its size alone.
+    pub(crate) fn without_texels(&self) -> Raster {
+        Raster {
+            size: self.size,
+            ..Raster::none()
+        }
+    }
+
     /// One that has just been computed.
     pub(crate) fn new(size: Extent, texels: Arc<Data>) -> Raster {
         Raster {
@@ -2773,6 +2863,11 @@ impl Raster {
         });
         all.push(Arc::clone(&known));
         known
+    }
+
+    /// Whether both have the same texels, in one place of the memory.
+    pub(crate) fn is_one_with(&self, other: &Raster) -> bool {
+        self.size == other.size && std::ptr::eq(self.texels(), other.texels())
     }
 
     /// What holds its texels. As long as someone has it, they lie where they are.

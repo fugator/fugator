@@ -339,7 +339,7 @@ pub(crate) fn run<'v>(
     } = block;
     let read_again = Shelf::new();
     thread::scope(|scope| {
-        let (mut hands, mut by) = (Hands::new(scope), by);
+        let (mut hands, mut by) = (Hands::new(scope), by.shorter());
         let (mut version, mut number) = (&versions[0], 0);
         let computer = Computer::of(computer);
         let mut session = Session::begin(version, 0, 0, !stages.is_empty(), &computer)?;
@@ -1004,7 +1004,7 @@ impl Running {
         version: &Version<'_>,
         run: u64,
         begun: &Begun,
-        (post, by): (&Post, By<'_>),
+        (post, mut by): (&Post, By<'_>),
         memory: &mut Memory,
     ) -> Result<Option<Reckoned>, &'static str> {
         let Version {
@@ -1030,7 +1030,7 @@ impl Running {
         let costs = memory.costs.as_ref().filter(|of| of.is_on());
         let mut turn = Turn {
             costs: own.as_ref().or(costs),
-            ..self.turn(version, run, begun, post, by)
+            ..self.turn(version, run, begun, post, by.again())
         };
         let program = (tree, scoped, &checked.typed);
         let body = (outside.islands[index].node, &self.roots[..]);
@@ -1061,7 +1061,7 @@ impl Running {
         version: &Version<'_>,
         run: u64,
         begun: &Begun,
-        (post, by): (&Post, By<'_>),
+        (post, mut by): (&Post, By<'_>),
         memory: &mut Memory,
     ) -> Result<Reckoned, &'static str> {
         let Version {
@@ -1095,7 +1095,7 @@ impl Running {
                 Some(own) => Some(own),
                 None => costs.as_ref().filter(|_| is_measured),
             },
-            ..self.turn(version, run, begun, post, by)
+            ..self.turn(version, run, begun, post, by.again())
         };
         let typed = &checked.typed;
         let of = compute::tick(

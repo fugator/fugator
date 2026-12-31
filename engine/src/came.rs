@@ -16,9 +16,8 @@ use crate::row::Row;
 pub struct Channel {
     placed: Arc<Placed>,
     number: usize,
-    /// What a device has made of it, and of all four.
-    there: Kept,
-    all: Arc<Kept>,
+    /// What a device has made of the picture.
+    there: Arc<Kept>,
 }
 
 type Kept = Mutex<Option<Arc<dyn Any + Send + Sync>>>;
@@ -26,23 +25,27 @@ type Kept = Mutex<Option<Arc<dyn Any + Send + Sync>>>;
 impl Channel {
     /// The reds, the greens, the blues and the opacities of a picture.
     pub(crate) fn all_of(placed: &Arc<Placed>) -> [Channel; 4] {
-        let all = Arc::new(Kept::default());
+        let there = Arc::new(Kept::default());
         [0, 1, 2, 3].map(|number| Channel {
             placed: Arc::clone(placed),
             number,
-            there: Kept::default(),
-            all: Arc::clone(&all),
+            there: Arc::clone(&there),
         })
     }
 
-    /// The blocks in which the picture came, where a device can unpack it itself, and which of its four channels this is.
-    pub fn packed(&self) -> Option<(&Packed, usize)> {
-        Some((self.placed.packed()?, self.number))
+    /// Which of the four channels of its picture this is.
+    pub fn number(&self) -> usize {
+        self.number
     }
 
-    /// Its numbers as they came, in binary16 and all finite, row by row.
-    pub fn halves(&self) -> &[u16] {
-        self.placed.halves(self.number)
+    /// The blocks in which the picture came, where a device can unpack it itself.
+    pub fn packed(&self) -> Option<&Packed> {
+        self.placed.packed()
+    }
+
+    /// The numbers of this channel of the picture as they came, in binary16 and all finite, row by row.
+    pub fn halves(&self, number: usize) -> &[u16] {
+        self.placed.halves(number)
     }
 
     /// Its numbers, for the CPU.
@@ -50,24 +53,20 @@ impl Channel {
         self.placed.channel(self.number)
     }
 
-    /// What a device left here with [`Channel::keep`].
+    /// What tells the picture from others as long as someone holds this.
+    pub fn picture(&self) -> *const () {
+        Arc::as_ptr(&self.there).cast()
+    }
+
+    /// What a device left at one of the channels of the picture with [`Channel::keep`].
     pub fn kept(&self) -> Option<Arc<dyn Any + Send + Sync>> {
         self.there.lock().unwrap().clone()
     }
 
-    /// Leaves here what a device has made of it, for the next kernel that reads it. It goes with the channel.
+    /// Leaves here what a device has made of the picture, for the next kernel that reads one of its channels. It goes with
+    /// them.
     pub fn keep(&self, there: Arc<dyn Any + Send + Sync>) {
         *self.there.lock().unwrap() = Some(there);
-    }
-
-    /// What a device left at one of the four channels of the picture with [`Channel::keep_all`].
-    pub fn all_kept(&self) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.all.lock().unwrap().clone()
-    }
-
-    /// The same as [`Channel::keep`] with what it has made of all four at once.
-    pub fn keep_all(&self, there: Arc<dyn Any + Send + Sync>) {
-        *self.all.lock().unwrap() = Some(there);
     }
 }
 

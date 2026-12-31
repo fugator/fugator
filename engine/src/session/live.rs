@@ -443,7 +443,13 @@ pub(crate) fn play<'v>(
     thread::scope(|scope| {
         let loads = Beside::new(scope, &loads);
         let around = (loads, Hands::new(scope), Apart::new(scope));
-        plays((Box::new(version), findings), by, host, around, takes)
+        plays(
+            (Box::new(version), findings),
+            by.shorter(),
+            host,
+            around,
+            takes,
+        )
     })
 }
 

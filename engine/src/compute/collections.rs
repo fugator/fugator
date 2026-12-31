@@ -29,6 +29,7 @@ use crate::column::{
     Column, Data, Function, Lists, Mask, Of, Past, Piece, Place, Pools, one_after_the_other,
 };
 use crate::effect::SIGNATURES;
+use crate::kernel::Kind;
 use crate::library::Vector;
 use crate::part::HOLES;
 use crate::port::Position;
@@ -1217,23 +1218,45 @@ impl Walk<'_, '_, '_> {
         over: (&[(usize, usize)], &Data),
         active: &[bool],
     ) -> Result<Data, &'static str> {
+        let kinds = self.kinds_of(id, of, over.1)?;
+        Ok(over_lists(of, over, active, kinds))
+    }
+
+    /// Whether it is one over `Float`s, and over which vectors, where it is over these elements.
+    pub(super) fn kinds_of(
+        &self,
+        id: usize,
+        of: Operation,
+        elements: &Data,
+    ) -> Result<(bool, Option<Vector>), &'static str> {
         let mut float = self.typed.floats[id];
         let mut vector = self.typed.vectors.get(&id).copied();
         // How many elements there are does not hang on what they are.
         if of != Operation::Count && self.typed.open_aggregates.contains(&id) {
-            match over.1.here() {
-                Data::Float(_) => float = true,
-                Data::Record(of) if of.names().of == Of::Vector => {
+            match (elements, elements.kind()) {
+                (_, Some(Kind::Float)) => float = true,
+                (_, Some(Kind::Int)) => {}
+                (Data::Record(of), _) if of.names().of == Of::Vector => {
                     vector = Vector::named(&of.names().name);
                 }
-                Data::Int(_) => {}
                 _ => return Err(HOLES),
             }
         }
-        Ok(match vector {
-            Some(vector) => aggregate_of_vectors(of, over, active, vector),
-            None => aggregate(of, over, active, float),
-        })
+        Ok((float, vector))
+    }
+}
+
+/// An aggregate over the list of each lane, as [`aggregate`] and [`aggregate_of_vectors`] give it: of `Float`s or not, or of
+/// these vectors.
+pub(super) fn over_lists(
+    of: Operation,
+    over: (&[(usize, usize)], &Data),
+    active: &[bool],
+    (float, vector): (bool, Option<Vector>),
+) -> Data {
+    match vector {
+        Some(vector) => aggregate_of_vectors(of, over, active, vector),
+        None => aggregate(of, over, active, float),
     }
 }
 
@@ -1264,8 +1287,11 @@ fn aggregate(
     active: &[bool],
     float: bool,
 ) -> Data {
-    // They may be the texels of a raster.
-    let elements = elements.here();
+    // They may be the texels of a raster, of which nobody needs to know more than how many there are.
+    let elements = match of {
+        Operation::Count => elements,
+        _ => elements.here(),
+    };
     let lanes = 0..active.len();
     let on = |lane: usize| match active[lane] {
         true => spans[lane],
@@ -1313,31 +1339,47 @@ fn aggregate(
             let most = |lane| ints(lane).iter().copied().max().unwrap_or(0);
             Data::Int(lanes.map(most).collect())
         }
+        Operation::Mean => {
+            let sums = aggregate(Operation::Sum, (spans, elements), active, float);
+            mean_of(sums, |lane| on(lane).1)
+        }
         _ if float => {
-            let value = |lane| {
-                let values = floats(lane);
-                let sum = tree(values, |a, b| a + b).unwrap_or(0.0);
-                match of {
-                    Operation::Mean if !values.is_empty() => sum / values.len() as f32,
-                    _ => sum,
-                }
-            };
-            Data::Float(lanes.map(value).collect())
+            let sum = |lane| tree(floats(lane), |a, b| a + b).unwrap_or(0.0);
+            Data::Float(lanes.map(sum).collect())
         }
         _ => {
-            let value = |lane| {
-                let values = ints(lane);
-                let sum = tree(values, arithmetic::add).unwrap_or(0);
-                match of {
-                    Operation::Mean if !values.is_empty() => {
-                        let many = i32::try_from(values.len()).expect("far fewer elements");
-                        arithmetic::quotient(sum, many)
-                    }
-                    _ => sum,
+            let sum = |lane| tree(ints(lane), arithmetic::add).unwrap_or(0);
+            Data::Int(lanes.map(sum).collect())
+        }
+    }
+}
+
+/// The mean of so many elements in each lane, of numbers or of vectors component by component, from their sum (COLL-53).
+pub(super) fn mean_of(sums: Data, many: impl Fn(usize) -> usize + Copy) -> Data {
+    match sums {
+        Data::Float(sums) => {
+            let mean = |(lane, sum): (usize, &f32)| match many(lane) {
+                0 => *sum,
+                many => sum / many as f32,
+            };
+            Data::Float(sums.iter().enumerate().map(mean).collect())
+        }
+        Data::Int(sums) => {
+            let mean = |(lane, sum): (usize, &i32)| match many(lane) {
+                0 => *sum,
+                many => {
+                    let many = i32::try_from(many).expect("far fewer elements");
+                    arithmetic::quotient(*sum, many)
                 }
             };
-            Data::Int(lanes.map(value).collect())
+            Data::Int(sums.iter().enumerate().map(mean).collect())
         }
+        Data::Record(sums) => {
+            let means = sums.fields().iter().map(|sums| mean_of(sums.clone(), many));
+            let lanes = sums.fields()[0].len();
+            Data::record(sums.names(), means.collect(), lanes)
+        }
+        _ => unreachable!("only numbers have a mean"),
     }
 }
 

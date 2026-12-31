@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::containers::menu::{MenuButton, MenuConfig};
@@ -26,6 +26,7 @@ use fugator::{Program, Size, Value};
 
 use crate::areas::{Area, Areas};
 use crate::cues::{Cues, Runs};
+use crate::learning::{Learned, Learning};
 use crate::log::Log;
 use crate::mapping::{MEASURES, Mapper, Wall};
 use crate::paint::PICTURE;
@@ -35,6 +36,7 @@ use crate::sheet::{Over, Sheet};
 use crate::text::{Text, called};
 use crate::texts::{self, Words, plain, written};
 use crate::thrown::Thrown;
+use crate::versions::Versions;
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -160,6 +162,8 @@ pub struct Desk {
     sheet: Sheet,
     /// Its text.
     text: Text,
+    /// What it was before.
+    before: Versions,
     /// Where its picture goes on the wall.
     mapper: Mapper,
     /// What was told of it until now.
@@ -168,6 +172,7 @@ pub struct Desk {
     versions: usize,
     faders: Vec<Fader>,
     triggers: Vec<String>,
+    learning: Learning,
     cues: Cues,
     /// The keys that the program takes, each with the line it stands for.
     keys: BTreeMap<String, String>,
@@ -296,9 +301,8 @@ impl Fader {
         fader
     }
 
-    /// Shows the fader where it stands, and gives the line where someone moves it.
+    /// Shows the fader where it stands, below its name, and gives the line where someone moves it.
     fn show(&mut self, stands: Option<Value>, ui: &mut Ui) -> Option<String> {
-        ui.label(&self.control.name);
         // The number beside a slider needs its place.
         ui.spacing_mut().slider_width = (ui.available_width() - 70.0).max(40.0);
         let range = self.control.range.as_ref();
@@ -387,11 +391,13 @@ impl Desk {
             size,
             sheet,
             text: Text::default(),
+            before: Versions::default(),
             mapper: Mapper::default(),
             log: Log::new(),
             versions: 0,
             faders: Vec::new(),
             triggers: Vec::new(),
+            learning: Learning::default(),
             cues: Cues::default(),
             keys: BTreeMap::new(),
             sent: VecDeque::new(),
@@ -457,6 +463,16 @@ impl Desk {
     /// Which part of its picture goes where on the wall is kept in this file.
     pub fn keeps_mapping_in(&mut self, file: PathBuf) {
         self.mapper.keeps_in(file);
+    }
+
+    /// Versions of this program are kept beside it, each of which has performed for so long.
+    pub fn keeps_versions(&mut self, program: &Path, stands: Duration) {
+        self.before = Versions::of(program, stands);
+    }
+
+    /// Whether something of these versions is still to be read or written.
+    pub fn reads_versions(&self) -> bool {
+        self.before.is_busy()
     }
 
     /// The picture is that of this output; none before the program gave one.
@@ -599,6 +615,7 @@ impl Desk {
         if latest.version == self.versions {
             self.sheet.runs(latest.seen.clone());
             self.cues.stand(&latest.seen.cues);
+            self.before.sees(latest.picture.as_ref());
         }
         self.cues.sees(latest.number);
         self.latest = Some(Seen {
@@ -699,10 +716,43 @@ impl Desk {
                 effects,
                 late,
             } => self.log.ticks(number, effects, late),
+            News::Learns(heard) => {
+                if let Some(learned) = self.learning.hears(heard) {
+                    self.learns(learned);
+                }
+            }
             News::Told(told) => {
                 self.log.hears(&told, &self.name);
                 self.is_told(told);
             }
+        }
+    }
+
+    /// The Control for which it waits that someone turns a control of a MIDI device.
+    pub fn is_learning(&self) -> Option<&str> {
+        self.learning.waits()
+    }
+
+    /// Someone has pressed Escape, which only the program hears.
+    pub fn waits_no_more(&mut self) {
+        self.learning.ceases();
+    }
+
+    /// Writes into the text of the program which control of a MIDI device moves this Control from now on.
+    fn learns(&mut self, Learned { control, number }: Learned) {
+        let has_it = |of: &&Fader| {
+            let numbers = of.control.turned_by.iter().flatten();
+            of.control.name != control && numbers.into_iter().any(|of| Some(*of) == number)
+        };
+        let others = self.faders.iter().filter(has_it);
+        let others: Vec<&str> = others.map(|of| of.control.name.as_str()).collect();
+        match (self.sheet.is_turned_by(&control, number), number) {
+            (Ok(()), Some(number)) if !others.is_empty() => {
+                let says = format!("control {number} moved {} before", others.join(", "));
+                self.learning.says(control, number, says);
+            }
+            (Ok(()), _) => {}
+            (Err(why), _) => self.refused = Some(format!("not written  {control}: {why}")),
         }
     }
 
@@ -744,6 +794,8 @@ impl Desk {
             }
             Told::Kept { reason, findings } => {
                 (self.findings, self.kept) = (findings, Some(reason));
+                // Its files stand there though it does not perform.
+                self.before.compares();
             }
             Told::Stops(reason) => {
                 let mut says = format!("the engine stops: {}", in_words(&reason));
@@ -795,6 +847,7 @@ impl Desk {
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
     fn has(&mut self, project: &Project) {
         self.text.has(project);
+        self.before.performs(project);
         let (text, size) = (project.text(), self.size);
         let faces = Faces::from(project.font());
         // What breaks down in here breaks down in the performance, too, which says so.
@@ -841,6 +894,14 @@ impl Desk {
         if is_pressed(ALONE, ui) || is_left {
             self.is_alone = !self.is_alone;
         }
+        self.learning.begins();
+        self.before.hears(ui.ctx());
+        let asked = self.shows_all(areas, ui);
+        self.learning.ends();
+        asked
+    }
+
+    fn shows_all(&mut self, areas: &mut Areas, ui: &mut Ui) -> Vec<Asked> {
         self.sheet.hides();
         self.text.hides();
         self.stands = None;
@@ -868,6 +929,7 @@ impl Desk {
         let moves_nothing = self.faders.is_empty() && presses_nothing;
         let mut seen = Area::ALL.to_vec();
         seen.retain(|area| *area != Area::Controls || !moves_nothing);
+        seen.retain(|area| *area != Area::Versions || self.before.is_there());
         seen.retain(|area| *area != Area::Cues || !self.cues.is_empty());
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
         let mut goes = None;
@@ -894,6 +956,7 @@ impl Desk {
                         ui.ctx().request_repaint();
                     }
                 }
+                Area::Versions => self.before.show(self.picture, ui),
                 Area::Picture => self.sees(ui),
                 Area::Mapping => {
                     let wall = self.wall();
@@ -979,8 +1042,10 @@ impl Desk {
 
     /// The triggers, the lists of cues and the Controls of the program, one below the other.
     fn moves(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
-        let mut lines = Vec::new();
-        let (faders, sent) = (&mut self.faders, &self.sent);
+        let (mut lines, mut learned) = (Vec::new(), None);
+        let (faders, sent, learning) = (&mut self.faders, &self.sent, &mut self.learning);
+        // What stands in the text nobody changes in the view for the show, or where it is that of another computer.
+        let can_learn = !self.is_locked && !self.follows;
         let triggers = self.triggers.iter().cloned();
         // In the view for the show they stand beside this.
         let lists = self.cues.lines().filter(|_| !self.is_locked);
@@ -1001,10 +1066,25 @@ impl Desk {
                     let taken = || fader.taken.clone();
                     let stands = on_its_way.or_else(taken).or(fader.control.default.clone());
                     let name = fader.control.name.clone();
-                    lines.extend(ui.push_id(name, |ui| fader.show(stands, ui)).inner);
+                    let moved = ui.push_id(name, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(&fader.control.name);
+                            if can_learn {
+                                learned = learning.shows(&fader.control, ui).or(learned.take());
+                            }
+                        });
+                        if can_learn {
+                            learning.explains(&fader.control, ui);
+                        }
+                        fader.show(stands, ui)
+                    });
+                    lines.extend(moved.inner);
                 }
             });
         });
+        if let Some(learned) = learned {
+            self.learns(learned);
+        }
         self.sends(lines, asked);
     }
 

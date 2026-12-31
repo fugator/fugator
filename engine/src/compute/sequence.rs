@@ -122,7 +122,7 @@ struct Visit {
     callee: usize,
     lanes: Vec<bool>,
     /// How much the tick had written before.
-    before: (usize, usize),
+    before: [usize; 3],
     /// Once it is known which lanes stand in a `stay`, these.
     stays: Option<Vec<bool>>,
     /// The sequence with which it ends (STEP-27).
@@ -382,7 +382,11 @@ impl<'t> Walk<'t, '_, '_> {
             node,
             callee,
             lanes,
-            before: (self.written.len(), self.read_back.len()),
+            before: [
+                self.written.len(),
+                self.read_back.len(),
+                self.written_late.len(),
+            ],
             stays: None,
             lasting,
         });
@@ -739,12 +743,15 @@ impl<'t> Walk<'t, '_, '_> {
         (instance, node): Key,
         callee: usize,
         ended: &[bool],
-        (written, read_back): (usize, usize),
+        [written, read_back, late]: [usize; 3],
     ) {
         if !ended.contains(&true) {
             return;
         }
-        if self.written.len() > written || self.read_back.len() > read_back {
+        if self.written.len() > written
+            || self.read_back.len() > read_back
+            || self.written_late.len() > late
+        {
             let gone = self.cells.within(callee, ended);
             let kept = self.written.split_off(written);
             let kept = kept.into_iter().filter_map(|mut of| {
@@ -757,6 +764,10 @@ impl<'t> Walk<'t, '_, '_> {
             let mut kept = self.read_back.split_off(read_back);
             kept.retain_mut(|of| of.without(&gone));
             self.read_back.append(&mut kept);
+            let mut kept = self.written_late.split_off(late);
+            // Each has one lane.
+            kept.retain(|((instance, _), _)| gone.get(instance).is_none_or(|gone| !gone[0]));
+            self.written_late.append(&mut kept);
         }
         let range = node..self.scoped.ends[node];
         self.cells.begin_anew(instance, range, ended);

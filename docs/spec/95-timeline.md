@@ -395,7 +395,7 @@ def clips_at(clips, k):
 
 ## Clips, die rechnen
 
-An der Stelle der Quelle darf ein `fn` stehen ([[LINE-40]]). Er liest dort, wo die Spur gelesen wird ([[LINE-41]]); darum schreibt der Leser den `fn` jedes solchen `Clip` hinter jede Form, die seine Spur liest, wie einen Delegate, den sie aufruft. Kein Text zeigt ihn dort. Geprüft wird er auch in der `Timeline`, damit einer, den nichts liest, nicht ungeprüft bleibt; ein Befund, den so jede Stelle einmal gibt, zählt, wie oft er im Text steht (`said_once`).
+An der Stelle der Quelle darf ein `fn` stehen ([[LINE-40]]). Er liest dort, wo die Spur gelesen wird ([[LINE-41]]); darum schreibt der Leser den `fn` jedes solchen `Clip` hinter jede Form, die seine Spur liest, wie einen Delegate, den sie aufruft. Kein Text zeigt ihn dort. Geprüft wird er auch in der `Timeline`, damit einer, den nichts liest, nicht ungeprüft bleibt; ein Befund, den so jede Stelle einmal gibt, zählt, wie oft ihn der Text ohne diese Stellen gibt (`said_once`).
 
 ```python
 def fns_beside(trees):
@@ -404,7 +404,7 @@ def fns_beside(trees):
     if not any(fns_in(track) for tree in trees if is_form(tree, 'Timeline') for track in named_parts(tree, 'Track')):
         return trees
     facts = scanned(trees)
-    readers = {node.path: tracks_named(node, facts) for node in facts.notes.get('timeline-reads', [])
+    readers = {node.path: tracks_named(node, facts)[:1] for node in facts.notes.get('timeline-reads', [])
                if node.items[0].text in READS_TRACK and len(node.items) > 2 and not any(isinstance(x, Beside) for x in node.items)}
 
     def over(node, inside):
@@ -443,16 +443,19 @@ def lines_of(node):
 
 
 def said_once(trees, findings, says):
-    """What is wrong in the fn of a Clip counts where it stands, and not again behind each form that reads its Track."""
-    fns = [fn for tree in trees if is_form(tree, 'Timeline') for track in named_parts(tree, 'Track') for n, fn in fns_in(track)]
-    lines, there, seen, out = set().union(*map(lines_of, fns)), None, [], []
+    """What is wrong in the fn of a Clip counts where it stands, and not again behind each form that reads its Track, nor
+    for a fn around such a form (per_place)."""
+    lines = set().union(*(lines_of(fn) for tree in trees if is_form(tree, 'Timeline') for track in named_parts(tree, 'Track') for n, fn in fns_in(track)))
+    if not any(f.line in lines for f in findings):
+        return findings
+    kind = lambda f: (f.code, f.line, f.text.split('; Stelle ')[0])
+    there, seen, out = says(tuple(map(without_beside, trees))), set(), []
     for f in findings:
-        if f.line in lines and f in seen:
-            there = there or says(tuple(map(without_beside, trees)))
-            if seen.count(f) >= there.count(f):
-                continue
-        seen.append(f)
-        out.append(f)
+        if f.line not in lines:
+            out.append(f)
+        elif kind(f) not in seen:
+            out += [g for g in there if kind(g) == kind(f)] or [f]
+            seen.add(kind(f))
     return out
 
 
@@ -481,6 +484,43 @@ def laid_in_turn(layers, below, node, env, run):
         return value
     return mixed([laid_in_turn(before, below, node, env, run), value, blended(1.0, shares)],
                  lambda typ, values: interpolated(typ, *values, node, env, run), node, env, run, node.items[0].text)
+```
+
+Liest ein `Clip` die Spur eines anderen, steht dessen `fn` auch in ihm. Ein Zustand darin gehört trotzdem nur zu dem `fn`, in dem er im Text steht, und der Befund steht einmal dort:
+
+```fuga finding=E-REIN-01@1,E-REIN-03@1
+(Timeline b (Track l (Clip (fn [t] (let [x (+ 1.0 (prev x 0.0))] x)) 0:01)))
+(Timeline a (Track l (Clip (fn [t] (track b.l (seconds 1.5) :else 1.0)) 0:01)))
+(track a.l (seconds 1.5) :else 1.0)
+```
+
+Steht er im Text schon in zwei `fn`, bekommt jeder seinen ([[PURE-09]]):
+
+```fuga finding=E-REIN-01@1,E-REIN-01@1,E-REIN-03@1
+(Timeline a (Track l (Clip (fn [t] (let [g (fn [] (let [x (+ 1.0 (prev x 0.0))] x))] (g))) 0:01)))
+(track a.l (seconds 1.5) :else 1.0)
+```
+
+Heißen zwei Zeitleisten oder zwei ihrer Spuren gleich, hat der Name seinen Befund, und wer ihn liest, keinen zweiten:
+
+```fuga finding=E-NAME-02@2
+(Timeline a (Track l (Clip (fn [t] 1.0) 0:00)))
+(Timeline a (Track l (Clip (fn [t] 1.0) 0:00)))
+(track a.l (seconds 1.5) :else 1.0)
+```
+
+```fuga finding=E-NAME-02@3
+(Timeline a
+  (Track l (Clip (fn [t] 1.0) 0:00))
+  (Track l (Clip (fn [t] 1.0) 0:00)))
+(track a.l (seconds 1.5) :else 1.0)
+```
+
+Ein `fn`, der keiner ist, hat seinen Befund auch dort, wo ein Bild die Spur liest:
+
+```fuga finding=E-FORM-03@1
+(Timeline a (Track l (Clip (fn [(x)] 1.0) 0:00)))
+(generate (pixels 2 2) (fn [p] (track a.l (seconds 1.5) :else 1.0)))
 ```
 
 ![[LINE-40]]

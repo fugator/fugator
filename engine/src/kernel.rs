@@ -13,6 +13,7 @@
 //! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
 
 use std::any::Any;
+use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZero;
@@ -28,6 +29,7 @@ use crate::op::Op;
 
 pub use crate::came::Channel;
 pub use crate::compute::Traced;
+pub use crate::half::{narrowed, widened, widened_in};
 pub use crate::reading::Edge;
 
 /// One of the functions whose exact result the CPU rounds (NUM-20), as a device computes it: near to that
@@ -315,6 +317,9 @@ impl Chosen {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
+    pub(crate) wholes: Vec<Range<usize>>,
+    pub(crate) colors: Vec<[usize; 4]>,
+    pub(crate) gives_colors: Vec<usize>,
 }
 
 /// Who needs the value of a step, and under which condition: a step, in the texels in which it is
@@ -332,6 +337,23 @@ impl Kernel {
     /// The steps in the order in which they can be computed.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The numbers of those rasters from outside that are the parts of one, such as the channels of a picture. Most of the
+    /// time the same pass of a device has given all of them, and then they lie there side by side.
+    pub fn wholes(&self) -> &[Range<usize>] {
+        &self.wholes
+    }
+
+    /// The numbers of those rasters from outside that hold the reds, the greens, the blues and the opacities of colours, for
+    /// each colour that a raster has. All of these are numbers of binary16 (RASTER-50), or no finite ones.
+    pub fn colors(&self) -> &[[usize; 4]] {
+        &self.colors
+    }
+
+    /// At which of the values that it gives for a texel the four channels of a colour begin that are such numbers.
+    pub fn gives_colors(&self) -> &[usize] {
+        &self.gives_colors
     }
 
     /// The steps whose values it gives for a texel, and its notes.
@@ -627,8 +649,8 @@ impl Beyond {
     }
 }
 
-/// The bits of a number in a cell that was never finite there: a NaN that no computation gives.
-pub const NEVER: u32 = 0x7FED_5EAF;
+/// The bits of a number in a cell that was never finite there: a NaN that no computation gives, and that binary16 has too.
+pub const NEVER: u32 = 0x7FED_4000;
 
 /// So many texels that were on a device and went with it before they were computed.
 #[derive(Debug)]
@@ -673,6 +695,9 @@ pub struct Parts<'a> {
     pub others: Option<&'a [Slice<'a>]>,
     /// Else each of its numbers is this one.
     pub instead: f32,
+    /// Whether they are the reds, the greens, the blues and the opacities of colours, whose numbers are those of binary16
+    /// (RASTER-50).
+    pub are_colors: bool,
 }
 
 /// Which parts go.
@@ -899,15 +924,16 @@ impl Default for Blocks {
 pub(crate) enum By<'d> {
     /// The CPU, some of them in blocks.
     Cpu(Blocks),
-    /// A device, and what a program has on the GPU beside them.
-    Device(&'d mut (dyn Device + 'static)),
+    /// A device, and what a program has on the GPU beside them. Who makes a kernel for it may have it compute another one
+    /// before.
+    Device(RefCell<&'d mut (dyn Device + 'static)>),
 }
 
 impl<'d> By<'d> {
     /// This device, or the CPU where there is none.
     pub(crate) fn of(device: Option<&'d mut (dyn Device + 'static)>) -> Self {
         match device {
-            Some(device) => By::Device(device),
+            Some(device) => By::Device(RefCell::new(device)),
             None => By::Cpu(Blocks::default()),
         }
     }
@@ -916,7 +942,18 @@ impl<'d> By<'d> {
     pub(crate) fn again(&mut self) -> By<'_> {
         match self {
             By::Cpu(blocks) => By::Cpu(*blocks),
-            By::Device(device) => By::Device(*device),
+            By::Device(device) => By::Device(RefCell::new(&mut **device.get_mut())),
+        }
+    }
+
+    /// The same for whoever has it for a shorter time, such as the threads of a scope.
+    pub(crate) fn shorter<'s>(self) -> By<'s>
+    where
+        'd: 's,
+    {
+        match self {
+            By::Cpu(blocks) => By::Cpu(blocks),
+            By::Device(device) => By::Device(RefCell::new(device.into_inner())),
         }
     }
 
@@ -924,7 +961,7 @@ impl<'d> By<'d> {
     pub(crate) fn timed(&mut self) -> Vec<Timed> {
         match self {
             By::Cpu(_) => Vec::new(),
-            By::Device(device) => device.timed(),
+            By::Device(device) => device.get_mut().timed(),
         }
     }
 
@@ -932,14 +969,14 @@ impl<'d> By<'d> {
     pub(crate) fn tells_time(&self) -> bool {
         match self {
             By::Cpu(_) => false,
-            By::Device(device) => device.tells_time(),
+            By::Device(device) => device.borrow().tells_time(),
         }
     }
 
     pub(crate) fn meter(&self) -> Meter {
         match self {
             By::Cpu(_) => Meter::default(),
-            By::Device(device) => device.meter(),
+            By::Device(device) => device.borrow().meter(),
         }
     }
 
@@ -947,11 +984,19 @@ impl<'d> By<'d> {
         matches!(self, By::Device(_))
     }
 
+    /// The device for whoever knows that there is one.
+    pub(crate) fn device(&self) -> RefMut<'_, &'d mut (dyn Device + 'static)> {
+        match self {
+            By::Device(device) => device.borrow_mut(),
+            By::Cpu(_) => unreachable!("a device computes it"),
+        }
+    }
+
     /// Whether the pictures of files and cameras stay as they came ([`Device::takes_channels`]).
     pub(crate) fn takes_channels(&self) -> bool {
         match self {
             By::Cpu(_) => false,
-            By::Device(device) => device.takes_channels(),
+            By::Device(device) => device.borrow().takes_channels(),
         }
     }
 

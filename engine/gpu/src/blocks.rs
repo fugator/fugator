@@ -9,9 +9,9 @@ use fugator::medium::{Packed, Shares};
 
 use crate::card::{Card, Words};
 use crate::gpu::Error;
-use crate::lanes::Kind;
-use crate::pass::{Pass, Results};
-use crate::wgsl::{BUFFERS, HALF, WORKGROUP};
+use crate::own::Put;
+use crate::pass::{Pass, Plane};
+use crate::wgsl::{BUFFERS, HALVES, WORKGROUP};
 
 /// How many texels of a picture one of the raster shows at most: where the picture is much larger than the raster, one group
 /// of the shader would take long. All groups together read each texel of a picture that is larger than the raster about four
@@ -21,7 +21,8 @@ const MOST_SHOWN: usize = 1 << 12;
 /// How many textures make a picture at most. No film has more.
 const MOST_TEXTURES: usize = 2;
 
-/// The four channels of the picture one after the other, on the card. It is too large where the CPU has to do it.
+/// The reds and greens of the picture on the card, two in a word, and behind them the blues and opacities. It is too large where
+/// the CPU has to do it.
 pub(crate) fn unpacked(card: &Arc<Card>, picture: &Packed) -> Result<Arc<Words>, Error> {
     let Packed {
         blocks,
@@ -31,7 +32,7 @@ pub(crate) fn unpacked(card: &Arc<Card>, picture: &Packed) -> Result<Arc<Words>,
     } = picture;
     let texels = across.len() * down.len();
     let longest = |shares: &Shares| shares.iter().map(Vec::len).max().unwrap_or(0);
-    let is_too_large = card.is_too_large(16 * texels as u64)
+    let is_too_large = card.is_too_large(8 * texels as u64)
         || longest(across) * longest(down) > MOST_SHOWN
         || blocks.textures().len() > MOST_TEXTURES;
     if is_too_large {
@@ -59,26 +60,24 @@ pub(crate) fn unpacked(card: &Arc<Card>, picture: &Packed) -> Result<Arc<Words>,
         };
         given[of_the_textures + 2 * k] = kind;
         given[of_the_textures + 2 * k + 1] = first as u32;
-        rasters.push((Slice::Int(&texture.words), first));
+        rasters.push((Put::One(Slice::Int(&texture.words)), first));
         first += texture.words.len();
     }
     let shader = include_str!("blocks.wgsl").replace("WORKGROUP", &WORKGROUP.to_string());
     let (results, _) = card.run(Pass {
-        shader: format!("{BUFFERS}{HALF}{shader}"),
+        shader: format!("{BUFFERS}{HALVES}{shader}").into(),
         given: &given,
         rasters: &rasters,
+        own: &[],
         groups: texels.div_ceil(WORKGROUP),
         lanes: texels,
-        results: &[Kind::Float; 4],
+        results: &[Plane::Halves; 2],
         // It never says that a number is not finite.
         together: 1,
         asks: false,
         stay: true,
     })?;
-    match &results {
-        Results::There(channels) => Ok(Arc::clone(&channels[0].result)),
-        Results::Here(_) => unreachable!("they were to stay there"),
-    }
+    Ok(Arc::clone(&results.there()[0].result))
 }
 
 /// Where the shader finds where these begin.

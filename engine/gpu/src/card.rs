@@ -10,11 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use fugator::Texels;
-use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed};
+use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed, narrowed, widened_in};
 use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
+use crate::own::{self, Put};
+use crate::pass::OF_EACH;
+use crate::standing::Standing;
+use crate::wgsl::Shader;
 
 /// Who asks the device for work, and every raster that lies there, share this.
 pub(crate) struct Card {
@@ -23,10 +27,11 @@ pub(crate) struct Card {
     /// Why the device is gone, once it is.
     lost: Arc<OnceLock<String>>,
     counts: Mutex<Counts>,
-    /// How the buffers of every kernel lie.
-    pub(crate) layout: wgpu::BindGroupLayout,
+    /// How the buffers of a shader lie that has none of its own for rasters, then of one with one, and so on.
+    pub(crate) layouts: Vec<wgpu::BindGroupLayout>,
     made: Mutex<Made>,
     waiting: Mutex<Waiting>,
+    standing: Mutex<Standing>,
     stamps: Mutex<Stamps>,
 }
 
@@ -92,6 +97,9 @@ pub(crate) const TELLS_TIME: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY;
 const MOST_PASSES: usize = 1 << 8;
 const MOST_FILLED: u64 = 1 << 26;
 
+/// How much memory is left for wgpu itself where buffers stay only so that less is copied.
+pub(crate) const ROOM: u64 = 2 * MOST_FILLED;
+
 /// Where more passes have said something that nobody has heard yet, the CPU waits, as each holds a buffer until then.
 const MOST_SAID: usize = 1 << 12;
 
@@ -101,10 +109,8 @@ const MOST_AT_ONCE: u64 = 1 << 28;
 /// The shaders that are compiled.
 #[derive(Default)]
 struct Made {
-    /// Those that lie as `layout` says, each by its text.
-    pipelines: HashMap<String, wgpu::ComputePipeline>,
-    /// What makes words of a channel of a picture that came from outside, once there was one.
-    unpacks: Option<wgpu::ComputePipeline>,
+    /// Those that lie as `layouts` says.
+    pipelines: HashMap<Shader, wgpu::ComputePipeline>,
 }
 
 /// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
@@ -119,9 +125,13 @@ struct Counts {
     /// How many times work went there.
     handed_over: u64,
     travelled: Travelled,
+    /// How many bytes the device copied so that a pass can read them beside others.
+    copied: u64,
     /// How long the CPU has waited for it.
     waited: Duration,
     free: Free,
+    /// How many bytes its buffers had when enough memory was left beside them the last time.
+    had_room: Option<u64>,
 }
 
 /// How many bytes went to a device and came back from it.
@@ -202,20 +212,34 @@ impl Card {
             },
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("kernel"),
-            entries: &[buffer(0, true), buffer(1, false), buffer(2, false)],
+        let first: [_; OF_EACH] = [buffer(0, true), buffer(1, false), buffer(2, false)];
+        let most = device.limits().max_storage_buffers_per_shader_stage as usize;
+        let most = most.saturating_sub(first.len()).min(own::MOST);
+        let layouts = (0..=most).map(|own| {
+            let own = (first.len()..first.len() + own).map(|binding| buffer(binding as u32, true));
+            let entries: Vec<_> = first.into_iter().chain(own).collect();
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("kernel"),
+                entries: &entries,
+            })
         });
+        let layouts = layouts.collect();
         Arc::new(Card {
             device,
             queue,
             lost,
             counts: Mutex::default(),
-            layout,
+            layouts,
             made: Mutex::default(),
             waiting: Mutex::default(),
+            standing: Mutex::default(),
             stamps: Mutex::default(),
         })
+    }
+
+    /// How many buffers of its own a shader can have for rasters.
+    pub(crate) fn most_own(&self) -> usize {
+        self.layouts.len() - 1
     }
 
     fn made(&self) -> MutexGuard<'_, Made> {
@@ -223,20 +247,20 @@ impl Card {
     }
 
     /// The pipeline of this shader, which is compiled where it is not yet.
-    pub(crate) fn pipeline(&self, shader: &str) -> wgpu::ComputePipeline {
+    pub(crate) fn pipeline(&self, shader: &Shader) -> wgpu::ComputePipeline {
         let known = self.made().pipelines.get(shader).cloned();
         known.unwrap_or_else(|| {
             let pipeline = self.compiled(shader);
-            self.has_compiled(shader.to_string(), pipeline.clone());
+            self.has_compiled(shader.clone(), pipeline.clone());
             pipeline
         })
     }
 
-    pub(crate) fn knows(&self, shader: &str) -> bool {
+    pub(crate) fn knows(&self, shader: &Shader) -> bool {
         self.made().pipelines.contains_key(shader)
     }
 
-    pub(crate) fn has_compiled(&self, shader: String, pipeline: wgpu::ComputePipeline) {
+    pub(crate) fn has_compiled(&self, shader: Shader, pipeline: wgpu::ComputePipeline) {
         let known = &mut self.made().pipelines;
         if known.len() >= MOST_PIPELINES {
             known.clear();
@@ -244,37 +268,35 @@ impl Card {
         known.insert(shader, pipeline);
     }
 
-    /// What makes words of a channel, which this compiles where it is not yet.
-    pub(crate) fn unpacks(
-        &self,
-        compiled: impl FnOnce(&wgpu::Device) -> wgpu::ComputePipeline,
-    ) -> wgpu::ComputePipeline {
-        let known = self.made().unpacks.clone();
-        known.unwrap_or_else(|| {
-            let pipeline = compiled(&self.device);
-            self.made().unpacks = Some(pipeline.clone());
-            pipeline
-        })
+    /// How many shaders are compiled.
+    #[cfg(test)]
+    pub(crate) fn shaders(&self) -> usize {
+        self.made().pipelines.len()
     }
 
     /// Computes with other shaders in the place of those that it has compiled.
     #[cfg(test)]
     pub(crate) fn takes_instead(&self, other: impl Fn(&str) -> String) {
         for (shader, pipeline) in &mut self.made().pipelines {
-            *pipeline = self.compiled(&other(shader));
+            *pipeline = self.compiled(&Shader {
+                text: other(&shader.text),
+                ..*shader
+            });
         }
     }
 
     /// The pipeline of a shader.
-    pub(crate) fn compiled(&self, shader: &str) -> wgpu::ComputePipeline {
-        let Card { device, layout, .. } = self;
+    pub(crate) fn compiled(&self, shader: &Shader) -> wgpu::ComputePipeline {
+        let Card {
+            device, layouts, ..
+        } = self;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("kernel"),
-            source: wgpu::ShaderSource::Wgsl(shader.into()),
+            source: wgpu::ShaderSource::Wgsl(shader.text.as_str().into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("kernel"),
-            bind_group_layouts: &[Some(layout)],
+            bind_group_layouts: &[Some(&layouts[shader.own])],
             immediate_size: 0,
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -297,14 +319,59 @@ impl Card {
             true => Ok(()),
             false => self.answer(&[], |_| ()),
         });
-        done.map_err(|error| match error {
-            Error::Lost(why) => why,
-            error => unreachable!("{error:?}, where nothing is asked for"),
-        })
+        done.map_err(why)
+    }
+
+    /// A tick ends, and all its work is done. What stood for the passes of others before it goes, and with it as much of what
+    /// is free as too much is.
+    pub(crate) fn end_a_tick(self: &Arc<Card>) -> Result<(), String> {
+        self.catch_up()?;
+        let old = {
+            let mut standing = self.standing();
+            let others = self.lent_beside(&standing);
+            standing.end_a_tick(others)
+        };
+        let is_less = old.iter().any(|of| of.there.is_some());
+        drop(old);
+        let kept = self.standing().kept();
+        if is_less {
+            let gone = self.counts().free.too_many(0, kept);
+            drop(gone);
+        }
+        if kept == 0 || !self.has_grown(0) {
+            return Ok(());
+        }
+        self.ask(|| self.leave_room(0)).map_err(why)
+    }
+
+    /// How many bytes those of its buffers have that someone has, without those that only stand.
+    fn lent_beside(&self, standing: &Standing) -> u64 {
+        self.counts().free.lent - standing.kept()
+    }
+
+    /// Whether its buffers have more bytes by more than these than they had when there was room beside them the last time.
+    fn has_grown(&self, by: u64) -> bool {
+        let counts = self.counts();
+        let holds = counts.free.bytes + counts.free.lent;
+        counts.had_room.is_none_or(|had| holds > had + by)
     }
 
     pub(crate) fn travelled(&self) -> Travelled {
         self.counts().travelled
+    }
+
+    pub(crate) fn copied(&self) -> u64 {
+        self.counts().copied
+    }
+
+    pub(crate) fn has_copied(&self, bytes: u64) {
+        self.counts().copied += bytes;
+    }
+
+    /// The buffers of passes that stand. Who has this may ask for the counts, but not the other way round.
+    pub(crate) fn standing(&self) -> MutexGuard<'_, Standing> {
+        // Where a panic comes in between, all of it is forgotten.
+        self.standing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How long the CPU has waited for the device, and what went to and fro.
@@ -437,6 +504,7 @@ impl Card {
         let part = (bytes.next_power_of_two() / 8).max(256);
         let size = bytes.next_multiple_of(part);
         let size = size.min(self.device.limits().max_buffer_size).max(bytes);
+        let kept = self.standing().kept();
         let (known, gone) = {
             let mut counts = self.counts();
             let now = counts.handed_over;
@@ -451,7 +519,7 @@ impl Card {
             free.bytes -= known.as_ref().map_or(0, wgpu::Buffer::size);
             let gone = match known {
                 Some(_) => VecDeque::new(),
-                None => free.too_many(size),
+                None => free.too_many(size, kept),
             };
             (known, gone)
         };
@@ -482,16 +550,52 @@ impl Card {
                 Some(error) => Err(Error::Lost(error.to_string())),
             }
         };
-        make().or_else(|_| {
+        let made = make().or_else(|_| {
             self.let_go()?;
             make()
-        })
+        })?;
+        if self.standing().kept() > 0 {
+            self.leave_room(ROOM / 2)?;
+        }
+        Ok(made)
+    }
+
+    /// Lets go of every buffer that nobody has where these leave too little memory for wgpu itself: where that finds none for
+    /// what the queue writes, it gives the device up. It takes a while to look, so it does only where the buffers have grown by
+    /// more bytes than these since the last time.
+    pub(crate) fn leave_room(self: &Arc<Card>, more: u64) -> Result<(), Error> {
+        if !self.has_grown(more) {
+            return Ok(());
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        drop(self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("room"),
+            size: ROOM,
+            usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        }));
+        if wait(scope.pop()).is_some() {
+            return self.let_go();
+        }
+        let counts = &mut *self.counts();
+        counts.had_room = Some(counts.free.bytes + counts.free.lent);
+        Ok(())
     }
 
     /// Lets go of every buffer that nobody has.
-    fn let_go(self: &Arc<Card>) -> Result<(), Error> {
+    pub(crate) fn let_go(self: &Arc<Card>) -> Result<(), Error> {
         self.hand_over();
-        let gone = self.counts().free.all();
+        let gone = {
+            let mut standing = self.standing();
+            let others = self.lent_beside(&standing);
+            standing.give_up(others)
+        };
+        drop(gone);
+        let gone = {
+            let mut counts = self.counts();
+            counts.had_room = None;
+            counts.free.all()
+        };
         drop(gone);
         // Their memory is free once wgpu has seen that no work uses them.
         let seen = self.device.poll(wgpu::PollType::wait_indefinitely());
@@ -505,42 +609,65 @@ impl Card {
         self.has_travelled(bytes.len() as u64, 0);
     }
 
-    /// Writes these numbers of binary16 there, two to a word, from its beginning on, before the next work begins.
-    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, numbers: &[u16]) {
-        let (pairs, last) = numbers.as_chunks();
-        let last = last.first().map(|&last| [last, 0]);
-        let of = |[one, other]: [u16; 2]| u32::from(one) | u32::from(other) << 16;
-        let bytes = 4 * pairs.len();
-        let all = bytes + 4 * last.iter().len();
-        let Some(size) = wgpu::BufferSize::new(all as u64) else {
-            return;
-        };
-        let there = self.queue.write_buffer_with(to, 0, size);
-        let mut there = there.expect("the buffer takes them");
-        copy(pairs, |pair| of(pair).to_le_bytes(), there.slice(..bytes));
-        copy(
-            last.as_slice(),
-            |pair| of(pair).to_le_bytes(),
-            there.slice(bytes..),
-        );
-        self.has_travelled(all as u64, 0);
+    /// Writes these numbers of binary16 there, two to a word, of which the first one has the lower half, from this word on,
+    /// before the next work begins.
+    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, first: usize, two: [&[u16]; 2]) {
+        self.write_two(to, first, two, |half| half);
     }
 
-    /// Writes these texels there, from this word on, before the next work begins.
-    pub(crate) fn write(&self, to: &wgpu::Buffer, first: usize, texels: Slice<'_>) {
-        let bytes = 4 * texels.len() as u64;
+    /// The same for numbers that this makes such ones of, or for none in the place of one of the two.
+    fn write_two<T: Copy>(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        [low, high]: [&[T]; 2],
+        half: impl Fn(T) -> u16,
+    ) {
+        let low_of = |x: T| u32::from(half(x));
+        let high_of = |x: T| u32::from(half(x)) << 16;
+        let len = low.len().max(high.len());
+        self.write_there(to, first, len, |there| match (low, high) {
+            (low, []) => copy(low.iter(), |&x| low_of(x).to_le_bytes(), there),
+            ([], high) => copy(high.iter(), |&x| high_of(x).to_le_bytes(), there),
+            (low, high) => {
+                let two = low.iter().zip(high);
+                copy(
+                    two,
+                    |(&x, &y)| (low_of(x) | high_of(y)).to_le_bytes(),
+                    there,
+                );
+            }
+        });
+    }
+
+    /// Writes these words there, from this one on, before the next work begins.
+    pub(crate) fn write(&self, to: &wgpu::Buffer, first: usize, words: Put<'_>) {
+        let texels = match words {
+            Put::One(texels) => texels,
+            Put::Two(two) => return self.write_two(to, first, two, narrowed),
+        };
+        self.write_there(to, first, texels.len(), |there| match texels {
+            Slice::Int(of) => copy(of.iter(), |x| x.to_le_bytes(), there),
+            Slice::Float(of) => copy(of.iter(), |x| x.to_bits().to_le_bytes(), there),
+            Slice::Bool(of) => copy(of.iter(), |&x| u32::from(x).to_le_bytes(), there),
+            Slice::There(_) => unreachable!("what lies there needs no way"),
+        });
+    }
+
+    /// Lets this write so many words there, from this one on.
+    fn write_there(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        words: usize,
+        write: impl FnOnce(wgpu::WriteOnly<'_, [u8]>),
+    ) {
+        let bytes = 4 * words as u64;
         let Some(size) = wgpu::BufferSize::new(bytes) else {
             return;
         };
         let there = self.queue.write_buffer_with(to, 4 * first as u64, size);
-        let mut there = there.expect("the buffer takes them");
-        let there = there.slice(..);
-        match texels {
-            Slice::Int(of) => copy(of, |x| x.to_le_bytes(), there),
-            Slice::Float(of) => copy(of, |x| x.to_bits().to_le_bytes(), there),
-            Slice::Bool(of) => copy(of, |x| u32::from(x).to_le_bytes(), there),
-            Slice::There(_) => unreachable!("what lies there needs no way"),
-        }
+        write(there.expect("the buffer takes them").slice(..));
         self.has_travelled(bytes, 0);
     }
 
@@ -708,6 +835,13 @@ impl Card {
         Ok(taken)
     }
 
+    /// How many bytes all of its buffers have.
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> u64 {
+        let free = &self.counts().free;
+        free.bytes + free.lent
+    }
+
     /// How long the passes of work that is done took.
     fn reads_the_stamps(&self, stamped: &[(Lent, Vec<u64>)]) {
         let one = f64::from(self.queue.get_timestamp_period());
@@ -738,6 +872,10 @@ impl Card {
 
     /// Forgets the work that waits. Whoever asks what one of its passes says hears that it is gone.
     fn forget(&self) {
+        // Some of it was to fill these.
+        let gone = self.standing().all();
+        self.standing.clear_poison();
+        drop(gone);
         let gone = std::mem::take(&mut *self.waiting());
         self.waiting.clear_poison();
         drop(gone);
@@ -807,11 +945,20 @@ impl Card {
     }
 }
 
+/// Why a card gave nothing back that was asked for nothing.
+fn why(error: Error) -> String {
+    match error {
+        Error::Lost(why) => why,
+        error => unreachable!("{error:?}, where nothing is asked for"),
+    }
+}
+
 impl Free {
-    /// Those that have to go where one more of this size is made: then no more bytes are free than are used.
-    fn too_many(&mut self, more: u64) -> VecDeque<(u64, wgpu::Buffer)> {
+    /// Those that have to go where one more of this size is made: then no more bytes are free than are used. So many of these are
+    /// only kept and do not count.
+    fn too_many(&mut self, more: u64, kept: u64) -> VecDeque<(u64, wgpu::Buffer)> {
         let mut gone = VecDeque::new();
-        while self.bytes > self.lent + more {
+        while self.bytes + kept > self.lent + more {
             let Some(oldest) = self.buffers.pop_front() else {
                 break;
             };
@@ -842,28 +989,29 @@ fn read<T>((bytes, from): (u64, &wgpu::Buffer), take: impl FnOnce(&[[u8; 4]]) ->
 }
 
 /// Writes these there, each as a word.
-fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> [u8; 4], mut there: wgpu::WriteOnly<'_, [u8]>) {
+fn copy<T>(
+    of: impl ExactSizeIterator<Item = T>,
+    word: impl Fn(T) -> [u8; 4],
+    mut there: wgpu::WriteOnly<'_, [u8]>,
+) {
     const AT_ONCE: usize = 1 << 10;
     let mut words = [[0; 4]; AT_ONCE];
-    for (k, some) in of.chunks(AT_ONCE).enumerate() {
-        for (word_there, &x) in words.iter_mut().zip(some) {
-            *word_there = word(x);
-        }
-        let first = 4 * AT_ONCE * k;
-        let bytes = words[..some.len()].as_flattened();
+    let all = of.len();
+    let mut of = of.map(word);
+    for first in (0..all).step_by(AT_ONCE) {
+        let some = &mut words[..AT_ONCE.min(all - first)];
+        some.iter_mut()
+            .zip(&mut of)
+            .for_each(|(there, word)| *there = word);
+        let bytes = some.as_flattened();
         there
-            .slice(first..first + bytes.len())
+            .slice(4 * first..4 * first + bytes.len())
             .copy_from_slice(bytes);
     }
 }
 
-/// The values of these words.
-pub(crate) fn lanes_of(kind: Kind, words: &[[u8; 4]]) -> Lanes {
-    Lanes::from_bits(kind, words.iter().map(|&word| u32::from_le_bytes(word)))
-}
-
 /// The texels that these lanes are.
-pub(crate) fn texels_of(lanes: Lanes) -> Texels {
+fn texels_of(lanes: Lanes) -> Texels {
     match lanes {
         Lanes::Int(texels) => Texels::Int(texels),
         Lanes::Float(texels) => Texels::Float(texels),
@@ -879,8 +1027,9 @@ pub(crate) struct Words {
 }
 
 impl Words {
-    pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
-        self.there.is_on(card)
+    /// Whether they lie on this device and are not gone.
+    pub(crate) fn are_on(&self, card: &Arc<Card>) -> bool {
+        self.there.is_on(card) && !self.are_gone()
     }
 
     /// Whether they went with the device, or never came as it found no memory.
@@ -899,7 +1048,34 @@ impl Words {
     }
 }
 
-/// Texels that lie on the device: some of the words that a pass gives.
+/// How the numbers of a raster lie in words, one word for each texel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lay {
+    /// In all 32 bits.
+    Whole,
+    /// In binary16, in the lower half or in the upper one.
+    Low,
+    High,
+}
+
+impl Lay {
+    /// The first or the second one of two in a word.
+    pub(crate) const HALVES: [Lay; 2] = [Lay::Low, Lay::High];
+
+    /// The values of this type that lie so in these words.
+    pub(crate) fn texels(self, kind: Kind, words: &[[u8; 4]]) -> Texels {
+        match self {
+            Lay::Whole => {
+                let bits = words.iter().map(|&word| u32::from_le_bytes(word));
+                texels_of(Lanes::from_bits(kind, bits))
+            }
+            Lay::Low => Texels::Float(widened_in(words, 0)),
+            Lay::High => Texels::Float(widened_in(words, 2)),
+        }
+    }
+}
+
+/// Texels that lie on the device, in some of the words that a pass gives.
 #[derive(Debug)]
 pub(crate) struct OnTheCard {
     pub(crate) card: Arc<Card>,
@@ -907,28 +1083,74 @@ pub(crate) struct OnTheCard {
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,
+    pub(crate) lay: Lay,
+    /// The same in all 32 bits, once a shader has asked for that.
+    pub(crate) whole: OnceLock<Arc<OnTheCard>>,
 }
 
 impl OnTheCard {
+    pub(crate) fn new(
+        card: &Arc<Card>,
+        result: &Arc<Words>,
+        first: usize,
+        len: usize,
+        (kind, lay): (Kind, Lay),
+    ) -> OnTheCard {
+        OnTheCard {
+            card: Arc::clone(card),
+            result: Arc::clone(result),
+            first,
+            len,
+            kind,
+            lay,
+            whole: OnceLock::new(),
+        }
+    }
+
     /// Whether they lie on this device.
     pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
         Arc::ptr_eq(&self.card, card)
     }
 
+    /// Whether they lie in the same words.
+    pub(crate) fn shares_words(&self, other: &OnTheCard) -> bool {
+        let words = |of: &OnTheCard| (Arc::as_ptr(&of.result), of.first, of.len);
+        words(self) == words(other)
+    }
+
+    /// Those of these that lie in words of their own, and for each of these which of them has its words.
+    fn apart<'t>(all: &[&'t OnTheCard]) -> (Vec<&'t OnTheCard>, Vec<usize>) {
+        let mut apart: Vec<&OnTheCard> = Vec::new();
+        let places = all.iter().map(|of| {
+            let known = apart.iter().position(|other| of.shares_words(other));
+            known.unwrap_or_else(|| {
+                apart.push(of);
+                apart.len() - 1
+            })
+        });
+        let places = places.collect();
+        (apart, places)
+    }
+
     /// All of these, which lie on this card.
     fn read(card: &Arc<Card>, all: &[&OnTheCard]) -> Result<Vec<Texels>, String> {
+        let (apart, places) = OnTheCard::apart(all);
         let read = card.ask(|| {
-            let from = all
+            let from = apart
                 .iter()
                 .map(|of| Ok((of.result.buffer()?, of.first, of.len)));
             let from: Vec<_> = from.collect::<Result<_, _>>()?;
             card.answer(&from, |mut words| {
-                let texels = all.iter().map(|of| {
+                let apart = apart.iter().map(|of| {
                     let (these, others) = words.split_at(of.len);
                     words = others;
-                    texels_of(lanes_of(of.kind, these))
+                    these
                 });
-                texels.collect()
+                let apart: Vec<_> = apart.collect();
+                let texels = all.iter().zip(&places);
+                texels
+                    .map(|(of, &place)| of.lay.texels(of.kind, apart[place]))
+                    .collect()
             })
         });
         read.map_err(|error| match error {
@@ -956,7 +1178,8 @@ impl There for OnTheCard {
     fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
         let these = all.iter().map(|of| of.as_any().downcast_ref::<OnTheCard>());
         let these: Vec<&OnTheCard> = these.flatten().filter(|of| of.is_on(&self.card)).collect();
-        let bytes: u64 = these.iter().map(|of| 4 * of.len as u64).sum();
+        let (apart, _) = OnTheCard::apart(&these);
+        let bytes: u64 = apart.iter().map(|of| 4 * of.len as u64).sum();
         match these.len() == all.len() && bytes <= MOST_AT_ONCE {
             true => OnTheCard::read(&self.card, &these),
             false => all.iter().map(|of| of.read()).collect(),

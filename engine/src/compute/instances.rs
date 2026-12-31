@@ -25,6 +25,7 @@ use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
 use super::function::Applied;
 use super::lacking::Lacks;
+use super::late::{Arg, Late};
 use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
@@ -90,6 +91,8 @@ pub(super) struct Frame {
     columns: Vec<Option<Arc<Column>>>,
     /// The places of those, some of them more than once: a program has far more nodes than most ticks compute.
     filled: Vec<usize>,
+    /// For a node without one whose value a device computes that.
+    late: Notes<Arc<Late>>,
     /// For a node that is computed and has no value in some lanes, why (FAIL-01).
     lacks: Notes<Lacks>,
     /// For each call of a `defop` in it and each `for-each` that has begun, the instance it computes in.
@@ -193,6 +196,7 @@ impl Frame {
             outward: 0,
             columns: Vec::new(),
             filled: Vec::new(),
+            late: Notes::default(),
             lacks: Notes::default(),
             called: Notes::default(),
             begun: Notes::default(),
@@ -214,6 +218,7 @@ impl Frame {
         *self = Frame {
             columns: std::mem::take(&mut self.columns),
             filled: std::mem::take(&mut self.filled),
+            late: std::mem::take(&mut self.late),
             lacks: std::mem::take(&mut self.lacks),
             called: std::mem::take(&mut self.called),
             begun: std::mem::take(&mut self.begun),
@@ -231,6 +236,7 @@ impl Frame {
         for place in self.filled.drain(..) {
             self.columns[place] = None;
         }
+        self.late.0.clear();
         self.lacks.0.clear();
         self.called.0.clear();
         self.begun.0.clear();
@@ -326,7 +332,11 @@ impl Frame {
                 true => None,
                 false => self.lacks.get(node),
             };
-            (column.is_some() || lacks.is_some()).then_some((node, column.as_ref(), lacks))
+            let column = column.as_ref().or_else(|| match self.late.0.is_empty() {
+                true => None,
+                false => self.late.get(node).map(|late| late.column()),
+            });
+            (column.is_some() || lacks.is_some()).then_some((node, column, lacks))
         })
     }
 
@@ -370,13 +380,36 @@ impl Frame {
         self.name
     }
 
+    /// The column of a node of its code, if it has been computed in any lane. For one that comes late the CPU waits.
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
-        self.columns[node - self.base].as_deref()
+        match &self.columns[node - self.base] {
+            Some(column) => Some(column),
+            None => self.late.get(node).map(|late| &**late.column()),
+        }
+    }
+
+    /// The lanes in which a node of its code has been computed, if there are any.
+    pub(super) fn computed(&self, node: usize) -> Option<&[bool]> {
+        match &self.columns[node - self.base] {
+            Some(column) => Some(&column.active),
+            None => self.late.get(node).map(|_| &[true][..]),
+        }
+    }
+
+    /// The value of a node of its code for which the CPU would have to wait.
+    pub(super) fn late(&self, node: usize) -> Option<&Arc<Late>> {
+        self.late.get(node).filter(|late| late.waits())
+    }
+
+    /// This value of a node of its code comes late. It has one lane.
+    pub(super) fn comes_late(&mut self, node: usize, late: Arc<Late>) {
+        self.late.insert(node, late);
     }
 
     /// Nothing is computed any more for these nodes.
     pub(super) fn forget(&mut self, nodes: Range<usize>) {
         self.columns[nodes.start - self.base..nodes.end - self.base].fill(None);
+        self.late.0.retain(|(node, _)| !nodes.contains(node));
     }
 
     /// So many lanes, of which the new ones have computed nothing and see nothing yet.
@@ -391,6 +424,10 @@ impl Frame {
         grow(&mut self.branch, lanes);
         grow(&mut self.reader, lanes);
         grow(&mut self.slower, lanes);
+        for (node, late) in std::mem::take(&mut self.late).0 {
+            self.columns[node - self.base] = Some(Arc::clone(late.column()));
+            self.filled.push(node - self.base);
+        }
         for column in self.columns.iter_mut().flatten() {
             Arc::make_mut(column).grow(lanes);
         }
@@ -422,11 +459,15 @@ impl Frame {
 
     /// The column that a node of its code shares with another one.
     pub(super) fn shared(&self, node: usize) -> Option<&Arc<Column>> {
-        self.columns[node - self.base].as_ref()
+        let column = self.columns[node - self.base].as_ref();
+        column.or_else(|| self.late.get(node).map(|late| late.column()))
     }
 
     /// A node that has not been computed takes the column of another one.
     pub(super) fn share(&mut self, node: usize, column: Arc<Column>) {
+        if !self.late.0.is_empty() {
+            self.late.remove(node);
+        }
         self.columns[node - self.base] = Some(column);
         self.filled.push(node - self.base);
     }
@@ -696,16 +737,20 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The values of these arguments of a call, in its lanes.
-    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Arc<Column>> {
+    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Arg> {
+        let frame = &self.frames[&instance];
         let given = args.iter().map(|&arg| match self.default(arg, active) {
             Some(default) => default.into(),
-            None => match self.frames[&instance].shared(arg) {
-                Some(column) => Column::in_lanes(column, active),
-                // That of a parameter `_` needs no value.
-                None => {
-                    let nothing = Data::Unit(vec![(); active.len()]);
-                    Column::new(nothing, active.clone()).into()
-                }
+            None => match (frame.late(arg), &active[..]) {
+                (Some(late), [true]) => Arg::Late(Arc::clone(late)),
+                _ => match frame.shared(arg) {
+                    Some(column) => Column::in_lanes(column, active).into(),
+                    // That of a parameter `_` needs no value.
+                    None => {
+                        let nothing = Data::Unit(vec![(); active.len()]);
+                        Column::new(nothing, active.clone()).into()
+                    }
+                },
             },
         });
         given.collect()
@@ -717,7 +762,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Callee,
-        given: Vec<impl Into<Arc<Column>>>,
+        given: Vec<impl Into<Arg>>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
         let callee = match self.called(at) {
@@ -760,7 +805,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn give(
         &mut self,
         callee: usize,
-        given: Vec<impl Into<Arc<Column>>>,
+        given: Vec<impl Into<Arg>>,
     ) -> Result<(), &'static str> {
         let params = self.params(self.frames[&callee].base).into_owned();
         let is_stateless = self.frames[&callee].stateless;
@@ -770,10 +815,25 @@ impl<'t> Walk<'t, '_, '_> {
             {
                 continue;
             }
-            let mut column: Arc<Column> = column.into();
+            let cell = self.scoped.cell_of(param).filter(|_| !is_stateless);
+            let mut column = match column.into() {
+                Arg::Now(column) => column,
+                // It shows what its cell holds after the tick, and that hangs on the numbers.
+                Arg::Late(late) if !is_stateless && self.shows_a_cell((callee, param)) => {
+                    Arc::clone(late.column())
+                }
+                Arg::Late(late) => {
+                    if let Some(name) = cell {
+                        self.written_late.push(((callee, name), Arc::clone(&late)));
+                    }
+                    let frame = self.frames.get_mut(&callee).expect("it computes");
+                    frame.comes_late(param, late);
+                    continue;
+                }
+            };
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
-            if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
+            if let Some(name) = cell {
                 column = self.shows((callee, param), column);
                 self.write((callee, name), Arc::clone(&column));
             }

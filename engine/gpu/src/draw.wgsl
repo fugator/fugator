@@ -296,7 +296,10 @@ var<private> further: u32;
 // The bits that the target has in this texel, of this of all its parts.
 fn before(part: u32, lane: u32) -> u32 {
   let at = given[12] + 2u * (part + further);
-  return given[given[at] + lane * given[at + 1u]];
+  let word = given[at] + lane * given[at + 1u];
+  if given[at + 1u] == 0u { return given[word]; }
+  if further == 0u { return raster0[word]; }
+  return raster1[word];
 }
 
 // A number that is not finite no step here computes with: the CPU draws then.
@@ -307,6 +310,14 @@ fn finite(bits: u32) -> f32 {
 
 fn number_before(part: u32, lane: u32) -> f32 { return finite(before(part, lane)); }
 
+// The same for a channel of a colour. One that all texels have alike stands by itself, of others two share a word, where this
+// one begins at that bit.
+fn half_before(part: u32, lane: u32, bit: u32) -> f32 {
+  let bits = before(part, lane);
+  let is_alike = given[given[12] + 2u * (part + further) + 1u] == 0u;
+  return finite(select(select(low_half(bits), high_half(bits), bit != 0u), bits, is_alike));
+}
+
 // The bits of a number of the target, as its raster holds them.
 fn number_after(x: f32) -> u32 {
   let bits = bitcast<u32>(rounded(x));
@@ -314,10 +325,10 @@ fn number_after(x: f32) -> u32 {
   return bits;
 }
 
-fn part_of_a_color(x: f32) -> u32 {
-  let held = half(rounded(x));
-  if beyond(held) { atomicStore(&said[0], 1u); }
-  return bitcast<u32>(held);
+fn two_of_a_color(x: vec2f) -> u32 {
+  let two = narrowed(bitcast<u32>(rounded(x.x))) | (narrowed(bitcast<u32>(rounded(x.y))) << 16u);
+  if is_one_beyond(two) { atomicStore(&said[0], 1u); }
+  return two;
 }
 
 // How deep the probes of the texel are.
@@ -411,7 +422,7 @@ fn compute(
     while next < end { next = nearer_shape(next, end, texel, middle); }
     var least = depths[0];
     for (var n = 1u; n < 16u; n++) { least = min(least, depths[n]); }
-    result[PARTS * lanes + lane] = bitcast<u32>(least);
+    result[PLANES * lanes + lane] = bitcast<u32>(least);
     give(lane, lanes);
     if is_lost { atomicStore(&said[0], 1u); }
     return;

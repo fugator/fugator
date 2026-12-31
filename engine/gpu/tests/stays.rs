@@ -292,7 +292,7 @@ fn travelled(gpu: &mut Gpu, body: &str, sides: [u32; 2]) -> Travelled {
 fn only_what_the_cpu_needs_travels() {
     let [width, height] = [96, 64];
     let texels = u64::from(width * height * 4);
-    // How many rasters of one number for each texel come back.
+    // How many words for each texel come back: one for a number.
     let bodies = [
         ("(* 2.0 (+ (* 2.0 (+ r 1.0)) r))", 1),
         (
@@ -307,12 +307,12 @@ fn only_what_the_cpu_needs_travels() {
             "(let [v (generate (rel 1.0) (fn [p] (vec3 (texel r p.px) h h)))] v.x)",
             1,
         ),
-        // The four channels of a colour, rounded there.
+        // The four channels of a colour, rounded there to binary16: two in a word.
         (
             "(let [c (generate (rel 1.0) (fn [p] (rgb (texel r p.px) h 0.3)))
                    d (generate (rel 1.0) (fn [p] (* 0.7 (sample c p.uv))))]
                (* 0.3 (+ c d)))",
-            4,
+            2,
         ),
     ];
     for mut gpu in gpus() {
@@ -329,12 +329,47 @@ fn only_what_the_cpu_needs_travels() {
     }
 }
 
+/// SWAP-64, GPU-09: a swap that gives a raster in a cell another size brings it back once, as the CPU converts it; one that
+/// leaves the size as it is brings nothing back.
+#[test]
+fn only_what_gets_another_size_comes_back_at_a_swap() {
+    let version = |size: &str, by: &str| {
+        format!(
+            "(let [r (generate {size} (fn [p] p.uv.x))
+                   s (generate {size} (fn [p] (+ {by} (texel (prev s r) p.px))))]
+               (count [s]))"
+        )
+    };
+    let texels = 96 * 64 * 4;
+    for (size, back) in [("(pixels 96 64)", 0), ("(pixels 80 90)", texels)] {
+        let [before, after] = [version("(pixels 96 64)", "0.5"), version(size, "0.25")];
+        let text = format!("{before}\n;; === swap 3\n{after}");
+        for mut gpu in gpus() {
+            let [.., all, one_more] = [2, 3, 4, 5].map(|ticks| {
+                let begun = gpu.travelled().down;
+                let recording = Recording::of_block(&text, ticks);
+                let outcome = run_on(&Program::new(&text), &recording, &mut gpu);
+                let ends = matches!(outcome, Outcome::Values { .. });
+                assert!(ends, "{text}: {outcome:?}");
+                gpu.travelled().down - begun
+            });
+            let rest = all.checked_sub(back);
+            assert!(
+                rest.is_some_and(|rest| rest < 1024),
+                "{size}: {all} bytes come back"
+            );
+            assert!(one_more - all < 1024, "{size}: again {one_more}");
+        }
+    }
+}
+
 /// GPU-09, NUM-22: a number that is not finite in a raster stops nothing, whether the CPU reads that raster or not, and what
 /// a cell takes of it (FINITE-08) it takes on the GPU: nothing comes back for it.
 #[test]
 fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
     let raster = "(generate (rel 1.0) (fn [p] (/ 1.0 (- h (float p.px.x)))))";
-    // How many rasters of one number for each texel come back.
+    let color = "(generate (rel 1.0) (fn [p] (rgba p.uv.x 0.25 0.5 (/ 1.0 (- h (float p.px.x))))))";
+    // How many words for each texel come back: one for a number, and one for two channels of a colour.
     let bodies = [
         (format!("(size-of {raster})"), 0),
         (format!("(let [s {raster}] (count [s s]))"), 0),
@@ -352,6 +387,11 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
             format!("(let [r {raster} s (+ (* 0.5 (prev s r)) r)] s)"),
             1,
         ),
+        (
+            format!("(let [c {color} s (+ (* 0.5 (prev s c)) c)] (size-of s))"),
+            0,
+        ),
+        (format!("(let [c {color} s (+ (* 0.5 (prev s c)) c)] s)"), 2),
     ];
     let ticks = 7;
     for (body, back) in bodies {
@@ -419,8 +459,8 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
 /// wait for the end of the tick.
 #[test]
 fn much_that_goes_up_does_not_wait() {
-    let sum = (0..6).fold("r".to_string(), |sum, k| format!("(+ f{k} (* 0.5 {sum}))"));
-    let fills = (0..6).map(|k| format!("f{k} (fill (rel 1.0) (+ h {k}.0))"));
+    let sum = (0..10).fold("r".to_string(), |sum, k| format!("(+ f{k} (* 0.5 {sum}))"));
+    let fills = (0..10).map(|k| format!("f{k} (fill (rel 1.0) (+ h {k}.0))"));
     let fills: Vec<String> = fills.collect();
     let text = format!(
         "(let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x))) {}] {sum})",

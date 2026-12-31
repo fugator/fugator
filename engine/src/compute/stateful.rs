@@ -133,7 +133,7 @@ impl Walk<'_, '_, '_> {
                     active = there.map(|(&on, why)| on && why.is_none()).collect();
                 }
                 // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
-                let value = self.in_its_format(at, Column::new(value, active.clone()))?;
+                let value = self.in_its_format(at, Column::new(value, active.clone()));
                 (value.data.clone(), value.data)
             }
             Stateful::Debounce => self.compute_debounce(at, before, &ran, &given, &active)?,

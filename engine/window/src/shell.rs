@@ -35,6 +35,7 @@ use crate::performer::{Call, News, Parts, Performer};
 use crate::projector::{Projector, Screen, rate_of};
 use crate::start::{Start, is_program};
 use crate::text::Text;
+use crate::versions::STANDS;
 use crate::{fonts, keys, report, texts, touch};
 
 /// How large the window is at first, in points.
@@ -268,8 +269,9 @@ impl Shell {
                 .to_string_lossy(),
         };
         let mut desk = Desk::new(name.into_owned(), call.size);
-        if call.follow.is_some() {
-            desk.follows();
+        match call.follow {
+            Some(_) => desk.follows(),
+            None => desk.keeps_versions(&call.program, STANDS),
         }
         desk.is_in(call.mode);
         desk.keeps_places_in(beside(&call.program));
@@ -386,6 +388,7 @@ impl Shell {
         let (mut leaves, mut closes) = (false, Vec::new());
         if let Some(Stage { desk, performer }) = &mut self.stage {
             performer.is_watched(desk.watches());
+            performer.is_learning(desk.is_learning());
             // One sees on a projector what one drags here.
             self.beamers.throw(desk, performer);
             for of in asked {
@@ -592,7 +595,13 @@ impl Shell {
                     Key::Named(NamedKey::Escape) => is_whole && word.is_none(),
                     _ => false,
                 };
-                !is_for_the_window && (performer.is_struck(stroke) || word.is_some())
+                let is_taken =
+                    !is_for_the_window && (performer.is_struck(stroke) || word.is_some());
+                // Whatever the program does with this one, the window hears it no more.
+                if is_taken && event.logical_key == Key::Named(NamedKey::Escape) {
+                    desk.waits_no_more();
+                }
+                is_taken
             }
             _ => false,
         }

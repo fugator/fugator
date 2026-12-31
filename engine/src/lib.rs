@@ -71,6 +71,7 @@ pub mod keys;
 mod last;
 mod late;
 pub mod leaf;
+pub mod learn;
 pub mod lettering;
 mod level;
 pub mod lexed;
@@ -129,6 +130,7 @@ pub mod touch;
 pub mod typeface;
 pub mod unfinished;
 mod unicode;
+pub mod versions;
 pub mod wall;
 mod zone;
 
@@ -661,7 +663,7 @@ pub fn run_on(
     recording: &Recording,
     device: &mut (dyn kernel::Device + 'static),
 ) -> Outcome {
-    run_with(program, recording, By::Device(device))
+    run_with(program, recording, By::of(Some(device)))
 }
 
 fn run_with(program: &Program<'_>, recording: &Recording, by: By<'_>) -> Outcome {

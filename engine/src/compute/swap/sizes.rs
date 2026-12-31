@@ -12,7 +12,7 @@ use super::{Key, NEW, OLD, Pair, Side, Swap, active};
 use crate::check::shown_behind;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::kernel::fields_of;
-use crate::compute::resized::{Sizes, Unread};
+use crate::compute::resized::{Anew, Sizes, Unread};
 use crate::part::FAULT;
 use crate::scope::{Role, Target};
 
@@ -243,7 +243,7 @@ impl<'v> Swap<'v, '_> {
                 lane: of.lane,
                 raster: of.raster.identity(),
                 sizes: Arc::clone(sizes),
-                anew: None,
+                anew: Anew::default(),
             };
             self.to.unread.entry(at).or_default().push(unread);
         }

@@ -113,6 +113,29 @@ pub(super) fn hunks(before: &str, after: &str) -> Vec<Hunk> {
     hunks
 }
 
+/// A line that stands only in one of two texts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Other {
+    /// It goes with the text before.
+    Gone(String),
+    /// It comes with the other one.
+    New(String),
+}
+
+/// The lines that are other ones in a text than in the one before, from above, those that go before those that come.
+pub fn others(before: &str, after: &str) -> Vec<Other> {
+    let [old, new] = [before, after].map(|of| of.lines().collect::<Vec<&str>>());
+    let ends = [(old.len(), new.len())];
+    let (mut others, mut last) = (Vec::new(), (0, 0));
+    for (a, b) in kept(&old, &new).into_iter().chain(ends) {
+        let of = |line: &&str| line.to_string();
+        others.extend(old[last.0..a].iter().map(of).map(Other::Gone));
+        others.extend(new[last.1..b].iter().map(of).map(Other::New));
+        last = (a + 1, b + 1);
+    }
+    others
+}
+
 /// What one has made of a piece of a text.
 struct Piece<'t> {
     was: Range<usize>,

@@ -12,6 +12,7 @@ use egui_tiles::{
 pub enum Area {
     Graph,
     Text,
+    Versions,
     Picture,
     Mapping,
     Controls,
@@ -20,9 +21,10 @@ pub enum Area {
 }
 
 impl Area {
-    pub const ALL: [Area; 7] = [
+    pub const ALL: [Area; 8] = [
         Area::Graph,
         Area::Text,
+        Area::Versions,
         Area::Picture,
         Area::Mapping,
         Area::Controls,
@@ -35,6 +37,7 @@ impl Area {
         match self {
             Area::Graph => "graph",
             Area::Text => "text",
+            Area::Versions => "versions",
             Area::Picture => "picture",
             Area::Mapping => "mapping",
             Area::Controls => "controls",
@@ -60,9 +63,9 @@ pub struct Areas {
 
 impl Areas {
     /// The areas as this text says it, which `text` gave; none where it does not say it of each one. Only the graph, the
-    /// text of the program, the mapping, the cues and the log may be missing, which a window before this one did not have:
-    /// the graph comes beside the others, the text under a tab behind the graph, the mapping under one behind the picture,
-    /// and the cues and the log under one behind the Controls.
+    /// text of the program, the mapping, the cues, the log and the versions may be missing, which a window before this one did
+    /// not have: the graph comes beside the others, the text under a tab behind the graph, the mapping under one behind the
+    /// picture, and the cues, the log and the versions under one behind the Controls.
     pub fn read(text: &str) -> Option<Areas> {
         let text = text.replace('(', " ( ").replace(')', " ) ");
         let mut words = text.split_whitespace();
@@ -86,6 +89,9 @@ impl Areas {
         }
         if tiles.find_pane(&Area::Log).is_none() {
             behind(&mut tiles, Area::Controls, Area::Log);
+        }
+        if tiles.find_pane(&Area::Versions).is_none() {
+            behind(&mut tiles, Area::Controls, Area::Versions);
         }
         let is_once = |area: &Area| {
             let there = |of: &&Tile<Area>| matches!(of, Tile::Pane(there) if there == area);
@@ -162,7 +168,9 @@ impl Areas {
 }
 
 /// As a window begins (ADR-0155 sentence 1): the graph with the text below it, and beside them the picture with the
-/// Controls, the mapping under a tab behind the picture, and the cues and the log under one behind the Controls.
+/// Controls, the mapping under a tab behind the picture, and the cues, the log and the versions under one behind the
+/// Controls. Not behind the text, which is alone: what one drags to an edge of areas that lie over each other goes under
+/// the tab of the one in front, and there it would be gone as soon as one looks at the versions.
 fn at_first() -> Tree<Area> {
     let mut tiles = Tiles::default();
     let [left, right] = [[Area::Graph, Area::Text], [Area::Picture, Area::Controls]].map(|of| {
@@ -177,6 +185,7 @@ fn at_first() -> Tree<Area> {
     let root = beside(&mut tiles, left, right);
     behind(&mut tiles, Area::Controls, Area::Cues);
     behind(&mut tiles, Area::Controls, Area::Log);
+    behind(&mut tiles, Area::Controls, Area::Versions);
     Tree::new(id(), root, tiles)
 }
 

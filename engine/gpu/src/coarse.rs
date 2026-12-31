@@ -181,9 +181,9 @@ fn compute(@builtin(global_invocation_id) id: vec3u) {{
         let shader = lanes(of);
         let others = BY.map(|by| off_by(by, &shader));
         for shader in others.into_iter().chain([shader]) {
-            let numbers = gpu.numbers(shader, &given, cases.len());
+            let numbers = gpu.words(shader.into(), &given, cases.len()).unwrap();
             for ([a, b, due], number) in cases.iter().zip(numbers) {
-                assert_eq!(number.to_bits(), due.to_bits(), "{of} of {a:e} and {b:e}");
+                assert_eq!(number, due.to_bits(), "{of} of {a:e} and {b:e}");
             }
         }
     }

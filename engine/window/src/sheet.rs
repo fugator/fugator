@@ -30,7 +30,7 @@ use egui::{
     StrokeKind, Ui, Vec2,
 };
 use fugator::cost::{Costs, Gathered};
-use fugator::edit::{Change, Refusal};
+use fugator::edit::{Change, Refusal, turned_by};
 use fugator::graph::costs_in_a_line;
 use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
 use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK, WRONG};
@@ -1107,6 +1107,32 @@ impl Sheet {
         });
         self.stays_for(stays);
         self.lays_out();
+    }
+
+    /// Writes into the text which control of a MIDI device moves a Control, or that none does. One can have that back like
+    /// any other gesture, and the error says why it is none.
+    pub fn is_turned_by(&mut self, control: &str, number: Option<u8>) -> Result<(), String> {
+        let (project, version) = self.written.shown().ok_or("there is no program")?;
+        let change = turned_by(project.text(), control, number);
+        let mut change = change.map_err(|why| why.to_string())?;
+        let is_drawn = matches!(&self.drawn, Some(Ok(drawn)) if drawn.version == version);
+        if is_drawn && self.coming.is_none() {
+            self.refused = None;
+            self.changes(Ok(change), None);
+            return self.refused.take().map_or(Ok(()), Err);
+        }
+        if change.splices.is_empty() {
+            return Ok(());
+        }
+        // Nobody sees the graph, or it is about to be that of this text: it is laid out as that of a program from elsewhere.
+        let text = self.written.changes(&mut change, None)?;
+        self.can_have_back(Back {
+            places: self.places.clone(),
+            stays: None,
+            text: Some((text, self.open.clone())),
+        });
+        self.is_another();
+        Ok(())
     }
 
     /// What one looks at stays where it is when the text becomes another one: this, or the node in the middle.

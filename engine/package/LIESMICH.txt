@@ -18,6 +18,12 @@ SPIELEN
   lässt sich an seinem Reiter an eine andere Stelle ziehen.
   „programs“ unten rechts führt zur ersten Seite zurück.
 
+EIN MIDI-PULT
+  Neben einem Regler im Fenster steht „MIDI“, wenn er stufenlos von einer Zahl zu einer anderen geht; bei ganzen Zahlen
+  und bei einer Auswahl steht dort nichts. Auf „MIDI“ klicken und am Pult einen Knopf drehen oder schieben: Von da an
+  bewegt er den Regler im Fenster, und daneben steht seine Nummer. Fugator schreibt das als eine Zeile in das Programm.
+  „×“ daneben nimmt es wieder weg.
+
 AUF EINEN KÖRPER PROJIZIEREN
   Hinter dem Bild liegt der Reiter „mapping“. „+ surface“ legt eine Fläche an. In „the picture“ sagt man, welchen Teil
   des Bildes sie zeigt, in „the wall“ zieht man ihre Ecken dorthin, wo sie liegen soll. Unten bei
@@ -45,6 +51,13 @@ FILME, FOTOS UND TON
   6-film.fuga ihren Namen eintragen. Gelesen werden Filme als MP4 oder MOV mit H.264 und als MOV mit HAP, Fotos als
   PNG, JPEG und WebP, Ton als WAV, FLAC, MP3, OGG und M4A. Viele Handys filmen in HEVC (H.265): Das muss man vorher in
   H.264 umwandeln. Kann eine Datei nicht gelesen werden, steht unten im Fenster, warum.
+
+FRÜHERE FASSUNGEN
+  Fugator hebt von selbst auf, was ein Programm vorher war: jede Fassung, die mindestens drei Sekunden lief, sobald eine
+  andere an ihre Stelle tritt. Hinter den Reglern liegt der Reiter „versions“ mit einem Bild von jeder. Auf eines klicken:
+  Darunter steht, welche Zeilen anders wären, und „go back to it“ holt die Fassung zurück. Was bis dahin da stand, liegt
+  dann ebenso dort, es geht also nichts verloren. Die Fassungen liegen im Ordner .fugator/versions neben dem Programm, je
+  eine in einem Ordner mit ihren Dateien und dem Bild.
 
 EIGENE PROGRAMME
   Einen Ordner neben Fugator.exe anlegen und darin sammeln: Was dort liegt, steht auf der ersten Seite. Am einfachsten

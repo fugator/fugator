@@ -61,7 +61,7 @@ pub(super) enum Type<'t> {
 type Payload<'t> = (usize, Vec<Data>, &'t [Declared]);
 
 impl<'t> Type<'t> {
-    fn one_of(these: &'t [Declared], k: usize) -> Type<'t> {
+    pub(super) fn one_of(these: &'t [Declared], k: usize) -> Type<'t> {
         these.get(k).map_or(Type::Unknown, Type::Of)
     }
 
@@ -395,9 +395,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
     /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
+        let first = self.rasters.len();
         let shape = Arc::new(self.shape_of_a_raster(&raster)?);
+        self.wholes.push(first..self.rasters.len());
         self.images.push(Image { raster, shape });
         Ok(self.images.len() - 1)
+    }
+
+    /// The shape of numbers that one pass has given, which need not be in the format of a raster.
+    pub(super) fn shape_of_a_whole(&mut self, of: &Data) -> Result<Shape, &'static str> {
+        let first = self.rasters.len();
+        let shape = self.shape_of(of, Type::Unknown)?;
+        self.wholes.push(first..self.rasters.len());
+        Ok(shape)
     }
 
     fn shape_of_a_raster(&mut self, raster: &Raster) -> Result<Shape, &'static str> {
@@ -416,7 +426,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Data::Record(of) => {
                 let fields = 0..raster.texels().fields().len();
                 let fields = fields.map(|k| self.shape_of_a_raster(&raster.part(k)));
-                Shape::Record(Arc::clone(of.names()), fields.collect::<Result<_, _>>()?)
+                let fields = fields.collect::<Result<Vec<_>, _>>()?;
+                if let [
+                    Shape::Value(r),
+                    Shape::Value(g),
+                    Shape::Value(b),
+                    Shape::Value(a),
+                ] = fields[..]
+                    && *of.names() == Vector::COLOR.names()
+                {
+                    self.colors.push([r, g, b, a]);
+                }
+                Shape::Record(Arc::clone(of.names()), fields)
             }
             texels => {
                 let (names, cases) = texels
@@ -466,15 +487,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The element of this shape at this place, which a list has or not.
     pub(super) fn element_at(&mut self, of: &Shape, place: usize) -> Result<Held, &'static str> {
         let row = self.push(Step::Literal(Scalar::Int(0)))?;
+        self.element_in(of, &[place, row])
+    }
+
+    /// The same for one that lies in several rows, at this place in each direction.
+    pub(super) fn element_in(&mut self, of: &Shape, at: &[usize]) -> Result<Held, &'static str> {
         self.read_by(of, &mut |builder, raster| {
-            builder.push(in_a_row(raster, place, row))
+            builder.push(at_a_place(raster, at))
         })
     }
 
     /// The number that stands at this place in a raster of one row.
     pub(super) fn number_at(&mut self, raster: usize, place: usize) -> Result<usize, &'static str> {
         let row = self.push(Step::Literal(Scalar::Int(0)))?;
-        self.push(in_a_row(raster, place, row))
+        self.push(at_a_place(raster, &[place, row]))
     }
 
     /// The element of this shape at the place of the texel.
@@ -562,7 +588,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The types of the fields of a record or a pair of this type.
-    fn types_of_fields(&self, of: Type<'t>) -> &'t [Declared] {
+    pub(super) fn types_of_fields(&self, of: Type<'t>) -> &'t [Declared] {
         match of {
             Type::Of(&Declared::Named(of)) => match &self.walk.scoped.types[of].parts {
                 Parts::Record(fields) => fields,
@@ -824,12 +850,12 @@ pub(super) fn numbers_of(cases: &[usize]) -> Data {
     Data::Int(numbers.collect())
 }
 
-fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
+fn at_a_place(raster: usize, at: &[usize]) -> Step {
     Step::Read(Read {
         raster,
         chosen: None,
         edge: Edge::Zero,
-        at: [place, row].map(|step| (step, false)).to_vec(),
+        at: at.iter().map(|&step| (step, false)).collect(),
     })
 }
 

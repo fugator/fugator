@@ -22,6 +22,8 @@ use fugator::project::{File, Project};
 
 #[path = "room/cameras.rs"]
 mod cameras;
+#[path = "room/learning.rs"]
+mod learning;
 #[path = "room/midi.rs"]
 mod midi;
 

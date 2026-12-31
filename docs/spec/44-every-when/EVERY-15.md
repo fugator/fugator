@@ -189,3 +189,18 @@ Liest die Bedingung dort `t` selbst, gibt es ihn:
              ((C v) (to (A) :when (reset-when (= t 2) (= v 9)))))
       ((A) 0) ((C v) v))))
 ```
+
+Ohne `states` und Muster ist es ebenso: Blickt die Bedingung mit `prev` auf einen Namen, den der Körper bindet, liest sie dessen Zelle und nicht seinen Wert, und es gibt keinen Hinweis, auch wo dieser Wert `t` liest. Auf einen Namen von außerhalb gibt es ihn auch mit `prev`:
+
+```fuga clean value=1,2,2,4
+(let [t (+ (prev t 0) 1)]
+  (every-when (= (mod t 2) 0)
+    (let [c (= t 3)]
+      (reset-when (prev c false) t))))
+```
+
+```fuga finding=W-HINWEIS-14@3 value=1,2,2,4
+(let [t (+ (prev t 0) 1)]
+  (every-when (= (mod t 2) 0)
+    (reset-when (= (prev t 0) 2) t)))
+```
