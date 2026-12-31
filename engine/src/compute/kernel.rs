@@ -1384,7 +1384,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// it calls.
     fn before(&self, at: At) -> Vec<At> {
         let (body, node) = at;
-        if self.is_of_the_time_alone(node) {
+        if self.is_of_the_time_alone(at).is_some() {
             return Vec::new();
         }
         let here = |nodes: &[usize]| -> Vec<At> { nodes.iter().map(|&k| (body, k)).collect() };
@@ -1674,7 +1674,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             self.asked.get_mut().moves.push((node, is_slower));
             self.walk.beside().note_what_moves(node, is_slower);
         }
-        if self.is_of_the_time_alone(node) {
+        if let Some(node) = self.is_of_the_time_alone(at) {
             return self.of_the_time(node).map(Some);
         }
         if typed.uncovered.contains(&node) {

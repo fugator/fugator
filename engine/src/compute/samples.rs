@@ -29,6 +29,7 @@ use super::medium::{Reads, duration, time_of};
 use super::pooled::{After, Elements, Notes, OUTSIDE_ALL, State, Wrote};
 use super::renew::OUTERMOST;
 use super::small::{Code, Small, bits_of, go, kind_of, scalar, small_of};
+use super::stateful::covered;
 use super::unrolled::{Keyed, MOST_ITEMS};
 use super::{Task, Walk};
 use crate::check::{Typed, Unfinished};
@@ -42,7 +43,7 @@ use crate::op::Op;
 use crate::port::Turn;
 use crate::read::Tree;
 use crate::scope::{Role, Scoped};
-use crate::time::Moment;
+use crate::time::{self, Moment};
 use crate::{Effect, Value};
 
 /// For fewer samples no kernel is made or taken up.
@@ -99,8 +100,94 @@ pub(super) enum Feed {
     Salts(u32),
     /// What the walk has computed for this node, which reads nothing but the time ([`super::ahead`]).
     OfTheTime(usize),
+    /// The same for one that reads nothing but the length of the tick.
+    OfTheLength(usize),
     /// Whether the walk asks for what this expression gives.
     IsAsked(usize),
+    /// The word of this number of `tick-dt`, the lowest first.
+    Length(usize),
+    /// `tick-dt` in seconds.
+    Seconds,
+    /// How much of the way a `smooth` goes that takes so many seconds: the bits of these.
+    Covers(u32),
+}
+
+impl Feed {
+    /// Whether it is the same in the next tick if that is as long.
+    fn hangs_on_the_length(self) -> bool {
+        matches!(
+            self,
+            Feed::OfTheLength(_) | Feed::Length(_) | Feed::Seconds | Feed::Covers(_)
+        )
+    }
+}
+
+/// How long the ticks were that a row has seen, as far as what an `every-when` adds up asks for it.
+#[derive(Clone, Default)]
+pub(super) struct Lasted {
+    /// So long was each one since the last change of that.
+    length: Lapse,
+    /// What each `every-when` of the way had added up before that; none where there was no change yet.
+    so_far: Vec<AddedUp>,
+}
+
+/// How long the ticks were together in which an `every-when` was active since its last run, since its state began or, without
+/// these, since the row did; and how many there were and which were those two ticks, as the row said it then.
+#[derive(Clone, Copy, Default)]
+struct AddedUp {
+    all: Lapse,
+    since: u32,
+    behind: [u32; 2],
+}
+
+impl Lasted {
+    pub(super) fn of(length: Lapse) -> Lasted {
+        Lasted {
+            length,
+            so_far: Vec::new(),
+        }
+    }
+
+    /// Whether the last tick was as long.
+    pub(super) fn is_as_long(&self, length: Lapse) -> bool {
+        self.length == length
+    }
+
+    /// Behind the ticks that this row has seen comes one of this length.
+    pub(super) fn goes_on(&mut self, way: &Way, row: &[u32], length: Lapse) {
+        // What begins to compute behind a gap only the row of that tick says.
+        if self.length != length || self.length.gap() > 0 {
+            self.so_far = self.added_up(way, row).collect();
+            self.length = length;
+        }
+    }
+
+    /// What each `every-when` has added up by now.
+    fn added_up(&self, way: &Way, row: &[u32]) -> impl Iterator<Item = AddedUp> {
+        let now = row[way.number as usize];
+        let so_far = self.so_far.iter().copied();
+        let so_far = so_far.chain(std::iter::repeat(AddedUp::default()));
+        way.everies.iter().zip(so_far).map(move |(of, so_far)| {
+            let since = row[of.since as usize];
+            let behind = [of.ran, of.began].map(|place| row[place as usize]);
+            let before = match behind == so_far.behind {
+                true => so_far,
+                false => AddedUp::default(),
+            };
+            let many = since - before.since;
+            let mut length = self.length.times(many.into());
+            // A branch that is entered only in the last tick has seen no gap before that (LAG-15).
+            let begins = |&branch: &usize| row[way.branches[branch].entered as usize] == now;
+            if many > 0 && self.length.gap() > 0 && of.inside.iter().any(begins) {
+                length.whole -= self.length.gap();
+            }
+            AddedUp {
+                all: before.all + length,
+                since,
+                behind,
+            }
+        })
+    }
 }
 
 /// The source of an `audio`, by its number, and the `audio` itself where the time counts from an event on (FILE-17), else
@@ -241,10 +328,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
         if let Some((_, words)) = now.and_then(words_of) {
-            // In a tick of `main` a time is one value in all lanes, and no number.
-            if !self.has_times_in_words() {
-                return Err(NO_KERNEL);
-            }
             let first = *parts;
             *parts += words.len();
             return self.words_fed_by(&words, |k| Feed::Part(at, first + k));
@@ -313,6 +396,26 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let now = Data::ShowTime(vec![clock.time(self.walk.now().turn.k)]);
         let (_, words) = words_of(&now).expect("it is a time");
         self.words_fed_by(&words, Feed::Now)
+    }
+
+    /// `tick-dt` in a tick outside the clock of samples, where no two need to have the same length.
+    pub(super) fn length_of_a_tick(&mut self) -> Result<Held, &'static str> {
+        let length = time::bounded(self.walk.now().turn.lapse().dt);
+        let (_, words) = words_of(&Data::Duration(vec![length])).expect("it is a time");
+        self.words_fed_by(&words, Feed::Length)
+    }
+
+    /// The same in seconds.
+    pub(super) fn seconds_of_this_tick(&mut self) -> Result<usize, &'static str> {
+        let length = time::in_seconds(self.walk.now().turn.lapse().dt);
+        self.fed_by(Feed::Seconds, Data::Float(vec![length].into()))
+    }
+
+    /// How much of the way a `smooth` that takes so many seconds goes in it.
+    pub(super) fn covers_in_this_tick(&mut self, time: f32) -> Result<usize, &'static str> {
+        let share = covered(self.walk.now().turn.lapse().dt, time);
+        let share = Data::Float(vec![share].into());
+        self.fed_by(Feed::Covers(time.to_bits()), share)
     }
 
     fn has_a_list(&mut self, at: At, length: usize) -> Result<(), &'static str> {
@@ -396,9 +499,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let mut lengths = Vec::new();
         let is_fed = self.fed.is_some();
         if !is_fed || !parts_of(there, &mut Vec::new(), &mut lengths) || !lengths.is_empty() {
-            return Ok(None);
-        }
-        if !self.has_times_in_words() && holds_a_time(there) {
             return Ok(None);
         }
         let round = std::mem::take(&mut self.round);
@@ -584,7 +684,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 fed.reads.insert(*read);
                 of.owner != self.walk.now().turn.owner && self.walk.now().reads_now(*read).is_ok()
             }
-            Role::Moment(Moment::Now) => self.has_times_in_words(),
+            Role::Moment(Moment::Now) => !self.is_of_a_tick(),
             Role::Moment(of) => *of != Moment::WallClock,
             Role::EveryWhen { body, .. } | Role::ResetWhen { body, .. } => is_one(body),
             Role::Call { defop, .. } => is_one(&scoped.defops[*defop].body),
@@ -827,6 +927,10 @@ struct OfAnEvery {
     fell: u32,
     /// The number of the last sample that ran it, counted from 1.
     ran: u32,
+    /// The number of the last sample in which its state began anew, counted from 1; 0 for none of these.
+    began: u32,
+    /// The branches in which it stands, by their numbers in the way.
+    inside: Vec<usize>,
 }
 
 struct OfASend {
@@ -1165,7 +1269,9 @@ pub(crate) struct Way {
     origins: OfSmall,
     /// Of what it reads anew, what no sample leaves itself.
     anew: Vec<(Feed, u32, Kind)>,
-    /// Whether some of that lies in cells.
+    /// The same of what hangs only on how long a tick is.
+    of_the_length: Vec<(Feed, u32, Kind)>,
+    /// Whether some of the other lies in cells.
     reads_other_cells: bool,
 }
 
@@ -1279,14 +1385,6 @@ fn texel(data: &Data) -> Option<Scalar> {
     })
 }
 
-/// Whether it is a time, or a record with one in it.
-fn holds_a_time(data: &Data) -> bool {
-    match data {
-        Data::Record(_) => data.fields().iter().any(holds_a_time),
-        _ => matches!(data, Data::ShowTime(_) | Data::Duration(_)),
-    }
-}
-
 /// The numbers that a value of one lane is made of, in the order of its parts, and the lengths of the lists in it;
 /// none where something else lies in it.
 fn parts_of(data: &Data, out: &mut Vec<Scalar>, lengths: &mut Vec<usize>) -> bool {
@@ -1395,6 +1493,7 @@ impl Way {
             has_loops,
             origins,
             anew: Vec::new(),
+            of_the_length: Vec::new(),
             reads_other_cells: false,
         };
         // Of each note how many of the steps that it gives are taken.
@@ -1467,6 +1566,7 @@ impl Way {
             what.push((of.at, when, of.what, parts));
         }
         way.lay_out(what, &mut writer, walk)?;
+        way.stands_in_branches(walk.tree);
         go::<1>(&writer.list.once, writer.list.row.as_chunks_mut().0);
         way.first = writer.list.row;
         (way.steps, way.places) = AtATime::beside(writer.list.each, has_loops);
@@ -1481,7 +1581,8 @@ impl Way {
             Feed::Beats(..) => false,
             _ => true,
         };
-        way.anew = way.feeds.iter().filter(is_anew).copied().collect();
+        let anew = way.feeds.iter().filter(is_anew).copied();
+        (way.of_the_length, way.anew) = anew.partition(|(feed, ..)| feed.hangs_on_the_length());
         way.reads_other_cells = way.anew.iter().any(|(feed, ..)| {
             matches!(
                 feed,
@@ -1661,7 +1762,7 @@ impl Way {
                     if slower.is_some() {
                         return Err(NO_KERNEL);
                     }
-                    let [known, since, fell, ran] = [0; 4].map(|of| writer.lasting(of));
+                    let [known, since, fell, ran, began] = [0; 5].map(|of| writer.lasting(of));
                     let [zero, one] = [0, 1].map(|of| writer.place(of));
                     let (due, number) = (parts[0].0, self.number);
                     updates.push(Box::new(move |writer| {
@@ -1685,6 +1786,8 @@ impl Way {
                         since,
                         fell,
                         ran,
+                        began,
+                        inside: Vec::new(),
                     });
                 }
                 Wrote::Since => {
@@ -1757,6 +1860,7 @@ impl Way {
             for of in &self.everies {
                 if self.lies_in(inside, of.at) {
                     all.extend([(zero, of.known), (zero, of.since), (one, of.fell)]);
+                    all.push((self.number, of.began));
                 }
                 if self.lies_in(inside, of.context) {
                     all.push((zero, of.ran));
@@ -2093,12 +2197,15 @@ impl Walk<'_, '_, '_> {
         Some(row)
     }
 
-    /// Brings to the row behind a tick what the next one reads that this has not left there.
-    pub(super) fn goes_on_with(&self, row: &mut Row, way: &Way) -> Option<()> {
+    /// Brings to the row behind a tick what the next one reads that this has not left there; whether that is as long.
+    pub(super) fn goes_on_with(&self, row: &mut Row, way: &Way, is_as_long: bool) -> Option<()> {
         let places = match way.reads_other_cells {
             true => self.cells.bodies_now(way),
             false => Vec::new(),
         };
+        if !is_as_long {
+            self.reads_into(row, way, &way.of_the_length, &places)?;
+        }
         self.reads_into(row, way, &way.anew, &places)
     }
 
@@ -2127,6 +2234,7 @@ impl Walk<'_, '_, '_> {
             are_numbers.then_some((parts, lengths))
         };
         let mut numbers: BTreeMap<At, Vec<Scalar>> = BTreeMap::new();
+        let length = self.turn.lapse();
         for &(feed, to, kind) in feeds {
             row[to as usize] = match feed {
                 Feed::Holds(at) => {
@@ -2179,7 +2287,7 @@ impl Walk<'_, '_, '_> {
                     let since = place(at).and_then(|at| self.cells.since_an_event(at));
                     since.is_some().into()
                 }
-                Feed::OfTheTime(node) => {
+                Feed::OfTheTime(node) | Feed::OfTheLength(node) => {
                     let of = self
                         .column((TOP, node))
                         .filter(|of| of.active[..] == [true]);
@@ -2194,6 +2302,9 @@ impl Walk<'_, '_, '_> {
                     .cast_unsigned(),
                 // So the row says whether each number that may come to a cell is finite.
                 Feed::IsAsked(_) => 1,
+                Feed::Length(word) => (time::bounded(length.dt) >> (32 * word)) as u32,
+                Feed::Seconds => time::in_seconds(length.dt).to_bits(),
+                Feed::Covers(time) => covered(length.dt, f32::from_bits(time)).to_bits(),
                 // These the pulses say, the sources and the number of the sample.
                 Feed::Beats(..) | Feed::Plays(..) | Feed::Now(_) => 0,
                 // One that is not there is over (FILE-16).
@@ -2205,7 +2316,8 @@ impl Walk<'_, '_, '_> {
 
     /// Brings to the cells what so many samples have left.
     fn bring_back(&mut self, way: &Way, row: &[u32], many: u64) {
-        let begins = (self.cells.ticks, self.turn.lapse());
+        let lasted = Lasted::of(self.turn.lapse());
+        let begins = (self.cells.ticks, &lasted);
         let adds_up = !self.scoped.slower.is_empty();
         self.cells.take_over(way, row, begins, adds_up);
         self.tells_others(way, row);
@@ -2277,13 +2389,13 @@ impl Cells {
         places
     }
 
-    /// What so many samples have left in this row, each of this length, before the first of which there were so many ticks.
+    /// What the samples have left in this row that lasted so long, before the first of which there were so many ticks.
     /// Whether what a slower part adds up may be asked for.
     pub(super) fn take_over(
         &mut self,
         way: &Way,
         row: &[u32],
-        (before, length): (u64, Lapse),
+        (before, lasted): (u64, &Lasted),
         adds_up: bool,
     ) {
         let holds = |place: u32| row[place as usize] != 0;
@@ -2339,15 +2451,17 @@ impl Cells {
         for of in way.sinces.iter().filter(|of| holds(of.written)) {
             let (at, lanes, lane) = place(self, of.at);
             let goes_on = holds(of.goes_on);
+            // Only samples have one of these, and all of a row are equally long.
             let sum = match self.since_an_event((at, lane)) {
-                Some(before) if goes_on => before + length.times(number(of.counted)).whole,
+                Some(before) if goes_on => before + lasted.length.times(number(of.counted)).whole,
                 _ => 0,
             };
             let tick = before + number(of.written);
             self.leaves_in_a_cell(at, &Data::ShowTime(vec![sum]), (&lanes, tick), goes_on);
         }
         let adds_up = adds_up || self.keeps;
-        for of in way.everies.iter().filter(|of| holds(of.known)) {
+        let everies = way.everies.iter().zip(lasted.added_up(way, row));
+        for (of, added_up) in everies.filter(|(of, _)| holds(of.known)) {
             let (at, lanes, lane) = place(self, of.at);
             let context: Key = match of.context {
                 OUTSIDE_ALL => OUTERMOST,
@@ -2362,7 +2476,7 @@ impl Cells {
                 let sums = self.sums.entry(at).or_default();
                 sums.resize(sums.len().max(lanes.len()), None);
                 let so_far = sums[lane].filter(|_| !holds(of.fell));
-                sums[lane] = Some(so_far.unwrap_or_default() + length.times(number(of.since)));
+                sums[lane] = Some(so_far.unwrap_or_default() + added_up.all);
             }
         }
     }
@@ -2473,12 +2587,28 @@ impl Way {
         cells.map(|(k, _)| k).collect()
     }
 
-    /// What it reads that the walk computes for it.
-    pub(super) fn of_the_time(&self) -> impl Iterator<Item = usize> {
-        self.feeds.iter().filter_map(|&(feed, ..)| match feed {
+    /// What it reads that the walk computes for it, in a tick that is as long as the one before or not.
+    pub(super) fn of_the_time(&self, is_as_long: bool) -> impl Iterator<Item = usize> {
+        self.feeds.iter().filter_map(move |&(feed, ..)| match feed {
             Feed::OfTheTime(node) => Some(node),
+            Feed::OfTheLength(node) if !is_as_long => Some(node),
             _ => None,
         })
+    }
+
+    /// Notes for each `every-when` the branches around it, also around the calls of the bodies in which it stands.
+    fn stands_in_branches(&mut self, tree: &Tree<'_>) {
+        let branches = self.branches.iter().enumerate();
+        let branches: BTreeMap<At, usize> = branches.map(|(k, of)| (of.at, k)).collect();
+        for of in &mut self.everies {
+            let mut at = Some(of.at);
+            while let Some((body, node)) = at {
+                let around = std::iter::successors(Some(node), |&node| tree.around(node));
+                let inside = around.filter_map(|node| branches.get(&(body, node)));
+                of.inside.extend(inside);
+                at = self.calls[body];
+            }
+        }
     }
 
     /// Where the expressions of the top level or its names stand that bring lists of another length to a cell than it
