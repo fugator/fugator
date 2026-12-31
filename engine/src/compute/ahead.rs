@@ -9,7 +9,6 @@
 //! that is not as it was, and one behind a swap where a body has still to run. Both ways give the same bits.
 
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
@@ -81,6 +80,9 @@ fn enough(most: usize) -> usize {
 /// After how many ticks what they have left comes to the cells at the latest, so that no count is too large for 32 bits.
 const MOST_OPEN: u32 = 1 << 20;
 
+/// Of an expression of the time that has more nodes than these nobody looks whether another one says the same.
+const MOST_WORDS: usize = 64;
+
 /// What a tick leaves to the walk.
 #[derive(Default)]
 pub(super) struct Beside {
@@ -118,8 +120,17 @@ pub(super) struct Beside {
 struct OfTheTime {
     /// All of them: a number that hangs on the time is another one in the next tick.
     all: BTreeSet<usize>,
-    /// Of the smallest ones that give a number one that says the same, and whether that hangs on the length of the tick.
-    numbers: BTreeMap<usize, (usize, bool)>,
+    /// Of the smallest ones that give a number one that says the same, and what they hang on.
+    numbers: BTreeMap<usize, (usize, HangsOn)>,
+}
+
+/// What an expression of the time hangs on.
+#[derive(Clone, Copy, Default)]
+struct HangsOn {
+    /// When the tick is.
+    now: bool,
+    /// How long it is.
+    length: bool,
 }
 
 impl OfTheTime {
@@ -279,13 +290,18 @@ impl Builder<'_, '_, '_, '_> {
     /// `every-when` the length of the tick is another one.
     pub(super) fn is_of_the_time_alone(&self, at: At) -> Option<usize> {
         let of = &self.what_is_beside()?.of_the_time;
-        let &(node, has_the_length) = of.numbers.get(&at.1)?;
-        (!has_the_length || self.slower(at).is_none()).then_some(node)
+        let &(node, on) = of.numbers.get(&at.1)?;
+        (!on.length || self.slower(at).is_none()).then_some(node)
     }
 
     pub(super) fn of_the_time(&mut self, node: usize) -> Result<Held, &'static str> {
-        let now = self.walk.now().computed((TOP, node)).data.clone();
-        self.fed_by(Feed::OfTheTime(node), now).map(Held::of_step)
+        let value = self.walk.now().computed((TOP, node)).data.clone();
+        let numbers = self.what_is_beside().map(|of| &of.of_the_time.numbers);
+        let feed = match numbers.is_some_and(|of| of[&node].1.now) {
+            true => Feed::OfTheTime(node),
+            false => Feed::OfTheLength(node),
+        };
+        self.fed_by(feed, value).map(Held::of_step)
     }
 
     /// Whether a tick can compute this node ahead, if it is the kernel of one.
@@ -546,15 +562,19 @@ impl Walk<'_, '_, '_> {
         };
         let row = match self.is_the_same_way(&way.way) {
             true => {
-                let nodes = || way.way.of_the_time();
+                let length = self.turn.lapse();
+                let is_as_long = self.cells.open.as_ref().is_some_and(|open| {
+                    Arc::ptr_eq(&open.of, &way) && open.lasted.is_as_long(length)
+                });
+                let nodes = || way.way.of_the_time(is_as_long);
                 self.compute_these(nodes().map(of_the_top).collect())?;
-                let row = self.row_for(&way);
+                let row = self.row_for(&way, is_as_long);
                 nodes().for_each(|node| self.forget(node));
                 row
             }
             false => None,
         };
-        let Some((mut row, before, mut lasted)) = row else {
+        let Some((mut row, before, lasted)) = row else {
             self.cells.settle();
             ahead.misses += 1;
             let to_make_one = way.way.many_steps() / STEPS_FOR_A_TICK;
@@ -585,9 +605,6 @@ impl Walk<'_, '_, '_> {
             ahead.waits(now, 0);
             return Ok(());
         }
-        if way.way.asks_how_long() {
-            lasted.goes_on(self.turn.lapse());
-        }
         ahead.failed = 0;
         #[cfg(test)]
         tests::note(0);
@@ -605,11 +622,15 @@ impl Walk<'_, '_, '_> {
 
     /// The row before this tick, how many ticks there were before those that it has seen, and how long these were: that
     /// behind the last tick, if it was this way, else one of what the cells hold. None where the way does not fit any more.
-    fn row_for(&mut self, way: &Arc<OfATick>) -> Option<(Row, u64, Lasted)> {
+    fn row_for(&mut self, way: &Arc<OfATick>, is_as_long: bool) -> Option<(Row, u64, Lasted)> {
+        let length = self.turn.lapse();
         match self.cells.open.take() {
-            Some(mut open) if Arc::ptr_eq(&open.of, way) && !open.lasted.is_full() => {
-                match self.goes_on_with(&mut open.row, &way.way) {
-                    Some(()) => Some((open.row, open.before, open.lasted)),
+            Some(mut open) if Arc::ptr_eq(&open.of, way) => {
+                match self.goes_on_with(&mut open.row, &way.way, is_as_long) {
+                    Some(()) => {
+                        open.lasted.goes_on(&way.way, &open.row, length);
+                        Some((open.row, open.before, open.lasted))
+                    }
                     None => {
                         self.cells.open = Some(open);
                         None
@@ -620,7 +641,7 @@ impl Walk<'_, '_, '_> {
                 self.cells.open = open;
                 self.cells.settle();
                 let row = self.row_of(&way.way)?;
-                Some((row, self.cells.ticks, Lasted::default()))
+                Some((row, self.cells.ticks, Lasted::of(length)))
             }
         }
     }
@@ -1038,25 +1059,29 @@ impl Walk<'_, '_, '_> {
         &mut self,
         code: &Range<usize>,
     ) -> Result<OfTheTime, &'static str> {
+        /// What a node reads that reads nothing else, and whether steps can compute it of numbers.
+        type Reads = Option<(HangsOn, bool)>;
         let islands = &self.scoped.outside.islands;
         let islands = islands.iter().map(|of| of.node..self.scoped.ends[of.node]);
         let others: Vec<_> = islands.filter(|of| of.start != code.start).collect();
         let mut found = OfTheTime::default();
-        // Of each node whether it reads nothing else, whether it reads the time, whether it reads the length of the tick, and
-        // whether steps can compute it of numbers.
-        let mut reads = vec![(false, false, false, false); self.tree.nodes().len()];
-        let mut said: HashMap<Vec<_>, Option<usize>> = HashMap::new();
+        let mut reads: Vec<Reads> = vec![None; self.tree.nodes().len()];
+        let mut said: HashMap<Vec<_>, usize> = HashMap::new();
+        let mut computed = BTreeSet::new();
         for node in (0..reads.len()).rev() {
             let args = match &self.scoped.roles[node] {
                 Role::Literal | Role::Constant(_) => {
-                    reads[node] = (true, false, false, true);
+                    reads[node] = Some((HangsOn::default(), true));
                     continue;
                 }
                 Role::Moment(of) => {
-                    let has_the_length = matches!(of, Moment::TickDt | Moment::TickRate);
+                    let length = matches!(of, Moment::TickDt | Moment::TickRate);
                     let slower = self.scoped.slower.get(node).copied().flatten();
-                    let is_one = !has_the_length || slower.is_none();
-                    reads[node] = (is_one, true, has_the_length, false);
+                    let on = HangsOn {
+                        now: !length,
+                        length,
+                    };
+                    reads[node] = (!length || slower.is_none()).then_some((on, false));
                     &[][..]
                 }
                 Role::Operator(_) | Role::Timed(_) => self.arguments(node),
@@ -1064,12 +1089,17 @@ impl Walk<'_, '_, '_> {
                 _ => continue,
             };
             if !args.is_empty() {
-                let args = args.iter().map(|&k| reads[k]);
-                reads[node] = args.fold((true, false, false, true), |all, of| {
-                    (all.0 && of.0, all.1 || of.1, all.2 || of.2, all.3 && of.3)
+                let first = Some((HangsOn::default(), true));
+                reads[node] = args.iter().fold(first, |all, &k| {
+                    let ((all, all_have), (of, has)) = (all?, reads[k]?);
+                    let on = HangsOn {
+                        now: all.now || of.now,
+                        length: all.length || of.length,
+                    };
+                    Some((on, all_have && has))
                 });
             }
-            let (true, true, has_the_length, has_steps) = reads[node] else {
+            let Some((on, has_steps)) = reads[node].filter(|(on, _)| on.now || on.length) else {
                 continue;
             };
             if others.iter().any(|of| of.contains(&node)) {
@@ -1079,24 +1109,31 @@ impl Walk<'_, '_, '_> {
             if has_steps {
                 continue;
             }
-            let ends = &self.scoped.ends;
-            let words = node..ends[node];
-            let words = words.map(|k| (self.tree.leaf(k), ends[k] - k, self.typed.floats[k]));
-            let same = match said.entry(words.collect()) {
-                Entry::Occupied(of) => *of.get(),
-                Entry::Vacant(place) => {
-                    self.compute_these(vec![of_the_top(node)])?;
-                    let is_a_number = self.column((TOP, node)).is_some_and(|of| {
-                        let data = matches!(of.data, Data::Int(_) | Data::Float(_) | Data::Bool(_));
-                        data && of.active[..] == [true]
-                    });
-                    self.forget(node);
-                    *place.insert(is_a_number.then_some(node))
-                }
-            };
-            if let Some(same) = same {
-                found.numbers.insert(node, (same, has_the_length));
-                reads[node].3 = true;
+            // What it asks for is there already.
+            self.compute_these(vec![of_the_top(node)])?;
+            computed.insert(node);
+            let is_a_number = self.column((TOP, node)).is_some_and(|of| {
+                let data = matches!(of.data, Data::Int(_) | Data::Float(_) | Data::Bool(_));
+                data && of.active[..] == [true]
+            });
+            if is_a_number {
+                let ends = &self.scoped.ends;
+                let words = node..ends[node].min(node + MOST_WORDS);
+                let words = words.map(|k| (self.tree.leaf(k), ends[k] - k, self.typed.floats[k]));
+                let same = match ends[node] - node <= MOST_WORDS {
+                    true => *said.entry(words.collect()).or_insert(node),
+                    false => node,
+                };
+                found.numbers.insert(node, (same, on));
+                reads[node] = Some((on, true));
+            }
+        }
+        // Without those that lie in one of them.
+        let mut end = 0;
+        for node in computed {
+            if node >= end {
+                self.forget(node);
+                end = self.scoped.ends[node];
             }
         }
         let nodes = found.computed().into_iter();

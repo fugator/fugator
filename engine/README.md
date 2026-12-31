@@ -594,10 +594,11 @@ walk looks at. The row holds for as long as the lists have the same lengths and 
 kind. Where something is different, the walk computes the tick, and after a few such ticks a new list is made, a long
 one later than a short one. How long a tick is it reads anew each time: on a screen with 59.94 pictures a second no two
 need to have the same length, and one behind a gap has a longer one. So `tick-dt` is two words there, as in a sample,
-what hangs on nothing but the time is computed before the steps, and how far a `smooth` goes, too. A longer list takes longer to make, all of it in one tick: about ten times as long as a
-tick of the walk. A program that is larger than one list has one all the same: it holds as many expressions as it has
-room for, or parts of a large one, and the walk computes the others. To find out which takes a few tries that together
-look at a bounded number of parts: some tenths of a second, and about one second where every bound is reached.
+the numbers that come of the time alone are computed before the steps, and so is how far a `smooth` goes. A longer list
+takes longer to make, all of it in one tick: about ten times as long as a tick of the walk. A program that is larger
+than one list has one all the same: it holds as many expressions as it has room for, or parts of a large one, and the
+walk computes the others. To find out which takes a few tries that together look at a bounded number of parts: some
+tenths of a second, and about one second where every bound is reached.
 
 As a longer list takes longer to make, bodies of elements, which the walk goes through once for all of them, are part of
 it only as far as all that is written out for them, with the operators that they call, stays in bounds of the size of

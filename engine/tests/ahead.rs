@@ -261,7 +261,7 @@ fn in_a_venue(operators: &str, body: &str) -> String {
     let look = format!("(let [look (if (< (mod n 8) 4) (Bright) (Dark))] {body})");
     format!(
         "(defenum Look (Bright) (Dark))\n(Venue Foyer (Output wall :display 1))
-         (output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n{operators}\n{}",
+         (output wall (fill (pixels 1 1) (rgb 0.0 0.0 0.0)))\n{operators}\n{}",
         main_of(&look)
     )
 }
@@ -283,8 +283,8 @@ fn so_it_does_where_ticks_are_of_any_length() {
     }
 }
 
-/// LAG-15, EVERY-17: what an `every-when` has added up by a swap another body asks for, where the ticks were of any length and
-/// where a branch around it was entered behind a gap.
+/// LAG-15, EVERY-17: what an `every-when` has added up by a swap another body asks for, where the ticks were of any length,
+/// where a branch around it was entered behind a gap and where that rested in some of them.
 #[test]
 fn a_swap_finds_what_an_every_when_has_added_up() {
     let version = |asks: &str, body: &str| {
@@ -304,6 +304,9 @@ fn a_swap_finds_what_an_every_when_has_added_up() {
         "(if (> (mod n 5) 1) (if (> (mod n 3) 0) EVERY 0.0) 1.0)",
         "(match look ((Bright) EVERY) ((Dark) 0.0))",
         "(asks (- (mod n 5) 2) n)",
+        "(if (= 0 (mod n 4)) EVERY 0.0)",
+        "(sum (for-each [k [1 2 3]] (if (= 0 (mod n (+ k 1))) EVERY 0.0)))",
+        "(reset-when (= 0 (mod n 4)) (if (> (mod n 4) 1) EVERY 0.0))",
     ] {
         for (first, then) in [
             (counts, "(seconds tick-dt)"),
