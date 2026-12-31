@@ -514,11 +514,10 @@ computed in is there a kernel for each lane, in 32 lanes at most (`src/compute/l
 steps that goes over one value, with jumps for its rounds and over what a value does not need (`src/compute/alone.rs`). A
 shorter one goes round by round and node by node, and so does one in more lanes, which the walk computes side
 by side, and one that has no kernel, such as one that keeps a list, a function or a raster from round to round
-or whose delegate makes a list or a time, or one whose rounds make more than four million steps. It is the same
-where the kernel would take longer than the rounds: where the delegate is too large for so few of them, and an
-`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need what a
-port gives before its first message. What the paragraph before says of the bits, of what no round needs and of the
-engine's stops holds here, too.
+or whose delegate makes a list or a time. It is the same where the kernel would take longer than the rounds:
+where the delegate is too large for so few of them, and an `iterate-until`, which can end early, counts for 128
+at most; and where a late round is the first to need what a port gives before its first message. What the
+paragraph before says of the bits, of what no round needs and of the engine's stops holds here, too.
 
 **Many elements in blocks.** The CPU computes the body of a `for-each` as a kernel in the blocks of a raster, too,
 with its state ("On the GPU" says how the kernel holds that), a block for 256 elements (`src/compute/pooled.rs`).
@@ -692,7 +691,8 @@ needs it:
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
   whose types have too many parts, and where a texel makes more than 4 194 304 steps, those of a loop
-  once for each round, as no one can stop a GPU that computes;
+  once for each round, as no one can stop a GPU that computes (a loop that the CPU computes has no such limit: it
+  counts the steps of the tick while it makes them);
 - for `more steps than the engine counts` where all texels of a tick together can make more than
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them
@@ -907,9 +907,10 @@ it reads a name from outside a function or a `for-each`, some for each of them a
 hours, whatever it computes; on a computer with a single thread it can be half a minute. Each step of a
 delegate counts for each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184
 steps of a kernel there, each for one texel and 16 more for a whole block, and what goes beyond them it
-computes without blocks, so a large raster with a long delegate can reach the limit. The rounds of a loop
-that is a kernel count there, each step of them at least 64 times, with the making of the kernel, and not
-among the elements.
+computes without blocks, so a large raster with a long delegate can reach the limit. Where a loop can make so
+many rounds that its raster may go beyond them, the blocks try it for 268 435 456 steps: it may have no end, and
+a change of the program waits for the stop. The rounds of a loop that is a kernel count there, each step of them
+at least 64 times, with the making of the kernel, and not among the elements.
 
 ## The files
 

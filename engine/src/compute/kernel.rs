@@ -75,9 +75,10 @@ pub(super) const MOST_IN_A_SAMPLE: usize = 1 << 14;
 const MOST_PARTS: usize = 1 << 18;
 /// How many elements the builder copies in the time in which it looks at one part.
 const COPIED: usize = 1 << 8;
-/// How many steps a texel makes at most, those of a loop once for each round. No one can stop a GPU
-/// that computes; one that needs too long takes the whole computer with it.
-const MOST_MADE: u64 = 1 << 22;
+/// How many steps a texel makes at most on a device, those of a loop once for each round. No one can stop a GPU
+/// that computes; one that needs too long takes the whole computer with it. The CPU counts the steps while it makes
+/// them ([`super::blocks::MOST_STEPS`]).
+pub(super) const MOST_MADE: u64 = 1 << 22;
 /// How many steps all texels of a tick make at most on a device: more than a tick has on the CPU
 /// ([`Walk::more_steps`]), since a GPU makes hundreds of them at once.
 const MOST_ON_THE_DEVICE: u64 = 1 << 36;
@@ -596,6 +597,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
+    /// Whether a texel may make more steps than a device lets it.
+    fn makes_too_many(&self) -> bool {
+        self.for_a_device && self.made > MOST_MADE
+    }
+
     /// The reason to stop at a kernel that is too large. One that calls what calls itself has no end: there is none,
     /// however much the engine counts (GPU-37).
     pub(super) fn too_large(&self) -> &'static str {
@@ -788,7 +794,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         order.iter().for_each(|&step| is_taken[step] = true);
         let taken = self.spare.iter().filter(|(step, _)| is_taken[*step]);
         self.made = taken.fold(self.made, |made, (_, times)| made.saturating_add(*times));
-        match order.len() > MOST || self.made > MOST_MADE {
+        match order.len() > MOST || self.makes_too_many() {
             true => Err(self.too_large()),
             false => Ok(()),
         }
@@ -2371,16 +2377,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// One more step, and its number.
     pub(super) fn push(&mut self, step: Step) -> Result<usize, &'static str> {
-        let round = &mut self.rounds[self.round];
-        let times = round.times;
+        let times = self.rounds[self.round].times;
         match self.is_spare {
             true => self.spare.push((self.steps.len(), times)),
             false => self.made = self.made.saturating_add(times),
         }
-        if self.steps.len() - self.spare.len() >= self.most || self.made > MOST_MADE {
+        if self.steps.len() - self.spare.len() >= self.most || self.makes_too_many() {
             return Err(self.too_large());
         }
-        round.order.push(self.steps.len());
+        self.rounds[self.round].order.push(self.steps.len());
         let fact = self.fact_of(&step);
         // What a round computes hangs on the value that its loop leaves.
         if let Step::While(begin, _) | Step::Next(begin, _) = step {

@@ -8,7 +8,7 @@
 use super::blocks::as_long_as;
 use super::cells::Key;
 use super::instances::lasts;
-use super::kernel::Ready;
+use super::kernel::{MOST_MADE, Ready};
 use super::{Walk, each::Each};
 use crate::kernel::By;
 
@@ -117,7 +117,8 @@ impl Walk<'_, '_, '_> {
         let saved = self.cells.habits.get(&at).map_or(0, |habit| habit.saved);
         self.at_any_price()
             || as_long_as(&of.kernel).saturating_mul(elements) >= STEPS.saturating_mul(kernels)
-                && saved.saturating_mul(THAT_STAND) <= of.made.saturating_mul(elements as u64)
+                && saved.saturating_mul(THAT_STAND)
+                    <= of.made.min(MOST_MADE).saturating_mul(elements as u64)
     }
 
     /// How many steps the blocks may make in vain for so many elements ([`super::blocks::How`]). The walk computes a long
