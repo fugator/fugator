@@ -236,7 +236,7 @@ def related(model, reach, seconds):
     seconds they take (ADR-0206). An example has the more to do with it the fewer others reach a line that it reaches,
     or have a word that it has: a line of the statement or of a function named there, a word in quotes there. What stands
     in the whole statement on the top level around it counts a fifth, a line of a function that such a function names a
-    tenth. The order decides how long it takes until an example notices, nothing else."""
+    tenth. The order is for the time it takes: whether an example that notices counts, main asks of it alone."""
     examples = model.examples()
     tops, bodies, calls, texts = {}, {}, {}, {}
 
@@ -751,16 +751,17 @@ def main(argv):
         cmd = [sys.executable, '-I', __file__, '--vault', vault, '--one', note.name, str(k), str(each)]
         try:
             if forks and -1 in numbers:
-                near = sorted((i for i, owner in enumerate(owners) if home(owner) == home(note)),
-                              key=lambda i: (owners[i].name != note.name, seconds[i]))
-                near += [i for i in order(note, first, last) if home(owners[i]) != home(note)]
+                chapter = sorted((i for i, owner in enumerate(owners) if home(owner) == home(note)),
+                                 key=lambda i: (owners[i].name != note.name, seconds[i]))
+                near = chapter + [i for i in order(note, first, last) if home(owners[i]) != home(note)]
                 most = within(near)
                 out = subprocess.run([*cmd, str(most)], input=json.dumps(near), capture_output=True, text=True,
                                      timeout=most + limit)
                 if out.returncode == 2:
                     i, _, where = out.stdout.strip().split('\n')[-1].partition('\t')
                     if asked(None, None, [int(i)]):
-                        return note, where, 'noticed', 'chapter' if home(owners[int(i)]) == home(note) else 'other'
+                        others = near.index(int(i)) - len(chapter)         # as many of the others ran before it
+                        return note, where, 'noticed', 'chapter' if others < 0 else others
                     out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
             else:
                 out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
@@ -787,8 +788,9 @@ def main(argv):
     way = [how for *_, how in results]
     print(f"Loaded anew: {len(way) - way.count('loaded once')} of {len(way)}, {way.count('chapter')} of these noticed by an example of "
           'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them')
-    if 'other' in way:
-        print(f"Noticed by an example of another chapter: {way.count('other')}")
+    others = [how for how in way if isinstance(how, int)]
+    if others:
+        print(f'Noticed by an example of another chapter: {len(others)}, after at most {max(others)} others')
     print(f'Noticed by a limit: computing {long}, time {endless}, memory {large}')
     print(f'Computing limit: {each:.0f} s for loading and for each example, {TIMES} times the longest of them with the unchanged '
           f'model and at least {least:g}' if hasattr(signal, 'setitimer') else 'Computing limit: none, Windows has no such timer')

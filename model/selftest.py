@@ -2736,11 +2736,11 @@ CALLS = [
     ('mutation counts no change that loading reaches as noticed by an example of its chapter that fails unchanged without '
      'the examples of an earlier chapter, and ends an endless loop by what one example may compute (ADR-0149)',
      ['mutation.py', '--only', 'SELFTEST-12', '--least', '3'], AN_ENDLESS_LOOP, value_an_earlier_chapter_leaves),
-    ('mutation counts a change that loading reaches as noticed by an example of another chapter before all examples run, and '
-     'one that nobody notices as survived (ADR-0206)', ['mutation.py', '--only', 'SELFTEST-13'],
+    ('mutation counts a change that loading reaches as noticed by an example of another chapter before all examples run, the '
+     'one that has to do with it first, and one that nobody notices as survived (ADR-0206)', ['mutation.py', '--only', 'SELFTEST-13'],
      'Changes: 2 in 1 notes, noticed: 1, survived: 1\nLoaded anew: 2 of 2, 0 of these noticed by an example of their chapter; '
      'all not loaded anew were noticed in the model loaded once, by an example that reaches them'
-     + ('\nNoticed by an example of another chapter: 1' if hasattr(os, 'fork') else ''), number_another_chapter_reads),
+     + ('\nNoticed by an example of another chapter: 1, after at most 0 others' if hasattr(os, 'fork') else ''), number_another_chapter_reads),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
