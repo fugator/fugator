@@ -1,8 +1,13 @@
 //! The graph on its sheet without a window: someone's mouse goes in, and what is drawn comes out. What the graph of a
 //! text has is no concern of these tests (`../../../tests/graph.rs`), nor what a program gives (AGENTS.md rule 30).
 
+mod chosen;
+mod copied;
+mod grouped;
+mod looks;
 mod nodes;
 mod score;
+mod typed;
 mod wires;
 
 use std::path::{Path, PathBuf};
@@ -37,6 +42,8 @@ struct Table {
     sheet: Sheet,
     area: Vec2,
     words: Vec<(String, Rect)>,
+    /// Those of the words that are red.
+    reds: Vec<String>,
     /// How many boxes and wires stand out, one with dashes as many times as it has some.
     lit: usize,
     /// The same of those that are red.
@@ -46,6 +53,8 @@ struct Table {
     /// How long it waits for the next frame where nothing asks for one before.
     waits: Duration,
     cursor: CursorIcon,
+    /// What was copied last.
+    clipboard: String,
 }
 
 impl Table {
@@ -61,10 +70,12 @@ impl Table {
             sheet: Sheet::default(),
             area,
             words: Vec::new(),
+            reds: Vec::new(),
             lit: 0,
             wrong: 0,
             shapes: 0,
             waits: Duration::MAX,
+            clipboard: String::new(),
             cursor: CursorIcon::Default,
         };
         table.has(program);
@@ -126,9 +137,16 @@ impl Table {
         self.shapes = output.shapes.len();
         self.waits = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         self.cursor = output.platform_output.cursor_icon;
+        for command in &output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.clipboard.clone_from(text);
+            }
+        }
         for of in &output.shapes {
             words(&of.shape, &mut self.words);
         }
+        let reds = output.shapes.iter().filter_map(|of| red_word(&of.shape));
+        self.reds = reds.collect();
         output.drop_without_applying_deltas();
     }
 
@@ -248,6 +266,13 @@ fn words(shape: &Shape, into: &mut Vec<(String, Rect)>) {
         Shape::Vec(shapes) => shapes.iter().for_each(|of| words(of, into)),
         _ => {}
     }
+}
+
+/// A word that is red.
+fn red_word(shape: &Shape) -> Option<String> {
+    let Shape::Text(of) = shape else { return None };
+    let first = of.galley.job.sections.first()?;
+    (first.format.color == wires::red()).then(|| of.galley.text().to_string())
 }
 
 /// Whether a box or a wire has this colour.

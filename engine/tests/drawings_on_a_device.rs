@@ -1,10 +1,14 @@
 //! Drawings where a device computes the rasters around them, and where it draws some of them itself (ADR-0184): the
 //! picture is the one that comes out without a device. What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "drawings_on_a_device/corners.rs"]
+mod corners;
 #[path = "shared/device.rs"]
 mod device;
 #[path = "shared/drawings.rs"]
 mod drawings;
+#[path = "shared/figure.rs"]
+mod figure;
 #[path = "shared/scenes.rs"]
 mod scenes;
 
@@ -13,7 +17,9 @@ use std::rc::Rc;
 
 use device::StepByStep;
 use fugator::drawing::Drawing;
-use fugator::kernel::{Blocks, Computed, Device, Given, Kernel, Kind, Outside, Refusal, There};
+use fugator::kernel::{
+    Beyond, Blocks, Computed, Device, Given, Kernel, Kind, Outside, Refusal, There,
+};
 use fugator::{Outcome, Program, Recording, Size, Texels, Value, run, run_in_blocks, run_on};
 use scenes::Dice;
 
@@ -269,6 +275,10 @@ impl There for Kept {
 
     fn read(&self) -> Result<Texels, String> {
         Ok(self.0.clone())
+    }
+
+    fn beyond(&self) -> Beyond {
+        Beyond::of(&self.0)
     }
 
     fn as_any(&self) -> &dyn Any {

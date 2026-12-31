@@ -140,9 +140,9 @@ Für einen festen Typ baut ein `defop` die Kurve wie überall, und ein Typ, der 
 (let [k (gleich (curve [(vec2 0.0 0.0)]))] 1)
 ```
 
-Ein Record, der gegen [[REC-13]] klein heißt, ist auch hier ein fester Typ; mit dem Feld `pos` ist er ein Eckpunkt ([[DRAW-06]]):
+Heißt ein Record gegen [[REC-13]] klein, steht sein Name in einer Signatur trotzdem für jeden Typ, auch wenn der Record das Feld `pos` hat und ein Eckpunkt wäre ([[DRAW-06]]):
 
-```fuga finding=E-NAME-04@1
+```fuga finding=E-NAME-04@1,E-ZEICHNEN-01@3
 (defrecord punkt (pos Vec2))
 (defop baue [(p punkt)] -> (Curve punkt)
   (curve [p]))

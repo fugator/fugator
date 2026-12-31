@@ -17,7 +17,7 @@ mod bytes;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
@@ -115,6 +115,10 @@ impl Away {
         }
     }
 
+    pub(crate) fn there(&self) -> &Rc<dyn There> {
+        &self.there
+    }
+
     /// The same as the numbers of the cases of this enum.
     pub(crate) fn of_an_enum(&self, names: &Arc<Names>) -> Away {
         Away {
@@ -123,20 +127,34 @@ impl Away {
         }
     }
 
-    /// Brings them to the CPU, where they do not lie there yet.
-    fn bring(&self) -> Result<(), &'static str> {
-        if self.here.get().is_none() {
-            let texels = match self.there.as_any().downcast_ref::<Channel>() {
-                Some(channel) => Data::Float(channel.row()),
-                None => Data::of_a_kernel(self.there.read().map_err(|_| LOST)?),
-            };
-            let texels = match &self.cases {
-                Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
-                None => texels,
-            };
-            self.here.get_or_init(|| texels);
+    /// Brings all of these to the CPU that do not lie there yet: at once, as the CPU waits for the device each time.
+    fn bring(all: &[&Away]) -> Result<(), &'static str> {
+        let mut met = HashSet::new();
+        let are_missing =
+            |of: &&&Away| of.here.get().is_none() && met.insert(std::ptr::from_ref(**of));
+        let (channels, others): (Vec<&Away>, Vec<&Away>) = all
+            .iter()
+            .filter(are_missing)
+            .partition(|of| of.there.as_any().is::<Channel>());
+        for of in channels {
+            let channel = of.there.as_any().downcast_ref::<Channel>();
+            of.has_come(Data::Float(channel.expect("it is one").row()));
+        }
+        if let Some(first) = others.first() {
+            let there: Vec<_> = others.iter().map(|of| &of.there).collect();
+            let texels = first.there.read_all(&there).map_err(|_| LOST)?;
+            for (of, texels) in others.iter().zip(texels) {
+                of.has_come(Data::of_a_kernel(texels));
+            }
         }
         Ok(())
+    }
+
+    fn has_come(&self, texels: Data) {
+        self.here.get_or_init(|| match &self.cases {
+            Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
+            None => texels,
+        });
     }
 }
 
@@ -699,6 +717,11 @@ impl Data {
             }),
             _ => false,
         }
+    }
+
+    /// Whether both are records in one place of the memory.
+    pub(crate) fn is_one_with(&self, other: &Data) -> bool {
+        matches!((self, other), (Data::Record(a), Data::Record(b)) if Rc::ptr_eq(a, b))
     }
 
     /// The values of these lanes, which lie one after another.
@@ -2279,7 +2302,7 @@ fn values_of(parts: &[Data], lane: usize) -> Vec<Value> {
 }
 
 /// The value with these names whose parts have these values.
-fn named_as(names: &Names, values: Vec<Value>) -> Value {
+pub(crate) fn named_as(names: &Names, values: Vec<Value>) -> Value {
     let named = |values: Vec<Value>| names.parts.iter().cloned().zip(values).collect();
     match names.of {
         Of::Vector => {
@@ -2335,14 +2358,21 @@ fn size(parts: &[Data]) -> usize {
 impl Data {
     /// Brings these to the CPU, the texels of a raster, for whoever reads them there.
     pub(crate) fn bring(&self) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        self.find_away(&mut away);
+        Away::bring(&away)
+    }
+
+    /// Finds what of these texels lies on a device or came from outside.
+    fn find_away<'d>(&'d self, away: &mut Vec<&'d Away>) {
         match self {
-            Data::Away(of) => of.bring(),
-            Data::Record(of) => of.fields.iter().try_for_each(Data::bring),
+            Data::Away(of) => away.push(of),
+            Data::Record(of) => of.fields.iter().for_each(|part| part.find_away(away)),
             Data::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
-                parts.try_for_each(Data::bring)
+                let parts = of.payloads.iter().flat_map(|(_, payload)| payload);
+                parts.for_each(|part| part.find_away(away));
             }
-            _ => Ok(()),
+            _ => {}
         }
     }
 
@@ -2350,24 +2380,45 @@ impl Data {
     /// [`Data::value`]. Columns share the elements of their lists: each is asked for once, and those of no
     /// list here stay.
     pub(crate) fn bring_in(&self, lanes: &[bool]) -> Result<(), &'static str> {
+        let mut away = Vec::new();
+        self.find_away_in(lanes, &mut away);
+        Away::bring(&away)
+    }
+
+    /// Whether texels of the rasters in the values of these lanes lie on a device or came from outside, also those that the
+    /// CPU has as well.
+    pub(crate) fn has_away(&self, lanes: &[bool]) -> bool {
+        let mut away = Vec::new();
+        self.find_away_in(lanes, &mut away);
+        !away.is_empty()
+    }
+
+    fn find_away_in<'d>(&'d self, lanes: &[bool], away: &mut Vec<&'d Away>) {
         if !self.holds_rasters() {
-            return Ok(());
+            return;
         }
-        let of_lists = |of: &Lists| of.of.bring_in(&of.elements_of(lanes));
+        let mut of_lists = |of: &'d Lists| of.of.find_away_in(&of.elements_of(lanes), away);
         match self {
-            Data::Raster(of) => {
-                let mut of = of.iter().zip(lanes).filter(|&(_, &here)| here);
-                of.try_for_each(|(raster, _)| raster.texels().bring())
-            }
-            Data::Record(of) => of.fields.iter().try_for_each(|part| part.bring_in(lanes)),
-            Data::Case(of) => of.payloads.iter().try_for_each(|(number, payload)| {
-                let cases = of.case.iter().zip(lanes);
-                let lanes: Vec<bool> = cases.map(|(case, &here)| here && case == number).collect();
-                payload.iter().try_for_each(|part| part.bring_in(&lanes))
-            }),
             Data::List(of) => of_lists(of),
             Data::Pool(of) => of_lists(&of.values),
-            _ => Ok(()),
+            Data::Raster(of) => {
+                let of = of.iter().zip(lanes).filter(|&(_, &here)| here);
+                of.for_each(|(raster, _)| raster.texels().find_away(away));
+            }
+            Data::Record(of) => {
+                let parts = of.fields.iter();
+                parts.for_each(|part| part.find_away_in(lanes, away));
+            }
+            Data::Case(of) => {
+                for (number, payload) in &of.payloads {
+                    let cases = of.case.iter().zip(lanes);
+                    let lanes: Vec<bool> =
+                        cases.map(|(case, &here)| here && case == number).collect();
+                    let parts = payload.iter();
+                    parts.for_each(|part| part.find_away_in(&lanes, away));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2386,12 +2437,50 @@ impl Data {
         }
     }
 
+    /// Whether the value in this lane is of so few parts that it can be taken and compared in every tick: no raster,
+    /// no pool, no events and none that is kept as a whole, and of its elements no more than `left`, which are counted down.
+    pub(crate) fn is_of_few(&self, lane: usize, left: &mut usize) -> bool {
+        match self {
+            Data::Raster(_)
+            | Data::Away(_)
+            | Data::Pool(_)
+            | Data::Audio(_)
+            | Data::Layout(_)
+            | Data::ToWrite(_)
+            | Data::OscMessage(_) => false,
+            // Those of one tick are not there in the next.
+            Data::Events(of) => of[lane].values.is_empty(),
+            Data::Record(of) => of.fields.iter().all(|part| part.is_of_few(lane, left)),
+            Data::Case(of) => {
+                let mut payloads = of.payloads.iter();
+                let payload = payloads.find(|(number, _)| *number == of.case[lane]);
+                payload.is_none_or(|(_, of)| of.iter().all(|part| part.is_of_few(lane, left)))
+            }
+            Data::List(of) => {
+                let (begin, length) = of.spans[lane];
+                let Some(rest) = left.checked_sub(length) else {
+                    return false;
+                };
+                *left = rest;
+                (begin..begin + length).all(|lane| of.of.is_of_few(lane, left))
+            }
+            _ => true,
+        }
+    }
+
     /// Texels as they lie on the CPU, once they were brought there.
     pub(crate) fn here(&self) -> &Data {
         match self {
             Data::Away(of) => of.here.get().expect("whoever reads them brings them"),
             of => of,
         }
+    }
+
+    /// Whether these texels of a raster lie on a device, all of them, also where the CPU has asked for them.
+    pub(crate) fn lies_there(&self) -> bool {
+        let mut away = Vec::new();
+        self.find_away(&mut away);
+        !away.is_empty() && !away.iter().any(|of| of.there.as_any().is::<Channel>())
     }
 
     /// The type of the texels, where they are numbers, `Bool` or the numbers of cases.
@@ -2492,6 +2581,17 @@ impl Data {
             Data::Bool(of) => Slice::Bool(of),
             Data::Away(of) => Slice::There(&of.there),
             _ => unreachable!("a kernel reads numbers and Bool"),
+        }
+    }
+
+    /// The same for the CPU: numbers and `Bool` that it has brought from a device it reads here.
+    pub(crate) fn slice_here(&self) -> Slice<'_> {
+        match self {
+            Data::Away(of) => match of.here.get() {
+                Some(here) if of.cases.is_none() => here.slice(),
+                _ => self.slice(),
+            },
+            _ => self.slice(),
         }
     }
 }

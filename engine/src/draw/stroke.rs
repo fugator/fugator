@@ -228,6 +228,7 @@ mod tests {
                 asks_the_middle: false,
                 changes: None,
                 has_colors: false,
+                there: 0,
             };
             let sheet = drawn.sheet(threads).expect("it is not too much");
             // The words before those of the device say where the lists begin and end: they are so long that several

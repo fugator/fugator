@@ -9,12 +9,12 @@ use std::sync::Arc;
 use super::defop::Reading;
 use super::interface::Common;
 use super::names::circles;
-use super::{Context, Declared, Role, Scoped, Walk};
+use super::{Context, Declared, Dimensions, Geometry, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
-use crate::library::{self, BuiltIn, Input, Spatial, Vector};
+use crate::library::{self, BuiltIn, Figured, Input, Spatial, Vector};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -98,6 +98,11 @@ impl Scoped {
     /// The number of this type of the module `input`.
     pub(crate) fn input(&self, of: Input) -> usize {
         self.error + 1 + Spatial::ALL.len() + of as usize
+    }
+
+    /// The number of this record of a model file.
+    pub(crate) fn figured(&self, of: Figured) -> usize {
+        self.input(Input::ALL[0]) + Input::ALL.len() + of as usize
     }
 
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
@@ -510,6 +515,39 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .types
                 .push(of_the_library(Arc::new(of.names()), parts));
         }
+        for of in Figured::ALL {
+            let named = |of| Declared::Named(self.out.figured(of));
+            let list = |of| Declared::List(Arc::new(of));
+            let pose = || Declared::Named(self.out.spatial(Spatial::Pose));
+            let fields = match of {
+                Figured::Model => {
+                    let color = Arc::new(Declared::Vector(Vector::COLOR));
+                    vec![
+                        list(named(Figured::Joint)),
+                        list(named(Figured::Motion)),
+                        list(named(Figured::Part)),
+                        list(Declared::Raster(Dimensions::Two, color)),
+                    ]
+                }
+                Figured::Joint => vec![Declared::String, Declared::Int, pose()],
+                Figured::Motion => vec![Declared::String, Declared::Duration, list(list(pose()))],
+                Figured::Part => vec![
+                    Declared::Geometry(Geometry::Mesh, Arc::new(named(Figured::Corner))),
+                    list(pose()),
+                    Declared::Vector(Vector::COLOR),
+                    Declared::Int,
+                ],
+                Figured::Corner => {
+                    let mut fields = vec![Declared::Vector(Vector::VEC3); 2];
+                    fields.push(Declared::Vector(Vector::VEC2));
+                    fields.extend(vec![Declared::Int; 4]);
+                    fields.extend(vec![Declared::Float; 4]);
+                    fields
+                }
+            };
+            let of = of_the_library(Arc::new(of.names()), Parts::Record(fields));
+            self.out.types.push(of);
+        }
         self.depth_of_types();
     }
 
@@ -729,6 +767,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The number of the record of the library that has this name.
     pub(super) fn record_of_the_library(&self, name: &str) -> Option<usize> {
         let of_input = Input::record(name).map(|of| self.out.input(of));
+        let of_a_figure = || Figured::named(name).map(|of| self.out.figured(of));
+        let of_input = of_input.or_else(of_a_figure);
         of_input.or_else(|| Some(self.out.spatial(Spatial::named(name)?)))
     }
 

@@ -1,0 +1,77 @@
+; Verzerren: bewegen, kräuseln, verwirbeln, schmelzen, spiegeln
+(module fx.warp :private [phase drift])
+
+; Eine Zeit, die mit speed läuft und bei 1 von vorn beginnt; ändert man speed, springt sie nicht.
+(defop phase [(speed Float)] -> Float
+  (let [at (fract (+ (prev at 0.0) (* speed (seconds tick-dt))))] at))
+
+; Ein Weg hin und wieder zurück, so lang, dass man es nicht merkt; so wird die Zahl auch nach Wochen nicht ungenau.
+(defop drift [(speed Float)] -> Float
+  (* 128.0 (abs (- (* 2.0 (phase (/ speed 256.0))) 1.0))))
+
+; Schiebt, vergrößert und dreht ein Bild. x und y: um wie viel Bild; zoom: 2 ist doppelt so groß;
+; turn: 1 ist einmal herum
+(defop move [(image (Texture Color)) :x (x Float :default 0.0) :y (y Float :default 0.0)
+             :zoom (zoom Float :default 1.0) :turn (turn Float :default 0.0)] -> (Texture Color)
+  (let [by (/ 1.0 (max 0.0001 zoom))]
+    (generate (size-of image) (fn [p]
+      (let [shape (/ (float p.size.x) (float p.size.y))
+            d (vec2 (* shape (- p.uv.x (+ 0.5 x))) (- p.uv.y (+ 0.5 y)))
+            q (* by (rotate d (* -1.0 tau turn)))]
+        (sample image (vec2 (+ 0.5 (/ q.x shape)) (+ 0.5 q.y)) :edge :zero))))))
+
+; Wellen wie auf Wasser. amount: wie hoch; speed: wie schnell; count: wie viele
+(defop ripple [(image (Texture Color)) (amount Float)
+               :speed (speed Float :default 0.3) :count (count Float :default 3.0)] -> (Texture Color)
+  (let [t (* tau (phase speed))]
+    (generate (size-of image) (fn [p]
+      (let [x (sin (+ (* tau count p.uv.y) t))
+            y (cos (+ (* tau 0.8 count p.uv.x) t))]
+        (sample image (+ p.uv (* (* 0.03 amount) (vec2 x y))) :edge :mirror))))))
+
+; Dreht die Mitte weiter als den Rand. amount: wie viele Umdrehungen, auch rückwärts
+(defop swirl [(image (Texture Color)) (amount Float)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          d     (vec2 (* shape (- p.uv.x 0.5)) (- p.uv.y 0.5))
+          near  (max 0.0 (- 1.0 (* 1.6 (length d))))
+          q     (rotate d (* tau amount near near))]
+      (sample image (vec2 (+ 0.5 (/ q.x shape)) (+ 0.5 q.y)) :edge :mirror)))))
+
+; Lässt ein Bild zerfließen, als wäre es flüssig. amount: wie sehr; speed: wie schnell; size: wie groß die Schlieren
+(defop melt [(image (Texture Color)) (amount Float)
+             :speed (speed Float :default 0.2) :size (size Float :default 0.3)] -> (Texture Color)
+  (let [t (drift speed)
+        n (/ 1.0 (max 0.01 size))]
+    (generate (size-of image) (fn [p]
+      (let [shape (/ (float p.size.x) (float p.size.y))
+            at    (* n (vec2 (* shape p.uv.x) p.uv.y))
+            x     (noise3 (vec3 at.x at.y t))
+            y     (noise3 (vec3 (+ at.x 31.7) (+ at.y 11.3) t))]
+        (sample image (+ p.uv (* (* 0.25 amount) (vec2 (/ x shape) y))) :edge :mirror))))))
+
+; Ein Kaleidoskop. parts: wie viele Stücke; turn: wie weit das Bild darin gedreht ist
+(defop kaleidoscope [(image (Texture Color)) (parts Int) :turn (turn Float :default 0.0)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          d     (vec2 (* shape (- p.uv.x 0.5)) (- p.uv.y 0.5))
+          far   (length d)
+          one   (/ 1.0 (float (max parts 1)))
+          round-it (fract (+ 1.0 (/ (if (> far 0.0) (atan2 d.y d.x) 0.0) tau)))
+          ; Jedes Stück ist in sich gespiegelt, damit die Ränder aufeinander passen.
+          part  (* one (abs (- (* 2.0 (fract (/ round-it one))) 1.0)))
+          at    (* tau (+ (* 0.5 part) turn))]
+      (sample image (vec2 (+ 0.5 (/ (* far (cos at)) shape)) (+ 0.5 (* far (sin at)))) :edge :mirror)))))
+
+; Große Bildpunkte wie bei einem alten Spiel. count: wie viele nebeneinander
+(defop mosaic [(image (Texture Color)) (count Int)] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (let [shape (/ (float p.size.x) (float p.size.y))
+          n     (float (max count 1))
+          m     (max 1.0 (round (/ n shape)))]
+      (sample image (vec2 (/ (+ 0.5 (floor (* n p.uv.x))) n) (/ (+ 0.5 (floor (* m p.uv.y))) m)))))))
+
+; Spiegelt die linke Hälfte nach rechts
+(defop mirror [(image (Texture Color))] -> (Texture Color)
+  (generate (size-of image) (fn [p]
+    (sample image (vec2 (min p.uv.x (- 1.0 p.uv.x)) p.uv.y)))))

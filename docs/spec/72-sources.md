@@ -153,6 +153,8 @@ HEAD_PARTS.append(with_sources)
 
 ![[NR-222]]
 
+![[SRC-36]]
+
 ![[SRC-06]]
 
 ![[SRC-07]]
@@ -160,6 +162,8 @@ HEAD_PARTS.append(with_sources)
 ![[SRC-26]]
 
 ![[SRC-27]]
+
+![[SRC-37]]
 
 ## Was die Show an einen Eingang schickt
 
@@ -362,17 +366,18 @@ READ_THERE = []           # functions(places, facts) -> the places in such decla
 
 def by_itself(nodes, facts, computed=True):
     """These declarations beside the definitions and what is FIXED alone, each part of them all on a line of its own: what
-    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). Where
-    nothing in them is computed, they stand alone."""
+    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). They
+    stand first, so that a name of theirs that one of the others has too is a finding there (PORT-02). Where nothing in
+    them is computed, they stand alone."""
     lines, given = itertools.count(), [t for t in facts.top if computed and (is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED)]
-    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
-    return trees[len(given):], gather(trees)
+    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(nodes + given))
+    return trees[:len(nodes)], gather(trees)
 
 
 def on_own_lines(node, lines):
     line = next(lines)
     if isinstance(node, Atom):
-        return type(node)(node.text, line)
+        return replace(node, line=line)
     return Seq(node.open, tuple(on_own_lines(item, lines) for item in node.items), line)
 
 
@@ -446,7 +451,7 @@ Was sie aufruft, rechnet das Modell mit:
 Was ein Startwert ist, der endlich sein muss, und welche Literale darin stehen, sagt [[FINITE-19]]; die Funktionen stehen hier, weil sie Köpfe, Leser und Controls lesen:
 
 ```python
-BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim'}    # what makes a value of the values one writes in it, beside records and enums
+BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim', 'clip', 'score', 'Insert', 'Remove', 'Replace'}    # what makes a value of the values one writes in it, beside records and enums
 
 
 def written_starts(facts):
@@ -494,7 +499,7 @@ Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus d
 ```python
 def of_type(islands, place, value):
     """Has the value the type the checker found at this place? None where the model does not know its values (PORT-17)."""
-    return holds(value, read(types_of(islands.trees)[place])[0], program_types(islands.trees))
+    return has_type(value, types_of(islands.trees)[place], islands.trees)
 
 
 def of_control(islands, default, value, start):
@@ -802,7 +807,9 @@ def content_line(k, n, word, tree, text, wrong):
         value = DEVICES[tree.items[0].text].content(written)
     except ValueError:
         raise wrong from None
-    return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else None, value)
+    if value is None or isinstance(value, type(written)):    # an expression: as it is written, or written out (870-models)
+        return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else value)
+    return ScriptLine(k, n, 'device', word, CONTENT, None, value)
 ```
 
 ```pycon
@@ -877,7 +884,7 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 
 Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
 
-Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Werte vom Typ `PenEvent` kennt das Modell erst mit den Typen von [[SRC-04]] und hält an einer Zeile für den Stift an. Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
+Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Einen Strich liefert ein `Pen` auch, während es weg ist, denn dann zeichnet die Maus ([[SRC-35]]). Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
 
 ```python
 def begin_script(islands, text):
@@ -920,7 +927,7 @@ def lay_there(islands, line):
     names = declarations(islands.trees)
     name = line.word if line.word in names else next(name for name in names if line.word in sources(islands.trees, name))
     typ, value = option(read_parts(names[name], 1)[1], ':type'), line.value
-    if text_of(typ) == 'Float' and is_number(line.written):
+    if text_of(typ) == 'Float' and is_number(line.written) and '.' not in line.written.text:
         value = finite_in_script(line, as_float(line.written))
     if holds(value, typ, program_types(islands.trees)) is not True:
         raise Unspecified('shapes', f'Zeile {line.line}: im Stored {name} lag {show_value(value)}, kein Wert vom Typ {text_of(typ)}')
@@ -963,7 +970,7 @@ def deliver(islands, line):
         for out, v in last:
             post_from(islands, g, line.k, out, v)
         return
-    if not there:
+    if not there and islands.heads.devices[g].items[0].text != 'Pen':     # the mouse draws without a tablet, too (SRC-35)
         raise ValueError(f'Zeile {line.line}: {g} ist nicht da und liefert nichts')
     entry = islands.heads.outside[(g, port)]
     known = () if entry.node is islands.heads.devices[g] else islands.trees        # its kind names types of the library
@@ -1008,6 +1015,9 @@ def post_from(islands, sender, k, port, value):
     islands.post(Letter(Message(sender, k, n, SHOW.time(k)), port, value, SHOW.moment(k)))
 
 
+ONLY_IN_SCRIPT = []       # the heads of values that a line of the script writes and no program (86-devices)
+
+
 def script_value(islands, line, own):
     """The value of a line, read as the module of its line reads it, checked as an expression of the program and computed
     like an :init (PORT-22): what reads, has state or acts, also in the body of an operator it calls, and what has a
@@ -1032,7 +1042,7 @@ def script_value(islands, line, own):
     for code in unseen + [f.code for f in findings if f.line == line.line]:     # the line of a script is a comment of the program
         raise ValueError(f'{said} hat den Befund {code} und ist kein Wert des Drehbuchs')
     for open_ in [f'{LIBRARY}: {word} in Zeile {line.line}' for code, p, word, m in forced if code == LIBRARY] + facts.undetermined:
-        if open_ not in own:
+        if open_ not in own and open_ not in [f'{LIBRARY}: Operator {head} in Zeile {line.line}' for head in ONLY_IN_SCRIPT]:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
     for a in atoms(value):
@@ -1287,6 +1297,42 @@ NotModelled: library: c/glow in Zeile 6
 Traceback (most recent call last):
     ...
 ValueError: Zeile 6: (count x/pi) hat den Befund E-TYP-07 und ist kein Wert des Drehbuchs
+```
+
+Was ein Modul sieht, hängt nicht daran, ob das Programm es und seine Module erreicht ([[MOD-33]]). `zuletzt` benutzt `fern`, und `fern` hat kein `halb`; also liest das Modul des Controls den Namen, und nicht die Wurzel, in der auch eines steht:
+
+```fuga clean value=0.0,0.25
+(use technik)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+(control hell)
+;; ---
+(module technik :private [halb])
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+;; ---
+(module zuletzt)
+(use fern :as f)
+;; @ 1 hell (halb 1.0)
+```
+
+Hat `fern` eines, meint die Zeile dieses. Es gehört nicht zum Programm, und das Modell hält an:
+
+```fuga clean open=library
+(use technik)
+(control hell)
+;; ---
+(module technik)
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+;; ---
+(module zuletzt)
+(use fern)
+;; @ 1 hell (halb 1.0)
 ```
 
 ```pycon

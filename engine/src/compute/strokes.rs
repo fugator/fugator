@@ -9,7 +9,7 @@ use super::fragment::Hits;
 use super::spatial::placed;
 use super::vertex::{between, in_the_plane, names_of_a_stroke_point, numbers, places, vectors};
 use crate::column::Data;
-use crate::draw::{self, Band, Changes, Cuts, Hit, Passed, Point, Rays, Reach, Shape, Stroke};
+use crate::draw::{self, Band, Changes, Cuts, Hit, Passed, Point, Rays, Reach, Shape, Stroke, V3};
 use crate::library::Vector;
 use crate::scope::Says;
 
@@ -395,7 +395,7 @@ impl Strokes {
         if rows.is_empty() {
             return;
         }
-        let vertices = between(&curves.of, &rows);
+        let vertices = between(&curves.of, &rows, 1);
         let places = places(&vertices);
         let along = |name| vertices.field(name).and_then(numbers);
         let (widths_there, colors_there) = (along("width"), along("color"));
@@ -489,10 +489,14 @@ impl Strokes {
         (shapes, changes, reach)
     }
 
-    /// What `:fragment` gets for these texels: the point of the stroke and the element (DRAW-65).
-    pub(super) fn fragments(&self, band: &Band, shapes: &[Shape]) -> Vec<Data> {
-        let elements = self.elements.pick(&self.elements_of(band));
-        vec![points(&passed(band, shapes)), elements]
+    /// What `:fragment` gets for the texels of these bands: the point of the stroke and the element (DRAW-65). So many
+    /// threads share them.
+    pub(super) fn fragments(&self, bands: &[&Band], shapes: &[Shape], threads: usize) -> Vec<Data> {
+        let elements: Vec<usize> = bands.iter().flat_map(|of| self.elements_of(of)).collect();
+        vec![
+            points(bands, shapes, threads),
+            self.elements.pick(&elements),
+        ]
     }
 
     fn elements_of(&self, band: &Band) -> Vec<usize> {
@@ -506,7 +510,7 @@ impl Strokes {
     }
 
     pub(super) fn hits(&self, band: &Band, shapes: &[Shape]) -> Hits {
-        let points = points(&passed(band, shapes));
+        let points = points(&[band], shapes, 1);
         let parts = points.fields().iter().flat_map(|field| match field {
             Data::Record(_) => field.fields(),
             number => std::slice::from_ref(number),
@@ -518,38 +522,52 @@ impl Strokes {
         }
     }
 
-    /// The values of texels without `:fragment` (DRAW-69).
-    pub(super) fn without_a_slot(band: &Band, shapes: &[Shape]) -> Data {
-        colors(&passed(band, shapes))
+    /// The values of the texels of these bands without `:fragment` (DRAW-69). So many threads share them.
+    pub(super) fn without_a_slot(bands: &[&Band], shapes: &[Shape], threads: usize) -> Data {
+        let colors = of_each_hit(bands, shapes, threads, |stroke, at| stroke.color(at));
+        vectors(Vector::COLOR, &colors)
     }
 }
 
-/// For each hit its stroke, and the place on it.
-fn passed<'s>(band: &'s Band, shapes: &'s [Shape]) -> Vec<(&'s Stroke, &'s Passed)> {
-    let of = |(hit, passed): (&Hit, &'s Passed)| {
-        let Shape::Strokes(strokes) = &shapes[hit.shape as usize] else {
-            unreachable!("it draws strokes")
+/// What this gives for each hit from its stroke and the place on it.
+fn of_each_hit<T: Send>(
+    bands: &[&Band],
+    shapes: &[Shape],
+    threads: usize,
+    give: impl Fn(&Stroke, &Passed) -> T + Sync,
+) -> Vec<T> {
+    let given = draw::each(bands.to_vec(), threads, |band| {
+        let of = |(hit, passed): (&Hit, &Passed)| {
+            let Shape::Strokes(strokes) = &shapes[hit.shape as usize] else {
+                unreachable!("it draws strokes")
+            };
+            give(&strokes[hit.part as usize], passed)
         };
-        (&strokes[hit.part as usize], passed)
-    };
-    band.hits.iter().zip(&band.passed).map(of).collect()
+        Some(
+            band.hits
+                .iter()
+                .zip(&band.passed)
+                .map(of)
+                .collect::<Vec<T>>(),
+        )
+    });
+    let given = given.expect("each gives something");
+    given.into_iter().flatten().collect()
 }
 
-/// The points of strokes at these places (DRAW-65).
-fn points(passed: &[(&Stroke, &Passed)]) -> Data {
-    let shares = passed.iter().map(|(stroke, at)| stroke.share(at));
-    let normals = passed.iter().map(|(stroke, at)| stroke.normal(at));
+/// The points of strokes in the texels of these bands (DRAW-65).
+fn points(bands: &[&Band], shapes: &[Shape], threads: usize) -> Data {
+    let points = of_each_hit(bands, shapes, threads, |stroke, at| {
+        (stroke.color(at), stroke.share(at), stroke.normal(at))
+    });
+    let colors: Vec<[f32; 4]> = points.iter().map(|&(color, _, _)| color).collect();
+    let normals: Vec<V3> = points.iter().map(|&(_, _, normal)| normal).collect();
     let fields = vec![
-        colors(passed),
-        Data::Float(shares.collect()),
-        vectors(Vector::VEC3, &normals.collect::<Vec<_>>()),
+        vectors(Vector::COLOR, &colors),
+        Data::Float(points.iter().map(|&(_, share, _)| share).collect()),
+        vectors(Vector::VEC3, &normals),
     ];
-    Data::record(&Arc::new(names_of_a_stroke_point()), fields, passed.len())
-}
-
-fn colors(passed: &[(&Stroke, &Passed)]) -> Data {
-    let colors = passed.iter().map(|(stroke, at)| stroke.color(at));
-    vectors(Vector::COLOR, &colors.collect::<Vec<_>>())
+    Data::record(&Arc::new(names_of_a_stroke_point()), fields, points.len())
 }
 
 fn floats(of: &Data) -> &[f32] {
