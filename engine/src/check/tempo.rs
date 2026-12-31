@@ -32,9 +32,11 @@ const FADED_ON: [&str; 4] = ["*", "+", "max", "min"];
 /// And those through which it goes where it stands first.
 const FADED_ON_FIRST: [&str; 3] = ["-", "/", "clamp"];
 
-/// To how many places, each with its calls, the engine follows these numbers and what stands beside them, and how many names
-/// and calls it looks at there: a check takes a few seconds for so many.
+/// To how many places the engine follows these numbers and what stands beside them, and how many names and calls it looks
+/// at there: a check takes a few seconds for so many. A place in the body of an operator counts once more for each call by
+/// which the way has come there, for it is kept with all of them; the first ones do not count.
 const MOST_PLACES: usize = 1 << 22;
+const FIRST_PLACES: usize = 1 << 16;
 const MOST_LOOKS: usize = 1 << 24;
 
 /// The calls by which a value has gone into the bodies around it, from the outside in.
@@ -64,9 +66,10 @@ struct Following<'s, 'a> {
     /// The nodes that compute with the time that a tick takes, or may still do so (STATE-58), in
     /// reading order.
     timed: Vec<usize>,
-    /// How many more places it goes to, and how many more times it looks at an expression, or where a name or a call there
-    /// has its value from.
+    /// How many places it has gone to, for how many these count, and how many more times it looks at an expression, or where
+    /// a name or a call there has its value from.
     places: usize,
+    kept: usize,
     looks: usize,
     /// What it has found out about expressions: whether they compute with the time that a tick takes, and whether something
     /// changes in them.
@@ -159,17 +162,22 @@ impl<'s, 'a> Following<'s, 'a> {
             changing: nodes.clone().filter(is_changing).collect(),
             reaching,
             timed: nodes.filter(is_timed).collect(),
-            places: MOST_PLACES,
+            places: 0,
+            kept: 0,
             looks: MOST_LOOKS,
             by_the_time: HashMap::new(),
             is_changing: HashMap::new(),
         }
     }
 
-    /// Counts one more place.
-    fn goes_on(&mut self) -> Result<(), &'static str> {
-        self.places = self.places.checked_sub(1).ok_or(LARGE)?;
-        Ok(())
+    /// Counts one more place, to which these calls lead.
+    fn goes_on(&mut self, calls: &Calls) -> Result<(), &'static str> {
+        self.places += 1;
+        self.kept += 1 + calls.len();
+        match self.places > FIRST_PLACES && self.kept > MOST_PLACES {
+            true => Err(LARGE),
+            false => Ok(()),
+        }
     }
 
     /// Whether the body of this form is one of a `defop` or a `fn`, into which its calls take their values and out of which
@@ -365,7 +373,7 @@ impl<'s, 'a> Following<'s, 'a> {
             more.retain(|&(place, _)| is_in(place));
             for of in more {
                 if seen.insert(of.clone()) {
-                    self.goes_on()?;
+                    self.goes_on(&of.1)?;
                     places.push(of);
                 }
             }
@@ -409,7 +417,7 @@ impl<'s, 'a> Following<'s, 'a> {
                 self.looks = self.looks.checked_sub(1 + values.len()).ok_or(LARGE)?;
                 for of in values {
                     if seen.insert(of.clone()) {
-                        self.goes_on()?;
+                        self.goes_on(&of.1)?;
                         todo.push(all.len());
                         all.push((of, k));
                     }
@@ -465,7 +473,7 @@ impl<'s, 'a> Following<'s, 'a> {
                     let next = all.len();
                     let known = *number.entry(of.clone()).or_insert(next);
                     if known == next {
-                        self.goes_on()?;
+                        self.goes_on(&of.1)?;
                         all.push(of);
                     }
                     numbers.push(known);
@@ -523,7 +531,7 @@ impl<'s, 'a> Following<'s, 'a> {
                 };
                 let of = ((value, inside), over.filter(is_a_call).unwrap_or(form));
                 if seen.insert(of.clone()) {
-                    self.goes_on()?;
+                    self.goes_on(&of.0.1)?;
                     todo.push(of);
                 }
             }

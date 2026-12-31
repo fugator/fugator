@@ -372,6 +372,27 @@ fn a_large_program_has_the_same_hints() {
     }
 }
 
+/// A state on 4,096 ways through 300 operators, one in the other: the check ends before it has kept each of them, for that
+/// would take more memory than a computer has.
+#[test]
+fn a_state_on_too_many_ways_ends_the_check() {
+    let operators: String = (0..300)
+        .map(|k| {
+            let next = k + 1;
+            let body = match k < 12 {
+                true => format!("(+ (f{next} x) (f{next} (max x 0.1)))"),
+                false => format!("(f{next} x)"),
+            };
+            format!("(defop f{k} [(x Float)] -> Float {body})\n")
+        })
+        .collect();
+    let text = format!(
+        "{operators}(defop f300 [(x Float)] -> Float (* 0.9 x))\n(let [s (max 0.1 (f0 (prev s 1.0)))] s)"
+    );
+    let outcome = run(&Program::new(&text), &Recording::ticks(1));
+    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
+}
+
 /// STATE-54, STATE-55, STATE-57: each has its hint in however large a program it stands: where each state is computed of the
 /// one before, where each reads all that is there, and where many ways lead to one.
 #[test]
