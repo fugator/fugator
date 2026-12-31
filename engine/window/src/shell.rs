@@ -323,6 +323,7 @@ impl Shell {
         self.kept.keep(&self.areas, &drawing.context);
         let (mut leaves, mut closes) = (false, Vec::new());
         if let Some(Stage { desk, performer }) = &mut self.stage {
+            performer.is_watched(desk.watches());
             // One sees on a projector what one drags here.
             self.beamers.throw(desk, performer);
             for of in asked {

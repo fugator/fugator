@@ -393,6 +393,7 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         stay: bool,
     ) -> Result<Vec<Computed>, &'static str> {
+        self.does_more_than_steps();
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let By::Device(device) = &mut self.turn.by else {
@@ -497,6 +498,7 @@ impl<'t> Walk<'t, '_, '_> {
             traces_all,
             idle,
         };
+        self.does_more_than_steps();
         in_blocks(
             ready,
             blocks::texels(&ready.kernel, size.sides(), outside, how, left),
@@ -515,6 +517,7 @@ impl<'t> Walk<'t, '_, '_> {
             values: &ready.values,
             rasters: &rasters,
         };
+        self.does_more_than_steps();
         let mut left = self.in_blocks;
         let given = alone::one(&ready.kernel, outside, traces_all, &mut left);
         self.in_blocks = left;
@@ -570,6 +573,7 @@ impl<'t> Walk<'t, '_, '_> {
         if texels > MOST_TEXELS as u128 {
             return Err(LARGE);
         }
+        self.does_more_than_steps();
         self.texels.set(self.texels.get() + texels as usize);
         if self.texels.get() > MOST_IN_A_TICK {
             return Err(LARGE);
