@@ -5,6 +5,7 @@
 
 mod chosen;
 mod copied;
+mod grouped;
 mod list;
 mod looks;
 mod score;
@@ -86,6 +87,8 @@ const TAKES_OUT: &str =
     "the nodes that are chosen go, and what comes into one goes on to where that was read";
 
 const COPIES: &str = "copies the nodes that are chosen";
+const GROUPS: &str = "puts the nodes that are chosen into a definition of their own";
+const DISSOLVES: &str = "puts what the definition does in place of its call";
 const PASTES: &str = "puts in the nodes that one has copied, in the middle of what one sees";
 
 /// What the button for it does.
@@ -308,6 +311,10 @@ enum Asked {
     Copied,
     /// What one has copied is to come in.
     Pasted,
+    /// What is chosen is to become a definition.
+    Grouped,
+    /// The call that is chosen is to become what its definition does.
+    Dissolved,
     /// Parts of a score are to snap, or no longer.
     Snap,
     /// The nodes are to say this.
@@ -1264,6 +1271,15 @@ impl Sheet {
                 if is_node && ui.small_button("copy").on_hover_text(COPIES).clicked() {
                     asked = Some(Asked::Copied);
                 }
+                if self.can_group() && ui.small_button("group").on_hover_text(GROUPS).clicked() {
+                    asked = Some(Asked::Grouped);
+                }
+                if self.called().is_some() {
+                    let dissolve = ui.small_button("dissolve").on_hover_text(DISSOLVES);
+                    if dissolve.clicked() {
+                        asked = Some(Asked::Dissolved);
+                    }
+                }
                 if is_node {
                     let take_out = ui.small_button("take out").on_hover_text(TAKES_OUT);
                     if take_out.clicked() {
@@ -1685,6 +1701,14 @@ impl Sheet {
                 self.pastes(None);
                 ui.ctx().request_repaint();
             }
+            Some(Asked::Grouped) => {
+                self.groups();
+                ui.ctx().request_repaint();
+            }
+            Some(Asked::Dissolved) => {
+                self.dissolves();
+                ui.ctx().request_repaint();
+            }
             _ => {}
         }
     }
@@ -1861,6 +1885,10 @@ impl Sheet {
                 self.deletes(true);
             } else if is_one && deletes(Modifiers::NONE) != [false; 2] {
                 self.deletes(false);
+            } else if is_pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::G) {
+                self.dissolves();
+            } else if is_pressed(Modifiers::COMMAND, Key::G) {
+                self.groups();
             } else if let Some(clipped) = Clipped::of(ui) {
                 let hand = hand.hover_pos().zip(self.view.zip(self.place));
                 let hand = hand

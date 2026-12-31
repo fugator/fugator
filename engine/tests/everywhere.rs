@@ -456,7 +456,7 @@ fn every_program_stays_what_it_is() {
     let texts = programs();
     assert!(texts.len() > 1000);
     let (mut renamed, mut asked) = (0, 0);
-    for (k, text) in texts.iter().enumerate() {
+    for (k, text) in &texts {
         let Some(links) = fugator::links::links(text) else {
             continue;
         };

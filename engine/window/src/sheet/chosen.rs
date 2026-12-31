@@ -211,7 +211,7 @@ impl Sheet {
     }
 
     /// The node that stays, and of those the one that one sees nearest to the middle.
-    fn beside(&self, drawn: &Drawn, gone: &[usize]) -> Option<usize> {
+    pub(super) fn beside(&self, drawn: &Drawn, gone: &[usize]) -> Option<usize> {
         let (view, place) = (self.view?, self.place?);
         let middle = ((place.size() / 2.0 - view.at) / view.scale).to_pos2();
         let nodes = &drawn.graph.nodes;
