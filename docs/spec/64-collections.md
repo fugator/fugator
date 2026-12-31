@@ -58,7 +58,8 @@ def call_parts(node):
     rest = list(node.items[1:])
     if node.items[0].text in OPERATIONS and OPERATIONS[node.items[0].text][0] is None:
         return rest, {}
-    args = []
+    n = OPERATIONS[node.items[0].text][0] if node.items[0].text in OPERATIONS else 0      # there a keyword is a value (DEFOP-25)
+    args, rest = rest[:n], rest[n:]
     while rest and not is_keyword(rest[0]):
         args.append(rest.pop(0))
     words = rest[0::2]

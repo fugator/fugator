@@ -98,6 +98,30 @@ Ein Port trägt jeden Typ, den das Modell kennt: ein Enum ([[56-records]]), ein 
 (seconds (port a d))
 ```
 
+Was ein Wert von seinem Typ offen lässt, sagt der Port, auch wo `show` ihn schickt, also in einer Zeile des Drehbuchs ([[72-sources]]). `(None)` ist hier ein `(Option Float)`, `(Err 4)` ein `(Result Float Int)`, und in Tick 2 ist keine Taste mehr unten:
+
+```fuga clean value=1,1,0
+(defisland a :tick 60 :in [(s (Option Float) :init (Some 0.0))] :out [(n Int :init 1)]
+  (send (match s ((Some x) 1) ((None) 0)) -> n))
+(port a n)
+;; @ 1 a s (None)
+```
+
+```fuga clean value=0,0,4
+(defisland a :tick 60 :in [(s (Result Float Int) :init (Ok 1.0))] :out [(n Int :init 0)]
+  (send (match s ((Ok x) 0) ((Err e) e)) -> n))
+(port a n)
+;; @ 1 a s (Err 4)
+```
+
+```fuga clean value=0,1,0
+(use input)
+(Keyboard tasten)
+(count (port tasten held))
+;; @ 1 tasten held ["a"]
+;; @ 2 tasten held []
+```
+
 `:all` gibt Events vom Typ des Ports; `count` zählt sie (Z4):
 
 ```fuga clean value=0,2,2

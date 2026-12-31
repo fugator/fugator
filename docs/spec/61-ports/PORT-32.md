@@ -78,5 +78,8 @@ Ein Ausgang von `main` hat keinen Kopf und also kein `:init`; ohne `:init` am Le
 def main_target(node, target, facts):
     """A target in an expression of main, outside the body of a defop, that is no declaration and neither show nor
     system: an island of the program (PORT-33) or an output of main (PORT-32)."""
-    facts.note('island-targets' if target in written_islands(facts.top) else 'main-targets', node)
+    if target in written_islands(facts.top):
+        facts.note('island-targets', node)
+    elif facts.top[node.path[0]] in expressions(facts.top):      # not where it is only written and computes elsewhere (LINE-41)
+        facts.note('main-targets', node)
 ```
