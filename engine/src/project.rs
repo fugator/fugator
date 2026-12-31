@@ -24,6 +24,7 @@ use crate::media::Media;
 use crate::mode::Mode;
 use crate::module::{self, InAFile, Named};
 use crate::read::is_space;
+use crate::refresh::Refresh;
 use crate::together::Together;
 use crate::touch::TouchScreen;
 use crate::typeface::Face;
@@ -92,6 +93,7 @@ pub struct Project {
     media: Option<MediaOf>,
     keyboard: Option<Keyboard>,
     touch_screen: Option<TouchScreen>,
+    refresh: Option<Refresh>,
     lighting: Option<Lighting>,
     together: Option<Together>,
     mode: Mode,
@@ -215,6 +217,7 @@ impl Project {
             media: None,
             keyboard: None,
             touch_screen: None,
+            refresh: None,
             lighting: None,
             together: None,
             mode: Mode::default(),
@@ -564,6 +567,15 @@ impl Project {
             touch_screen,
             ..self
         }
+    }
+
+    /// The same project, whose outputs are seen on screens with these refresh rates. Without them, nobody sees them.
+    pub fn with_refresh(self, refresh: Option<Refresh>) -> Project {
+        Project { refresh, ..self }
+    }
+
+    pub(crate) fn refresh(&self) -> Option<&Refresh> {
+        self.refresh.as_ref()
     }
 
     pub(crate) fn touch_screen(&self) -> Option<&TouchScreen> {

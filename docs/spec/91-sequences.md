@@ -280,11 +280,12 @@ class Stands:
 
 @functools.lru_cache(maxsize=32)
 def roles(trees):
-    """For the run: ('role', the place of a step) -> its role, and for one that lasts the place of its sequence."""
+    """For the run: ('role', the place of a step) -> its role, and for one that lasts the place of its sequence, for any
+    other whether there are ways through it."""
     if 'sequence' not in {n.items[0].text for tree in trees for n in nodes_in(tree) if is_call(n)}:
         return {}
     facts = facts_of(trees)
-    return {('role', node.path): (what, lasting(node, facts) if what == 'lasts' else None)
+    return {('role', node.path): (what, lasting(node, facts) if what == 'lasts' else ways(node, facts) is not None)
             for s, steps in sequences(facts) for what, node in steps}
 
 
@@ -322,21 +323,22 @@ def still_in(node, run):
     return any(lies_in(place, node.path) for place, name in run.cells)
 
 
-def go_behind(step, here, env, run):
-    """An action with a hole in it, whose last part the sequence did before a swap: what comes behind that part begins with
-    this tick (STEP-50), and nothing of it happens while a value is missing because of the hole (STEP-31)."""
+def go_unfinished(step, here, ago, env, run):
+    """A form in which a hole stands for a step or for what it asks, which may wait: the sequence goes through it (STEP-05),
+    but nothing of it happens while a value is missing (STEP-31). Where the sequence did its last part before a swap, what
+    comes behind that part begins with this tick (STEP-50)."""
     effects = len(run.effects)
-    end = GOES[head_of(step)](step, None, env, run)
+    end = GOES[head_of(step)](step, ago, env, run)
     if isinstance(end, Stands):
         del run.effects[effects:]
         left_behind(step.path, run)
-        run.fresh.update({cell: run.cells[cell] for cell in here})
+        run.fresh.update({(step.path, BEFORE): BEFORE} if ago is not None else {cell: run.cells[cell] for cell in here})
     return end
 
 
 def go(step, ago, env, run):
     """One step, or what a form asks: the sequence comes to it, `ago` before the tick, or stands in it (`ago` None)."""
-    what, sequence = run.types.get(('role', written(step.path)), (None, None))
+    what, more = run.types.get(('role', written(step.path)), (None, None))
     here = {cell for cell in run.cells if lies_in(cell[0], step.path)}
     whole = what in ('unknown', None)                     # an action, also one with a hole in it, waits as a whole (STEP-31)
     if ago is None and any(name == BEFORE and (whole or place == step.path) for place, name in here):    # it comes to it again
@@ -345,10 +347,10 @@ def go(step, ago, env, run):
         run = begun(step.path, run)
     if ago is None and (step.path, ENDED) in here:        # what comes behind it begins with this tick (STEP-50)
         end = Past(0)
-    elif ago is None and what == 'unknown':
-        end = go_behind(step, here, env, run)
+    elif what == 'unknown' and more:
+        end = go_unfinished(step, here, ago, env, run)
     elif what == 'lasts':
-        end = go_on(step, step.path[:len(step.path) - len(written(step.path))] + sequence, ago, env, run)
+        end = go_on(step, step.path[:len(step.path) - len(written(step.path))] + more, ago, env, run)
     else:
         end = GOES.get(what, act)(step, ago, env, run)
     if isinstance(end, Past):

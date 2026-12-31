@@ -11,7 +11,6 @@ use std::collections::btree_map::Entry as At;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::again::Pictures;
@@ -19,14 +18,18 @@ use super::ahead::Open;
 use super::each::Arranged;
 use super::habit::Habit;
 use super::instances::{Frames, Lanes, TOP};
+use super::keyed::Alone;
 use super::meshes::Meshes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
 use super::resized::Unread;
 use super::stands::{Restless, Stood};
+use super::ways;
 use crate::Value;
 use crate::column::{Column, Data, Names};
 use crate::identity::Id;
+use crate::island::Lapse;
+use crate::moved::Key as Named;
 use crate::scope::{Reader, Role, Scoped};
 
 /// The number of an instance and a written place in the program.
@@ -117,7 +120,7 @@ impl Hasher for Mix {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ElementKey {
     Int(i32),
-    String(Rc<str>),
+    String(Arc<str>),
     Id(Id),
     /// A case and the keys in its payload (EACH-24).
     Case(CaseName, Vec<ElementKey>),
@@ -129,6 +132,17 @@ pub(super) enum ElementKey {
 }
 
 impl ElementKey {
+    /// The key that a hint names; none where no element has such a one (SWAP-42).
+    pub(super) fn named(key: &Named) -> Option<ElementKey> {
+        match key {
+            Named::Text(text) => Some(ElementKey::String(text.as_str().into())),
+            Named::Number(number) => {
+                let whole = *number as i32;
+                (f64::from(whole) == *number).then_some(ElementKey::Int(whole))
+            }
+        }
+    }
+
     /// The key for someone outside of the engine; that of a place is its number and its generation.
     pub(super) fn value(&self) -> Value {
         let number = |n: usize| Value::Int(n as i32);
@@ -176,6 +190,8 @@ pub(super) struct Fading {
     pub(super) case: usize,
     pub(super) value: Column,
     pub(super) weight: Vec<f32>,
+    /// The lanes in which the value was of this case in the last tick.
+    pub(super) last: Vec<bool>,
 }
 
 impl Fading {
@@ -214,8 +230,9 @@ pub(super) struct Entry {
 pub(super) enum Standing {
     #[default]
     Not,
-    /// It has waited in this one for so long (STEP-08).
-    Since(i128),
+    /// It has waited in this one for so long (STEP-08), and so much is left of the gap in which that began, for the next
+    /// tick (LAG-16).
+    Since { ago: i128, owed: i128 },
     /// This one lasts as long as a sequence of its own (STEP-28).
     Lasting,
     /// This one is over since so long: the last step of all (STEP-19), or a part of a `together` (STEP-26).
@@ -230,7 +247,7 @@ impl Standing {
     /// How long it has waited, or been over.
     pub(super) fn ago(self) -> Option<i128> {
         match self {
-            Standing::Since(ago) | Standing::Over(ago) => Some(ago),
+            Standing::Since { ago, .. } | Standing::Over(ago) => Some(ago),
             Standing::Not | Standing::Lasting | Standing::Rounds(_) | Standing::Before => None,
         }
     }
@@ -248,6 +265,8 @@ pub(super) struct Automaton {
     /// The states that held before it in each lane, the last one first, and for how long: of those that every
     /// pattern fits alike only the last. Each is a value of one lane.
     pub(super) past: Vec<Vec<(Data, i128)>>,
+    /// What is left of a gap for the lines of a state to which the last tick has led (LAG-16).
+    pub(super) owed: Vec<i128>,
 }
 
 impl Automaton {
@@ -281,13 +300,13 @@ pub(crate) struct Cells {
     pub(super) arranged: BTreeMap<usize, Arranged>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
-    pub(super) values: BTreeMap<Key, Rc<Column>>,
+    pub(super) values: BTreeMap<Key, Arc<Column>>,
     /// What each `readback` holds beside the cell of what it reads (GPU-53).
     pub(super) readbacks: BTreeMap<Key, Held>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
     /// For each `every-when` the show time since its last run (EVERY-07).
-    pub(super) sums: BTreeMap<Key, Vec<Option<i128>>>,
+    pub(super) sums: BTreeMap<Key, Vec<Option<Lapse>>>,
     /// The bit of each branch of an `if` or an `xfade` (ENTER-04).
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
@@ -315,10 +334,8 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The cells in which a part may lie that was never finite there ([`super::taken`]).
     pub(super) partly: BTreeSet<Key>,
-    /// For a cell of whose lanes a tick has left out some that hold something: the tick that computed each last, counted
-    /// as [`Cells::ticks`] does (SWAP-67). It is 0 for one that computed all of them, before the first of these ticks,
-    /// and none where nothing is known of it. Of any other cell the same tick computed all lanes last.
-    pub(super) computed: BTreeMap<Key, Vec<Option<u64>>>,
+    /// Which tick computed each cell last (SWAP-67); only where another version may ask.
+    pub(super) computed: BTreeMap<Key, Computed>,
     /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.
@@ -335,10 +352,44 @@ pub(crate) struct Cells {
     pub(super) meshes: Meshes,
     /// What the ticks have found out of the body of each `for-each`. It is no state either.
     pub(super) habits: BTreeMap<Key, Habit>,
+    /// The way that each `fold` goes whose steps the walk can make at once. It is no state either.
+    pub(super) folds: BTreeMap<usize, ways::Way>,
     /// The value in one lane of each literal of the program that the ticks have read. It is no state either.
-    pub(super) literals: Vec<Option<Rc<Column>>>,
+    pub(super) literals: Vec<Option<Arc<Column>>>,
     /// The memory of the instances of the tick before.
     pub(super) frames: Frames,
+    /// Which elements have an instance of their own: only while a swap looks at them.
+    pub(super) alone: Option<Alone>,
+}
+
+/// Which tick computed the lanes of a cell last, counted as [`Cells::ticks`] does.
+#[derive(Clone, Debug)]
+pub(super) enum Computed {
+    /// One tick all that hold something.
+    All(u64),
+    /// Each lane its own; none where nothing is known of it.
+    Each(Vec<Option<u64>>),
+}
+
+impl Computed {
+    pub(super) fn of(&self, lane: usize) -> Option<u64> {
+        match self {
+            Computed::All(tick) => Some(*tick),
+            Computed::Each(ticks) => *ticks.get(lane)?,
+        }
+    }
+
+    /// The same as a list of so many lanes at least.
+    pub(super) fn each(&mut self, lanes: usize) -> &mut Vec<Option<u64>> {
+        if let &mut Computed::All(tick) = self {
+            *self = Computed::Each(vec![Some(tick); lanes]);
+        }
+        let Computed::Each(ticks) = self else {
+            unreachable!("it was made one")
+        };
+        ticks.resize(ticks.len().max(lanes), None);
+        ticks
+    }
 }
 
 /// Whether a context was entered since the body of an `every-when` ran in it, if it did (ENTER-08).
@@ -395,7 +446,7 @@ impl Cells {
                 Role::Reads(of) if of.by == Reader::Playhead => of.of,
                 _ => None,
             };
-            // It is a pair of the place and whether `:leave` was true.
+            // Its place is the first of what it holds.
             let lanes = of.map_or(0, |_| held.active.len());
             let lanes = (0..lanes).filter(|&lane| held.active[lane]);
             lanes.filter_map(move |lane| {
@@ -411,14 +462,14 @@ impl Cells {
     /// The calls and the `for-each` that have an instance in this one, each with its number.
     pub(super) fn calls(&self, instance: usize) -> impl Iterator<Item = (usize, usize)> {
         let calls = self.ways.range((instance, 0)..=(instance, usize::MAX));
-        calls.map(|(&(_, call), &callee)| (call, callee))
+        calls.map(|(&(_, call), &callee)| (self.node_of(call), callee))
     }
 
     /// Of each instance the one around it, and the call or the `for-each` there that leads to it.
     pub(super) fn around(&self) -> HashMap<usize, Way> {
         self.ways
             .iter()
-            .map(|(&way, &callee)| (callee, way))
+            .map(|(&(instance, call), &callee)| (callee, (instance, self.node_of(call))))
             .collect()
     }
 
@@ -464,11 +515,12 @@ impl Cells {
         let is_one = active.len() >= held.len() && !active.contains(&false);
         let mut lanes = held.iter().enumerate();
         if is_one || lanes.all(|(lane, &held)| !held || active.get(lane) == Some(&true)) {
-            self.computed.remove(&at);
+            self.computed.insert(at, Computed::All(now));
             return;
         }
-        let last = self.computed.entry(at).or_default();
-        last.resize(last.len().max(active.len()), Some(0));
+        let last = self.computed.entry(at);
+        let last = last.or_insert_with(|| Computed::Each(Vec::new()));
+        let last = last.each(active.len().max(held.len()));
         for (last, _) in last.iter_mut().zip(active).filter(|(_, active)| **active) {
             *last = Some(now);
         }
@@ -546,6 +598,12 @@ impl Cells {
         out
     }
 
+    /// The value of a form or a name at this place, where it holds one in any lane.
+    pub(super) fn held_at(&self, at: Key) -> Option<&Column> {
+        let column = &**self.values.get(&at)?;
+        column.active.contains(&true).then_some(column)
+    }
+
     /// What a form or a name holds at this place in these lanes is there no more.
     pub(super) fn leave_at(&mut self, (instance, node): Key, lanes: &[bool]) {
         if lanes.contains(&true) {
@@ -575,7 +633,7 @@ impl Cells {
             match self.values.entry(at) {
                 At::Vacant(entry) => _ = entry.insert(column.clone()),
                 At::Occupied(mut entry) => {
-                    keep(Rc::make_mut(entry.get_mut()), Column::clone(column))
+                    keep(Arc::make_mut(entry.get_mut()), Column::clone(column))
                 }
             }
         }
@@ -601,7 +659,9 @@ impl Cells {
             let mine = self.fades.entry(at).or_default();
             match mine.iter_mut().find(|mine| mine.case == of.case) {
                 Some(mine) => {
-                    join([&mut mine.weight, &mut of.weight.clone()], &of.value.active);
+                    let lanes = &of.value.active;
+                    join([&mut mine.weight, &mut of.weight.clone()], lanes);
+                    join([&mut mine.last, &mut of.last.clone()], lanes);
                     keep(&mut mine.value, of.value.clone());
                 }
                 None => mine.push(of.clone()),
@@ -630,26 +690,20 @@ impl Cells {
             }
             return;
         }
-        // What is no tick of its own says nothing beside a lane of another cell.
-        let known = |of: Option<&Vec<Option<u64>>>, lane: usize| {
-            let tick = of.and_then(|of| *of.get(lane)?);
-            tick.filter(|&tick| tick > 0)
-        };
         let mine = self.computed.get(&at);
         let many = lanes.len().max(self.values[&at].active.len());
         let joined = (0..many).map(|lane| match lanes.get(lane) {
-            Some(true) => known(theirs, lane),
-            _ => known(mine, lane),
+            Some(true) => theirs?.of(lane),
+            _ => mine?.of(lane),
         });
-        let joined = joined.collect();
+        let joined = Computed::Each(joined.collect());
         self.computed.insert(at, joined);
     }
 
     /// The node of this instance in which the place lies: that of the place, or the call that leads there.
     pub(super) fn node_in(&self, instance: usize, mut place: Key) -> Option<usize> {
         while place.0 != instance {
-            let (&way, _) = self.ways.iter().find(|&(_, &callee)| callee == place.0)?;
-            place = way;
+            place = self.way_to(place.0)?;
         }
         Some(place.1)
     }
@@ -663,7 +717,8 @@ impl Cells {
     /// The way that leads to this instance; none to the top level.
     pub(super) fn way_to(&self, instance: usize) -> Option<Way> {
         let mut ways = self.ways.iter();
-        ways.find_map(|(&way, &callee)| (callee == instance).then_some(way))
+        let way = ways.find_map(|(&way, &callee)| (callee == instance).then_some(way));
+        way.map(|(around, call)| (around, self.node_of(call)))
     }
 
     /// The number of the instance at the end of this way, if it has one.
@@ -744,12 +799,17 @@ impl Cells {
         }
         let mut inside = vec![(instance, range, lanes.to_vec(), end)];
         while let Some((instance, range, lanes, end)) = inside.pop() {
-            let calls = self
-                .ways
-                .range((instance, range.start)..(instance, range.end));
+            let places = self.places_in(range.clone()).into_iter();
+            let calls =
+                places.flat_map(|of| self.ways.range((instance, of.start)..(instance, of.end)));
             for (_, &callee) in calls {
+                let alone = self.alone.as_mut();
+                let alone = alone.and_then(|of| of.end_in(callee, &lanes));
                 let (there, end) = match self.elements.get_mut(&callee) {
-                    None => (lanes.clone(), end),
+                    None => match alone {
+                        Some(alone) => (alone, true),
+                        None => (lanes.clone(), end),
+                    },
                     // All the elements that these lanes have (EACH-15).
                     Some(elements) => {
                         self.arranged.remove(&callee);
@@ -804,7 +864,7 @@ impl Cells {
     /// Takes away what a name holds, or the rounds of a `repeat`, in these lanes.
     pub(super) fn forget(&mut self, at: Key, lanes: &[bool]) {
         if let Some(cell) = self.values.get_mut(&at) {
-            off(Rc::make_mut(cell).lanes_mut(), lanes);
+            off(Arc::make_mut(cell).lanes_mut(), lanes);
         }
         if let Some(rounds) = self.steps.get_mut(&at) {
             off(rounds, lanes);
@@ -1036,11 +1096,17 @@ impl Cells {
             let range = (instance, 0)..=(instance, usize::MAX);
             let calls = self.ways.range(range.clone()).map(|(_, &callee)| callee);
             inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
+            if let Some(there) = self.lanes_alone(instance) {
+                take(there, from);
+                take(self.came.entry(instance).or_default(), from);
+            }
             for (_, column) in self.values.range_mut(range.clone()) {
                 *column = column.over(from).into();
             }
             for (_, computed) in self.computed.range_mut(range.clone()) {
-                take(computed, from);
+                if let Computed::Each(computed) = computed {
+                    take(computed, from);
+                }
             }
             for (_, held) in self.readbacks.range_mut(range.clone()) {
                 held.take_lanes(from);
@@ -1057,6 +1123,7 @@ impl Cells {
             for fading in self.fades.range_mut(range.clone()).flat_map(|(_, of)| of) {
                 fading.value = fading.value.over(from);
                 take(&mut fading.weight, from);
+                take(&mut fading.last, from);
             }
             for (_, retained) in self.retained.range_mut(range.clone()) {
                 retained.values = retained.values.over(from);
@@ -1065,6 +1132,7 @@ impl Cells {
             for (_, held) in self.automata.range_mut(range.clone()) {
                 held.state = held.state.over(from);
                 take(&mut held.time, from);
+                take(&mut held.owed, from);
                 take(&mut held.waiting, from);
                 take(&mut held.past, from);
             }
@@ -1136,7 +1204,7 @@ impl Cells {
 
     /// Gives this instance of a `for-each` and all that is called from there this many lanes; the
     /// new ones have no state.
-    fn grow(&mut self, instance: usize, lanes: usize) {
+    pub(super) fn grow(&mut self, instance: usize, lanes: usize) {
         let mut inside = vec![instance];
         while let Some(instance) = inside.pop() {
             let range = (instance, 0)..=(instance, usize::MAX);
@@ -1144,7 +1212,7 @@ impl Cells {
             // The lanes of a `for-each` in it are those of its own elements.
             inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
             for (_, column) in self.values.range_mut(range.clone()) {
-                Rc::make_mut(column).grow(lanes);
+                Arc::make_mut(column).grow(lanes);
             }
             for (_, held) in self.readbacks.range_mut(range.clone()) {
                 held.columns().for_each(|column| column.grow(lanes));
@@ -1161,6 +1229,7 @@ impl Cells {
             for fading in self.fades.range_mut(range.clone()).flat_map(|(_, of)| of) {
                 fading.value.grow(lanes);
                 fading.weight.resize(lanes, 0.0);
+                fading.last.resize(lanes, false);
             }
             for (_, retained) in self.retained.range_mut(range.clone()) {
                 retained.values.grow(lanes);
@@ -1172,6 +1241,7 @@ impl Cells {
             for (_, automaton) in self.automata.range_mut(range) {
                 automaton.state.grow(lanes);
                 automaton.time.resize(lanes, 0);
+                automaton.owed.resize(lanes, 0);
                 automaton.waiting.resize(lanes, Vec::new());
                 automaton.past.resize(lanes, Vec::new());
             }
@@ -1203,7 +1273,7 @@ impl Cells {
             column.active.contains(&true)
         };
         clear(&mut self.values, range.clone(), |cell| {
-            rest(Rc::make_mut(cell))
+            rest(Arc::make_mut(cell))
         });
         clear(&mut self.readbacks, range.clone(), |held| {
             let mut some = false;

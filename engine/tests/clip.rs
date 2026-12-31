@@ -378,10 +378,12 @@ fn tried(
     tries: impl Fn(&mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<String>) + Sync,
 ) -> ([usize; 3], Vec<String>) {
     let programs = programs();
-    let (programs, tries) = (&programs, &tries);
+    let chosen = programs.iter().filter(|(k, _)| k % each == 0);
+    let chosen: Vec<&String> = chosen.map(|(_, text)| text).collect();
+    let (chosen, tries) = (&chosen, &tries);
     let parts = thread::scope(|scope| {
         let threads = (0..4).map(|part| {
-            let mut own = programs.iter().step_by(each).skip(part).step_by(4);
+            let mut own = chosen.iter().copied().skip(part).step_by(4);
             scope.spawn(move || tries(&mut own))
         });
         let threads: Vec<_> = threads.collect();

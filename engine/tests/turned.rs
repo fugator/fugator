@@ -17,9 +17,8 @@ fn learns(text: &str) -> String {
 
 /// The programs of the specification with a Control.
 fn with_controls() -> Vec<String> {
-    let mut programs = programs();
-    programs.retain(|text| text.contains("(Control "));
-    programs
+    let texts = programs().into_iter().map(|(_, text)| text);
+    texts.filter(|text| text.contains("(Control ")).collect()
 }
 
 const W: &str = "(Control w :default 0.0 :range [0 1])";

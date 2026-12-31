@@ -1,11 +1,10 @@
 //! What a tick reads of the pictures, films, sounds and fonts of a program (`87-files`), and what it makes for a
 //! `Folder`.
 
-use std::rc::Rc;
-
 use std::sync::Arc;
 
 use super::cells::Key;
+use super::figure;
 use super::held::{Held, What};
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::{LARGE, MOST_TEXELS};
@@ -120,8 +119,8 @@ pub(super) fn stereo(active: &Mask, sample: impl Fn(usize) -> [f32; 2]) -> Colum
 }
 
 /// No voices in so many lanes.
-pub(super) fn silence(lanes: usize) -> Vec<Rc<[Voice]>> {
-    (0..lanes).map(|_| Rc::default()).collect()
+pub(super) fn silence(lanes: usize) -> Vec<Arc<[Voice]>> {
+    (0..lanes).map(|_| Arc::default()).collect()
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -244,6 +243,13 @@ impl<'t> Walk<'t, '_, '_> {
                 Data::Audio(voices)
             }
             Look::Texture => return self.compute_texture(at, reads, content, active),
+            Look::Model => {
+                let stands = self.turn.stands_in(self.scoped, of);
+                if stands.is_none() {
+                    self.turn.post.asked.lock().unwrap().insert(of);
+                }
+                figure::data(stands, &self.scoped.types).pick(&vec![0; lanes])
+            }
             Look::File => unreachable!("it is read like a port"),
         };
         Ok(Column::new(data, active))
@@ -253,7 +259,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn content_of(&self, of: usize) -> Option<Arc<Medium>> {
         let content = self.turn.reads_content(self.scoped, of);
         if content.is_none() {
-            self.turn.post.asked.borrow_mut().insert(of);
+            self.turn.post.asked.lock().unwrap().insert(of);
         }
         content
     }
@@ -267,7 +273,7 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
     ) -> Result<Vec<Option<i128>>, &'static str> {
         if let Some(events) = reads.on {
-            let lengths = self.length(instance, id);
+            let lengths = self.whole_time(instance, id);
             let Data::Events(events) = &self.computed((instance, events)).data else {
                 unreachable!("the checker saw events behind `:on`")
             };
@@ -389,7 +395,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let finds = || content.stands(number, onto, every);
                 let stands = match content.names(number) {
                     Some(name) => {
-                        let mut stands = self.turn.post.stands.borrow_mut();
+                        let mut stands = self.turn.post.stands.lock().unwrap();
                         stands.instead_of(of, (name, number), finds)
                     }
                     None => finds(),
@@ -434,7 +440,7 @@ impl<'t> Walk<'t, '_, '_> {
             onto,
         };
         let now = self.turn.clock.time(self.turn.k);
-        let mut pictures = self.turn.post.pictures.borrow_mut();
+        let mut pictures = self.turn.post.pictures.lock().unwrap();
         if let Some(raster) = pictures.shown(of, &picture, now) {
             return Ok(raster);
         }
@@ -472,10 +478,10 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let [name, content] = [name, content].map(|k| self.computed((instance, k)));
         content.data.bring_in(&active)?;
-        let made = |lane: usize| -> Rc<(String, Value)> {
+        let made = |lane: usize| -> Arc<(String, Value)> {
             match name.value(lane) {
-                Value::String(name) if active[lane] => Rc::new((name, content.value(lane))),
-                _ => Rc::new((String::new(), Value::Unit)),
+                Value::String(name) if active[lane] => Arc::new((name, content.value(lane))),
+                _ => Arc::new((String::new(), Value::Unit)),
             }
         };
         let made = (0..active.len()).map(made).collect();
@@ -491,7 +497,7 @@ impl<'t> Walk<'t, '_, '_> {
         active: Mask,
     ) -> Result<Column, &'static str> {
         let args: Vec<&Column> = args.iter().map(|&k| self.computed((instance, k))).collect();
-        let made = |lane: usize| -> Rc<(String, Vec<Value>)> {
+        let made = |lane: usize| -> Arc<(String, Vec<Value>)> {
             let (mut address, mut arguments) = (String::new(), Vec::new());
             if active[lane] {
                 let mut values = args.iter().map(|of| of.value(lane));
@@ -505,7 +511,7 @@ impl<'t> Walk<'t, '_, '_> {
                     }
                 }
             }
-            Rc::new((address, arguments))
+            Arc::new((address, arguments))
         };
         let made = (0..active.len()).map(made).collect();
         Ok(Column::new(Data::OscMessage(made), active))
@@ -522,13 +528,13 @@ impl Builder<'_, '_, '_, '_> {
             return self.looked_at_in_a_sample((body, node), reads);
         }
         // It counts the time since an event, and so has state.
-        if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File) {
+        if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File | Look::Model) {
             return Err(NO_KERNEL);
         }
         let of = reads.of.expect("the checker saw the source");
         let content = walk.turn.reads_content(walk.scoped, of);
         if content.is_none() {
-            walk.turn.post.asked.borrow_mut().insert(of);
+            walk.turn.post.asked.lock().unwrap().insert(of);
         }
         let content = content.as_ref();
         let declared = &walk.scoped.outside.sources.devices[of];

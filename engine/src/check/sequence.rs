@@ -289,11 +289,11 @@ impl Checker<'_, '_> {
         let used = match self.types.now(out) {
             whole @ Type::Con(_) => Some(self.types.with_nothing_known(whole)),
             whole => {
-                let is_taken_apart = |of: &Vec<Type>| self.types.now(of[0]) == whole;
+                let is_taken_apart = |&of: &Type| self.types.now(of) == whole;
                 match self.types.open_texel(whole) {
                     Some(texel) => Some(self.types.now(texel)),
                     // It may be an `Option` or a `Result`, and the second it is never.
-                    None if self.followers.iter().any(is_taken_apart) => Some(self.option(ANY)),
+                    None if self.taken_apart.iter().any(is_taken_apart) => Some(self.option(ANY)),
                     None => None,
                 }
             }

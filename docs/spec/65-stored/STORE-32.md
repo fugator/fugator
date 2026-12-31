@@ -35,3 +35,13 @@ Auch wenn nur ein Teil des Werts nicht endlich ist; anders als eine Zelle nimmt 
   v)
 ;; === restart 1
 ```
+
+Ebenso, wo die Zahl in einer Nachricht für ein Gerät steht ([[DEVICE-91]]):
+
+```fuga clean value=/a,/a,/a effects=-,-,-
+(Stored m :type OscMessage :else (osc "/a"))
+(let [n (+ (prev n 0) 1)
+      v (stored m)]
+  (when (= n 1) (Save m (osc "/b" (/ 1.0 0.0))))
+  v)
+```

@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::{CONFIRM, Changed, Goes, OF_SHOW, Stage, State, Told};
+use super::{CONFIRM, Changed, Goes, Stage, State, Told};
 use crate::disk::media::is_one as is_a_medium;
 use crate::dmx::Levels;
 use crate::kept::File;
@@ -199,9 +199,12 @@ macro_rules! is_told_the_stage {
             judged(k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>);
             passes_by(device: &str, message: &Message);
             moves(faders: Vec<(&str, Value)>);
+            puts_out(is_dark: bool);
             drops(expressions: Vec<Place>);
             leaves_out(device: &str, line: &str);
             sees(seen: Seen);
+            lies(at: Duration, next: Duration);
+            waits(until: Duration);
             gives(tick: Tick) -> ControlFlow<()>;
             looks_at_it() -> Option<Looks>;
         }
@@ -221,7 +224,30 @@ macro_rules! is_told_the_stage {
         fn looks(&self) -> bool {
             self.stage.looks()
         }
+
+        fn watches(&self) -> bool {
+            self.stage.watches()
+        }
+
+        fn measures(&self) -> bool {
+            self.stage.measures()
+        }
     };
+}
+
+/// The tick of `show` in which this time of the run lies; it was rounded a little.
+fn of_show(time: Duration) -> u64 {
+    let units = (time + Duration::from_micros(1)).as_nanos() * 120 / 1_000_000_000;
+    units.try_into().unwrap_or(u64::MAX)
+}
+
+/// The first tick of `show` from this one on in which a tick of `main` begins, where two of them lie so.
+fn of_main_from(k: u64, [last, next]: [Duration; 2]) -> u64 {
+    let (every, mut at) = (next - last, next);
+    while of_show(at) < k {
+        at += every.max(Duration::from_millis(1));
+    }
+    of_show(at)
 }
 
 struct Leads<'l, 's, 'k, 'g, 'h> {
@@ -287,7 +313,7 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
     is_told_the_stage!();
 
     goes_to_the_stage! {
-        finds(stored: &str, file: &str);
+        finds(stored: &str, file: &str, line: Option<(usize, &str)>);
         leaves(stored: &str, file: &str);
         cannot_take(file: &str, why: &str);
         goes_on(islands: &[String], at: Duration);
@@ -310,6 +336,10 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
 
     fn goes_on_beside(&self) -> bool {
         true
+    }
+
+    fn waits_for_no_tick(&self) -> bool {
+        false
     }
 
     fn kept(&mut self) -> Vec<File> {
@@ -410,9 +440,8 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
             return k >= at;
         }
         if self.log.all_have(self.versions) || since.elapsed() > READY {
-            // The followers know it before they have what comes in with the tick before. Like this one it begins with a tick
-            // of `main`.
-            let at = k + (AHEAD + 2).next_multiple_of(OF_SHOW);
+            // The followers know it before they have what comes in with the tick before.
+            let at = of_main_from(k + AHEAD + 2, self.stage.lies);
             self.swap = Some((since, Some(at)));
             let loaded = std::mem::take(&mut self.loaded);
             let loaded = self.sent(&loaded);
@@ -628,10 +657,10 @@ impl Follows<'_, '_, '_, '_, '_> {
         answer
     }
 
-    /// What has come in here: pictures and sounds go to those that the leader has. Gives the fonts that the program has
-    /// already and that are the same as there only now: it holds the letters itself.
+    /// What has come in here: pictures and sounds go to those that the leader has. Gives the fonts and figures that the program
+    /// has already and that are the same as there only now: it holds the letters and the triangles itself.
     fn takes_from_here(&mut self, come: Vec<Incoming>) -> Vec<Incoming> {
-        let mut fonts = Vec::new();
+        let mut held = Vec::new();
         for of in come {
             match of {
                 Incoming::Medium(name, medium) => {
@@ -641,10 +670,12 @@ impl Follows<'_, '_, '_, '_, '_> {
                         continue;
                     };
                     let is_the_same = self.is_the_same(&name, medium.as_ref(), &there);
-                    let face = medium.and_then(|of| of.face().cloned());
-                    if is_the_same && face.is_some() {
-                        let font = there.with_inside(Arc::new(Lies(lies)), face);
-                        fonts.push(Incoming::Medium(name, Some(font)));
+                    let Some(here) = medium.filter(|_| is_the_same) else {
+                        continue;
+                    };
+                    if here.face().is_some() || here.inside_a_model().is_some() {
+                        let own = with_what_is_here(there, lies, Some(here), true);
+                        held.push(Incoming::Medium(name, Some(own)));
                     }
                 }
                 // What the window of this computer says, all of them take.
@@ -655,7 +686,7 @@ impl Follows<'_, '_, '_, '_, '_> {
                 _ => {}
             }
         }
-        fonts
+        held
     }
 
     /// Whether a file here is the one that the leader has. Where it is another one that is told, and where it was one, too.
@@ -692,13 +723,25 @@ impl Follows<'_, '_, '_, '_, '_> {
             };
             let lies = all.entry(name.clone()).or_default().clone();
             let here = lies.get();
-            let face = here.as_ref().and_then(|here| here.face().cloned());
             let name = name.clone();
-            *medium = Some(there.clone().with_inside(Arc::new(Lies(lies)), face));
             self.there.insert(name.clone(), there.clone());
-            self.is_the_same(&name, here.as_ref(), &there);
+            let is_the_same = self.is_the_same(&name, here.as_ref(), &there);
+            *medium = Some(with_what_is_here(there, lies, here, is_the_same));
         }
         come
+    }
+}
+
+/// A medium of the leader with the pictures, the sound and the letters of this computer. A figure is the one that lies here
+/// only where that is the same, and else goes on as the leader has it.
+fn with_what_is_here(there: Medium, lies: Here, here: Option<Medium>, is_the_same: bool) -> Medium {
+    if there.inside_a_model().is_none() {
+        let face = here.and_then(|here| here.face().cloned());
+        return there.with_inside(Arc::new(Lies(lies)), face);
+    }
+    match here.filter(|_| is_the_same) {
+        Some(here) => there.with_figure_of(&here),
+        None => there,
     }
 }
 
@@ -718,6 +761,10 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
     fn goes_on_beside(&self) -> bool {
         let waits = |at: u64| !self.come.is_empty() || self.now + 1 >= at;
         !self.swap.as_ref().is_some_and(|swap| waits(swap.at))
+    }
+
+    fn waits_for_no_tick(&self) -> bool {
+        false
     }
 
     fn kept(&mut self) -> Vec<File> {
@@ -758,8 +805,8 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
             });
             return Some(self.with_what_lies_here(loaded.unwrap_or_default(), false));
         }
-        let is_now = self.takes_its_place(self.now);
-        // Once the others go on it is waited for.
+        // This is asked before anything comes in for the next tick, and once the others go on with that it is waited for.
+        let is_now = self.takes_its_place(self.now + 1);
         if !self.is_read
             && let Some(here) = self.stage.loaded(is_now)
         {
@@ -785,7 +832,8 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         self.now = k;
         self.looks_around();
-        if (self.swap.as_ref()).is_some_and(|swap| k >= swap.at + OF_SHOW) {
+        // Else `main` has gone on there as the new version.
+        if (self.swap.as_ref()).is_some_and(|swap| of_show(self.stage.lies[0]) >= swap.at) {
             self.fails(STAYS);
         }
         // It looks no further ahead than the leader does, and waits only for what it needs.
@@ -882,5 +930,25 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
         }
         self.joined.has(self.has);
         self.stage.changed(change, findings);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::of_main_from;
+
+    /// ISLAND-23: a tick of `main` begins in the tick of `show` that is found for it, at whatever rate the display goes.
+    #[test]
+    fn the_next_tick_of_main_is_found() {
+        for rate in [24, 25, 50, 60, 100, 120, 144, 240] {
+            let time = |n: u64| Duration::from_nanos(n * 1_000_000_000 / rate);
+            for (now, k) in (0..40).flat_map(|now| (0..200).map(move |k| (now, k))) {
+                let first = (now + 1..).map(|n| n * 120 / rate).find(|&at| at >= k);
+                let found = of_main_from(k, [time(now), time(now + 1)]);
+                assert_eq!(Some(found), first, "{rate} {now} {k}");
+            }
+        }
     }
 }

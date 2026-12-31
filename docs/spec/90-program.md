@@ -30,6 +30,9 @@ Haben zwei Definitionen einen Namen ([[TYPE-33]]), fragt er die Regeln auch zu j
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
 ```python
+COUNTED = []              # functions(trees, findings, says) -> the findings: what counts once although the reader copied its place (chapter 95)
+
+
 def check(trees, size=None):
     facts, findings = judged(trees, size)
     healed = healed_by_a_name(facts, {(f.code, f.line) for f in findings}, size)
@@ -57,7 +60,14 @@ def said_there(facts, new, size):
 
 
 def judged(trees, size):
-    """What is gathered of the program, and the findings of its rules."""
+    """What is gathered of the program, and the findings of its rules, each as often as it counts (COUNTED)."""
+    facts, findings = said_of_program(trees, size)
+    for counted in COUNTED:
+        findings = counted(trees, findings, lambda other: said_of_program(other, size)[1])
+    return facts, findings
+
+
+def said_of_program(trees, size):
     facts, findings = said_by_rules(trees, size)
     if 'other-types' in facts.notes:
         findings = said_with_types(facts, findings, said_by_rules(trees, size, {'given-types': facts.notes['other-types']}))
@@ -72,13 +82,13 @@ def repairs(facts):
     for name, atom in ([(b.name, node.items[1]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
                        + [(m.items[0].text, m.items[0]) for m in methods_of(facts)] + [(text_of(d.items[1]), d.items[1]) for d in definitions(facts.top, 'defisland')]):
         named.setdefault(name, {})[atom.path] = atom
-    fresh = 'q' + 'q' * max(len(a.text) for tree in facts.top for a in atoms(tree))      # longer than any name, so nothing has it, nor does a name with it
+    fresh = 'q' + 'q' * sum(len(a.text) for tree in facts.top for a in atoms(tree))      # longer than any name, so nothing has it, nor does a name with it
     for one, places in [(one, places) for name, places in named.items() if name in twice for one in places]:
-        others = [atom for path, atom in places.items() if path != one]
-        forms = [facts.top[atom.path[0]] for atom in others]
-        yield {atom.path: replace(atom, text=atom.text + fresh) for atom in others}, (
-            {form.path: placed(read(f'(defop {fresh} [] -> Int 1)')[0], form.path) for form in forms},
-            {line for form in forms for line in range(form.line, max(a.line for a in atoms(form)) + 1)}) if all(len(atom.path) == 2 for atom in others) else None
+        others = {fresh + 'q' * k: atom for k, atom in enumerate(atom for path, atom in places.items() if path != one)}      # each a name of its own
+        forms = [facts.top[atom.path[0]] for atom in others.values()]
+        yield {atom.path: replace(atom, text=atom.text + new) for new, atom in others.items()}, (
+            {form.path: placed(read(f'(defop {new} [] -> Int 1)')[0], form.path) for new, form in zip(others, forms)},
+            {line for form in forms for line in range(form.line, max(a.line for a in atoms(form)) + 1)}) if all(len(atom.path) == 2 for atom in others.values()) else None
 
 
 def with_these(facts, new):
@@ -167,6 +177,20 @@ Ein Loch, das nur das erste `h` erreicht, kann `main` noch eine Größe geben ([
 ['E-NAME-02']
 >>> [f.code for f in check_text(h + '(let [a (generate (rel 1.0) (fn [p] 1.0))] 1)')[0]]
 ['E-NAME-02', 'E-GROESSE-02']
+```
+
+Ein Programm braucht kein einziges Wort; auch dann fragt er, ob zwei Definitionen einen Namen haben:
+
+```fuga finding=E-TYP-01@1
+[]
+```
+
+```fuga finding=E-TYP-01@1
+{}
+```
+
+```fuga finding=E-TYP-01@1
+[[]]
 ```
 
 Eine Regel kann in derselben Zeile mehr als einen Befund geben, hier für einen Startwert in einem Startwert: Die Zelle von `c` liegt in zwei Startwerten, und jeder bekommt seinen Befund ([[PREV-06]], [[PURE-09]], [[ADR-0069]]):

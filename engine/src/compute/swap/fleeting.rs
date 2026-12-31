@@ -259,6 +259,7 @@ impl<'v> Swap<'v, '_> {
     /// Whether the value of a cell on the GPU may flow into the logic (SWAP-59).
     fn is_light(&mut self, calls: usize, of: Of) -> Result<Firm, &'static str> {
         self.look_what_comes_back()?;
+        let calls = self.ways[OLD].calls.without_elements(calls);
         let expression = self.expression_of(of, calls);
         let back = self.flow.back.as_ref().expect("looked for");
         Ok(match [0, 1].map(|k| back[k].contains(&expression)) {
@@ -466,6 +467,7 @@ impl<'v> Swap<'v, '_> {
         if is_none_there && !self.has_a_readback() {
             return Ok(Firm::Yes);
         }
+        let calls = self.ways[OLD].calls.without_elements(calls);
         if let Some(&firm) = self.flow.forms.get(&(form, calls)) {
             return Ok(firm);
         }
@@ -732,6 +734,7 @@ impl<'v> Swap<'v, '_> {
             Into::Step => {}
             Into::Element => {
                 inside.there |= side.checked.lies_there.loops.contains(&call);
+                inside.calls = self.calls_in(lying.calls, call, callee);
                 if self.from.are_elements(callee) {
                     self.loses_a_bit(inside, call, call)?;
                 }
@@ -772,6 +775,15 @@ impl<'v> Swap<'v, '_> {
         Ok(())
     }
 
+    /// The calls around what lies in an instance of the elements of this `for-each` of the old version, with these around
+    /// that.
+    pub(super) fn calls_in(&mut self, calls: usize, node: usize, instance: usize) -> usize {
+        match self.from.is_alone(instance) {
+            Some((k, _)) => (self.ways[OLD].calls).within_an_element(calls, node, k),
+            None => calls,
+        }
+    }
+
     /// Where what this instance of the old version holds lies that a sequence does not go on with.
     fn lying(&mut self, instance: usize) -> Lying {
         let mut lying = Lying {
@@ -786,6 +798,7 @@ impl<'v> Swap<'v, '_> {
                 Into::Element => {
                     let loops = &self.versions[OLD].side.checked.lies_there.loops;
                     lying.there |= loops.contains(&call);
+                    lying.calls = self.calls_in(lying.calls, call, inner);
                 }
                 Into::Operator => {
                     lying.calls = self.ways[OLD].calls.within(lying.calls, call);

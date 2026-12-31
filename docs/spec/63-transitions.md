@@ -236,6 +236,12 @@ def in_branch(node, pair, value, env, run):
 Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]); eine für das Raster selbst geht vor ([[FADE-18]]).
 
 ```python
+def mixed_over_texels(node, parts, result, t):
+    """Over rasters a form that mixes these parts does it texel by texel (FADE-52)."""
+    t.soon(lambda: any(interface == 'Lerp' and may_name(name, result) for interface, name in t.facts.notes['instance-of'])
+           or t.lifts.append((node, parts)), lambda: not open_vars(result))
+
+
 @typer('xfade')
 def type_xfade(node, t):
     weights, options, branches = xfade_parts(node)
@@ -250,9 +256,7 @@ def type_xfade(node, t):
     t.known(got, lambda: fading(node, got, cases, branches, t))
     result = t.together(given, 'die Zweige des xfade')
     lerped(result, node, t)
-    t.soon(lambda: any(interface == 'Lerp' and may_name(name, result) for interface, name in t.facts.notes['instance-of'])
-           or t.lifts.append((node, [pair.items[1] for pair in branches])),      # over rasters it mixes texel by texel (FADE-52)
-           lambda: not open_vars(result))
+    mixed_over_texels(node, [pair.items[1] for pair in branches], result, t)
     return no_function(result, node, t)
 ```
 
@@ -843,7 +847,7 @@ Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr fo
 ## Was das Modell noch nicht enthält
 
 > [!missing] fn-flow
-> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Für die Frage, ob an einem Aufruf eine `Seq` ankommt ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]), verfolgt es außerdem nicht, was eine Methode eines Interface bekommt und gibt, noch eine Funktion, die ein Operator bei jedem Aufruf seiner selbst neu um die alte baut, noch weiter, als dort steht: derselben `fn` höchstens fünfmal in sich selbst, einem Wert, der eine von mehr als zwanzig Funktionen sein kann, gar nicht, und im ganzen Programm höchstens 20 000 Aufrufen; hängt eine Meldung daran, hält es dort an. Im ersten Beispiel läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
+> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Für die Frage, ob an einem Aufruf eine `Seq` ankommt ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]), verfolgt es außerdem nicht, was eine Methode eines Interface bekommt und gibt, noch eine Funktion, die ein Operator bei jedem Aufruf seiner selbst neu um die alte baut, noch weiter, als dort steht: derselben `fn` höchstens fünfmal in sich selbst, einem Wert, der eine von mehr als zwanzig Funktionen sein kann, gar nicht, und im ganzen Programm höchstens 20 000 Aufrufen; hängt eine Meldung daran, hält es dort an. Welche Funktion ein Muster aus einem Payload nimmt, verfolgt es auch für einen GPU-Körper nicht und hält dort an ([[GPU-20]]). Im ersten Beispiel läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
 
 ```fuga open=fn-flow
 (defop ap [(k (Fn [(Fn [Bool] Int)] Int))] -> Int (k (fn [c] (reset-when c 1))))

@@ -6,6 +6,7 @@ mod elements;
 
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, run_in_blocks};
+use std::time::Duration;
 
 /// All in blocks that can be, or, with the last, what is worth it.
 const WAYS: [Blocks; 3] = [
@@ -17,6 +18,8 @@ const WAYS: [Blocks; 3] = [
         stands: false,
         samples: false,
         ahead: false,
+        beside: Duration::ZERO,
+        apart: Duration::ZERO,
     },
     Blocks {
         from: 1,
@@ -26,6 +29,8 @@ const WAYS: [Blocks; 3] = [
         stands: true,
         samples: true,
         ahead: true,
+        beside: Duration::ZERO,
+        apart: Duration::ZERO,
     },
     Blocks {
         from: 256,
@@ -35,6 +40,8 @@ const WAYS: [Blocks; 3] = [
         stands: true,
         samples: true,
         ahead: true,
+        beside: Duration::ZERO,
+        apart: Duration::ZERO,
     },
 ];
 

@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use super::matching::name_of_a_pattern;
-use super::{CORE_FORMS, Role, Says, Scoped, Walk};
+use super::{CORE_FORMS, Hole, Role, Says, Scoped, Walk};
 use crate::effect::Goal;
 use crate::hints::value_place;
 use crate::identity::Maker;
@@ -285,6 +285,10 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
 fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     let is_an_operator = |node: usize| match scoped.roles[node] {
         Role::Call { .. } => true,
+        // Whichever of two definitions it means, a method does (ID-09).
+        Role::Hole {
+            of: Hole::Method, ..
+        } => true,
         Role::Apply(_)
         | Role::Record { .. }
         | Role::Case { .. }

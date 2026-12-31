@@ -1,6 +1,7 @@
 //! What the commands read from files and write into them: a program with its modules, and a recording.
 
-use std::io::{self, Write};
+use std::collections::VecDeque;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{PoisonError, RwLock};
@@ -10,7 +11,7 @@ use crate::block;
 use crate::command::{Changed, Told};
 use crate::edit::Splice;
 use crate::module;
-use crate::play::{recorded, script_line, swap_line};
+use crate::play::{recorded, recorded_with, script_line, swap_line};
 use crate::project::{File, Project, Shelved, replaced};
 
 /// The folders beside Fugator whose modules every show finds, the first before the second: one's own, and those that come
@@ -546,6 +547,10 @@ pub struct Record {
     program: String,
     /// The file, once something has come of the performance, and how much of it is whole lines.
     file: Option<(std::fs::File, u64)>,
+    /// Where the lines of a tick of `show` begin in it, for each of the last ones that has any since the last version came:
+    /// how long a tick of an island has computed is told behind them. And the last of those that are not here any more.
+    begins: VecDeque<(u64, u64)>,
+    before: Option<u64>,
     /// The number of the last tick, counted from 1.
     ticks: usize,
     /// Whether it has ended, as the file took no more.
@@ -563,6 +568,8 @@ impl Record {
             to: to.to_path_buf(),
             program,
             file: None,
+            begins: VecDeque::new(),
+            before: None,
             ticks: 0,
             is_over: false,
         })
@@ -608,7 +615,18 @@ impl Record {
             self.program = as_recorded(project)?;
             return Ok(None);
         }
-        let after = self.ticks;
+        if let Told::Found { line, .. } = of {
+            // It is there before the program gives something.
+            if let Some((module, line)) = line {
+                self.program = recorded_with(&self.program, *module, line);
+            }
+            return Ok(None);
+        }
+        let after = match of {
+            // Without it that tick has taken no time, and nothing behind its begin is certain.
+            Told::Lasted { after, .. } => *after,
+            _ => self.ticks,
+        };
         if let Told::Tick { number, .. } = of {
             self.ticks = *number;
         }
@@ -618,15 +636,54 @@ impl Record {
         let (file, whole) = match &mut self.file {
             Some(file) => file,
             none => {
-                let file = std::fs::File::create_new(&self.to).map_err(|e| told(&self.to, &e))?;
-                none.insert((file, 0))
+                let mut new = std::fs::OpenOptions::new();
+                let file = new.read(true).write(true).create_new(true).open(&self.to);
+                none.insert((file.map_err(|e| told(&self.to, &e))?, 0))
             }
         };
         let begins = if *whole == 0 { &self.program } else { "" };
         let written = behind.and_then(|behind| {
-            for text in [begins, &behind] {
-                file.write_all(text.as_bytes())?;
-                *whole += text.len() as u64;
+            file.write_all(begins.as_bytes())?;
+            *whole += begins.len() as u64;
+            let at = match of {
+                Told::Took { at, .. } | Told::Heard { at, .. } | Told::Lasted { at, .. } => *at,
+                Told::Swapped { .. } => {
+                    (self.begins, self.before) = (VecDeque::new(), None);
+                    file.write_all(behind.as_bytes())?;
+                    *whole += behind.len() as u64;
+                    return Ok(());
+                }
+                _ => return Ok(()),
+            };
+            // The lines of a script stand in the order of their ticks.
+            let later = self.begins.partition_point(|of| of.0 <= at);
+            let Some(&(_, place)) = self.begins.get(later) else {
+                if self.begins.back().is_none_or(|last| last.0 < at) {
+                    self.begins.push_back((at, *whole));
+                }
+                while self.begins.front().is_some_and(|of| of.0 + LASTS < at) {
+                    self.before = self.begins.pop_front().map(|of| of.0);
+                }
+                file.write_all(behind.as_bytes())?;
+                *whole += behind.len() as u64;
+                return Ok(());
+            };
+            if later == 0 && self.before.is_some_and(|before| before > at) {
+                return Err(io::Error::other(LASTED));
+            }
+            let mut all = behind.into_bytes();
+            let more = all.len() as u64;
+            file.seek(SeekFrom::Start(place))?;
+            file.read_to_end(&mut all)?;
+            file.seek(SeekFrom::Start(place))?;
+            let was = std::mem::replace(whole, place);
+            file.write_all(&all)?;
+            *whole = was + more;
+            for of in self.begins.range_mut(later..) {
+                of.1 += more;
+            }
+            if later == 0 || self.begins[later - 1].0 < at {
+                self.begins.insert(later, (at, place));
             }
             Ok(())
         });
@@ -647,12 +704,18 @@ impl Record {
     }
 }
 
+/// For how many ticks of `show` it is known where their lines stand, and which tick of the program is there: ten minutes.
+pub(crate) const LASTS: u64 = 10 * 60 * 120;
+
+/// Why a recording ends where a tick has computed for longer than that.
+const LASTED: &str = "a tick of an island has computed for more than ten minutes";
+
 /// What this adds to a recording; none where it does not even begin one.
 fn behind(of: &Told) -> Option<io::Result<String>> {
     Some(match of {
-        Told::Took { at, line, .. } | Told::Heard { at, line, .. } => {
-            Ok(script_line(*at, line).unwrap_or_default() + "\n")
-        }
+        Told::Took { at, line, .. }
+        | Told::Heard { at, line, .. }
+        | Told::Lasted { at, line, .. } => Ok(script_line(*at, line).unwrap_or_default() + "\n"),
         Told::Swapped {
             from,
             project,
@@ -662,7 +725,7 @@ fn behind(of: &Told) -> Option<io::Result<String>> {
             Some(text) => Ok(format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))),
             None => Err(io::Error::other(NOT_RECORDED)),
         },
-        Told::Tick { .. } | Told::Moved { .. } => Ok(String::new()),
+        Told::Tick { .. } | Told::Moved { .. } | Told::PutOut { .. } => Ok(String::new()),
         _ => return None,
     })
 }

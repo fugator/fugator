@@ -1313,6 +1313,14 @@ fn a_desk_says_why_it_is_dark() {
             (is_dark, !is_dark)
         );
     }
+    // It hears of it also while no tick comes.
+    for is_dark in [true, false] {
+        table.is_told(Told::PutOut { is_dark });
+        assert_eq!(
+            (table.shows(DARK), table.shows("0.125")),
+            (is_dark, !is_dark)
+        );
+    }
 }
 
 /// Where the picture stands alone on the screen it lies as its mapping says, and a finger is at the place of the picture

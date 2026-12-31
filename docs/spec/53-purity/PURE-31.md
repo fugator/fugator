@@ -183,7 +183,7 @@ MIXING = []               # the names of the library that mix two values, and th
 
 def mixes(facts):
     """The head of each call with which the library mixes, as the use of a name."""
-    return [replace(resolve(n.items[0], (), None), line=n.line) for n in facts.notes.get('forms', []) if n.items[0].text in MIXING]
+    return [replace(resolve(n.items[0], (), None), line=n.line) for n in facts.notes.get('forms', []) if n.items[0].text in MIXING and not unchecked(n, facts)]
 
 
 def led_to(use, facts):

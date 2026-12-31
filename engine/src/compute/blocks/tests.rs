@@ -2,6 +2,7 @@ use std::cell::RefCell;
 
 use fugator::kernel::Blocks;
 use fugator::{Recording, run_in_blocks};
+use std::time::Duration;
 
 use super::{How, MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
@@ -75,6 +76,8 @@ fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize;
         stands: true,
         samples: true,
         ahead: true,
+        beside: Duration::ZERO,
+        apart: Duration::ZERO,
     };
     for text in programs {
         let recording = Recording::of_block(&text, ticks);

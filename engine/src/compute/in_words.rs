@@ -4,7 +4,6 @@
 //! of them and a `Duration` one of two (TIME-02), the lowest first, and each operator over times is made of steps
 //! over these words. What is the same in all samples stays as it is until it meets such a time.
 
-use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use super::held::{Held, What};
@@ -163,7 +162,7 @@ impl Builder<'_, '_, '_, '_> {
                 let elements = of.elements.iter();
                 let elements = elements.map(|of| self.with_times_in_words(of));
                 let elements = elements.collect::<Result<_, _>>()?;
-                What::Items(Rc::new(Items { elements })).into()
+                What::Items(Arc::new(Items { elements })).into()
             }
             _ => {
                 let time = self.time(held)?.ok_or(NO_KERNEL)?;

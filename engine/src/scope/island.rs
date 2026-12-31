@@ -7,7 +7,7 @@
 use super::events::Paths;
 use super::{Context, Frame, Role, Scoped, Step, Walk};
 use crate::calls::LARGE;
-use crate::island::{Clock, Island, MAX_DT, SECOND};
+use crate::island::{CATCHUP, Clock, FAST, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
 use crate::part::ISLAND_RASTERS;
 use crate::read::Tree;
@@ -17,8 +17,6 @@ use crate::time;
 const CLUSTER: &str = "cluster";
 /// The box of the model at a run without a clock of its own.
 const OFFLINE: &str = "offline";
-/// The reason to stop at a clock with more ticks in a second than show time has units.
-const FAST: &str = "faster clocks than the engine counts";
 
 /// The words of the head of an island (ISLAND-09, ISLAND-11, ISLAND-12), each with the box of the
 /// model where another package says what it does.
@@ -30,8 +28,8 @@ pub(super) const WORDS: [(&str, Option<&str>); 15] = [
     (":replicate", None),
     (":resume", None),
     (":max-dt", None),
-    (":on-overrun", Some("overrun")),
-    (":max-catchup", Some("overrun")),
+    (":on-overrun", None),
+    (":max-catchup", None),
     (":nan-guard", None),
     (":phase", Some("phase")),
     (":size", Some(ISLAND_RASTERS)),
@@ -64,9 +62,10 @@ impl Walk<'_, '_> {
         let of = |word: &str| pairs.iter().find(|p| p.0 == word).map(|p| p.1);
         let tick = of(":tick")?;
         let rate = self.positive(tick);
+        let display = text(tick) == Some(":display");
         let mut clock = match rate {
             Some(rate) => Clock::raster(rate),
-            None if text(tick) == Some(":display") => Clock::DISPLAY,
+            None if display => Clock::DISPLAY,
             None => self.block_clock(tick)?,
         };
         if let Some(block) = of(":block") {
@@ -82,6 +81,13 @@ impl Walk<'_, '_> {
             Some(node) => self.above_zero(node)?,
             None => MAX_DT,
         };
+        // The clock of the display does not catch up, and that of samples only where its head says how far (LAG-08).
+        let skips = of(":on-overrun").and_then(text) == Some(":skip") || of(":block").is_some();
+        let catches_up = match of(":max-catchup").and_then(|node| self.seconds(node)) {
+            Some(longest) => longest,
+            None if skips || display => 0,
+            None => CATCHUP,
+        };
         let exact = of(":replicate").and_then(text) == Some(":exact");
         let mut boxes: Vec<&'static str> = Vec::new();
         for (word, value) in &pairs {
@@ -90,7 +96,7 @@ impl Walk<'_, '_> {
                 boxes.push(CLUSTER);
             }
         }
-        if exact && text(tick) == Some(":display") {
+        if exact && display {
             boxes.push(OFFLINE);
         }
         let entries = |side: &str, words: &[&str]| match of(side) {
@@ -101,13 +107,17 @@ impl Walk<'_, '_> {
             node,
             name: name.to_string(),
             clock,
+            display,
             samples: of(":block").is_some(),
-            blocks: rate.is_none() && text(tick) != Some(":display"),
+            blocks: rate.is_none() && !display,
             exact,
             longest,
+            catches_up,
             boxes,
             resume: of(":resume"),
             guard: of(":nan-guard"),
+            catchup: of(":max-catchup"),
+            overrun: of(":on-overrun"),
             size: of(":size"),
             inputs: entries(":in", &[":from", ":init", ":read", ":offset", ":on"])?,
             outputs: entries(":out", &[":init", ":to"])?,
@@ -123,17 +133,24 @@ impl Walk<'_, '_> {
     }
 
     /// A number above 0, written as a literal: so many seconds (ISLAND-40, ISLAND-41).
-    fn above_zero(&mut self, node: usize) -> Option<i128> {
+    fn above_zero(&self, node: usize) -> Option<i128> {
         let text = self.leaf(node)?;
-        if leaf::kind(text) != Kind::Number || text.starts_with('-') {
+        let is_above = leaf::kind(text) == Kind::Number && text.parse::<f32>().ok()? > 0.0;
+        is_above.then(|| self.seconds(node))?
+    }
+
+    /// A number from 0 on, written as a literal: so many seconds.
+    fn seconds(&self, node: usize) -> Option<i128> {
+        let text = self.leaf(node)?;
+        if leaf::kind(text) != Kind::Number {
             return None;
         }
-        if !text.contains('.') {
-            let seconds = text.parse().unwrap_or(i32::MAX);
-            return (seconds > 0).then(|| time::of_int(seconds).into());
-        }
-        let seconds: f32 = text.parse().expect("a number with a point");
-        (seconds > 0.0).then(|| time::of_float(seconds).into())
+        let seconds: f32 = text.parse().ok()?;
+        let units = match text.contains('.') {
+            true => time::of_float(seconds),
+            false => time::of_int(text.parse().unwrap_or(i32::MAX)),
+        };
+        (seconds >= 0.0).then(|| units.into())
     }
 
     /// `(block n :of f)` (ISLAND-10).
@@ -145,9 +162,8 @@ impl Walk<'_, '_> {
             return None;
         }
         Some(Clock {
-            rate: self.positive(rate)?,
             step: self.positive(samples)?,
-            block: 1,
+            ..Clock::raster(self.positive(rate)?)
         })
     }
 
@@ -199,8 +215,8 @@ impl Walk<'_, '_> {
             }
         }
         // ISLAND-31.
-        let too_long = |longest| SECOND * island.clock.step > longest * island.clock.rate;
-        if island.longest().is_some_and(too_long) {
+        let too_long = SECOND * island.clock.step > island.longest * island.clock.rate;
+        if !island.exact && too_long {
             self.found("W-HINWEIS-09", self.line(node));
         }
         self.output_entries(index);
@@ -239,24 +255,20 @@ impl Walk<'_, '_> {
 
 impl Scoped {
     /// For each node whether islands compute it, but only such with `:nan-guard false` (ISLAND-43); none where the program
-    /// has no such island. Only `those` islands count.
+    /// has no such island.
     pub(crate) fn without_a_guard(
         &self,
         tree: &Tree<'_>,
-        those: impl Fn(usize) -> bool,
     ) -> Result<Option<Vec<bool>>, &'static str> {
-        let islands = self.outside.islands.iter().enumerate();
-        let islands: Vec<_> = islands.filter(|&(k, _)| those(k)).collect();
-        if !islands
-            .iter()
-            .any(|(_, island)| island.takes_everything(tree))
-        {
+        let islands = &self.outside.islands;
+        if !islands.iter().any(|island| island.takes_everything(tree)) {
             return Ok(None);
         }
         let mut paths = Paths::new(self);
         let [mut without, guarded] = [true, false].map(|is_without| {
-            let islands = islands.iter().map(|&(_, island)| island);
-            let islands = islands.filter(|island| island.takes_everything(tree) == is_without);
+            let islands = islands
+                .iter()
+                .filter(|island| island.takes_everything(tree) == is_without);
             let mut places: Vec<usize> = islands.flat_map(|island| &island.body).copied().collect();
             if !is_without {
                 places.extend(self.main(tree));

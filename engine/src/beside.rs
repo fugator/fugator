@@ -41,6 +41,14 @@ pub(crate) trait Beside: Send + Sized + 'static {
         Vec::new()
     }
 
+    /// What is left of it once it has a problem, for the one that is opened in its place; none where that begins anew.
+    fn leaves(&mut self) -> Option<Self> {
+        None
+    }
+
+    /// It is opened again, and this was left of it.
+    fn goes_on(&mut self, _left: Self) {}
+
     /// How the one of this name is called where it is told how it is.
     fn is_called(name: &str) -> String {
         name.to_string()
@@ -74,6 +82,8 @@ pub(crate) struct Devices<T> {
 struct Open<T> {
     of: Peripheral,
     is: Option<T>,
+    /// What is left of it while it is gone.
+    left: Option<T>,
     /// What it was last, for a person.
     said: String,
     /// Where it comes from as soon as it is open, or why it cannot be; each reason once.
@@ -144,6 +154,7 @@ impl<T: Beside> Devices<T> {
         let open = Open {
             of: of.clone(),
             is: None,
+            left: None,
             said: String::new(),
             coming: Some(coming),
             is_wanted: Arc::default(),
@@ -187,9 +198,11 @@ impl<T: Beside> Devices<T> {
                 told.push(is_now::<T>(&open.of, State::Gone(problem)));
                 let ends = open.is.as_mut().map(|of| of.ends(&open.of.name));
                 incoming.extend(ends.into_iter().flatten());
+                let left = open.is.as_mut().and_then(T::leaves);
                 let closing = Arc::new(Mutex::new(open.is.take().into_iter().collect()));
                 let is_there = open.is_there;
                 *open = Open {
+                    left,
                     is_there,
                     ..self.opening(&open.of, &closing)
                 };
@@ -222,6 +235,15 @@ impl<T: Beside> Devices<T> {
         let all = self.all.iter_mut();
         all.filter_map(|open| Some((open.of.name.as_str(), open.is.as_mut()?)))
     }
+
+    /// The same, and beside them what is left of those that are gone.
+    pub(crate) fn open_or_left(&mut self) -> impl Iterator<Item = (&str, &mut T)> {
+        let all = self.all.iter_mut();
+        all.filter_map(|open| {
+            let is = open.is.as_mut().or(open.left.as_mut())?;
+            Some((open.of.name.as_str(), is))
+        })
+    }
 }
 
 impl<T: Beside> Open<T> {
@@ -236,7 +258,10 @@ impl<T: Beside> Open<T> {
         is_now::<T>(
             &self.of,
             match opened {
-                Ok(device) => {
+                Ok(mut device) => {
+                    if let Some(left) = self.left.take() {
+                        device.goes_on(left);
+                    }
                     let says = device.says();
                     self.coming = None;
                     self.is = Some(device);

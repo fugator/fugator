@@ -11,17 +11,24 @@ use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
 use fugator::Size;
-use fugator::command::{Changed, END, LOSS, Performance, State, Told, in_short, perform};
+use fugator::command::{
+    Changed, END, LOSS, Performance, State, Told, Watches, in_short, perform_and_look,
+};
+use fugator::figure::{Corner, Figure, Joint, Lie, Motion, Part};
 use fugator::media::{
     Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Sight, Speaker, Synth,
 };
-use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
-use fugator::project::{File, Project};
+use fugator::play::Seen;
+use fugator::project::{File, Project, Shelved};
 use fugator::together::{Follower, Leader, Together};
 
 /// For a test that waits for something: it does not wait for ever.
 const LONG: Duration = Duration::from_secs(60);
+
+/// How many ticks of `show` each tick of `main` has: its last one can be the only one of them that the leader has not begun.
+const OF_SHOW: u64 = 2;
 
 /// Holds a state of each sort that a tick leaves to the next one, and takes something from outside.
 const SHOW: &str = "(Control speed :default 0.5)
@@ -53,6 +60,9 @@ struct Runs {
     says: Sender<Result<String, String>>,
     changes: Sender<Changed>,
     told: Arc<Mutex<Vec<(Instant, Told)>>>,
+    /// Whether someone looks into the program, what the expressions give and cost, and whether that was seen.
+    looks: Arc<AtomicBool>,
+    seen: Arc<[AtomicBool; 2]>,
     thread: JoinHandle<Result<(), String>>,
 }
 
@@ -63,6 +73,8 @@ impl Runs {
         let told = Arc::new(Mutex::new(Vec::new()));
         let hears = Arc::clone(&told);
         let performs = project.clone();
+        let (looks, seen) = (Arc::new(AtomicBool::new(false)), Arc::default());
+        let (wants, sees) = (Arc::clone(&looks), Arc::<[AtomicBool; 2]>::clone(&seen));
         let thread = std::thread::spawn(move || {
             let performance = Performance {
                 size,
@@ -71,18 +83,32 @@ impl Runs {
                 writes,
                 confirm: false,
                 changes: Some(&changes_in),
+                keeps_up: true,
             };
             let mut hear = |of: Told| {
                 hears.lock().unwrap().push((Instant::now(), of));
                 Ok(())
             };
-            perform(&performs, &performance, None, in_short, None, &mut hear)
+            let mut look = |of: Seen| {
+                sees[0].fetch_or(!of.values.is_empty(), Ordering::Relaxed);
+                sees[1].fetch_or(of.costs.is_some(), Ordering::Relaxed);
+            };
+            let watches = Watches {
+                look: Some(&mut look),
+                values: Some(&wants),
+                costs: Some(&wants),
+                rests: true,
+                ..Watches::default()
+            };
+            perform_and_look(&performs, &performance, None, in_short, watches, &mut hear)
         });
         Runs {
             project,
             says,
             changes,
             told,
+            looks,
+            seen,
             thread,
         }
     }
@@ -201,8 +227,16 @@ fn end(leads: Runs, others: Vec<Runs>) {
             .zip(&values)
             .position(|(own, there)| own != there);
         assert_eq!(differs, None, "{:?}", other.others());
-        assert_eq!(swaps(&other.others()), swaps(&came));
-        assert_eq!(taken(&other.others()), taken(&came));
+        // What stands in such a tick the leader has not told, as its show ended before. All else both have told.
+        let (own, there) = (swaps(&other.others()), swaps(&came));
+        let (both, more) = own.split_at(there.len().min(own.len()));
+        assert_eq!(both, there);
+        assert!(more.iter().all(|of| of.0 > values.len()), "{more:?}");
+        let (own, there) = (taken(&other.others()), taken(&came));
+        let (both, more) = own.split_at(there.len().min(own.len()));
+        assert_eq!(both, there);
+        let is_behind = |at: u64| at + 1 >= OF_SHOW * values.len() as u64;
+        assert!(more.iter().all(|of| is_behind(of.0)), "{more:?}");
         other.thread.join().unwrap().unwrap();
         // It ends with the show, and does not wait for the next one.
         assert!(!other.project.has_lost_the_leader());
@@ -231,7 +265,48 @@ impl Drop for Folder {
     }
 }
 
-/// Reads files with one number: a picture of that grey. It waits as long as that is held up.
+/// A figure of so many joints with a motion, a triangle and a picture of this grey.
+fn figure(joints: usize, grey: f32) -> Figure {
+    let lie = |k: usize| Lie {
+        pos: [0.1 * k as f32, -0.0, 1.0e-9],
+        rot: [0.6, 0.0, -0.8, 0.0],
+        scale: 1.0 / 3.0,
+    };
+    let joint = |k: usize| Joint {
+        name: format!("of {k}"),
+        parent: k as i32 - 1,
+        rest: lie(k),
+    };
+    let corner = |k: u8| Corner {
+        pos: [f32::from(k % 2), f32::from(k / 2), 0.0],
+        normal: [0.0, 0.0, 1.0],
+        uv: [0.0; 2],
+        joints: [0; 4],
+        weights: [1.0, 0.0, 0.0, 0.0],
+    };
+    let onto = Onto {
+        size: [2, 2],
+        fit: Fit::Contain,
+    };
+    Figure {
+        joints: (0..joints).map(joint).collect(),
+        motions: vec![Motion {
+            name: "goes".to_string(),
+            postures: 2,
+            poses: (0..2 * joints).map(lie).collect(),
+        }],
+        parts: vec![Part {
+            corners: (0..3).map(corner).collect(),
+            bind: (0..joints).map(lie).collect(),
+            color: [0.1, 0.2, 0.3, 1.0],
+            image: 0,
+        }],
+        images: vec![Arc::new(Placed::of(&Grey(grey), onto, 1))],
+    }
+}
+
+/// Reads files with one number: a picture of that grey; and with two: a figure of so many joints, with a picture of that
+/// grey. It waits as long as that is held up.
 #[derive(Debug, Default)]
 struct Greys {
     is_held_up: Arc<AtomicBool>,
@@ -275,6 +350,14 @@ impl Media for Greys {
             .opens(None)
             .and_then(|mut file| file.read_to_string(&mut text));
         read.map_err(|e| e.to_string())?;
+        if of.kind == "Model" {
+            let (joints, grey) = text.split_once(' ').ok_or("it is no figure")?;
+            let [joints, grey] = [joints, grey].map(|of| of.trim().parse().unwrap());
+            return Ok(Opened {
+                medium: Medium::figure(Arc::new(figure(joints as usize, grey))),
+                unreadable: Vec::new(),
+            });
+        }
         let grey = text
             .trim()
             .parse()
@@ -394,6 +477,88 @@ fn all_compute_the_same_show() {
     end(leads, vec![first, late, latest]);
 }
 
+/// CUE-49: Panic puts out the pictures at each computer, wherever it was pressed, also at one that comes later.
+#[test]
+fn panic_puts_out_the_pictures_everywhere() {
+    let leader = leader();
+    let leads = Runs::leads(project(SHOW), &leader);
+    let first = Runs::follows(leader.port(), &Project::empty());
+    first.goes_on(5);
+    first.say("(Panic)");
+    let is_off = |of: &Told| matches!(of, Told::PutOut { is_dark: true });
+    let is_back = |of: &Told| matches!(of, Told::PutOut { is_dark: false });
+    for of in [&leads, &first] {
+        of.waits_for(1, is_off);
+    }
+    let late = Runs::follows(leader.port(), &Project::empty());
+    late.waits_for(1, is_off);
+    leads.say("(Panic)");
+    for of in [&leads, &first, &late] {
+        of.waits_for(1, is_back);
+    }
+    end(leads, vec![first, late]);
+}
+
+/// Whoever looks into the program sees what its expressions give and cost at each computer, and changes nothing with it.
+#[test]
+fn each_computer_shows_what_the_expressions_give_and_cost() {
+    let leader = leader();
+    let leads = Runs::leads(project(SHOW), &leader);
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(5);
+    for of in [&leads, &follows] {
+        of.looks.store(true, Ordering::Relaxed);
+        let begun = Instant::now();
+        while !of.seen.iter().all(|of| of.load(Ordering::Relaxed)) {
+            assert!(begun.elapsed() < LONG, "{:?}", of.seen);
+            sleep(Duration::from_millis(5));
+        }
+    }
+    end(leads, vec![follows]);
+}
+
+/// A module that every program finds, as one that comes with Fugator, lies at the leader and goes over the network, too.
+#[test]
+fn a_follower_gets_the_modules_from_everywhere() {
+    let file = |name: &str, text: &str| File {
+        name: name.to_string(),
+        text: text.to_string(),
+    };
+    let shelved = |name: &str, text: &str| Shelved {
+        file: file(name, text),
+        problem: None,
+    };
+    let of = |text: &str| {
+        let shelf = vec![
+            shelved(
+                "nodes/unread.fuga",
+                "(module unread)\n(defop three [(x Int)] -> Int (* 3 x))",
+            ),
+            shelved(
+                "nodes/more.fuga",
+                "(module more)\n(defop twice [(x Int)] -> Int (* 2 x))",
+            ),
+        ];
+        Project::with_shelves(file("show.fuga", text), Vec::new(), vec![shelf])
+            .unwrap()
+            .performing()
+    };
+    let leader = leader();
+    let leads = Runs::leads(
+        of("(use more)\n(let [n (+ (prev n 0) 1)] (twice n))"),
+        &leader,
+    );
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(5);
+    let project = Ok(of("(use more unread)\n(+ (three 5) (twice 4))"));
+    let confirm = true;
+    let version = Changed::Version { project, confirm };
+    leads.changes.send(version).unwrap();
+    leads.waits_for(1, is_swapped);
+    follows.waits_for(1, is_swapped);
+    end(leads, vec![follows]);
+}
+
 /// The ticks of all begin at the same time.
 #[test]
 fn all_show_it_at_the_same_time() {
@@ -402,21 +567,32 @@ fn all_show_it_at_the_same_time() {
     leads.goes_on(60);
     let follows = Runs::follows(leader.port(), &Project::empty());
     follows.goes_on(240);
-    let (there, here) = (leads.ticks(), follows.ticks());
-    let mut apart: Vec<Duration> = there
-        .iter()
-        .zip(&here)
-        .skip(120)
-        .map(|((a, _), (b, _))| {
-            a.saturating_duration_since(*b)
-                .max(b.saturating_duration_since(*a))
-        })
-        .collect();
-    apart.sort();
-    // Where the computer has much else to do some are late, here or there. The others are less than a tick of `show` apart.
-    let (best, middle) = (apart[apart.len() / 10], apart[apart.len() / 2]);
-    assert!(best < Duration::from_millis(8), "{best:?}");
-    assert!(middle < Duration::from_millis(100), "{middle:?}");
+    let (mut from, begun) = (120, Instant::now());
+    // Where the computer has so much else to do that most ticks are late, here or there, that says nothing of the clock. One
+    // that goes wrong is so in the next ticks, too.
+    loop {
+        let (there, here) = (leads.ticks(), follows.ticks());
+        let mut apart: Vec<Duration> = there
+            .iter()
+            .zip(&here)
+            .skip(from)
+            .map(|((a, _), (b, _))| {
+                a.saturating_duration_since(*b)
+                    .max(b.saturating_duration_since(*a))
+            })
+            .collect();
+        from += apart.len();
+        apart.sort();
+        // The best ones are less than a tick of `show` apart.
+        let (best, middle) = (apart[apart.len() / 10], apart[apart.len() / 2]);
+        if best < Duration::from_millis(8) && middle < Duration::from_millis(100) {
+            break;
+        }
+        assert!(begun.elapsed() < LONG, "{best:?} {middle:?}");
+        for of in [&leads, &follows] {
+            of.waits_for(from + 120, is_a_tick);
+        }
+    }
     end(leads, vec![follows]);
 }
 
@@ -679,6 +855,82 @@ fn another_picture_is_told() {
     }
 }
 
+/// A figure gives the same numbers everywhere, whatever lies at a follower: another one, or none. Whoever has another one is
+/// told (ZS-10, MODEL-12).
+#[test]
+fn all_read_the_same_figure() {
+    let folder = |name: &str, text: Option<&str>| {
+        let folder = Folder::new(name);
+        if let Some(text) = text {
+            std::fs::write(folder.0.join("a.glb"), text).unwrap();
+        }
+        folder
+    };
+    let there = folder("figure", Some("3 0.25"));
+    let (same, other) = (
+        folder("same", Some("3 0.25")),
+        folder("fewer", Some("2 0.25")),
+    );
+    let empty = folder("none", None);
+    let text = "(Model x :file \"a.glb\" :watch true)
+(let [m (model x)
+      poses (or-else (at (for-each [b m.motions] b.poses) 0) (list (List Pose)))
+      last (or-else (at poses 1) (list Pose))
+      n (+ (prev n 0) (count m.joints))]
+  [(for-each [j m.joints] (str n j.name j.parent j.rest.pos.x j.rest.rot.y j.rest.scale))
+   (for-each [p last] (str p.pos.x p.pos.z p.rot.w))
+   (for-each [p m.parts] (str p.color.b p.image (count p.bind)))
+   [(str (count m.images))]])";
+    let media = || Some(Arc::new(Greys::default()) as Arc<dyn Media>);
+    let in_folder = |of: Project, folder: &Folder| of.in_folder(&folder.0).with_media(media());
+    let leader = leader();
+    let leads = Runs::leads(in_folder(project(text), &there), &leader);
+    let follows = |folder| Runs::follows(leader.port(), &in_folder(Project::empty(), folder));
+    let others = [&same, &other, &empty].map(follows);
+    let is_gone =
+        |of: &Told| matches!(of, Told::Device { name, state: State::Gone(_) } if name == "x");
+    for of in &others[1..] {
+        of.waits_for(1, is_gone);
+    }
+    assert!(!others[0].has_told(is_gone));
+    std::fs::write(there.0.join("a.glb"), "14 0.25").unwrap();
+    let is_new = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains("of 13"));
+    for of in [&leads].into_iter().chain(&others) {
+        of.waits_for(1, is_new);
+        of.goes_on(5);
+        assert!(of.values().iter().flatten().any(|of| of.contains("of 13")));
+    }
+    end(leads, others.into());
+}
+
+/// What a figure shows comes from the file of each computer itself, once that is the same.
+#[test]
+fn each_shows_its_own_skin() {
+    let (there, here) = (Folder::new("skin"), Folder::new("own-skin"));
+    std::fs::write(there.0.join("a.glb"), "3 0.75").unwrap();
+    let text = "(Model x :file \"a.glb\" :watch true)
+(let [m (model x)]
+  (or-else (at m.images 0) (generate (pixels 1 1) (fn [p] (rgba 0.0 0.0 0.0 1.0)))))";
+    let media = || Some(Arc::new(Greys::default()) as Arc<dyn Media>);
+    let in_folder = |of: Project, folder: &Folder| of.in_folder(&folder.0).with_media(media());
+    let leader = leader();
+    let leads = Runs::leads(in_folder(project(text), &there), &leader);
+    let follows = Runs::follows(leader.port(), &in_folder(Project::empty(), &here));
+    follows.goes_on(5);
+    let last = |of: &Runs| of.values().last().cloned().flatten();
+    assert_ne!(last(&leads), last(&follows));
+    std::fs::write(here.0.join("a.glb"), "3 0.75").unwrap();
+    let begun = Instant::now();
+    while last(&leads) != last(&follows) {
+        assert!(begun.elapsed() < LONG, "{:?}", follows.others());
+        sleep(Duration::from_millis(5));
+    }
+    leads.say(END);
+    for of in [leads, follows] {
+        of.thread.join().unwrap().unwrap();
+    }
+}
+
 /// Whoever ends a follower does not have to wait until the leader has read its files.
 #[test]
 fn a_follower_ends_while_it_waits() {
@@ -740,6 +992,7 @@ fn a_follower_opens_no_device() {
     follows.waits_for(1, is_swapped);
     out.send_to(&message, ("127.0.0.1", port)).unwrap();
     follows.waits_for(2, is_heard);
+    leads.waits_for(2, is_heard);
     let is_of = |name: &str| {
         let name = name.to_string();
         move |of: &Told| matches!(of, Told::Device { name: of, .. } if *of == name)

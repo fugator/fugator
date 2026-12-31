@@ -8,7 +8,8 @@
 //! beside a mark, and the walk computes the first sample in which it is something else ([`Builder::as_now`]). So
 //! the elements of a `for-each` are the same in all samples of a kernel: they come and go only in the walk.
 
-use std::rc::Rc;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::cells::{Cells, Element, ElementKey};
 use super::collections::MOST_ELEMENTS;
@@ -24,6 +25,7 @@ use crate::kernel::{Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
 use crate::reading::Edge;
+use crate::scope::Role;
 
 /// How many elements a list has at most that is written out.
 pub(super) const MOST_ITEMS: usize = 64;
@@ -48,7 +50,7 @@ enum Then {
     /// They are the keys of these elements.
     Keys(Vec<Vec<Held>>, Vec<usize>),
     /// They say which of these elements stay.
-    Filter(Rc<Items>),
+    Filter(Arc<Items>),
     /// It is the value so far, and these elements are still to come, the next one last.
     Fold(Vec<Held>, Held),
 }
@@ -103,14 +105,14 @@ impl Cells {
 
 /// The list that this is; none where that is not computed yet. No sample of a kernel has an event, so a list of
 /// them has none.
-fn items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
+fn items_of(held: &Held) -> Result<Option<Arc<Items>>, &'static str> {
     match &held.what {
-        What::Items(items) => Ok(Some(Rc::clone(items))),
+        What::Items(items) => Ok(Some(Arc::clone(items))),
         What::Unknown => Ok(None),
         What::Same(data) => match &**data {
             Data::Events(of) if of.iter().all(|of| of.values.is_empty()) => {
                 let elements = Vec::new();
-                Ok(Some(Rc::new(Items { elements })))
+                Ok(Some(Arc::new(Items { elements })))
             }
             Data::Events(_) => Err(NOT_NOW),
             _ => Err(NO_KERNEL),
@@ -120,7 +122,7 @@ fn items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
 }
 
 /// The same of a list over whose elements something goes that is written out for each of them.
-fn short_items_of(held: &Held) -> Result<Option<Rc<Items>>, &'static str> {
+fn short_items_of(held: &Held) -> Result<Option<Arc<Items>>, &'static str> {
     match items_of(held)? {
         Some(items) if items.elements.len() > MOST_ITEMS => Err(NO_KERNEL),
         items => Ok(items),
@@ -147,7 +149,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn list_of(&mut self, elements: Vec<Held>) -> Result<Held, &'static str> {
         self.more_parts(1 + elements.len())?;
         let steps: Vec<usize> = elements.iter().filter_map(|of| of.step).collect();
-        self.with(What::Items(Rc::new(Items { elements })).into(), steps)
+        self.with(What::Items(Arc::new(Items { elements })).into(), steps)
     }
 
     /// The mark of a sample that can be computed only as long as these steps say what they do now; none where they
@@ -256,7 +258,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             given.push(of);
         }
         let also = lists.iter().filter_map(|list| list.step).collect();
-        let Some(key) = key.filter(|_| self.has_state_in_elements(at)) else {
+        // Without state only one that has no value says something: then the `for-each` has none either (FAIL-02).
+        let counts = |&key: &usize| self.has_state_in_elements(at) || !self.surely_has_a_value(key);
+        let Some(key) = key.filter(counts) else {
             return self.begin_the_elements(at, given, Vec::new(), also);
         };
         // A key holds no state.
@@ -275,6 +279,31 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn has_state_in_elements(&self, (body, node): At) -> bool {
         self.bodies[body].state.is_some()
             && (self.walk.scoped.state_of_elements[node] || self.walk.cells.keeps)
+    }
+
+    /// Whether nothing in this expression can fail or lack something, as far as that is easy to see.
+    fn surely_has_a_value(&self, node: usize) -> bool {
+        let scoped = self.walk.scoped;
+        let (mut todo, mut met) = (vec![node], BTreeSet::new());
+        while let Some(node) = todo.pop() {
+            if !met.insert(node) {
+                continue;
+            }
+            match &scoped.roles[node] {
+                Role::Literal | Role::Constant(_) | Role::Element => {}
+                Role::Param if scoped.default_of(node).is_none() => {}
+                Role::Name(used) => todo.push(self.walk.expression(*used)),
+                Role::Operator(_) | Role::Text(_) => todo.extend(self.walk.arguments(node)),
+                Role::Named { args, .. } => todo.extend(args),
+                Role::If {
+                    condition,
+                    then,
+                    otherwise,
+                } => todo.extend([condition, then, otherwise]),
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// The key that this value is, and the step that gives it, if one does.
@@ -398,7 +427,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(Some(What::Unknown.into()));
         }
         match of.then {
-            Then::Keys(elements, also) => self.begin_the_elements(at, elements, given, also),
+            Then::Keys(elements, also) if self.has_state_in_elements(at) => {
+                self.begin_the_elements(at, elements, given, also)
+            }
+            Then::Keys(elements, mut also) => {
+                for key in &given {
+                    also.extend(match key.what {
+                        What::Value => Some(self.number(key)?),
+                        _ => key.step,
+                    });
+                }
+                self.begin_the_elements(at, elements, Vec::new(), also)
+            }
             Then::Each(also) => {
                 let items = self.items(given)?;
                 self.with(items, also).map(Some)

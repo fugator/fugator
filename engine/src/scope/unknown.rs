@@ -62,6 +62,10 @@ impl Walk<'_, '_> {
     }
 
     fn apart_beside(&mut self, node: usize, parts: &[(usize, Context)], own: &HashSet<&str>) {
+        // A word is no form.
+        if self.leaf(node).is_none() {
+            self.is_not_read(node);
+        }
         self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
         let mut at = node;
         let mut has_a_hole = false;
@@ -107,6 +111,12 @@ impl Walk<'_, '_> {
         self.out.of_any_type.insert(node);
     }
 
+    /// What the program computes there, its text does not say yet (FIND-12).
+    pub(super) fn is_not_read(&mut self, node: usize) {
+        let place = self.place(node);
+        self.out.effects.unread.push(place);
+    }
+
     /// A form of the language that the engine lacks.
     pub(super) fn is_lacking(&mut self, node: usize, part: &'static str) {
         self.unstated_at(node, part);
@@ -139,34 +149,6 @@ impl Walk<'_, '_> {
 
     pub(super) fn is_a_hole(&self, node: usize) -> bool {
         self.tree.is_blank(node)
-    }
-
-    /// Whether this hole stands where a call wants something written in the text, a number, a string, a type or a word
-    /// (HOLE-05): what comes there is no effect (FIND-17).
-    pub(super) fn is_unwritten(&self, hole: usize) -> bool {
-        let Some(call) = self.tree.parent(hole) else {
-            return false;
-        };
-        let parts = self.tree.children(call);
-        let at = parts.iter().position(|&part| part == hole);
-        let at = at.expect("it stands in its form");
-        let is_behind = |word: &str| at > 0 && self.leaf(parts[at - 1]) == Some(word);
-        match self.tree.head(call) {
-            Some("pool") => at == 1 || is_behind(":domain") || is_behind(":overflow"),
-            Some("format" | "every") => at == 1,
-            Some("pulse-every") => at == 1 || is_behind(":phase"),
-            Some("format-time") => at == 2,
-            Some("readback") => is_behind(":delay"),
-            Some("history") => is_behind(":depth"),
-            Some("port" | "control") => is_behind(":read"),
-            Some("at" | "texel") => is_behind(":edge"),
-            Some("sample") => is_behind(":edge") || is_behind(":filter"),
-            Some("delay") => {
-                let is_most = |&part: &usize| self.leaf(part) == Some(":max");
-                is_behind(":max") || at == 2 && !parts.iter().any(is_most)
-            }
-            _ => false,
-        }
     }
 
     /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries,
@@ -262,7 +244,7 @@ impl Walk<'_, '_> {
         let part = part::of_head(name);
         // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
         // of one that nobody knows.
-        if !matches!(part, part::UNKNOWN | part::LIBRARY) {
+        if !matches!(part, part::UNKNOWN | part::LIBRARY | part::HINTS) {
             return self.is_lacking(node, part);
         }
         let is_a_form = KERN_FORMS.contains(&name)
@@ -327,6 +309,9 @@ impl Walk<'_, '_> {
         context: Context,
     ) {
         match head {
+            "Model" if !names_a_source(self.tree, node) => {
+                self.nobody_knows(node, part::LIBRARY);
+            }
             _ if super::source::is_source(head) => self.source_form(node, children, context),
             "Stored" => self.stored_form(node, children, context),
             "Timeline" => self.timeline_form(node, context),
@@ -344,6 +329,12 @@ impl Walk<'_, '_> {
             _ => self.unknown_name(node, head),
         }
     }
+}
+
+/// Whether a source has its name behind this head, which is that of a record, too.
+pub(super) fn names_a_source(tree: &Tree<'_>, node: usize) -> bool {
+    let second = tree.children(node).get(1);
+    tree.head(node) == Some("Model") && second.is_some_and(|&name| tree.name(name).is_some())
 }
 
 /// Whether the checker looks for holes in a declaration with this head also where it is not written as its chapter says.

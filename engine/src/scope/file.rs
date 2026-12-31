@@ -8,11 +8,12 @@ use std::collections::HashSet;
 
 use super::device::{CALENDAR, is_a_type_of_the_library};
 use super::timeline::Reader;
-use super::{Context, Given, Role, Walk};
+use super::{Context, Declared, Given, Role, Walk};
 use crate::collection::Operation;
 use crate::device::{self, Declaration, PATHS, Ports};
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind as Leaf};
+use crate::library::Figured;
 use crate::medium::Look;
 use crate::part;
 use crate::port::Read;
@@ -233,6 +234,16 @@ impl<'a> Walk<'_, 'a> {
             let path = of.path(tree);
             if path.as_deref().is_some_and(device::leaves_the_project) {
                 found.push(("E-DATEI-02", of.node));
+            }
+            // MODEL-02.
+            let is_of_a_model = |path: &str| {
+                let path = path.to_lowercase();
+                [".fbx", ".glb", ".gltf"]
+                    .iter()
+                    .any(|of| path.ends_with(of))
+            };
+            if is_a("Model") && path.as_deref().is_some_and(|path| !is_of_a_model(path)) {
+                found.push(("E-DATEI-01", of.node));
             }
             // LETTER-07.
             let is_of_a_font = |path: &str| path.ends_with(".ttf") || path.ends_with(".otf");
@@ -456,6 +467,12 @@ impl<'a> Walk<'_, 'a> {
     /// The type of what a `File` gives, and that of what a `CsvLog` takes: only where it can stand in a file the
     /// checker reads that of the first.
     pub(super) fn type_of_a_file(&mut self, of: &mut Declaration) {
+        if Look::Model.is_given_by(of.kind.name)
+            && let Some(content) = of.content
+        {
+            let of = Declared::Named(self.out.figured(Figured::Model));
+            self.out.outside.outputs[content].declared = Some(of);
+        }
         if let Some(entry) = &mut of.file
             && (self.fits_a_file(entry.of, false, &mut Vec::new()) != Some(false)
                 || self.holds_a_hole(entry.of))

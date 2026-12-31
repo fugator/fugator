@@ -98,13 +98,19 @@ impl Checker<'_, '_> {
                     }
                     (&parts[..], payload)
                 }
-                // What stands in a case that nobody knows is like a hole.
+                // What stands in a case that nobody knows is like a hole; which of two cases it is shows only the repair
+                // (TYPE-33).
                 Role::Hole { args: parts, .. } => {
                     if self.scoped.no_cases.contains(&at) {
                         self.report("E-MUSTER-02", self.line(at));
                     }
+                    let is_doubled = self.scoped.doubled_cases.contains(&at);
                     let parts = &parts[..];
-                    (parts, parts.iter().map(|&part| self.hole(part)).collect())
+                    let payload = parts.iter().map(|&part| match is_doubled {
+                        true => ANY,
+                        false => self.hole(part),
+                    });
+                    (parts, payload.collect())
                 }
                 _ => continue,
             };
@@ -307,6 +313,15 @@ impl Checker<'_, '_> {
                 parts,
             } if (*of, *number) == case && parts.len() == count => {
                 Some(parts.iter().map(|&part| self.case_at(part)).collect())
+            }
+            // One of two of its name stands for both (TYPE-33).
+            Role::Hole { args: parts, .. }
+                if parts.len() == count && self.scoped.doubled_cases.contains(&pattern) =>
+            {
+                let (of, number) = case;
+                let is_it =
+                    self.tree.head(pattern) == Some(&self.scoped.types[of].names.parts[number]);
+                is_it.then(|| parts.iter().map(|&part| self.case_at(part)).collect())
             }
             _ => None,
         }

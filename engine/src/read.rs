@@ -12,7 +12,7 @@ mod rewrite;
 mod write;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::leaf::{self, Kind};
@@ -446,6 +446,51 @@ impl<'a> Tree<'a> {
         'a: 'b,
     {
         let mut out = Tree::default();
+        self.copy_to(&mut out, tops, told);
+        out
+    }
+
+    /// The tree with these names in the place of what stands at these leaves.
+    pub(crate) fn with_other_names<'b>(&'b self, names: &'b HashMap<usize, String>) -> Tree<'b> {
+        self.of_these(&self.tops, |node| {
+            let name = names.get(&node).map(String::as_str);
+            (name, self.nodes[node].marks)
+        })
+    }
+
+    /// The tree with an operator of this name in the place of these forms on the top level.
+    pub(crate) fn with_nothing_in<'b>(&'b self, forms: &HashSet<usize>, name: &'b str) -> Tree<'b> {
+        let mut out = Tree::default();
+        for &top in &self.tops {
+            if !forms.contains(&top) {
+                self.copy_to(&mut out, &[top], |node| (None, self.nodes[node].marks));
+                continue;
+            }
+            let (line, from) = (self.nodes[top].line, self.nodes[top].from);
+            let of = |bracket: Bracket| Item::Seq {
+                bracket,
+                children: Vec::new(),
+            };
+            let form = out.add(&[], line, from, of(Bracket::Round));
+            out.add(&[form], line, from, Item::Leaf("defop"));
+            out.add(&[form], line, from, Item::Leaf(name));
+            out.add(&[form], line, from, of(Bracket::Square));
+            for word in ["->", "Int", "1"] {
+                out.add(&[form], line, from, Item::Leaf(word));
+            }
+        }
+        out
+    }
+
+    /// Writes these nodes behind what this tree has on its top level.
+    fn copy_to<'b>(
+        &self,
+        out: &mut Tree<'b>,
+        tops: &[usize],
+        told: impl Fn(usize) -> (Option<&'b str>, Marks),
+    ) where
+        'a: 'b,
+    {
         let mut open = Vec::new();
         // The nodes still to copy, the next on top; none closes the bracket that is open.
         let mut todo: Vec<Option<usize>> = tops.iter().rev().copied().map(Some).collect();
@@ -478,7 +523,6 @@ impl<'a> Tree<'a> {
                 todo.extend(children.iter().rev().copied().map(Some));
             }
         }
-        out
     }
 
     /// The tree with a call of its own for each step of a call that has one of an own sign (SIGN-05), so that

@@ -52,7 +52,7 @@ pub trait Media: Debug + Send + Sync {
 /// A source that is to be read.
 #[derive(Clone, Copy, Debug)]
 pub struct Opening<'o> {
-    /// `Image`, `Images`, `Video`, `Sound` or `Font`.
+    /// `Image`, `Images`, `Video`, `Sound`, `Font` or `Model`.
     pub kind: &'static str,
     /// The name of the source in the program.
     pub source: &'o str,
@@ -118,6 +118,9 @@ pub trait Lies: Debug + Send + Sync {
     /// Opens the file, or the one of this name in the folder. Where a program may read only what lies in its own folder,
     /// that is asked each time, as a link that leads out of it may come there while the program plays.
     fn opens(&self, name: Option<&str>) -> io::Result<File>;
+
+    /// Opens the file with this name that lies beside this one, such as a picture on a figure.
+    fn beside(&self, name: &str) -> io::Result<File>;
 }
 
 /// A place that every program may read.
@@ -128,13 +131,18 @@ impl Lies for PathBuf {
             None => File::open(self),
         }
     }
+
+    fn beside(&self, name: &str) -> io::Result<File> {
+        File::open(self.with_file_name(name))
+    }
 }
 
 /// What was read.
 #[derive(Clone, Debug)]
 pub struct Opened {
     pub medium: Medium,
-    /// The files of a folder that no one can read, each with the reason (FILE-32).
+    /// The files of a folder that no one can read, each with the reason (FILE-32); of a figure what does not arrive as it
+    /// stands in its file, each with what became of it.
     pub unreadable: Vec<(String, String)>,
 }
 
@@ -251,6 +259,9 @@ pub trait Instruments: Send {
     fn problem(&mut self) -> Option<String>;
 }
 
+/// How long a [`Synth`] can take until it knows that it is gone. What it was given in that time may not have arrived.
+pub const NOTICED: Duration = Duration::from_millis(500);
+
 /// What comes from an instrument. Each has a number of its own as long as it is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Midi {
@@ -261,6 +272,7 @@ pub enum Midi {
 }
 
 /// A device that takes MIDI and is open. When it is dropped, what it was given last still goes out.
+/// At the latest [`NOTICED`] after it is gone it has a problem.
 pub trait Synth: Send {
     /// What it is, for a person.
     fn says(&self) -> String;

@@ -10,18 +10,23 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use crate::block;
 use crate::carried;
 use crate::check::Checked;
 use crate::civil::Setting;
 use crate::desk::{self, Around, Board, Desk, Does, Sent, Source, To};
 use crate::device::{self, Before, Declaration, HELD, NOTES, RELEASED, SAMPLES};
+use crate::earlier::Times;
 use crate::effect::SIGNATURES;
+use crate::figure;
 use crate::finite;
-use crate::island::Clock;
+use crate::island::{CATCHUP, Clock, Moment, Pulse};
+use crate::kept::fitted;
 use crate::late::Late;
 use crate::leaf::{self, Kind};
 use crate::medium::{Look, Medium};
-use crate::module::without_a_mark;
+use crate::module::{Modules, Readers, without_a_mark};
+use crate::pace::{self, Host};
 use crate::part::FAULT;
 use crate::play::OnCue;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
@@ -29,12 +34,16 @@ use crate::read::{self, Tree, is_space};
 use crate::reading::mixed;
 use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
+use crate::stored::{Declarations, Held, SHAPES, Store, Stored};
 use crate::time::LONG;
 use crate::zone::follows;
 use crate::{Input, Lack, Place, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+
+/// The word of a line that says what lay under a name when the run began (STORE-34).
+pub(crate) const LAY: &str = ":stored";
 
 /// The reason to refuse a script in which a value is not finite (SRC-33).
 const ENDLESS: &str = "a number in a script that is not finite";
@@ -142,6 +151,8 @@ enum Moves {
     /// The control of the desk of this one goes to this value between 0 and 1.
     Turn(usize, f32),
     Panic,
+    /// When the run began the value lay under this name, which this one of [`Declarations::all`] looks for (STORE-34).
+    Lies(usize, String),
 }
 
 /// What a line says of a device.
@@ -163,50 +174,75 @@ enum Says {
 #[derive(Debug, Default)]
 pub(crate) struct Script<'r> {
     lines: Vec<Line<'r>>,
+    /// What it says of the computer.
+    pub(crate) computer: Vec<Host>,
 }
 
 #[derive(Debug)]
 struct Line<'r> {
+    /// Its number among those of the script, counted from 0.
+    number: usize,
     /// The tick of `show`.
     k: u64,
     moves: Moves,
     /// What is written as its value; a trigger has none.
     value: Option<Written<'r>>,
-    /// Or what it says of a picture, a film, a sound or a folder.
+    /// Or what it says of a picture, a film, a sound or a folder. A figure can have both, which say the same.
     medium: Option<Result<Medium, &'static str>>,
 }
 
 /// The value of a line, as it is written.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Written<'r> {
-    pub(crate) text: &'r str,
-    /// The number of the module that reads it ([`Input::Script`]).
-    pub(crate) module: usize,
+    pub(crate) text: Cow<'r, str>,
+    /// The modules that read it.
+    pub(crate) by: Readers,
+}
+
+impl Written<'_> {
+    /// The same, read by the modules up to this one: a block can have more, in versions to come.
+    pub(crate) fn up_to(&self, last: usize) -> Self {
+        let Readers { line, named } = self.by;
+        Written {
+            by: Readers {
+                line: line.min(last),
+                named: named.min(last),
+            },
+            text: self.text.clone(),
+        }
+    }
 }
 
 impl<'r> Script<'r> {
     /// The script in a recording, as ADR-0091 says it is written; or the first line that is none.
     pub(crate) fn of(
-        tree: &Tree<'_>,
+        (tree, modules): (&Tree<'_>, &Modules),
         scoped: &Scoped,
         recording: &'r Recording,
     ) -> Result<Self, Halt> {
-        let mut lines: Vec<Line<'r>> = Vec::new();
-        for input in recording.inputs() {
-            let Input::Script { line, module } = input else {
-                continue;
-            };
+        let (mut script, mut last) = (Script::default(), 0);
+        let lines = recording.inputs().iter().filter_map(|input| match input {
+            Input::Script { line, module } => Some((line, *module)),
+            Input::Tick => None,
+        });
+        for (number, (line, module)) in lines.enumerate() {
             let halt = |reason| Halt {
                 reason,
-                line: Some(lines.len()),
+                line: Some(number),
             };
-            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(NO_LINE))?;
-            if lines.last().is_some_and(|before| before.k > line.k) {
+            let (k, rest) = tick_of(line).ok_or_else(|| halt(NO_LINE))?;
+            if k < last {
                 return Err(halt(NO_LINE));
             }
-            lines.push(line);
+            last = k;
+            if let Some(host) = Host::written(rest, Clock::SHOW.time(k), &scoped.outside) {
+                script.computer.push(host.map_err(halt)?);
+                continue;
+            }
+            let line = line_of((tree, modules), scoped, (number, k, rest), module);
+            script.lines.push(line.ok_or_else(|| halt(NO_LINE))?);
         }
-        Ok(Script { lines })
+        Ok(script)
     }
 
     /// What the lines let happen, in their order, with the value of what each writes; or the first of them
@@ -218,18 +254,32 @@ impl<'r> Script<'r> {
         mut clock: Option<&'c Setting>,
         value: impl Fn(&Written<'_>, Option<&Setting>) -> Result<Value, &'static str>,
     ) -> Result<Vec<Happens>, Halt> {
-        let happens = self.lines.iter().enumerate().map(|(number, of)| {
+        let happens = self.lines.iter().map(|of| {
+            let number = of.number;
             if let Moves::Clock(setting) = &of.moves {
                 clock = Some(setting);
             }
-            let value = match &of.medium {
+            // Where the program means something of its own by a name of the library, so does the line.
+            let means_another = |written: &Written<'_>| {
+                let hides = &version.modules.hides;
+                written.by.line != block::last_module(version.text)
+                    || figure::IN_A_LINE.iter().any(|&name| hides.contains(name))
+            };
+            let is_read_otherwise = of.value.as_ref().is_some_and(means_another);
+            let value = match of.medium.as_ref().filter(|_| !is_read_otherwise) {
                 Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
-                None => of.value.map_or(Ok(Value::Unit), |written| {
-                    let number = match of.moves {
-                        Moves::Fader(control) => float_at(version, control, written.text),
-                        _ => None,
+                None => of.value.as_ref().map_or(Ok(Value::Unit), |written| {
+                    let outside = &version.scoped.outside;
+                    let float = match &of.moves {
+                        Moves::Fader(control) => {
+                            let output = outside.sources.controls[*control].output;
+                            version.checked.elements[output] == Some(Declared::Float)
+                        }
+                        Moves::Lies(stored, _) => outside.stored.all[*stored].of == Declared::Float,
+                        _ => false,
                     };
-                    let value = number.map_or_else(|| value(&written, clock), Ok)?;
+                    let number = float.then(|| as_a_float(&written.text)).flatten();
+                    let value = number.map_or_else(|| value(written, clock), Ok)?;
                     // SRC-33.
                     match finite::is_finite(&value) {
                         true => Ok(value),
@@ -302,22 +352,50 @@ impl From<&'static str> for Halt {
     }
 }
 
-/// One line `;; @ k word…`: what it says about the program. The module of this number reads its value.
-fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -> Option<Line<'r>> {
-    // `;;`, `@`, the tick, and the rest of the line.
+/// The tick of a line `;; @ k word…`, and what stands behind it.
+fn tick_of(line: &str) -> Option<(u64, &str)> {
     let (_, rest) = word_of(line);
     let (_, rest) = word_of(rest);
     let (tick, rest) = word_of(rest);
-    if tick.is_empty() || !tick.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let rest = rest.trim_matches(is_space);
+    let is_one = !tick.is_empty() && tick.bytes().all(|b| b.is_ascii_digit());
+    // A tick beyond every run is one that never comes.
+    is_one.then(|| {
+        (
+            tick.parse().unwrap_or(u64::MAX),
+            rest.trim_matches(is_space),
+        )
+    })
+}
+
+/// One line in the text of the module of this number, with its number, its tick and what stands behind that: what it says
+/// about the program.
+fn line_of<'r>(
+    (tree, modules): (&Tree<'_>, &Modules),
+    scoped: &Scoped,
+    (number, k, rest): (usize, u64, &'r str),
+    module: usize,
+) -> Option<Line<'r>> {
     let (word, rest) = rest.split_once(' ').unwrap_or((rest, ""));
     let rest = rest.trim_matches(is_space);
-    // A tick beyond every run is one that never comes.
-    let k = tick.parse().unwrap_or(u64::MAX);
+    let is_one = |value| read::read(value).is_ok_and(|tree| tree.tops().len() == 1);
+    if let (LAY, value) = rest.split_once(' ').unwrap_or((rest, "")) {
+        let stored = looks_for(&scoped.outside.stored, word).filter(|_| k == 0 && is_one(value))?;
+        // No sentence says that the module of the `Stored` reads a name in it, too (ADR-0186).
+        let by = Readers::alone(module);
+        return Some(Line {
+            number,
+            k,
+            moves: Moves::Lies(stored, word.to_string()),
+            value: Some(Written {
+                text: Cow::Borrowed(value),
+                by,
+            }),
+            medium: None,
+        });
+    }
     if let Some(moves) = desk_line(tree, scoped, word, rest) {
         return Some(Line {
+            number,
             k,
             moves,
             value: None,
@@ -345,6 +423,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         }
         let setting = Setting::written(rest, Clock::SHOW.time(k))?;
         return Some(Line {
+            number,
             k,
             moves: Moves::Clock(setting),
             value: None,
@@ -354,6 +433,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     let outside = &scoped.outside;
     let sources = &outside.sources;
     let mut medium = None;
+    let mut out = None;
     let (moves, value, rest) = match kind {
         "Trigger" => {
             let output = sources.triggers.get(word).copied();
@@ -417,8 +497,14 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
                         let &[top] = tree.tops() else {
                             return None;
                         };
-                        medium = Medium::written(device.kind.name, &tree, top).transpose();
-                        medium.as_ref()?;
+                        if Look::Model.is_given_by(kind) {
+                            out = Some(figure::written_out(&tree, top)?);
+                            let figure = figure::read_again(&tree, top);
+                            medium = figure.map(|of| Ok(Medium::figure(Arc::new(of))));
+                        } else {
+                            medium = Medium::written(device.kind.name, &tree, top).transpose();
+                            medium.as_ref()?;
+                        }
                     }
                     (Moves::Device(of, says), None, "")
                 }
@@ -439,12 +525,18 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     };
     match value {
         // Exactly one expression.
-        Some(value) if read::read(value).is_ok_and(|tree| tree.tops().len() == 1) => {}
+        Some(value) if is_one(value) => {}
         None if rest.is_empty() => {}
         _ => return None,
     }
-    let value = value.map(|text| Written { text, module });
+    let by = Readers {
+        line: module,
+        named: modules.in_the_block(tree, top),
+    };
+    let value = value.map(Cow::Borrowed).or(out.map(Cow::Owned));
+    let value = value.map(|text| Written { text, by });
     Some(Line {
+        number,
         k,
         moves,
         value,
@@ -495,16 +587,39 @@ fn desk_line(tree: &Tree<'_>, scoped: &Scoped, word: &str, rest: &str) -> Option
     }
 }
 
-/// What the fader of a Control of the type `Float` gets of a number that is written without a point: a `Float` (SRC-28).
-/// None at any other text or Control.
-fn float_at(version: &Version<'_>, control: usize, written: &str) -> Option<Value> {
-    let control = &version.scoped.outside.sources.controls[control];
-    let of = version.checked.elements[control.output].as_ref();
+/// Lays this value where this `Stored` of a version finds it that looks under this name (STORE-34).
+fn lies(
+    version: &Version<'_>,
+    stored: usize,
+    name: &str,
+    value: &Value,
+    store: &mut Store,
+) -> Result<(), &'static str> {
+    let stored = &version.scoped.outside.stored.all[stored];
+    let value = fitted(value, &stored.of, &version.scoped).ok_or(SHAPES)?;
+    let held = Held {
+        of: Arc::clone(&stored.spelled),
+        value: Arc::new(value),
+    };
+    store.begins_with(name, held);
+    Ok(())
+}
+
+/// The `Stored` that finds what lies under this name: the one of the name, else the first that has it behind its `:was`
+/// (STORE-18).
+fn looks_for(stored: &Declarations, name: &str) -> Option<usize> {
+    let was = |of: &Stored| of.was.iter().any(|was| was == name);
+    let of_another = || stored.all.iter().position(was);
+    stored.of(name).or_else(of_another)
+}
+
+/// What the fader of a Control of the type `Float`, or a `Stored`, gets of a number that is written without a point: a
+/// `Float` (SRC-28, STORE-34). None at any other text.
+fn as_a_float(written: &str) -> Option<Value> {
     let tree = read::read(written).ok()?;
     let text = tree.leaf(*tree.tops().first()?)?;
     let is_whole = leaf::kind(text) == Kind::Number && !text.contains('.');
-    let is_a_float = is_whole && of == Some(&Declared::Float);
-    is_a_float.then(|| text.parse().ok().map(Value::Float))?
+    is_whole.then(|| text.parse().ok().map(Value::Float))?
 }
 
 /// The first word of a text, at white space, and what stands behind it.
@@ -513,14 +628,47 @@ fn word_of(text: &str) -> (&str, &str) {
     text.split_once(is_space).unwrap_or((text, ""))
 }
 
+/// The first line of the script in a recording that does not stand in a block of several versions (LAG-27, LAG-28, LAG-34,
+/// STORE-34): it says something else than how the computer keeps up and what was stored.
+pub(crate) fn fits_several_versions(recording: &Recording) -> Result<(), Halt> {
+    let is_one = |line: &str| {
+        let words = line.split(is_space).filter(|word| !word.is_empty());
+        let mut words = words.skip(3).take(2);
+        words.any(|word| word == LAY || pace::is_of_the_computer(word))
+    };
+    let lines = recording.inputs().iter().filter_map(|input| match input {
+        Input::Script { line, .. } => Some(line),
+        Input::Tick => None,
+    });
+    let mut lines = lines.enumerate();
+    match lines.find(|(_, line)| !is_one(line)) {
+        Some((number, _)) => Err(Halt {
+            reason: NO_LINE,
+            line: Some(number),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// The island `show` in a run (PORT-24): what it sends in each of its ticks.
 #[derive(Clone)]
 pub(crate) struct Show {
-    begun: u64,
+    /// On its clock as the computer keeps up with it.
+    pulse: Pulse,
+    /// Whether the program or a script lets it send something: without that nobody waits for it, and it for nobody.
+    is_there: bool,
+    /// The first tick of the program, or of the version that a swap brought.
+    first: u64,
+    /// The tick in which the time lies until which [`Show::comes`].
+    seen: Option<u64>,
     faders: Vec<Fader>,
     devices: Vec<Delivering>,
     /// What the script lets it send in the ticks to come, in the order of its lines, each with its tick.
     sends: VecDeque<(u64, Sends)>,
+    /// The last of its ticks in which `Panic` has gone on or off (CUE-46).
+    panicked: Option<Moment>,
+    /// What comes from outside in the ticks to come, in the same order, whether it computes them or not.
+    comes: VecDeque<(u64, Comes)>,
     /// How the last line that sets the wall clock sets it.
     clock: Option<Setting>,
     /// How much may still come in for its next tick.
@@ -541,6 +689,13 @@ enum Sends {
     /// This bound is missing, so a control of the desk that turns moves nothing (CUE-62).
     Drops(usize),
     /// The value goes to this output.
+    To(usize, Value),
+}
+
+/// What comes from outside in a tick of `show`.
+#[derive(Clone)]
+enum Comes {
+    /// A device delivers the value at this output.
     To(usize, Value),
     /// This device is there from the beginning, or not (DEVICE-52).
     Begins(usize, bool),
@@ -566,6 +721,9 @@ struct Delivering {
     /// What it lets go when it goes (DEVICE-42): what it delivered last at [`HELD`], or a list of what ends each of its
     /// notes.
     held: Option<Value>,
+    /// How often each note of an instrument was pressed that has not ended as often: a `NoteOff` for another one does not
+    /// arrive (PLUG-20).
+    down: HashMap<i32, u32>,
     /// The file of the source is not read anew (FILE-66).
     is_read_once: bool,
     /// What it delivers last when it goes (DEVICE-43): each output that its kind brings (GONE-01) with its start value.
@@ -593,12 +751,14 @@ pub(crate) struct Fader {
 }
 
 impl Show {
-    /// The island as a run begins at this time. Nothing happens outside so far.
+    /// The island as a run begins at this time, with its clock as the computer keeps up with it. Nothing happens outside so
+    /// far.
     pub(crate) fn begin(
         tree: &Tree<'_>,
         scoped: &Scoped,
         checked: &Checked,
         now: i128,
+        pace: Clock,
     ) -> Result<Show, &'static str> {
         let mut post = Post::new(tree, scoped, now)?;
         let mut computed =
@@ -622,6 +782,7 @@ impl Show {
                 has_delivered: false,
                 is_unpacked: false,
                 held: None,
+                down: HashMap::new(),
                 is_read_once: of.says(tree, ":watch", "false"),
                 last: last.collect::<Result<_, _>>()?,
             });
@@ -656,27 +817,41 @@ impl Show {
                 sent: None,
             });
         }
+        let board = &scoped.outside.sources.board;
+        let is_there = !faders.is_empty() || board.has_a_desk;
         Ok(Show {
-            begun: Clock::SHOW.first_from(now),
+            is_there,
+            pulse: Pulse::new(pace, Clock::SHOW.first_from(now)),
+            first: Clock::SHOW.first_from(now),
+            seen: None,
             faders,
             devices,
             sends: VecDeque::new(),
+            panicked: None,
+            comes: VecDeque::new(),
             clock: None,
             room: Load::default(),
             desk: Desk::default(),
         })
     }
 
-    /// Lets this happen, in this order.
+    /// Lets this happen, in this order, and lays into the store what lay there when the run began.
     pub(crate) fn follow(
         &mut self,
         script: Vec<Happens>,
         version: &Version<'_>,
+        store: &mut Store,
     ) -> Result<(), Halt> {
         script.into_iter().try_for_each(|of| {
             let line = Some(of.line);
-            let placed = self.place(of, version);
-            placed.map_err(|reason| Halt { reason, line })
+            let done = match &of.moves {
+                Moves::Lies(stored, name) => lies(version, *stored, name, &of.value, store),
+                _ => {
+                    self.is_there = true;
+                    self.place(of, version)
+                }
+            };
+            done.map_err(|reason| Halt { reason, line })
         })
     }
 
@@ -724,7 +899,15 @@ impl Show {
                 match &says {
                     Says::Delivers(output) => is_delivered(*output, &value, scoped, checked)?,
                     Says::Holds(content) => {
-                        if !matches!(value, Value::Medium(_)) {
+                        let kind = scoped.outside.sources.devices[of].kind.name;
+                        if Look::Model.is_given_by(kind) {
+                            // It has meshes in it, which no port carries.
+                            let declared = checked.elements[*content].as_ref();
+                            let is_one = |of: &Declared| of.is_type_of_any(&value, &scoped.types);
+                            if !matches!(value, Value::Medium(_)) && !declared.is_some_and(is_one) {
+                                return Err(SIGNATURES);
+                            }
+                        } else if !matches!(value, Value::Medium(_)) {
                             fits(*content, &value, scoped, checked)?;
                         }
                         // It is not read anew (FILE-66).
@@ -735,9 +918,9 @@ impl Show {
                     }
                     // Another line of this tick must not say something else of it.
                     Says::Lacks(late) => {
-                        let mut here = self.sends.iter().rev().take_while(|sent| sent.0 == k);
-                        let is_another = |sent: &(u64, Sends)| match &sent.1 {
-                            Sends::Lacks(source, said) => {
+                        let mut here = self.comes.iter().rev().take_while(|come| come.0 == k);
+                        let is_another = |come: &(u64, Comes)| match &come.1 {
+                            Comes::Lacks(source, said) => {
                                 *source == of && said.picture == late.picture && said != late
                             }
                             _ => false,
@@ -752,9 +935,11 @@ impl Show {
             }
             Moves::Clock(setting) => {
                 self.clock = Some(setting.clone());
-                self.sends.push_back((k, Sends::Clock(setting)));
+                self.comes.push_back((k, Comes::Clock(setting)));
             }
             Moves::Elsewhere => return Err(SHOW_ENGINE),
+            // That is over in a run that goes on.
+            Moves::Lies(..) => return Err(NO_LINE),
         }
         Ok(())
     }
@@ -771,35 +956,38 @@ impl Show {
     ) -> Result<(), &'static str> {
         let (device, outside) = (&mut self.devices[of], &scoped.outside);
         let declared = &outside.sources.devices[of];
-        let mut send = |sends: Sends| self.sends.push_back((k, sends));
+        let mut comes = |of: Comes| self.comes.push_back((k, of));
         if let Says::Lacks(late) = says {
-            send(Sends::Lacks(of, late));
+            comes(Comes::Lacks(of, late));
             return Ok(());
         }
         if let Some(content) = declared.content {
             // Whatever it says, whether the source is there arrives too (FILE-65, FILE-69).
             let (is_there, is_gone) = (matches!(says, Says::Holds(_)), matches!(says, Says::Gone));
-            let is_a_file = Look::File.is_given_by(declared.kind.name);
+            let holds_the_last = [Look::File, Look::Model];
+            let holds_the_last = holds_the_last
+                .iter()
+                .any(|of| of.is_given_by(declared.kind.name));
             device.is_there = is_there;
             device.is_unpacked =
                 matches!(&value, Value::Medium(medium) if medium.inside().is_some());
             if k <= device.from {
-                send(Sends::Begins(of, is_there));
+                comes(Comes::Begins(of, is_there));
                 if is_there || is_gone {
                     device.has_delivered = is_there;
-                    send(Sends::Loads(of, is_there.then_some(value)));
+                    comes(Comes::Loads(of, is_there.then_some(value)));
                 }
                 return Ok(());
             }
-            // What a `File` gave last still holds (FILE-43).
-            if is_there || is_gone && !is_a_file {
+            // What a `File` or a `Model` gave last still holds (FILE-43, MODEL-04).
+            if is_there || is_gone && !holds_the_last {
                 let value = if is_there { value } else { Value::Unit };
-                send(Sends::To(content, value));
+                comes(Comes::To(content, value));
             }
             device.has_delivered |= is_there || is_gone;
-            send(Sends::To(declared.there, Value::Bool(is_there)));
+            comes(Comes::To(declared.there, Value::Bool(is_there)));
             if is_there {
-                send(Sends::To(declared.heard, Value::Bool(false)));
+                comes(Comes::To(declared.heard, Value::Bool(false)));
             }
             return Ok(());
         }
@@ -807,14 +995,20 @@ impl Show {
             // What is not there delivers nothing.
             Says::Delivers(_) if !device.is_there => return Err(NO_LINE),
             Says::Delivers(output) => {
+                let mut arrives = true;
                 if declared.brings(HELD) == Some(output) {
                     device.held = Some(value.clone());
                 } else if declared.brings(NOTES) == Some(output) {
-                    sounds_on(&mut device.held, &value);
+                    arrives = goes_down_or_up(&mut device.down, &value);
+                    if arrives {
+                        sounds_on(&mut device.held, &value);
+                    }
                 }
                 let is_an_event = Value::Bool(outside.outputs[output].events);
-                send(Sends::To(output, value));
-                send(Sends::To(declared.heard, is_an_event));
+                if arrives {
+                    comes(Comes::To(output, value));
+                }
+                comes(Comes::To(declared.heard, is_an_event));
                 device.has_delivered = true;
                 return Ok(());
             }
@@ -829,16 +1023,17 @@ impl Show {
             // DEVICE-42.
             let released = declared.brings(RELEASED).or(declared.brings(NOTES));
             for value in device.held.take().map_or(Vec::new(), let_go) {
-                send(Sends::To(released.expect("what is held is let go"), value));
+                comes(Comes::To(released.expect("what is held is let go"), value));
             }
             for (output, start) in last {
-                send(Sends::To(output, start));
+                comes(Comes::To(output, start));
             }
         }
+        device.down.clear();
         device.is_there = is_back;
-        send(match k {
-            0 => Sends::Begins(of, is_back),
-            _ => Sends::To(declared.there, Value::Bool(is_back)),
+        comes(match k {
+            0 => Comes::Begins(of, is_back),
+            _ => Comes::To(declared.there, Value::Bool(is_back)),
         });
         Ok(())
     }
@@ -872,6 +1067,7 @@ impl Show {
                 return self.take_from_the_desk(of, version);
             }
             Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
+            Moves::Lies(..) => return Err(NO_LINE),
             Moves::Device(device, Says::Gone) => {
                 let released = self.devices[device].held.clone().map_or(Vec::new(), let_go);
                 let size = released.iter().map(carried::load).sum();
@@ -984,11 +1180,12 @@ impl Show {
             device.has_delivered = before.devices[last].has_delivered;
             device.is_unpacked = before.devices[last].is_unpacked;
             device.held.clone_from(&before.devices[last].held);
+            device.down.clone_from(&before.devices[last].down);
             let declared = &new.outside.sources.devices[of];
             if declared.is_opened_again(&to.tree, (&old.sources.devices[last], &from.tree)) {
-                self.hears(self.begun, (of, Says::Gone), Value::Unit, new)?;
+                self.hears(self.pulse.begun(), (of, Says::Gone), Value::Unit, new)?;
                 if declared.is_set_up() {
-                    self.hears(self.begun, (of, Says::Back), Value::Unit, new)?;
+                    self.hears(self.pulse.begun(), (of, Says::Back), Value::Unit, new)?;
                 }
             }
         }
@@ -1011,7 +1208,15 @@ impl Show {
         Ok(())
     }
 
-    /// Whether `Panic` is on (CUE-46).
+    /// What stands in the sources that a swap brings has been read before the first tick of `show` behind it, and what comes
+    /// with that tick is something new.
+    pub(crate) fn has_loaded(&mut self) {
+        for device in self.devices.iter_mut().filter(|of| of.from == self.first) {
+            device.from = self.first.saturating_sub(1);
+        }
+    }
+
+    /// Whether `Panic` is on now (CUE-46).
     pub(crate) fn is_dark(&self) -> bool {
         self.desk.is_dark()
     }
@@ -1019,7 +1224,32 @@ impl Show {
     /// How each list of cues stands behind its last tick.
     pub(crate) fn on_cues(&self, version: &Version<'_>) -> Vec<OnCue> {
         let board = &version.scoped.outside.sources.board;
-        self.desk.on_cues(board, self.begun.saturating_sub(1))
+        self.desk
+            .on_cues(board, self.pulse.begun().saturating_sub(1))
+    }
+
+    /// Whether `Panic` has gone on or off since this moment.
+    pub(crate) fn has_panicked_since(&self, moment: Moment) -> bool {
+        self.panicked > Some(moment)
+    }
+
+    /// Whether `Panic` is on (CUE-46) in what is seen from this time on (CUE-49), as far as the ticks of `show` that are still
+    /// to come before that have to do with it: a tick of `main` is seen when it has ended (ISLAND-07).
+    pub(crate) fn is_dark_at(&self, time: i128, version: &Version<'_>) -> bool {
+        let clock = self.pulse.clock();
+        let does = |sends: &Sends| match sends {
+            Sends::Panic => true,
+            Sends::Press(bind) => version.scoped.outside.sources.board.binds[*bind].is_for_panic(),
+            _ => false,
+        };
+        // Those of the ticks that it leaves out before that are lost (LAG-13).
+        let is_seen = |&k: &u64| {
+            let by = clock.next_run(k).max(self.pulse.next());
+            clock.begins(by) <= time && clock.left_out(by) <= k
+        };
+        let to_come = self.sends.iter().filter(|(_, sends)| does(sends));
+        let presses = to_come.filter(|(k, _)| is_seen(k)).count();
+        self.desk.is_dark() != (presses % 2 == 1)
     }
 
     /// The Controls whose faders a cue or a control of the desk, and no line of their own behind it, has moved since the
@@ -1065,9 +1295,70 @@ impl Show {
         self.clock = setting;
     }
 
-    /// When its next tick begins.
-    pub(crate) fn begins(&self) -> i128 {
-        Clock::SHOW.begins(self.begun)
+    /// When the next tick is due that it has neither computed nor left out.
+    pub(crate) fn is_due(&self) -> i128 {
+        self.pulse.is_due()
+    }
+
+    /// When the next tick begins that it computes.
+    pub(crate) fn moment(&self) -> Moment {
+        self.pulse.moment()
+    }
+
+    /// Whether it can send something in this version.
+    pub(crate) fn is_there(&self) -> bool {
+        self.is_there
+    }
+
+    /// Its clock as the computer keeps up with it from now on.
+    pub(crate) fn goes_on(&mut self, clock: Clock) {
+        self.pulse.goes_on(clock);
+    }
+
+    /// Whether it leaves out a tick where it computes again at this time.
+    pub(crate) fn would_leave_out(&self, now: i128) -> bool {
+        self.pulse.would_leave_out(now, CATCHUP)
+    }
+
+    /// Whether no tick has begun yet that is due at this time or later.
+    pub(crate) fn has_begun_none_from(&self, time: i128) -> bool {
+        self.pulse.has_begun_none_from(time)
+    }
+
+    /// It computes no more what was due before this time.
+    pub(crate) fn leaves_out(&mut self, end: i128) {
+        self.pulse.leaves_out(end);
+    }
+
+    /// What has come from outside until this time, whether `show` computes or not (LAG-13): each device sends in the tick of
+    /// `show` that a line names, and what is there from the beginning is so in the first tick of every island.
+    pub(crate) fn comes(
+        &mut self,
+        now: i128,
+        post: &mut Post,
+        version: &Version<'_>,
+    ) -> Result<(), Halt> {
+        let until = (Clock::SHOW.first_from(now + 1) - 1).max(self.first);
+        if self.seen.replace(until) != Some(until) {
+            post.stands.get_mut().unwrap().begins(until);
+        }
+        while let Some((k, of)) = self.comes.pop_front_if(|of| of.0 <= until) {
+            match of {
+                Comes::Clock(setting) => post.clock = Some(setting),
+                _ if k < self.first => {}
+                Comes::To(output, value) => {
+                    let at = Clock::SHOW.time(k);
+                    sends((output, &value), (at, Moment::at(at)), post, version)?;
+                }
+                Comes::Begins(device, is_there) => post.begins_with(device, is_there),
+                Comes::Loads(device, content) => post.begins_with_content(device, content),
+                Comes::Lacks(device, late) if k == until => {
+                    post.stands.get_mut().unwrap().lacks(device, late);
+                }
+                Comes::Lacks(..) => {}
+            }
+        }
+        Ok(())
     }
 
     /// Its next tick: each Control whose value changes, then what the script and the cues let it send
@@ -1079,11 +1370,14 @@ impl Show {
         version: &Version<'_>,
     ) -> Result<Vec<(usize, Value)>, Halt> {
         let (scoped, checked) = (&version.scoped, &version.checked);
-        let k = self.begun;
-        self.begun += 1;
-        let at = Clock::SHOW.begins(k);
-        post.stands.get_mut().begins();
+        let (k, leaves) = (self.pulse.next(), self.pulse.moment());
+        let times = (self.pulse.clock().sends(k), leaves);
+        self.pulse.goes_to(k + 1);
+        let was_dark = self.desk.is_dark();
         let acts = self.act(k, version)?;
+        if self.desk.is_dark() != was_dark {
+            self.panicked = Some(leaves);
+        }
         for fader in &mut self.faders {
             if fader.shown.is_none() && fader.sent.is_none() {
                 fader.sent = post.last(fader.output).cloned();
@@ -1104,45 +1398,27 @@ impl Show {
                         line: fader.stands.as_ref().and_then(|of| of.1),
                     });
                 }
-                post.send(fader.output, at, at, value)?;
+                post.send(fader.output, times.0, times.1, value)?;
             }
             fader.shown = value.or(fader.shown.take());
         }
         for (output, weights) in self.desk.weights(version)? {
-            post.weigh(output, at, &weights)?;
-        }
-        if let Some(setting) = acts.clock {
-            post.clock = Some(setting);
-        }
-        for (device, is_there) in acts.begins {
-            post.begins_with(device, is_there);
-        }
-        for (device, content) in acts.loads {
-            post.begins_with_content(device, content);
-        }
-        for (device, late) in acts.lacks {
-            post.stands.get_mut().lacks(device, late);
+            post.weigh(output, times, &weights)?;
         }
         let mut told = Vec::new();
         for (to, value) in acts.sent {
             match to {
-                To::Output(output) if finite::is_finite(&value) => {
-                    post.send(output, at, at, &value)?;
-                }
-                To::Output(output) => {
-                    if let Some(value) = arrives(output, &value, post, version)? {
-                        post.send(output, at, at, &value)?;
-                    }
-                }
+                To::Output(output) => sends((output, &value), times, post, version)?,
                 To::Device(sink) => told.push((sink, value)),
             }
         }
         Ok(told)
     }
 
-    /// What happens in tick `k` before `show` sends: the faders on their way go on, then each line in its order, and
-    /// last what a cue lets happen after it (CUE-58).
+    /// What happens in tick `k` before `show` sends: the faders on their way go on, then each line in its order, also those
+    /// of the ticks that it left out right before (LAG-13), and last what a cue lets happen after it (CUE-58).
     fn act(&mut self, k: u64, version: &Version<'_>) -> Result<Acts, Halt> {
+        let from = self.pulse.clock().left_out(k);
         let (desk, faders) = (&mut self.desk, &mut self.faders);
         let mut around = Around { version, faders, k };
         let mut acts = Acts::default();
@@ -1151,7 +1427,6 @@ impl Show {
             let sent = &mut acts.sent;
             acts.before_the_last = sent.len();
             match sends {
-                Sends::Clock(setting) => acts.clock = Some(setting),
                 Sends::Hand(control, value, line) => {
                     let fader = &mut around.faders[control];
                     desk.by_hand(fader, control, value, Some(line));
@@ -1161,11 +1436,8 @@ impl Show {
                     desk.by_hand(fader, control, value, Some(line));
                     fader.is_moved_by_itself = true;
                 }
-                _ if of < k => {}
+                _ if of < from => {}
                 Sends::To(output, value) => sent.push((To::Output(output), value)),
-                Sends::Begins(device, is_there) => acts.begins.push((device, is_there)),
-                Sends::Loads(device, content) => acts.loads.push((device, content)),
-                Sends::Lacks(device, late) => acts.lacks.push((device, late)),
                 Sends::Go(list, cue) => sent.extend(desk.go(&mut around, (list, cue))?),
                 Sends::Press(bind) => sent.extend(desk.press(&mut around, bind)?),
                 Sends::Panic => desk.panic(),
@@ -1174,6 +1446,22 @@ impl Show {
         }
         acts.sent.extend(desk.what_follows(&mut around)?);
         Ok(acts)
+    }
+}
+
+/// This value goes to an output at these times, or what arrives of one that is not finite.
+fn sends(
+    (output, value): (usize, &Value),
+    (sent, leaves): Times,
+    post: &mut Post,
+    version: &Version<'_>,
+) -> Result<(), &'static str> {
+    if finite::is_finite(value) {
+        return post.send(output, sent, leaves, value);
+    }
+    match arrives(output, value, post, version)? {
+        Some(value) => post.send(output, sent, leaves, &value),
+        None => Ok(()),
     }
 }
 
@@ -1212,13 +1500,6 @@ fn arrives(
 /// What a tick of `show` does beside its Controls.
 #[derive(Default)]
 struct Acts {
-    clock: Option<Setting>,
-    /// Which devices are there when the run begins, or not (DEVICE-52).
-    begins: Vec<(usize, bool)>,
-    /// What stands in the files of the sources then.
-    loads: Vec<(usize, Option<Value>)>,
-    /// Which pictures of the sources are not there yet.
-    lacks: Vec<(usize, Late)>,
     sent: Vec<Sent>,
     /// How much of that came before the last line.
     before_the_last: usize,
@@ -1296,6 +1577,24 @@ impl Fader {
         };
         Ok(Some(within))
     }
+}
+
+/// Counts how often each note of an instrument is down after this one, and says whether it arrives: the end of one that is
+/// not down does not (PLUG-20).
+fn goes_down_or_up(down: &mut HashMap<i32, u32>, note: &Value) -> bool {
+    let Value::Case { name, payload } = note else {
+        unreachable!("a note is a case")
+    };
+    let Value::Int(number) = payload[0] else {
+        unreachable!("a note has a number")
+    };
+    let count = down.entry(number).or_default();
+    let arrives = name == "NoteOn" || *count > 0;
+    *count = match name == "NoteOn" {
+        true => count.saturating_add(1),
+        false => count.saturating_sub(1),
+    };
+    arrives
 }
 
 /// Notes which notes of an instrument sound after this one, each by what ends it: it sounds or not, however often its key

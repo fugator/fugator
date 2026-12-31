@@ -41,6 +41,8 @@ struct Use {
     by_types: Vec<Way>,
     /// A hole leaves open which instance it is where these calls give the type: then it leads to none (HOLE-03).
     open: Vec<Vec<usize>>,
+    /// The type at its own place leaves it open.
+    is_open_there: bool,
     /// It is a form with which the library mixes: no instance has to compute there.
     mixes: bool,
 }
@@ -159,6 +161,29 @@ impl Ways {
                 of.map_or_else(Vec::new, |of| of.by_its_place.clone())
             }
         }
+    }
+
+    /// The operators and the methods to which the name may lead by its place, in groups of which one runs in any case: alone
+    /// where the types say which, together where a hole leaves it open, and then with none where the library may mix without
+    /// them (FIND-17).
+    pub(super) fn alternatives(&self, scoped: &Scoped, node: usize) -> Vec<Vec<Option<usize>>> {
+        let forms = self.leads_by_its_place(scoped, node).into_iter().map(Some);
+        let of = self.uses.get(&node).filter(|of| of.is_open_there);
+        match of.filter(|of| of.mixes || forms.len() > 1) {
+            Some(of) => vec![forms.chain(of.mixes.then_some(None)).collect()],
+            None => forms.map(|form| vec![form]).collect(),
+        }
+    }
+
+    /// Each method that this name may lead to, whatever a hole leaves open.
+    pub(super) fn each_it_may_be(&self, node: usize) -> &[usize] {
+        self.uses.get(&node).map_or(&[], |of| &of.forms)
+    }
+
+    /// Whether a hole leaves open which instance the name of a method takes here, also only in one of the calls around it.
+    pub(super) fn is_left_open(&self, node: usize) -> bool {
+        let of = self.uses.get(&node);
+        of.is_some_and(|of| !of.mixes && !of.open.is_empty())
     }
 
     /// The operators to which the name may lead where only the calls inside of some places say the types: each there may
@@ -292,6 +317,7 @@ impl Checker<'_, '_> {
             };
             let open = types.iter().filter(|(of, _)| self.types.holds_any(*of));
             of.open = open.map(|(_, calls)| calls.clone()).collect();
+            of.is_open_there = typ.is_some_and(|typ| self.types.holds_any(typ));
             match called {
                 Some((interface, called)) => {
                     let is_named = |&&method: &&usize| name(method, 0) == called;
@@ -371,6 +397,20 @@ impl Checker<'_, '_> {
             uses.insert(node, of);
         }
         self.ways = Rc::new(Ways { uses });
+    }
+
+    /// Where the name stands that says which operator or method this call runs, also behind the name at its head; or the
+    /// bare name itself, or the form with which the library mixes.
+    pub(super) fn named_by(&self, node: usize) -> Option<usize> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let place = match scoped.roles[node] {
+            Role::Apply(used) => scoped.function_behind(tree, used),
+            _ => Some(node),
+        };
+        place.filter(|&place| {
+            let is_a_name = matches!(scoped.roles[place], Role::Call { .. } | Role::Bare { .. });
+            is_a_name || self.ways.uses.contains_key(&place)
+        })
     }
 
     /// Which operators count towards the depth of a recursion (PURE-31).
