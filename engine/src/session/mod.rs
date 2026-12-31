@@ -12,6 +12,7 @@
 //! begins; what other islands begin before that belongs to the run before it.
 
 mod again;
+mod apart;
 mod beside;
 mod gap;
 mod hands;
@@ -31,16 +32,19 @@ use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::civil::WallClock;
 use crate::compute::{self, Cells, Costs, Glances, Ways};
+use crate::cost::OfAnIsland;
 use crate::device::Shows;
 use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
+use crate::glance::Looked;
 use crate::island::{Clock, Limit, Moment, Pulse};
-use crate::kernel::By;
+use crate::kernel::{Blocks, By, Timed};
 use crate::light::Lights;
 use crate::media::Played;
 use crate::module::Modules;
 use crate::pace::{Computer, Host, Rate};
-use crate::port::{Owner, Post, Turn};
+use crate::play::Seen;
+use crate::port::{Outside, Owner, Post, Turn};
 use crate::read::Tree;
 use crate::row;
 use crate::sampled::Sampled;
@@ -54,6 +58,7 @@ use again::Screen;
 use gap::Gap;
 use hands::Hands;
 use left::Rest;
+use live::Onlooker;
 pub(crate) use live::{After, Judged, Loaded, play};
 use together::{Lent, Together};
 
@@ -61,6 +66,10 @@ use together::{Lent, Together};
 const TIME_VALUES: &str = "time-values";
 /// The reason to stop at a restart of the computer while a script says that it stands still.
 const IN_A_STANDSTILL: &str = "a restart while the computer stands still";
+/// The same while a tick computes for so long as a script says.
+const IN_A_TICK: &str = "a restart while a tick computes";
+/// The box of the model where an island may have to wait after a standstill for the ticks of another one that still computes.
+const LAG_ORDER: &str = "lag-order";
 
 /// A program that the checker has passed.
 pub(crate) struct Version<'b> {
@@ -148,6 +157,20 @@ struct Running {
     lags: bool,
     /// How long it computed its last tick, as far as someone asked for that; nothing before its first one ([`together`]).
     takes: Duration,
+    /// Whether a tick of it can go on beside the others, which is so only where a program plays ([`apart`]).
+    can_leave: bool,
+    /// As [`Running::ticks`] counts them, the last tick that has taken so long that this is worth it.
+    long: Option<u64>,
+    /// When the last of its ticks began that has taken no time in the show, as far as others behind it have begun.
+    quiet: Option<i128>,
+    /// The tick of it that goes on beside the others, and what there was to see before that where someone looks.
+    away: Option<Begun>,
+    seen: Option<Seen>,
+    /// What its expressions gave and what they cost as someone was told last, for as long as such a tick has all of that.
+    looked: Vec<Looked>,
+    told: Option<OfAnIsland>,
+    /// What a device has said meanwhile of the time that its passes took.
+    timed: Vec<Timed>,
     /// What it was before the last swap.
     before: Before,
     cells: Cells,
@@ -164,9 +187,12 @@ struct Running {
 }
 
 impl Running {
-    /// When the next tick begins that it computes.
+    /// When the next tick begins that it computes: as long as one goes on beside the others, nobody knows that.
     fn moment(&self) -> Moment {
-        self.pulse.moment()
+        match self.away {
+            Some(_) => Moment::at(i128::MAX),
+            None => self.pulse.moment(),
+        }
     }
 
     /// Its clock goes on as this computer keeps up with it.
@@ -254,6 +280,17 @@ struct Session {
     lights: Lights,
     sounds: Sounds,
     computer: Computer,
+    /// From when on every island but that of the name may have to wait for it, and nobody has written down how (LAG-11).
+    waits: Vec<(i128, String)>,
+    /// When the last ticks began, and the last ones of islands: `show` reads nothing of what an island sends.
+    last: Option<Moment>,
+    read: Option<Moment>,
+    /// The lines of a script, not told yet, that say how long ticks have computed that others did not wait for, each with its
+    /// tick of `show`.
+    lines: Vec<(u64, String)>,
+    /// The last one of which something went to a device: when that left, and the place of its island in the order of the names.
+    went: Option<(Moment, usize)>,
+    onlooker: Onlooker,
 }
 
 /// Reads the version with this number once more, as one that comes after this other version.
@@ -336,6 +373,7 @@ pub(crate) fn run<'v>(
                     let together = Some(Together {
                         hands: &mut hands,
                         version: Lent::For(version),
+                        apart: None,
                     });
                     session.compute(version, now, &mut given, by.again(), together)?;
                     // A version to come may have an island that reads what no one here reads again.
@@ -422,6 +460,14 @@ impl Session {
             resumed: false,
             lags: false,
             takes: Duration::ZERO,
+            can_leave: false,
+            long: None,
+            quiet: None,
+            away: None,
+            seen: None,
+            looked: Vec::new(),
+            told: None,
+            timed: Vec::new(),
             before: Before::Nothing,
             cells: Cells::new(keeps),
             ways: Ways::default(),
@@ -448,6 +494,14 @@ impl Session {
                 resumed: false,
                 lags: false,
                 takes: Duration::ZERO,
+                can_leave: false,
+                long: None,
+                quiet: None,
+                away: None,
+                seen: None,
+                looked: Vec::new(),
+                told: None,
+                timed: Vec::new(),
                 before: Before::Nothing,
                 cells: Cells::new(keeps),
                 ways: Ways::default(),
@@ -459,15 +513,52 @@ impl Session {
             });
         }
         running.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(Session {
+        let mut session = Session {
             number,
             running,
+            waits: Vec::new(),
             show: Show::begin(tree, scoped, checked, now, computer.clock_of_show())?,
             post: Post::new(tree, scoped, now)?,
             lights: Lights::default(),
             sounds: Sounds::default(),
             computer,
-        })
+            last: None,
+            read: None,
+            lines: Vec::new(),
+            went: None,
+            onlooker: Onlooker::default(),
+        };
+        session.waits = session.others_wait();
+        Ok(session)
+    }
+
+    /// The computer as the version finds it that comes at this time.
+    fn computer_at(&self, now: i128) -> Computer {
+        let clocks = self.running.iter().map(|of| (&*of.name, of.pulse.clock()));
+        self.computer.goes_on(now, clocks)
+    }
+
+    /// See [`Session::waits`].
+    fn others_wait(&self) -> Vec<(i128, String)> {
+        let islands = self.running.iter().flat_map(|of| {
+            let from = self.computer.others_go_on(&of.name, of.pulse.clock());
+            from.into_iter().map(|from| (from, of.name.clone()))
+        });
+        islands.collect()
+    }
+
+    /// Whether an island that begins a tick at this time may have to wait for another one.
+    fn may_wait(&self, now: Moment) -> bool {
+        let islands = self.running.iter().map(|of| (&*of.name, of.moment()));
+        let show = self.show.is_there();
+        let show = show.then(|| ("show", self.show.moment()));
+        let mut begin = islands.chain(show).filter(|of| of.1 == now);
+        let waits = |name: &str| {
+            self.waits
+                .iter()
+                .any(|of| of.0 <= now.begins && of.1 != name)
+        };
+        !self.waits.is_empty() && begin.any(|(name, _)| waits(name))
     }
 
     fn main(&self) -> &Running {
@@ -510,17 +601,35 @@ impl Session {
     }
 
     /// The computer has computed nothing from the first of these times to the second one, and does so again. Where an island
-    /// leaves out ticks for that (LAG-02, LAG-08) all go on as after a standstill, and it says so; else it was none.
-    fn stands_still(&mut self, version: &Version<'_>, times: [i128; 2]) -> bool {
-        let [_, now] = times;
+    /// leaves out ticks for that (LAG-02, LAG-08) all go on as after a standstill, and it says who has stood still: everything
+    /// where nobody is named; else it was no standstill. An island whose ticks go on beside the others has stood through
+    /// nothing: its next one goes on beside them, too, and it leaves out what is too old behind that. And one that catches up
+    /// can have begun a tick behind where the standstill does.
+    fn stands_still(
+        &mut self,
+        version: &Version<'_>,
+        times: [i128; 2],
+    ) -> Option<Vec<Option<String>>> {
+        let [from, now] = times;
+        let goes_on = |of: &&Running| {
+            of.away.is_some() || of.pulse.has_begun_since(from) || of.is_to_leave(&self.computer)
+        };
+        let (go_on, stand): (Vec<_>, Vec<_>) = self.running.iter().partition(goes_on);
         let leaves_out =
-            |of: &Running| (of.pulse).would_leave_out(now, version.catches_up(of.owner));
-        let is_one = self.running.iter().any(leaves_out) || self.show.would_leave_out(now);
-        if is_one {
-            self.computer.stood(times);
-            self.keeps_up(version);
+            |of: &&Running| (of.pulse).would_leave_out(now, version.catches_up(of.owner));
+        if !stand.iter().any(leaves_out) && !self.show.would_leave_out(now) {
+            return None;
         }
-        is_one
+        let names = stand.iter().map(|of| of.name.clone());
+        let who: Vec<Option<String>> = match go_on.is_empty() {
+            true => vec![None],
+            false => names.chain(["show".to_string()]).map(Some).collect(),
+        };
+        for name in &who {
+            self.computer.stood(name.as_deref(), times);
+        }
+        self.keeps_up(version);
+        Some(who)
     }
 
     /// From this time on the screen of the output to which `main` writes first shows so many pictures a second, or there is
@@ -565,8 +674,12 @@ impl Session {
         now: Moment,
         given: &mut Given,
         mut by: By<'_>,
-        together: Option<Together<'_, '_, '_, '_>>,
+        mut together: Option<Together<'_, '_, '_, '_>>,
     ) -> Result<(), Halt> {
+        // Who plays has written down nothing that leaves this open.
+        if given.out.is_none() && self.may_wait(now) {
+            return Err(LAG_ORDER.into());
+        }
         let Session {
             number,
             running,
@@ -574,8 +687,17 @@ impl Session {
             post,
             lights,
             sounds,
+            computer,
+            last,
+            read,
+            went,
+            onlooker,
             ..
         } = self;
+        *last = Some(now);
+        if running.iter().any(|of| of.moment() == now) {
+            *read = Some(now);
+        }
         show.comes(now.begins, post, version)?;
         if show.moment() == now {
             let told = show.turn(post, version)?;
@@ -605,17 +727,34 @@ impl Session {
         }
         let is_timed = given.out.is_some() || together.is_some();
         let mut is_of_main = false;
-        let mut tells = |island: &mut Running, begun: &Begun, reckoned, post: &mut Post| {
-            let out = given.out.as_mut().map(|out| (&mut *sounds, out));
-            let out = (post, &mut *lights, out);
-            let tick = island.tells(version, *number, begun, reckoned, out, show.is_dark())?;
-            if island.owner == Owner::Main {
-                given.ticks.push(tick);
-                given.lie.push([now.begins, island.moment().begins]);
-                is_of_main = true;
+        let mut tells =
+            |at: (usize, &mut Running), begun: &Begun, reckoned: Reckoned, post: &mut Post| {
+                let (place, island) = at;
+                if reckoned.goes_out(&version.scoped.outside) {
+                    *went = (*went).max(Some((now, place)));
+                }
+                let out = given.out.as_mut().map(|out| (&mut *sounds, out));
+                let out = (post, &mut *lights, out);
+                let tick = island.tells(version, *number, begun, reckoned, out, show.is_dark())?;
+                if island.owner == Owner::Main {
+                    given.ticks.push(tick);
+                    given.lie.push([now.begins, island.moment().begins]);
+                    is_of_main = true;
+                }
+                Ok::<(), &'static str>(())
+            };
+        if let Some(Together {
+            apart: Some(apart),
+            version,
+            ..
+        }) = &mut together
+        {
+            let begin = running.iter_mut().filter(|of| of.moment() == now);
+            for island in begin.filter(|of| of.is_to_leave(computer)) {
+                let version = (version.clone(), onlooker.is_there);
+                apart.takes(version, *number, island, post, by.on_the_cpu());
             }
-            Ok::<(), &'static str>(())
-        };
+        }
         let together = together.zip(together::shares(running, now, &by));
         let mut ahead = Vec::new();
         if let Some((together, shares)) = together {
@@ -626,16 +765,16 @@ impl Session {
             ahead = begun.into_iter().zip(given).collect();
         }
         let mut ahead = ahead.into_iter();
-        for island in running {
+        for (place, island) in running.iter_mut().enumerate() {
             if let Some((Some(begun), Some(given))) = ahead.next() {
                 let given = given.unwrap_or_else(|fault| resume_unwind(fault));
-                tells(island, &begun, given?, post)?;
+                tells((place, &mut *island), &begun, given?, post)?;
             }
             // The ticks of a block begin together, and each reads what the island has sent in the one before (ISLAND-22).
             while island.moment() == now {
                 let begun = island.begins(post);
                 let given = island.reckons(version, *number, &begun, post, by.again(), is_timed);
-                tells(island, &begun, given?, post)?;
+                tells((place, &mut *island), &begun, given?, post)?;
             }
         }
         post.pictures.get_mut().unwrap().forget(now.begins);
@@ -669,7 +808,11 @@ impl Session {
         if self.computer.stands_at(now) {
             return Err(IN_A_STANDSTILL);
         }
-        let mut session = Session::begin(version, self.number + 1, now, true, &self.computer)?;
+        let computer = self.computer_at(now);
+        if computer.computes_at(now) {
+            return Err(IN_A_TICK);
+        }
+        let mut session = Session::begin(version, self.number + 1, now, true, &computer)?;
         let islands = self.resuming(version);
         let rests = islands.map(|island| Rest::of(island, &self.post, version));
         let taken = session.takes_up(rests.collect());
@@ -684,7 +827,8 @@ impl Session {
 #[derive(Clone, Copy)]
 struct Begun {
     k: u64,
-    /// When it begins, and with it leaves what it sends.
+    begins: i128,
+    /// When it ends, and with that leaves what it sends.
     leaves: Moment,
     /// How many ticks of the island are left out right before it.
     left_out: u64,
@@ -711,6 +855,18 @@ struct Memory {
     glances: Option<Glances>,
 }
 
+impl Reckoned {
+    /// Whether something of it goes to a device.
+    fn goes_out(&self, outside: &Outside) -> bool {
+        let (_, sent, _) = &self.of;
+        sent.iter().any(|(goal, _)| match *goal {
+            Goal::Main(output) | Goal::Own(output) => outside.outputs[output].to.is_some(),
+            Goal::Shown(_) | Goal::Told(_) => true,
+            Goal::Stored(_) | Goal::None => false,
+        })
+    }
+}
+
 /// The next tick of an island, and its messages on their way.
 fn turn(
     version: &Version<'_>,
@@ -727,16 +883,19 @@ fn turn(
 impl Running {
     /// Its next tick begins.
     fn begins(&mut self, post: &mut Post) -> Begun {
-        let (k, leaves) = (self.pulse.next(), self.pulse.moment());
+        let (k, begins) = (self.pulse.next(), self.pulse.moment().begins);
+        let leaves = self.pulse.clock().leaves(k);
         let left_out = k - self.pulse.begun();
         self.counts(left_out);
         self.pulse.goes_to(k + 1);
         let last = self.last.replace(self.pulse.clock().time(k));
+        self.quiet = Some(begins);
         post.book.begins(self.owner);
         let since = self.ticks;
         self.ticks += 1;
         Begun {
             k,
+            begins,
             leaves,
             left_out,
             last,
@@ -783,6 +942,7 @@ impl Running {
         is_timed: bool,
     ) -> Result<Reckoned, &'static str> {
         let since = is_timed.then(Instant::now);
+        let Blocks { threads, apart, .. } = by.on_the_cpu();
         let mut memory = Memory {
             cells: std::mem::take(&mut self.cells),
             ways: std::mem::take(&mut self.ways),
@@ -798,6 +958,9 @@ impl Running {
         (self.costs, self.glances) = (memory.costs, memory.glances);
         if let Some(since) = since {
             self.takes = since.elapsed();
+            if threads > 1 && self.takes >= apart {
+                self.long = Some(self.ticks);
+            }
         }
         Ok(given?.expect("it was computed alone then"))
     }
@@ -932,6 +1095,7 @@ impl Running {
         let Version { tree, scoped, .. } = version;
         let &Begun {
             k,
+            begins,
             leaves,
             left_out,
             ..
@@ -975,7 +1139,7 @@ impl Running {
                     }
                 }
             }
-            let of = (&*self.name, clock.sends(k), leaves);
+            let of = (&*self.name, clock.sends(k), (begins, leaves));
             tells(version, of, (&mut *post, &mut *lights, &mut out), sent)?;
         }
         let effects = sent.into_iter().map(|(_, effect)| effect).collect();
@@ -1004,7 +1168,7 @@ impl Running {
 /// Brings what a tick has sent on its way.
 fn tells(
     version: &Version<'_>,
-    (name, sent, leaves): (&str, i128, Moment),
+    (name, sent, (begins, leaves)): (&str, i128, (i128, Moment)),
     (post, lights, out): (&mut Post, &mut Lights, &mut Option<(&mut Sounds, &mut Out)>),
     all: &[(Goal, Effect)],
 ) -> Result<(), &'static str> {
@@ -1041,7 +1205,7 @@ fn tells(
                 }
             }
             Some(sink) => {
-                let shines = (sent.max(leaves.begins), leaves.begins);
+                let shines = (sent.max(leaves.begins), begins);
                 lights.give(shines, outside, sink, &effect.value);
             }
             None => {}

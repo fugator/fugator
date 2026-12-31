@@ -7,7 +7,7 @@
 //! ticks. The lanes go through the steps each for itself, but those that come to the same expression wait for
 //! each other: the one that stands first in the text comes next, and so most lanes compute together.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::cells::{Key, Standing};
@@ -112,6 +112,8 @@ pub(super) struct Running {
     names: BTreeMap<usize, (usize, Vec<bool>)>,
     /// For each lane that has come to the end of the sequence, how long before the tick.
     ended: Vec<Option<i128>>,
+    /// The lanes that stand in a step that only something without a value could end (FALLBACK-21).
+    hangs: Vec<bool>,
 }
 
 /// An expression that a sequence computes in some lanes.
@@ -133,6 +135,8 @@ pub(super) struct Lasting {
     ago: Vec<i128>,
     /// For each lane that has come to its end, how long before the tick.
     ended: Vec<Option<i128>>,
+    /// See [`Running::hangs`].
+    hangs: Vec<bool>,
 }
 
 /// Turns the lanes off that are on in `gone`.
@@ -211,6 +215,7 @@ impl<'t> Walk<'t, '_, '_> {
             lacks: vec![None; active.len()],
             names: BTreeMap::new(),
             ended: vec![None; active.len()],
+            hangs: vec![false; active.len()],
         };
         let nothing = vec![None; active.len()];
         self.advance_steps(at, &mut running, active, (None, nothing), |_| Event::Next)?;
@@ -273,6 +278,7 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(lasting) = self.lasting.get_mut(&at) {
             for lane in on(active) {
                 lasting.ended[lane] = running.ended[lane];
+                lasting.hangs[lane] = running.hangs[lane];
             }
         }
         if running.lacks.iter().any(Option::is_some) {
@@ -365,6 +371,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let of = Lasting {
                     ago: ago.iter().map(|ago| ago.unwrap_or(0)).collect(),
                     ended: vec![None; lanes.len()],
+                    hangs: vec![false; lanes.len()],
                 };
                 self.lasting.insert(place, of);
                 Some(place)
@@ -476,13 +483,15 @@ impl<'t> Walk<'t, '_, '_> {
         let value = match (what, self.waiting(visit.node), &visit.stays) {
             (Some(What::Waits), Some(waiting), None) => {
                 let stands = self.waits(place, running, &visit, waiting);
-                // Nobody can say when what comes behind it has its turn (FALLBACK-18). Where its time is known, one can.
-                let decides = waiting.limit.or(waiting.until);
-                if decides.is_some_and(|of| {
-                    on(&stands).any(|lane| self.lack((visit.callee, of), lane).is_some())
-                }) {
-                    self.sends_nothing_of(at.1);
-                }
+                // What could end it (FALLBACK-21).
+                let ends = [waiting.until, waiting.limit].into_iter().flatten();
+                let lacks = |of: usize, lane: usize| self.lack((visit.callee, of), lane).is_some();
+                let is_broken = |lane: usize| {
+                    ends.clone().count() > 0 && ends.clone().all(|of| lacks(of, lane))
+                };
+                let stand = stands.iter().enumerate();
+                let hangs: Vec<bool> = stand.map(|(k, &on)| on && is_broken(k)).collect();
+                self.hangs(at, running, &hangs, false);
                 let unit = || Data::Unit(vec![(); lanes]);
                 let answer = match (waiting.limited, waiting.until) {
                     (Limited::Timeout, Some(until)) => self.answer_in_time(&visit, until),
@@ -518,6 +527,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let mut stands = vec![false; lanes];
                 if let Some(lasting) = visit.lasting {
                     let of = self.lasting.remove(&lasting).expect("it is computed");
+                    self.hangs(at, running, &both(&visit.lanes, &of.hangs), false);
                     for lane in on(&visit.lanes) {
                         let thread = running.threads[lane].as_mut().expect("it waits");
                         stands[lane] = of.ended[lane].is_none();
@@ -555,10 +565,6 @@ impl<'t> Walk<'t, '_, '_> {
                 None
             }
         };
-        if before.contains(&true) {
-            // Nobody can say when it is the turn of what stands behind it (FALLBACK-18).
-            self.sends_nothing_of(at.1);
-        }
         let mut stands = visit.stays.take().expect("it is known by now");
         let mut ended = visit.lanes.clone();
         off(&mut ended, &stands);
@@ -572,6 +578,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             off(&mut ended, &lost);
         }
+        self.hangs(at, running, &before, true);
         let left: Vec<bool> = ended.iter().zip(&before).map(|(&a, &b)| a || b).collect();
         self.leave_behind(place, visit.callee, &left, visit.before);
         for lane in on(&before) {
@@ -597,6 +604,59 @@ impl<'t> Walk<'t, '_, '_> {
                 false => Event::Past,
             },
         )
+    }
+
+    /// Nobody can say when it is the turn of what comes behind the step in which these lanes stand, nor of that itself where
+    /// they stand before it: every `send` there lacks its value (FALLBACK-18, FALLBACK-21).
+    fn hangs(&mut self, at: Key, running: &mut Running, lanes: &[bool], is_before: bool) {
+        if !lanes.contains(&true) || !self.scoped.outside.has_instruments() {
+            return;
+        }
+        let mut to_come = BTreeSet::new();
+        for lane in on(lanes) {
+            running.hangs[lane] = true;
+            let thread = running.threads[lane].as_ref().expect("it stands there");
+            for (k, level) in thread.levels.iter().enumerate() {
+                let inside = thread.levels.get(k + 1);
+                let is_itself = is_before && inside.is_none();
+                let behind = |next: usize| next + usize::from(!is_itself);
+                match *level {
+                    Level::Steps { form, way, next } => {
+                        to_come.extend(&self.scoped.steps_on(form, way)[behind(next)..]);
+                    }
+                    Level::Let { node, next } => {
+                        let is_in_its_steps =
+                            matches!(inside, Some(Level::Steps { form, .. }) if *form == node);
+                        if let Role::Body { bound, .. } = &self.scoped.roles[node]
+                            && !is_in_its_steps
+                        {
+                            to_come.extend(&bound[behind(next)..]);
+                            to_come.extend(self.scoped.steps_on(node, 0));
+                        }
+                    }
+                    Level::Choice(node) if inside.is_none() => match &self.scoped.roles[node] {
+                        Role::Match { branches, .. } => to_come.extend(branches),
+                        Role::If {
+                            then, otherwise, ..
+                        } => to_come.extend([then, otherwise]),
+                        _ => unreachable!("a form that chooses"),
+                    },
+                    Level::Repeat { node, .. } => {
+                        let is_the_last = match self.cells.standing((at.0, node), lane) {
+                            Standing::Rounds(rounds) => rounds == 0,
+                            _ => self.is_counted(node),
+                        };
+                        if inside.is_none() || !is_the_last {
+                            to_come.insert(node);
+                        }
+                    }
+                    Level::Choice(_) | Level::Together { .. } => {}
+                }
+            }
+        }
+        for expression in to_come {
+            self.sends_nothing_of(expression);
+        }
     }
 
     /// For a waiting step the lanes that stand in it, once it is known what it waits for: in the others it has

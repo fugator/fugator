@@ -339,6 +339,58 @@ fn a_note_ends_where_its_turn_is_not_known() {
     });
 }
 
+/// FALLBACK-21: so it does where the sequence waits at a step that only something without a value could end, and only of what
+/// comes behind that step: not where the step has something else that can end it, or where nothing is broken.
+#[test]
+fn a_note_ends_where_nothing_can_end_a_step() {
+    let begins = "(send (NoteOn 60 0.5) -> synth)";
+    let (ends, broken) = ("(send (NoteOff 60) -> synth)", "(raise \"kaputt\")");
+    let lasts = |show: &str| {
+        let text = format!(
+            "(MidiOut synth :device \"K3\")\n\
+             (MidiOut bass :device \"Moog\")\n\
+             (defop wartet [] -> Unit (sequence (wait-for (< {broken} 1))))\n{show}"
+        );
+        let room = Room::default();
+        room.performed(&text, |ticks, _| match ticks {
+            100 => Next::Ends,
+            _ => Next::Plays,
+        });
+        lasted(&room).unwrap()
+    };
+    let hang = [
+        format!("(sequence {begins} (wait {broken}) {ends})"),
+        format!(
+            "(sequence {begins} (stay 1 :until (< {broken} 1) :for {broken}) (do {ends} (stay 2)))"
+        ),
+        format!("(sequence {begins} (let [weg (wait-for (< {broken} 1))] {ends}))"),
+        format!("(sequence {begins} (wartet) {ends})"),
+        format!("(sequence {begins} (together (wartet) (wait 0.1)) {ends})"),
+        format!("(sequence (repeat {begins} (wait-for (< {broken} 1))))"),
+        format!("(sequence (repeat :times 2 {begins} (wartet)))"),
+    ];
+    let hold = [
+        format!("(sequence {begins} (let [weg (wait-for (< {broken} 1) :timeout 9.0)] {ends}))"),
+        format!("(sequence {begins} (let [weg (wait-for (< 2 1) :timeout {broken})] {ends}))"),
+        format!("(sequence {begins} (stay 1) {ends})"),
+        format!("(sequence {begins} (wartet) (send (NoteOff 60) -> bass))"),
+        format!("(sequence {begins} (if (< 1 2) (wartet) {ends}))"),
+        format!("(sequence {begins} (together (wartet) (sequence (wait 9.0) {ends})))"),
+        format!("(sequence (repeat :times 1 {begins} (wartet)))"),
+    ];
+    std::thread::scope(|scope| {
+        let all = hang.iter().chain(&hold);
+        let all: Vec<_> = all.map(|show| scope.spawn(|| lasts(show))).collect();
+        for (k, lasted) in all.into_iter().enumerate() {
+            let lasted = lasted.join().unwrap();
+            match hang.get(k) {
+                Some(show) => assert!(is_a_second(lasted), "{show} {lasted:?}"),
+                None => assert!(lasted > Duration::from_millis(1500), "{k} {lasted:?}"),
+            }
+        }
+    });
+}
+
 /// STEP-57: a step that ends by its time in any case says when what comes behind it has its turn, whatever else it waits
 /// for.
 #[test]

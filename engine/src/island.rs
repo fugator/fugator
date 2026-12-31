@@ -1,6 +1,7 @@
 //! Islands (`60-islands`): what is written of one, and when its ticks begin. How they run beside
 //! each other, `session/` says.
 
+use std::collections::HashSet;
 use std::ops::Add;
 use std::sync::Arc;
 
@@ -21,8 +22,8 @@ pub(crate) const FAST: &str = "faster clocks than the engine counts";
 /// 100 ms, the longest `tick-dt` outside `:exact` where the head names no other (ISLAND-28).
 pub(crate) const MAX_DT: i128 = SECOND / 10;
 
-/// When a tick begins, and with it leaves what it sends: the time, and where several ticks waited for it, when this one was
-/// due (LAG-11).
+/// When a tick begins, or when it ends and leaves what it sends: the time, and where several ticks waited for it, when this one
+/// was due (LAG-11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Moment {
     pub(crate) begins: i128,
@@ -61,11 +62,45 @@ pub(crate) struct Pace {
     turns: Vec<Change>,
     /// From when to when the island computes nothing (LAG-27), in their order; between two of them is some time.
     stands: Vec<(i128, i128)>,
+    /// The ticks that compute for a while (LAG-34), in their order: each begins once the one before it has ended.
+    busy: Vec<Busy>,
+    /// What says which ticks these are; nothing where no line does.
+    takes: Option<Arc<Takes>>,
     /// So long ago a tick may have been due and is still computed (LAG-02).
     catchup: i128,
     /// When the version ends, and when the first tick of the island behind that is due, if one is (LAG-12). Without it nobody
     /// knows yet of an end.
     ends: Option<(i128, Option<i128>)>,
+}
+
+/// A tick, or a block of them, that computes for a while.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Busy {
+    pub(crate) tick: Moment,
+    pub(crate) ends: i128,
+    /// The line of the script that says so; none where someone has measured it who plays.
+    line: Option<usize>,
+}
+
+impl Busy {
+    /// One that has computed until then, as someone has measured who plays.
+    pub(crate) fn measured(tick: Moment, ends: i128) -> Busy {
+        Busy {
+            tick,
+            ends,
+            line: None,
+        }
+    }
+}
+
+/// The lines of a script on how long the ticks of an island compute, as a version comes upon them (LAG-34).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Takes {
+    /// Each with its number, the time from which on it means the next tick, and how long that computes.
+    pub(crate) lines: Vec<(usize, i128, i128)>,
+    /// When the version begins, and the ticks of versions before it.
+    pub(crate) now: i128,
+    pub(crate) before: Vec<Busy>,
 }
 
 /// After this tick the ticks of the display follow each other at another rate.
@@ -183,7 +218,7 @@ impl Clock {
         self.change_before(k).known.max(self.due(k))
     }
 
-    /// When tick `k` begins: when it is due, or when the island computes again.
+    /// When tick `k` begins: when it is due, or when the island computes again and has done with the tick before.
     pub(crate) fn begins(&self, k: u64) -> i128 {
         self.moment(k).begins
     }
@@ -194,9 +229,37 @@ impl Clock {
         let Some(pace) = &self.pace else {
             return Moment::at(due);
         };
-        let known = self.known(k);
-        let begins = pace.standstill_at(known).map_or(known, |of| of.1);
-        Moment { begins, due }
+        let mut moment = Moment {
+            begins: self.known(k),
+            due,
+        };
+        while let Some(later) = pace.waits_until(moment) {
+            moment.begins = later;
+        }
+        moment
+    }
+
+    /// When what tick `k` sends leaves: when the tick ends (ISLAND-07), and that is at once where nobody says how long it
+    /// computes.
+    pub(crate) fn leaves(&self, k: u64) -> Moment {
+        let moment = self.moment(k);
+        let last = self.busy_before(|of| of.tick <= moment);
+        let begins = match last.filter(|of| of.tick == moment) {
+            Some(of) => of.ends,
+            None => moment.begins,
+        };
+        Moment { begins, ..moment }
+    }
+
+    /// The ticks that compute for a while, in their order.
+    pub(crate) fn busy(&self) -> &[Busy] {
+        self.pace.as_ref().map_or(&[], |pace| &pace.busy)
+    }
+
+    /// The last of them of which this holds, where it holds of all before that as well.
+    fn busy_before(&self, holds: impl Fn(&Busy) -> bool) -> Option<Busy> {
+        let after = self.busy().partition_point(holds);
+        Some(self.busy()[after.checked_sub(1)?])
     }
 
     /// The send time of what tick `k` sends (ISLAND-02): on the display it is known only once the tick begins (ISLAND-24).
@@ -260,8 +323,15 @@ impl Clock {
         };
         match k.checked_sub(1) {
             Some(before) if self.next_run(before) != before => {
-                let stands = pace.standstill_at(self.due(before));
-                stands.map_or(k, |of| self.first_from(of.0))
+                // It has waited for the end of a standstill, or of a tick, and with it all that were due since that began.
+                let due = self.due(before);
+                let stands = pace.standstill_at(due);
+                match self.busy_before(|of| of.tick.due < due) {
+                    Some(of) if stands.is_none_or(|stands| stands.0 <= of.ends) => {
+                        self.first_from(of.tick.due + 1)
+                    }
+                    _ => stands.map_or(k, |of| self.first_from(of.0)),
+                }
             }
             _ => k,
         }
@@ -300,6 +370,11 @@ impl Clock {
             }
         }
         some * self.block
+    }
+
+    /// When the first tick is known that the island computes of those due behind this time.
+    pub(crate) fn next_after(&self, time: i128) -> i128 {
+        self.known(self.next_run(self.first_from(time + 1)))
     }
 
     /// The first tick that is due at time `t` or later.
@@ -440,12 +515,55 @@ impl Clock {
             turns: self.turns().to_vec(),
             stands,
             catchup,
-            ends: None,
+            ..Pace::default()
         };
-        Clock {
+        self.with_pace(pace)
+    }
+
+    /// The same where a script says of some of the ticks that they compute for a while, and one that was due so long ago is
+    /// still computed behind them.
+    pub(crate) fn busy_with(&self, takes: Takes, catchup: i128) -> Clock {
+        let pace = Pace {
+            takes: Some(Arc::new(takes)),
+            catchup,
+            ..self.pace.as_deref().cloned().unwrap_or_default()
+        };
+        self.with_pace(pace)
+    }
+
+    /// The clock on which this happens, with the ticks that the lines of the script mean on it: each the next one that its
+    /// island computes from then on, and no two the same.
+    fn with_pace(&self, mut pace: Pace) -> Clock {
+        let takes = pace.takes.clone();
+        pace.busy = takes.iter().flat_map(|of| of.before.clone()).collect();
+        let mut clock = Clock {
             pace: Some(Arc::new(pace)),
             ..self.clone()
+        };
+        let Some(takes) = takes else {
+            return clock;
+        };
+        let first = clock.first_from(takes.now);
+        let before: HashSet<usize> = takes.before.iter().filter_map(|of| of.line).collect();
+        for &(line, from, lasts) in takes.lines.iter().filter(|of| !before.contains(&of.0)) {
+            // It begins behind the last one, and behind all that begin before that time.
+            let last = clock.busy().last().map(|of| of.tick);
+            let behind = (from > 0).then_some(Moment {
+                begins: from - 1,
+                due: i128::MAX,
+            });
+            let begun = last.max(behind).map_or(0, |of| clock.begun(of));
+            let tick = clock.moment(clock.next_run(first.max(begun)));
+            let ends = tick.begins + lasts;
+            let pace = clock.pace.as_mut().map(Arc::make_mut);
+            let pace = pace.expect("it has one");
+            pace.busy.push(Busy {
+                tick,
+                ends,
+                line: Some(line),
+            });
         }
+        clock
     }
 }
 
@@ -486,6 +604,11 @@ impl Pulse {
         self.begun
     }
 
+    /// Whether one of its ticks has begun at this time or later, whenever that was due.
+    pub(crate) fn has_begun_since(&self, time: i128) -> bool {
+        self.begun > 0 && self.clock.begins(self.begun - 1) >= time
+    }
+
     /// The next tick that the island computes.
     pub(crate) fn next(&self) -> u64 {
         self.next
@@ -521,7 +644,7 @@ impl Pulse {
                 ends,
                 ..Pace::clone(pace)
             };
-            self.clock.pace = Some(Arc::new(pace));
+            self.clock = self.clock.with_pace(pace);
             self.goes_to(self.begun);
         }
     }
@@ -532,13 +655,18 @@ impl Pulse {
         last.is_none_or(|last| self.clock.due(last) < time)
     }
 
-    /// Whether the next tick can depend on it that the computer has stood still from the first of these times to the second
-    /// one, where the last tick that the island has computed lies at that time: which tick reads what was sent then is certain
-    /// once it has computed one that was due behind it. A clock none of whose ticks were due in it knows nothing of it.
+    /// Whether it still makes a difference for the island, whose last computed tick lies at that time, that the computer has
+    /// stood still from the first of these times to the second one, or that one of its ticks has computed for so long: for the
+    /// ticks to come, and for which of them reads what has been sent. It does until the island has computed a tick that was due
+    /// behind it, and none at all where no tick was due in it and none has waited in it.
     pub(crate) fn needs(&self, [from, to]: [i128; 2], last: Option<i128>) -> bool {
         let clock = &self.clock;
-        let is_behind = |last: i128| clock.due(clock.after(last) - 1) >= to;
-        clock.due(clock.first_from(from)) < to && !last.is_some_and(is_behind)
+        let was_due_in_it = clock.due(clock.first_from(from)) < to;
+        let Some(last) = last.map(|last| clock.after(last) - 1) else {
+            return was_due_in_it;
+        };
+        let has_waited = from <= clock.begins(last);
+        clock.due(last) < to && (was_due_in_it || has_waited)
     }
 
     /// Whether the island leaves out a tick where it computes again at this time.
@@ -570,6 +698,15 @@ impl Pace {
         let after = self.stands.partition_point(|of| of.0 <= time);
         let last = *self.stands.get(after.checked_sub(1)?)?;
         (time < last.1).then_some(last)
+    }
+
+    /// Until when a tick waits that would begin at this moment, if it does: until the standstill has ended in which that lies,
+    /// and until the tick before it has.
+    fn waits_until(&self, moment: Moment) -> Option<i128> {
+        let stands = self.standstill_at(moment.begins).map(|of| of.1);
+        let before = self.busy.partition_point(|of| of.tick < moment);
+        let last = before.checked_sub(1).map(|last| self.busy[last].ends);
+        stands.max(last.filter(|&ends| moment.begins < ends))
     }
 }
 
@@ -747,5 +884,167 @@ mod tests {
             of(48_000, 1, 256),
         ];
         assert_eq!(all, [120, 2, 1, 1, 2, 1]);
+    }
+
+    /// LAG-01, LAG-02, LAG-08, LAG-34: what a clock that lags finds at once is what one finds who goes from tick to tick, each
+    /// line means a tick of its own that the island computes, and none begins before the one before it has ended.
+    #[test]
+    fn a_clock_that_lags_finds_each_tick_at_once() {
+        let mut state = 7u32;
+        let mut below = |end: i128| {
+            // One draw alone is less than a tick of show time.
+            let number = (0..2).fold(0, |number, _| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                number << 24 | i128::from(state >> 8)
+            });
+            number % end
+        };
+        for _ in 0..300 {
+            let (rate, block) =
+                [(120, 1), (60, 1), (100, 1), (30, 1), (480, 8), (600, 4)][below(6) as usize];
+            let clock = Clock {
+                block,
+                ..Clock::raster(rate)
+            };
+            let catchup = [0, SECOND / 20, SECOND / 10, SECOND / 3][below(4) as usize];
+            let mut stands = Vec::new();
+            for _ in 0..below(3) {
+                let from = below(SECOND / 2);
+                stands.push((from, from + below(SECOND / 5)));
+            }
+            let mut lines = Vec::new();
+            for line in 0..below(6) as usize {
+                lines.push((line, below(SECOND / 2), below(SECOND / 10) + 1));
+            }
+            lines.sort_by_key(|of| of.1);
+            let takes = Takes {
+                lines: lines.clone(),
+                now: 0,
+                before: Vec::new(),
+            };
+            let clock = clock.standing(stands, catchup).busy_with(takes, catchup);
+            let ends = 2 * rate as u64;
+            let mut last = Moment::at(-1);
+            for k in 0..ends {
+                assert!(clock.moment(k) >= last, "{k} {clock:?}");
+                last = clock.moment(k);
+                let mut first = k;
+                while first > 0 && clock.next_run(first - 1) != first - 1 {
+                    first -= 1;
+                }
+                assert_eq!(clock.left_out(k), first, "{k} {clock:?}");
+                let begun = (0..2 * ends).take_while(|&k| clock.moment(k) <= last);
+                assert_eq!(clock.begun(last), begun.count() as u64, "{k} {clock:?}");
+            }
+            assert_eq!(clock.busy().len(), lines.len());
+            let mut done = Moment::at(-1);
+            for (of, (_, from, lasts)) in clock.busy().iter().zip(lines) {
+                let mut ticks = (0..2 * ends).filter(|&k| clock.moment(k) == of.tick);
+                let tick = ticks.next().expect("a line means one of them");
+                assert_eq!(clock.next_run(tick), tick, "{clock:?}");
+                assert!(of.tick.begins >= from.max(done.begins) && of.tick > done);
+                assert_eq!(clock.leaves(tick).begins, of.tick.begins + lasts);
+                done = Moment {
+                    begins: of.ends,
+                    ..of.tick
+                };
+            }
+        }
+    }
+
+    /// LAG-01, LAG-34, ISLAND-03: a standstill of which `needs` says that an island needs it no more, or a tick that has
+    /// computed for long, changes nothing for it from then on: neither when its next ticks begin and which of them it
+    /// computes, nor whether a message has come before the next one, comes with it or later.
+    #[test]
+    fn what_an_island_needs_no_more_changes_nothing() {
+        let mut state = 11u32;
+        let mut below = |end: i128| {
+            // One draw alone is less than a tick of show time.
+            let number = (0..2).fold(0, |number, _| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                number << 24 | i128::from(state >> 8)
+            });
+            number % end
+        };
+        let mut gone = 0;
+        for _ in 0..3000 {
+            let (rate, block) =
+                [(120, 1), (60, 1), (7, 1), (2, 1), (480, 128), (600, 4)][below(6) as usize];
+            let clock = Clock {
+                block,
+                ..Clock::raster(rate)
+            };
+            let catchup = [0, SECOND / 20, SECOND / 3, 2 * SECOND][below(4) as usize];
+            let mut stands = Vec::new();
+            for _ in 0..below(4) {
+                let from = below(2 * SECOND);
+                stands.push((from, from + below(SECOND / 2) + 1));
+            }
+            let clock_of = |stands: &[(i128, i128)], before: &[Busy]| {
+                let takes = Takes {
+                    lines: Vec::new(),
+                    now: 0,
+                    before: before.to_vec(),
+                };
+                clock
+                    .standing(stands.to_vec(), catchup)
+                    .busy_with(takes, catchup)
+            };
+            let mut busy = Vec::new();
+            let stood = clock.standing(stands.clone(), catchup);
+            if let Some(pace) = stood.pace {
+                stands = pace.stands.clone();
+            }
+            let mut pulse = Pulse::new(clock_of(&stands, &busy), 0);
+            for _ in 0..12 {
+                let (tick, now) = (pulse.next(), pulse.moment());
+                if below(3) == 0 {
+                    busy.push(Busy::measured(now, now.begins + below(SECOND / 2) + 1));
+                    pulse.goes_on(clock_of(&stands, &busy));
+                }
+                pulse.goes_to(tick + block);
+                let last = Some(clock.time(tick + block - 1));
+                if below(4) == 0 {
+                    pulse.leaves_out(now.begins + below(SECOND / 3));
+                }
+                // Some time before the next one begins.
+                let time = now.begins + below((pulse.moment().begins - now.begins).max(1));
+                let all = stands.len() + busy.len();
+                for at in 0..all {
+                    let (mut others, mut ticks) = (stands.clone(), busy.clone());
+                    let times = match at.checked_sub(stands.len()) {
+                        None => others.remove(at),
+                        Some(at) => {
+                            let of = ticks.remove(at);
+                            (of.tick.begins, of.ends)
+                        }
+                    };
+                    if times.1 > time || pulse.needs([times.0, times.1], last) {
+                        continue;
+                    }
+                    gone += 1;
+                    let without = Pulse::new(clock_of(&others, &ticks), pulse.begun());
+                    let (one, other) = (&pulse.clock, &without.clock);
+                    assert_eq!(without.next(), pulse.next(), "{one:?} {times:?} {tick}");
+                    for k in (0..6).map(|of| pulse.begun() + of * block) {
+                        assert_eq!(other.moment(k), one.moment(k), "{k} {one:?} {times:?}");
+                        assert_eq!(other.next_run(k), one.next_run(k), "{k} {one:?} {times:?}");
+                    }
+                    for _ in 0..8 {
+                        let sent = below(time + 1);
+                        let leaves = Moment {
+                            begins: sent + below(2) * below(time + 1 - sent),
+                            due: sent,
+                        };
+                        let comes = |clock: &Clock| {
+                            let tick = clock.arrival(sent, leaves, 0);
+                            clock.next_run(tick).cmp(&pulse.next())
+                        };
+                        assert_eq!(comes(other), comes(one), "{sent} {one:?} {times:?} {tick}");
+                    }
+                }
+            }
+        }
+        assert!(gone > 1000, "{gone}");
     }
 }

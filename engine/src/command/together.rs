@@ -337,6 +337,10 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
         true
     }
 
+    fn waits_for_no_tick(&self) -> bool {
+        false
+    }
+
     fn kept(&mut self) -> Vec<File> {
         let kept = self.stage.kept();
         self.writes(&Item::Kept(kept.clone()));
@@ -756,6 +760,10 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
     fn goes_on_beside(&self) -> bool {
         let waits = |at: u64| !self.come.is_empty() || self.now + 1 >= at;
         !self.swap.as_ref().is_some_and(|swap| waits(swap.at))
+    }
+
+    fn waits_for_no_tick(&self) -> bool {
+        false
     }
 
     fn kept(&mut self) -> Vec<File> {

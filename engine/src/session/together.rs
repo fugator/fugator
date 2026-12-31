@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::thread;
 
+use super::apart::Apart;
 use super::hands::Hands;
 use super::{Begun, Reckoned, Running, Version};
 use crate::island::Moment;
@@ -18,6 +19,8 @@ use crate::row;
 pub(super) struct Together<'h, 's, 'e, 'v> {
     pub(super) hands: &'h mut Hands<'s, 'e>,
     pub(super) version: Lent<'s, 'v>,
+    /// Where a program plays, what goes on beside the others while they compute what comes behind it.
+    pub(super) apart: Option<&'h mut Apart<'s, 'e>>,
 }
 
 /// The version that they compute, as several threads have it.
@@ -63,6 +66,8 @@ pub(super) fn shares(running: &[Running], now: Moment, by: &By<'_>) -> Option<Ve
     // Each tick of a block reads what the one before it has sent (ISLAND-22), so a block is computed in its turn.
     let is_ahead = |of: &Running| of.moment() == now && of.pulse.clock().block() == 1;
     let is_long = |of: &Running| is_ahead(of) && of.takes >= beside;
+    // Some of the processors may compute what goes on beside all of these.
+    let threads = threads.saturating_sub(running.iter().filter(|of| of.away.is_some()).count());
     if threads < 2 || running.iter().filter(|of| is_long(of)).nth(1).is_none() {
         return None;
     }
@@ -84,9 +89,9 @@ pub(super) fn shares(running: &[Running], now: Moment, by: &By<'_>) -> Option<Ve
 
 /// What a tick has given, or the fault of the engine that it has met: that goes on where the tick is told, as if it had been
 /// computed there.
-type Given = thread::Result<Result<Reckoned, &'static str>>;
+pub(super) type Given = thread::Result<Result<Reckoned, &'static str>>;
 
-fn given_by(tick: impl FnOnce() -> Result<Reckoned, &'static str>) -> Given {
+pub(super) fn given_by(tick: impl FnOnce() -> Result<Reckoned, &'static str>) -> Given {
     catch_unwind(AssertUnwindSafe(tick))
 }
 
@@ -100,7 +105,7 @@ impl<'s> Together<'_, 's, '_, 's> {
         shares: &[Share],
         (post, mut by): (&mut Post, By<'_>),
     ) -> Vec<Option<Given>> {
-        let Together { hands, version } = self;
+        let Together { hands, version, .. } = self;
         let blocks = by.on_the_cpu();
         let shared = Arc::new(std::mem::take(post));
         let mut there: Vec<Option<Running>> = running.drain(..).map(Some).collect();
@@ -171,6 +176,7 @@ fn a_fault_of_the_engine_waits_for_its_turn() {
                         let together = Together {
                             hands: &mut Hands::new(scope),
                             version: Lent::For(less),
+                            apart: None,
                         };
                         let given = &mut super::Given::default();
                         session.compute(less, now, given, By::Cpu(blocks), Some(together))

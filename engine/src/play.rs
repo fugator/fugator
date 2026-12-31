@@ -399,6 +399,12 @@ pub trait Host {
     /// ticks: for how long it has stood still (LAG-27), or how many pictures a second a screen shows (LAG-28).
     fn runs_like(&mut self, _k: u64, _line: &str) {}
 
+    /// This line of a script says for how long a tick of an island has computed that has begun with tick `k` of `show` or
+    /// after it, before the next one: others have gone on beside it, and with the line a rehearsal does the same (LAG-34).
+    /// It is known only once the tick has ended, so it comes behind lines that belong to later ticks of `show`, but each
+    /// before what comes with another version.
+    fn took(&mut self, _k: u64, _line: &str) {}
+
     /// In each of the last seconds this island has left out ticks (LAG-32).
     fn is_behind(&mut self, _of: Behind) {}
 
@@ -508,6 +514,12 @@ pub trait Host {
     /// on no computer.
     fn goes_on_beside(&self) -> bool {
         false
+    }
+
+    /// Whether the others go on, too, while an island computes a tick that takes long, so that they see later what that sends
+    /// ([`Host::took`]). Of a show on several computers each would see it at another time, so there they wait.
+    fn waits_for_no_tick(&self) -> bool {
+        self.goes_on_beside()
     }
 
     /// Whether that version, of which everything is read, takes its place before tick `k` of `show`, which begins with one

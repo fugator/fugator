@@ -3,7 +3,6 @@ what a compared value holds #694
 hint for a swap #1122
 hint out of an element #1244
 side of a pool beside a hole #1053
-a line of a script on how long an island computes #1177
 a line of a script on what was stored #1122
 time-values #1122
 a repeat that never waits #1226

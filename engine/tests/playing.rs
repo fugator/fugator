@@ -474,7 +474,8 @@ fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
         + &counts("b", "120 :max-catchup 0")
         + &counts("c", "120 :max-catchup 3.0")
         + "(let [n (+ (prev n 0) 1)]\n  [(round-int (* 60.0 (seconds now))) (round-int (* 60.0 (seconds tick-dt))) n (port a n) (port b n) (port c n)])";
-    for keeps_up in [false, true] {
+    let (mut evenings, mut again) = (vec![true, false], 0);
+    while let Some(keeps_up) = evenings.pop() {
         let hang = Duration::from_millis(400);
         let (told, result) = performed_as(keeps_up, &text, 30, &[], |of| {
             if let Told::Tick { number: 4 | 20, .. } = of {
@@ -483,11 +484,13 @@ fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
             Ok(())
         });
         assert_eq!(result, Ok(()));
-        let (mut script, mut values) = (String::new(), Vec::new());
+        let (mut lines, mut values) = (Vec::new(), Vec::new());
         let mut last = Duration::ZERO;
         for (of, since) in told {
             match of {
-                Told::Heard { at, line, .. } => script += &(script_line(at, &line).unwrap() + "\n"),
+                Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => {
+                    lines.push((at, line))
+                }
                 Told::Tick { shown, .. } => {
                     values.push(shown.value.unwrap());
                     last = since;
@@ -495,14 +498,27 @@ fn a_performance_goes_on_where_it_would_be_without_a_standstill() {
                 _ => {}
             }
         }
+        // A computer that is busy with something else can let an island take long.
+        lines.sort_by_key(|of| of.0);
+        let script = lines
+            .iter()
+            .map(|(at, line)| script_line(*at, line).unwrap() + "\n");
+        let script: String = script.collect();
         assert_eq!(script.contains(":stands"), keeps_up, "{script}");
         let recording = recorded(&text).unwrap() + &script;
-        let again = run(&program(&recording), &Recording::of_block(&recording, 30));
-        let Outcome::Values { ticks, .. } = again else {
-            panic!("{recording}\n{again:?}");
+        let rehearsed = run(&program(&recording), &Recording::of_block(&recording, 30));
+        let Outcome::Values { ticks, .. } = rehearsed else {
+            panic!("{recording}\n{rehearsed:?}");
         };
         let shown = |tick: &Tick| in_short(tick.value.as_ref().unwrap());
         assert_eq!(ticks.iter().map(shown).collect::<Vec<_>>(), values);
+        // Then an island leaves out ticks for that as well, and the evening is played again.
+        if script.contains(":takes") {
+            again += 1;
+            assert!(again < 20, "{script}");
+            evenings.push(keeps_up);
+            continue;
+        }
         let numbers = |value: &Value| -> Vec<i64> {
             let Value::List(of) = value else {
                 panic!("{value:?}");

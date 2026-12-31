@@ -853,6 +853,9 @@ pub struct Blocks {
     /// From how long a tick of an island on it is worth a thread of its own beside another one that begins at the same
     /// time (ISLAND-04).
     pub beside: Duration,
+    /// From how long a tick of an island on it goes on while the others compute what comes behind it, where a program plays:
+    /// then the show does not wait for it, and a recording says how long it took (LAG-29, LAG-34).
+    pub apart: Duration,
 }
 
 impl Blocks {
@@ -866,6 +869,7 @@ impl Blocks {
         samples: false,
         ahead: false,
         beside: Duration::MAX,
+        apart: Duration::MAX,
     };
 }
 
@@ -883,6 +887,7 @@ impl Default for Blocks {
             samples: true,
             ahead: true,
             beside: Duration::from_micros(200),
+            apart: Duration::from_millis(2),
         }
     }
 }

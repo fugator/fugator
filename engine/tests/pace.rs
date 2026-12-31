@@ -282,7 +282,45 @@ fn a_swap_to_the_same_program_changes_nothing_in_a_gap() {
     }
 }
 
-/// LAG-27, LAG-28: a line that names no island, no output for pictures, or no such number says nothing.
+/// LAG-10, LAG-34, ISLAND-07: an island that computes for a while holds up no other one, and what it gives is there once it is
+/// done: `main` computes each of its ticks, and reads at each what it reads without that, or something from before.
+#[test]
+fn a_tick_that_takes_long_holds_up_no_other_island() {
+    let without = island("", "", TICKS);
+    let same = island("", "\n;; @ 4 a :takes 0.008\n;; @ 9 a :takes 0.0083", TICKS);
+    assert_eq!(
+        without, same,
+        "each is done before the next tick of `main` begins"
+    );
+    for (head, takes) in [("", "0.03"), (":max-catchup 0", "0.05"), ("", "0.2")] {
+        let lines = [4, 5, 20].map(|k| format!("\n;; @ {k} a :takes {takes}"));
+        let with = island(head, &lines.concat(), TICKS);
+        assert_ne!(without, with);
+        let mut waits = 0;
+        for ([now, _, there], [then, _, at]) in without.iter().zip(&with) {
+            assert_eq!(now, then, "`main` keeps its beat");
+            assert!(at <= there, "{head} {takes}");
+            waits += usize::from(at < there);
+        }
+        assert!(waits > 0 && with.last().unwrap()[2] == without.last().unwrap()[2]);
+    }
+}
+
+/// LAG-08, LAG-34: where `main` computes for a while, the picture stands for so long as where it stands still behind that tick.
+#[test]
+fn main_stands_while_it_computes() {
+    for takes in ["0.05", "0.1", "0.3"] {
+        let [takes, stands] = [("takes", 0), ("stands", 1)]
+            .map(|(word, k)| island("", &format!("\n;; @ {k} main :{word} {takes}"), TICKS));
+        // A standstill can only begin with a tick of `show`, half a period later.
+        let ticks = |of: &[[i32; 3]]| of.iter().map(|of| of[0]).collect::<Vec<_>>();
+        let (takes, stands) = (ticks(&takes), ticks(&stands));
+        assert!(takes[1] > 1 && takes[0] == 0 && stands[0] == 0);
+        assert!((takes[1] - stands[1]).abs() <= 1 && takes[2] == takes[1] + 1);
+    }
+}
+
+/// LAG-27, LAG-28, LAG-34: a line that names no island, no output for pictures, or no such number says nothing.
 #[test]
 fn a_line_on_the_computer_is_written_in_one_way() {
     let program = "(Venue F (Output w :display 1)) (defisland a :tick 30 :out [(n Int :init 0)] (send 1 -> n)) \
@@ -298,6 +336,8 @@ fn a_line_on_the_computer_is_written_in_one_way() {
         "show :stands 0.1",
         "w :shows 50",
         "w :shows 0",
+        "a :takes 0.02",
+        "main :takes 1",
     ];
     for line in right {
         assert!(matches!(outcome(line), Outcome::Values { .. }), "{line}");
@@ -317,6 +357,14 @@ fn a_line_on_the_computer_is_written_in_one_way() {
         "w :shows -50",
         "w :shows 50 60",
         "v :shows 50",
+        ":takes 0.02",
+        "show :takes 0.02",
+        "b :takes 0.02",
+        "w :takes 0.02",
+        "a :takes",
+        "a :takes 0",
+        "a :takes -1",
+        "a :takes 0.02 0.02",
     ];
     // Nobody waits for the ticks behind that.
     for line in [
@@ -324,6 +372,8 @@ fn a_line_on_the_computer_is_written_in_one_way() {
         "main :stands 1e12",
         "a :stands 200000000000000000",
         ":stands 100000000000000000000000000",
+        "a :takes 40000000",
+        "main :takes 100000000000000000000000000",
     ] {
         assert!(matches!(outcome(line), Outcome::Stop { .. }), "{line}");
     }

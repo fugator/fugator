@@ -5,8 +5,10 @@
 use std::collections::VecDeque;
 
 use super::swap::ahead;
-use super::{Session, Version};
+use super::{Running, Session, Version};
 use crate::block::{Kind, Stage};
+use crate::compute::Ahead;
+use crate::port::Owner;
 
 /// The question of the model at a swap that finds a place for everything only with or only without the last tick before it.
 const LAST_TICK: &str = "NR-253";
@@ -62,7 +64,13 @@ impl Gap {
                 }
                 Kind::Restart => {
                     let number = from.number + 1;
-                    Some(Session::begin(to, number, now, true, &from.computer)?)
+                    Some(Session::begin(
+                        to,
+                        number,
+                        now,
+                        true,
+                        &from.computer_at(now),
+                    )?)
                 }
             };
             self.lead.push_back(after.is_some());
@@ -89,6 +97,7 @@ impl Gap {
         for (island, first) in session.running.iter_mut().zip(firsts) {
             island.pulse.ends(end, first);
         }
+        session.waits = session.others_wait();
         Ok(())
     }
 
@@ -106,6 +115,59 @@ impl Gap {
 }
 
 impl Session {
+    /// Where a program plays, the next version comes at `end`, and which one behind it nobody knows. If it has none of the
+    /// ticks that are due by the time an island computes again, the last tick before it computes in this version, and the
+    /// island is told so; not where the swap finds no place for everything without that, for then this version goes on.
+    /// Whether one of `main` itself is to compute so: then the next version has to wait for the one after.
+    pub(super) fn ends_in_a_gap<'v>(
+        &mut self,
+        versions: [&Version<'v>; 2],
+        confirm: bool,
+        ahead: &mut Ahead<'v>,
+        end: i128,
+    ) -> Result<bool, &'static str> {
+        if self.waits_until(end).is_none() {
+            return Ok(false);
+        }
+        let next = Session::begin(versions[1], self.number, end, true, &self.computer_at(end))?;
+        let islands = self.running.iter();
+        let were: Vec<_> = islands.map(|of| (of.pulse.clone(), of.ticks)).collect();
+        let is_due = |island: &Running| {
+            let moment = island.pulse.moment();
+            (moment.due < end).then_some(moment)
+        };
+        let mut others = Vec::new();
+        for island in &mut self.running {
+            let due = is_due(island);
+            let there = next.running.iter().find(|of| of.name == island.name);
+            island.pulse.ends(end, there.map(|of| of.pulse.is_known()));
+            if is_due(island) != due {
+                others.push(island.owner);
+            }
+        }
+        let ends: Vec<_> = self.running.iter().map(|of| of.pulse.clone()).collect();
+        let goes_back = |of: &mut Session| {
+            for (island, (pulse, ticks)) in of.running.iter_mut().zip(&were) {
+                (island.pulse, island.ticks) = (pulse.clone(), *ticks);
+            }
+        };
+        goes_back(self);
+        if others.is_empty() || others.contains(&Owner::Main) {
+            return Ok(!others.is_empty());
+        }
+        let show = self.show.clone();
+        self.leaves_out(end);
+        let trial = self.swapped(versions, confirm, ahead);
+        self.show = show;
+        goes_back(self);
+        if let Ok(Some(_)) = trial {
+            for (island, pulse) in self.running.iter_mut().zip(ends) {
+                island.pulse = pulse;
+            }
+        }
+        Ok(false)
+    }
+
     /// When this stage comes: before the tick of `main` with its number.
     pub(super) fn comes_at(&self, stage: &Stage) -> i128 {
         self.main().pulse.clock().due(stage.after as u64)
