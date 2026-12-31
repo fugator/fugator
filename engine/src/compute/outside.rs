@@ -453,6 +453,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Shape::Value(a),
                 ] = fields[..]
                     && *of.names() == Vector::COLOR.names()
+                    // A device takes up those in binary16.
+                    && raster.known().is_finer.get().is_none()
                 {
                     self.colors.push([r, g, b, a]);
                 }

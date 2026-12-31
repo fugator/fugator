@@ -2,7 +2,8 @@
 //! CPU computes before what comes of it ([`super::same`]). In a sample it is another one each time, as where a grain reads
 //! a file at a place that the program counts. A kernel has numbers of 32 bits, so there a `ShowTime` is a record of four
 //! of them and a `Duration` one of two (TIME-02), the lowest first, and each operator over times is made of steps
-//! over these words. What is the same in all samples stays as it is until it meets such a time.
+//! over these words. What is the same in all samples stays as it is until it meets such a time. The same holds for a tick
+//! that is computed ahead ([`super::ahead`]): the next one may have another length.
 
 use std::sync::{Arc, LazyLock};
 
@@ -95,7 +96,7 @@ fn has_another_time(held: &Held) -> bool {
 impl Builder<'_, '_, '_, '_> {
     /// Whether a time can be another one in each lane of this kernel.
     pub(super) fn has_times_in_words(&self) -> bool {
-        self.fed.as_ref().is_some_and(|fed| !fed.is_of_a_tick())
+        self.fed.is_some()
     }
 
     /// Whether this node computes with `now` alone (`Walk::by_the_clock`) and gives the same in all lanes.

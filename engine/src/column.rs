@@ -2852,6 +2852,8 @@ pub(crate) struct Known {
     pub(crate) has_never: OnceLock<bool>,
     /// The raster that stands for it as a start value (FINITE-15).
     pub(crate) start: OnceLock<Raster>,
+    /// Said of colours with a number that binary16 does not hold, which only the grey of a film without pictures has.
+    pub(crate) is_finer: OnceLock<()>,
     /// What cells have taken of it without a question to the device that has it.
     gave: Mutex<Given>,
 }
