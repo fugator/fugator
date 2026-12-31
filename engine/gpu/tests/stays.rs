@@ -498,8 +498,8 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
 fn what_is_known_to_be_finite_costs_no_pass() {
     let body = "(let [n (+ (prev n 0) 1) k (generate (rel 1.0) (fn [p] p.uv.y)) s (if (= (mod n 2) 0) k r)]
                   (+ (prev s k) (texel s (ivec2 1 1))))";
-    let text = |body: &str| format!("(let [r (generate (rel 1.0) (fn [p] p.uv.x))] {body})");
-    let program = of_size(&text(body), [96, 64]);
+    let text = format!("(let [r (generate (rel 1.0) (fn [p] p.uv.x))] {body})");
+    let program = of_size(&text, [96, 64]);
     for mut gpu in gpus() {
         let mut in_ticks = |ticks| {
             let begun = gpu.passes();
