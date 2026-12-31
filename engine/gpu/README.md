@@ -188,10 +188,10 @@ its channels that a pass reads, red with green and blue with opacity. It goes up
 this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the
 CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
-28 now; no card was measured. Where it has more than some 260 000 texels, the thread
-of the tick only asks for the memory from which the card takes it. Up to four others write it there (`src/beside.rs`). Before
-the work of the tick goes over, the tick itself does what none of them has begun and waits for the rest. So
-eight films in Full HD cost the thread of the tick 4 ms for writing them where they took 15.
+28 now; no card was measured. Where it has more than some 260 000 texels, the thread of the tick only asks for the memory
+from which the card takes it. Up to four others write it there (`src/beside.rs`). Before the work of the tick goes over,
+the tick itself does what none of them has begun and waits for the rest. So eight films in Full HD cost the thread of the
+tick 4 ms for writing them where they took 15.
 
 So nothing is copied for a chain of effects, a feedback, or a drawing onto a picture. A shader has a buffer of its own for
 each raster that its kernel reads, with all numbers of its texels in it, such as the four of a colour, and which raster it
