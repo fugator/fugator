@@ -2538,6 +2538,8 @@ OTHER_SHARES = ('--share needs shares of what is here: what the drivers read, a 
                 'or they are of other cases than one another')
 HINT = {'code': 'W-SELBST-01', 'line': 2, 'text': 'ein Hinweis', 'error': False}
 FAULT = {'code': 'E-SELBST-01', 'line': 3, 'text': 'ein Fehler', 'error': True}
+# Loading takes the server a second or two for each call, and many times that where a computer has much else to do.
+ASKED = ['mcp_server.py', '--limit', '300']
 CALLS = [
     ('run prints the findings, the values and the effects of each tick', ['run', '--ticks', '3', '1'],
      'finding  W-SELBST-01 line 2: ein Hinweis\nvalues   Wert 0, Wert 1, Wert 2\neffects  -, Wirkung 0, Wirkung 0;Wirkung 1',
@@ -2545,7 +2547,7 @@ CALLS = [
     ('run prints what is unfinished and what can fail', ['run', 'falsch'],
      'finding  E-SELBST-01 line 3: ein Fehler\nunfinished  line 4: offen\ncan fail  line 5: wacklig', model_answers),
     ('mcp_server.py gives as data what run prints',
-     ['mcp_server.py', calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
+     [*ASKED, calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
       calls(4, 'run', program='falsch'), calls(5, 'run', program='1', ticks=601), calls(6, 'check', program=' ')],
      {1: gives({'findings': [HINT], 'unfinished': [], 'can_fail': [], 'not_determined': [], 'ticks': [
          {'value': 'Wert 0', 'effects': []}, {'value': 'Wert 1', 'effects': ['Wirkung 0']},
@@ -2557,7 +2559,7 @@ CALLS = [
       5: gives('ticks is a whole number from 1 to 600, start one from 0 on'),
       6: gives('check needs "program", a text that is not empty')}, model_answers),
     ('mcp_server.py names the question a program stops at, and gives a note, a part the model leaves out and the notes that name a word',
-     ['mcp_server.py', calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
+     [*ASKED, calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
       calls(4, 'rule', name='selftest'), calls(5, 'rule', name='KENNT NUR DER SELBSTTEST')],
      {1: gives({'findings': [], 'unfinished': [], 'can_fail': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
       2: {'result': {'structuredContent': {
@@ -2568,7 +2570,7 @@ CALLS = [
       5: gives({'named_in': [{'name': 'SELFTEST-02', 'type': 'rule', 'title': 'Eine Auslegung, die wartet', 'status': 'interpretation',
                               'wording': 'Diese Auslegung kennt nur der Selbsttest.'}], 'notes_left_out': 0})}, unchanged),
     ('mcp_server.py gives a long note in pieces, and says where the next begins',
-     ['mcp_server.py', calls(1, 'rule', name='SELFTEST-01'), calls(2, 'rule', name='SELFTEST-01', start=15000)],
+     [*ASKED, calls(1, 'rule', name='SELFTEST-01'), calls(2, 'rule', name='SELFTEST-01', start=15000)],
      {1: {'result': {'structuredContent': {'next': 15000}}}, 2: {'result': {'structuredContent': {'next': None, 'text': 'x' * 5000}}}},
      long_note),
     ('mcp_server.py ends a program that does not end and one the client takes back, and answers another call meanwhile',
@@ -2576,7 +2578,7 @@ CALLS = [
       calls(3, 'rule', name='NR-98'), says('notifications/cancelled', requestId=2)],
      {1: gives('no answer within 10 seconds: try fewer ticks or a smaller program'),
       3: {'result': {'structuredContent': {'name': 'NR-98'}}}}, hardly_ends),
-    ('mcp_server.py answers a call that crashes the model', ['mcp_server.py', calls(1, 'check', program='(selftest)')],
+    ('mcp_server.py answers a call that crashes the model', [*ASKED, calls(1, 'check', program='(selftest)')],
      {1: gives('the model crashed, which is a fault of the model and not of the program: LookupError: selftest')}, model_crashes),
     ('mcp_server.py tells a client of its revision what it can, and refuses what it cannot',
      ['mcp_server.py', says('server/discover', 1), says('tools/list', 2), says('server/discover', 3, '1900-01-01'),
