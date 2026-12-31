@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use super::again::Heading;
+use super::again::{Heading, Screen};
 use super::left::Left;
 use super::{Session, Version};
 use crate::civil::Setting;
@@ -37,6 +37,10 @@ pub(super) struct Leaves {
     since: usize,
     /// The version reads what cannot be said, so that nothing is said between two snapshots.
     says_nothing: bool,
+    /// From when to when the computer stood still before the ticks of which is said next what they read.
+    pub(super) stood: Option<[i128; 2]>,
+    /// And how many pictures a second the screen shows from a time on, where that has changed.
+    pub(super) shows: Option<Screen>,
     /// How the wall clock was set last, as that was said.
     clock: Option<Setting>,
     /// The names of the `Stored` into which something was saved not long ago, and before which tick of `show` it was there.
@@ -91,7 +95,8 @@ impl Leaves {
             return;
         }
         self.is_there(kept, k);
-        self.notes(host, session, kept, k);
+        let computer = (self.stood.take(), self.shows.take());
+        self.notes(host, session, kept, (computer, k));
         if self.is_time(session, version, k) {
             self.snaps(host, (session, version), kept, k);
         }
@@ -136,7 +141,13 @@ impl Leaves {
     }
 
     /// Says what the islands have read since the last time, as long as all of that was said since the snapshot.
-    fn notes(&mut self, host: &mut dyn Host, session: &mut Session, kept: &Kept, k: u64) {
+    fn notes(
+        &mut self,
+        host: &mut dyn Host,
+        session: &mut Session,
+        kept: &Kept,
+        ((stood, shows), k): ((Option<[i128; 2]>, Option<Screen>), u64),
+    ) {
         let post = &mut session.post;
         let Journal::Written(writes) = post.book.journal() else {
             return;
@@ -144,6 +155,8 @@ impl Leaves {
         let clock = post.clock.as_ref();
         let clock = clock.filter(|&now| self.clock.as_ref() != Some(now));
         let heading = Heading {
+            stood,
+            shows,
             k,
             clock: clock.cloned(),
             saved: kept.saved(kept.news.iter()),

@@ -41,6 +41,10 @@ struct Breaks {
     has_read: Vec<String>,
     /// Another version, and from which tick of `show` on it is there.
     changes: Option<(u64, String)>,
+    /// How late the computer is there with which tick of `show`, and from which one on the screen shows how many pictures a
+    /// second.
+    hangs: &'static [(u64, Duration)],
+    screens: &'static [(u64, &'static str)],
     is_over: bool,
     left: Option<Snapshot>,
     /// How much came at once, each time.
@@ -66,7 +70,7 @@ impl Host for Breaks {
     }
 
     fn goes_on(&mut self, _: &[String], at: Duration) {
-        self.first = (at.as_secs_f64() * SHOW as f64).round() as u64;
+        self.first = (at.as_secs_f64() * SHOW as f64 - 1e-6).ceil() as u64;
     }
 
     fn forgets(&mut self, island: &str, why: &str) {
@@ -117,6 +121,18 @@ impl Host for Breaks {
         assert_eq!(read.bytes, contents(of).unwrap().bytes, "{source}");
         assert_eq!(fails.is_ok(), read.bytes.is_ok(), "{source}");
         self.has_read.push(source.to_string());
+    }
+
+    fn is_late(&mut self, k: u64) -> Duration {
+        let now = self.first + k;
+        let hangs = self.hangs.iter().find(|of| of.0 == now);
+        hangs.map_or(Duration::ZERO, |of| of.1)
+    }
+
+    fn shows(&mut self, _: &str) -> Option<String> {
+        let now = self.first + self.begun;
+        let shows = self.screens.iter().rev().find(|of| of.0 < now);
+        shows.map(|of| of.1.to_string())
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -407,6 +423,67 @@ fn an_island_goes_on_behind_another_rate() {
                 all.iter().zip(&both).all(|(a, b)| a == b),
                 "{at} {ends}\n{one}\n{other}"
             );
+        }
+    }
+}
+
+/// STORE-22, LAG-05, LAG-21, LAG-26: and behind a computer that hung, and a screen that showed another number of pictures.
+#[test]
+fn an_island_goes_on_behind_a_hang() {
+    const HANGS: &[(u64, Duration)] = &[
+        (21, Duration::from_millis(700)),
+        (113, Duration::from_millis(210)),
+        (145, Duration::from_millis(30)),
+        (160, Duration::from_secs(2)),
+    ];
+    let screens = &[
+        (12, "144"),
+        (108, "59.94"),
+        (120, "75"),
+        (170, "30"),
+        (450, "60"),
+    ];
+    let of = |ends| Breaks {
+        ends,
+        hangs: HANGS,
+        screens,
+        ..Breaks::default()
+    };
+    for (head, many) in [
+        (":tick 240", 20_000),
+        (":tick :display", 20_000),
+        (":tick :display", 2),
+        (":tick 100 :max-catchup 0", 20_000),
+        (":tick (block 4 :of 480)", 20_000),
+    ] {
+        let text = program(
+            "(Venue F (Output w :display 1))",
+            many,
+            "x (seconds (time-true true))",
+        );
+        let text = text.replace(":tick 240", head) + "\n";
+        let text = text.replace(
+            "\n1\n",
+            "\n(output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n1",
+        );
+        let whole = performed(&text, of(600));
+        for ends in [
+            13, 19, 106, 107, 110, 140, 142, 150, 156, 401, 440, 452, 520,
+        ] {
+            let one = performed(&text, of(ends));
+            // Whoever begins again knows its screen.
+            let other = Breaks {
+                finds: one.left.clone(),
+                first: ends,
+                ..of(600)
+            };
+            let other = performed(&text, other);
+            assert_eq!(other.forgets, [""; 0]);
+            let (all, both) = (sent(&[&whole]), sent(&[&one, &other]));
+            assert!(all.len().abs_diff(both.len()) <= 2, "{ends}\n{text}");
+            for (a, b) in all.iter().zip(&both) {
+                assert_eq!(a, b, "{ends}\n{text}");
+            }
         }
     }
 }

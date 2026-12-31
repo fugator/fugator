@@ -102,6 +102,7 @@ fn swapped(first: &str, ticks: usize, versions: &[(usize, String)], mut hears: i
     let (change, changing) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,

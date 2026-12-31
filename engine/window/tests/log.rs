@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
+use fugator::behind::{Beat, Behind};
 use fugator::command::{At, Placed, Reason, State, Told, UNKNOWN};
 use fugator::project::{File, Project};
 use fugator_window::areas::Areas;
@@ -315,6 +316,39 @@ fn late_ticks_share_a_row() {
     table.settles();
     assert!(table.shows("tick 200 is 20 ms late") && table.shows("×4"));
     assert!(table.shows("tick 1000 is 20 ms late") && table.count("clock") == 2);
+}
+
+/// Which island the computer does not keep up with stands there, and since when it does again; a click leads to what takes
+/// longest (LAG-31, LAG-32).
+#[test]
+fn an_island_that_is_behind_has_a_row() {
+    let mut table = told();
+    let at = At {
+        word: Some("fold".to_string()),
+        file: "a.fuga".to_string(),
+        line: 2,
+    };
+    table.hears(Told::Behind(Behind {
+        island: "main".to_string(),
+        beat: Beat::Picture,
+        computes: 36,
+        of: 60,
+        takes: Duration::from_micros(27_100),
+        has: Duration::from_micros(16_667),
+        dearest: Some((at, Duration::from_micros(23_200))),
+        waits_for: None,
+        since_swap: None,
+    }));
+    let island = "main".to_string();
+    table.hears(Told::KeepsUp { island });
+    table.areas =
+        Areas::read("(beside 1 (tabs 1 log) 1 (tabs 1 controls text graph picture))").unwrap();
+    table.settles();
+    assert!(table.shows("keeps up again") && table.desk.text().place().is_none());
+    let mut texts = table.texts.iter().map(|(of, _)| of.clone());
+    let behind = texts.find(|of| of.starts_with("behind: main computes 36 of 60 pictures"));
+    table.clicks(&behind.unwrap());
+    assert!(table.desk.text().place().is_some());
 }
 
 /// However much there is of one kind, what is there of another one stays.

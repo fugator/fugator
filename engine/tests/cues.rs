@@ -1049,6 +1049,7 @@ fn a_performance_tells_what_gave_nothing() {
     send.send(Ok("(Go M)".to_string())).unwrap();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(6),
         lines: &lines,
         writes: false,

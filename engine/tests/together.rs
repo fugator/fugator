@@ -83,6 +83,7 @@ impl Runs {
                 writes,
                 confirm: false,
                 changes: Some(&changes_in),
+                keeps_up: true,
             };
             let mut hear = |of: Told| {
                 hears.lock().unwrap().push((Instant::now(), of));
