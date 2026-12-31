@@ -105,6 +105,51 @@ fn what_is_chosen_goes() {
             "(sequence «(if c (wait 1) (stay (sin 1)))» (stay 2))",
             "(sequence (stay 2))",
         ),
+        (
+            "(sequence (|> t (+ 1) «(wait)») (stay 2))",
+            "(let [add1 (|> t (+ 1))] (sequence (stay 2)))",
+        ),
+    ] {
+        assert_eq!(deleted(marked, false).as_deref(), Ok(after), "{marked}");
+    }
+}
+
+/// On the top level each expression of `main` is a body of its own, so what is nested in one that goes comes to the last one
+/// that stays.
+#[test]
+fn what_is_nested_on_the_top_level_stays() {
+    for (marked, after) in [
+        ("«(* 2 (+ 1 1))»\n3", "(let [add1 (+ 1 1)] 3)"),
+        ("1\n«(* 2 (+ 1 1))»\n3", "1\n(let [add1 (+ 1 1)] 3)"),
+        ("«(* 2 «(+ 1 1)»)»\n3", "3"),
+        // What a chain hands on is nested in its last stage.
+        ("(|> 1 (+ 1) «(* 2)»)\n3", "(let [add1 (|> 1 (+ 1))] 3)"),
+        (
+            "1\n(|> (sin 1) (+ (cos 1)) «(* 2 (tan 1))»)\n3",
+            "1\n(let [add1 (|> (sin 1) (+ (cos 1))) tan1 (tan 1)] 3)",
+        ),
+        // The last one goes itself where it has an effect.
+        (
+            "(output wand a)\n«(output boden (blur a))»",
+            "(let [blur1 (blur a)] (output wand a))",
+        ),
+        (
+            "«(output wand (blur a))»\n«(output boden (tint a))»\n(output decke a)",
+            "(let [tint1 (tint a) blur1 (blur a)] (output decke a))",
+        ),
+        // One that stays is the last one, and it has names already.
+        (
+            "«(* 2 (+ 1 1))»\n(let [a 1\n      b 2]\n  (+ a b))",
+            "(let [a 1\n      b 2\n      add1 (+ 1 1)]\n  (+ a b))",
+        ),
+        // One of them would hide what is meant.
+        (
+            "(def a 1)\n«(* 2 (+ 1 a))»\n(let [a 2] a)",
+            "(def a 1)\n(let [add1 (+ 1 a)] (let [a 2] a))",
+        ),
+        // Without another one a hole stays in its place.
+        ("«(* 2 (+ 1 1))»", "(let [add1 (+ 1 1)] _)"),
+        ("1\n«(* 2 (+ 1 1))»", "1\n(let [add1 (+ 1 1)] _)"),
     ] {
         assert_eq!(deleted(marked, false).as_deref(), Ok(after), "{marked}");
     }
@@ -320,8 +365,7 @@ fn errors(text: &str) -> Option<Vec<String>> {
 #[test]
 fn no_other_node_goes() {
     let (mut gone, mut refused, mut asked, mut wrong) = (0, 0, 0, 0);
-    // Where it is 0 there is a program at which this does not hold yet, as #1299 says.
-    for (k, text) in programs().iter().filter(|(k, _)| k % 3 == 1) {
+    for (k, text) in programs().iter().filter(|(k, _)| k % 3 == 0) {
         let mut chance = Chance(*k as u64);
         let Ok(graph) = of_text(text) else { continue };
         // A gesture knows one version of a program.

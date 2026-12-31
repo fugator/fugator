@@ -394,7 +394,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     }
 
     /// Whether a `let` binds this name.
-    fn binds(&self, form: usize, text: &str) -> bool {
+    pub(super) fn binds(&self, form: usize, text: &str) -> bool {
         let pairs = self.pairs(form);
         let mut names = pairs.iter().flat_map(|&(of, _)| self.meanings.names_in(of));
         names.any(|name| self.tree.leaf(name) == Some(text))

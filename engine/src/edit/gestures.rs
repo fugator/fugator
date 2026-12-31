@@ -694,20 +694,21 @@ impl Draft<'_, '_> {
                 Some(kept.ok_or(Refusal::Place)?)
             }
         };
+        let whole = self.whole(node);
+        let other = through.is_none().then(|| self.other_home(whole)).flatten();
         if stage {
             let chain = self.tree.around(node).ok_or(Refusal::Chain)?;
             let before = self.tree.children(chain)[self.tree.number(node) - 1];
             if self.holds_a_node(before) {
-                self.name(before, None, None)?;
+                match other {
+                    Some(home) => self.name_at(home, before, None, None)?,
+                    None => self.name(before, None, None)?,
+                };
             }
         }
         let nested = self.tree.children(node).iter().copied();
         let others = nested.filter(|&child| Some(child) != through);
-        let whole = self.whole(node);
-        // What stands in a step is bound there, so where that goes as a whole it needs another place.
-        let steps = self.tree.around(whole).filter(|&k| self.holds_steps(k));
-        let steps = steps.filter(|_| through.is_none() && self.body_of(whole).len() > 1);
-        let home = self.meanings.home(steps.unwrap_or(whole));
+        let home = other.or_else(|| self.meanings.home(whole));
         self.leave(&others.collect::<Vec<_>>(), home)?;
         if let Some(kept) = through {
             self.cut(self.range(node), self.value(kept));
@@ -721,6 +722,34 @@ impl Draft<'_, '_> {
             self.cut(self.wire(whole), vec![Piece::new("_")]);
         }
         Ok(())
+    }
+
+    /// The body for what is nested in an expression that goes as a whole and is a body itself, as a step of a `sequence` is
+    /// (STEP-05), and each expression on the top level (TICK-06): there it is the last one that stays.
+    fn other_home(&self, whole: usize) -> Option<Home> {
+        let body = self.body_of(whole);
+        if body.len() < 2 {
+            return None;
+        }
+        if let Some(steps) = self.tree.around(whole).filter(|&k| self.holds_steps(k)) {
+            return self.meanings.home(steps);
+        }
+        if self.meanings.slot(whole) != Slot::Top || !self.is_an_effect(whole) {
+            return None;
+        }
+        let last = *body.iter().rfind(|&&k| k != whole)?;
+        let hides = |node: usize| {
+            let name = self.tree.leaf(node).map(before_the_point);
+            name.is_some_and(|name| self.binds(last, name))
+        };
+        let is_free = self.meanings.is_a_let(last) && !(whole..self.tree.end(whole)).any(hides);
+        Some(match is_free {
+            true => Home::Let {
+                form: last,
+                binding: self.pairs(last).len(),
+            },
+            false => Home::Body { first: last, last },
+        })
     }
 
     /// Keeps the nodes nested in one that goes. A function without a name is there only for the call it is given to, an
