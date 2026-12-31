@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -294,7 +295,23 @@ fn the_ticks_go_on_beside_a_version() {
     for [one, other] in EDITS {
         for [from, to] in [[one, other], [other, one]] {
             let to = format!("{to}{many}");
-            let stage = played_beside(from, &[&to, from]);
+            let begun = Instant::now();
+            let stage = loop {
+                let stage = played_beside(from, &[&to, from]);
+                // That an island takes long which only a later version has no recording can say yet (#1272).
+                let is_told = |(_, _, line): &(usize, u64, String)| {
+                    let name = line.split(' ').nth(3).unwrap();
+                    name == "main" || from.contains(&format!("(defisland {name} "))
+                };
+                if stage.took.iter().all(is_told) {
+                    break stage;
+                }
+                assert!(
+                    begun.elapsed() < Duration::from_secs(120),
+                    "{:?}",
+                    stage.took
+                );
+            };
             let ticks = stage.ticks.len();
             let [(Came::Swapped(first), _), (second, _)] = &stage.came[..] else {
                 panic!("{from}: {:?}", stage.came);
@@ -997,6 +1014,7 @@ fn a_file_is_not_read_while_it_is_written() {
 #[test]
 fn files_written_together_are_read_together() {
     const FILES: usize = 9;
+    // On a computer that has much else to do they go on until one was read.
     const STEPS: usize = 300;
     let folder = folder("together");
     let path = |n: usize| match n {
@@ -1026,37 +1044,45 @@ fn files_written_together_are_read_together() {
     }
     let others = [folder.clone()];
     let (_, mut files) = Watched::gathered(&path(0), &others, None).unwrap();
-    std::thread::scope(|scope| {
+    let versions = AtomicUsize::new(0);
+    let steps = std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
-            for k in 0..STEPS {
+            let begun = Instant::now();
+            let goes_on = |k: &usize| {
+                let is_read = versions.load(Ordering::Relaxed) > 0;
+                *k < STEPS || !is_read && begun.elapsed() < Duration::from_secs(60)
+            };
+            let steps = (0..).take_while(goes_on).inspect(|&k| {
                 put_all_back(&step(k, k + 1)).unwrap();
                 std::thread::sleep(Duration::from_millis(1));
-            }
+            });
+            steps.count()
         });
-        let mut versions = 0;
         while !writer.is_finished() {
             let Some(version) = files.look() else {
                 continue;
             };
             let version = version.unwrap();
             let read: Vec<&str> = version.files().map(|of| of.text.as_str()).collect();
-            let is_it = |k: usize| (0..FILES).map(|n| text(n, k)).eq(read.iter().copied());
-            assert!((0..=STEPS).any(is_it), "{read:?}");
-            versions += 1;
+            let k = read[0].lines().last().unwrap().parse().unwrap();
+            let is_whole = (0..FILES).map(|n| text(n, k)).eq(read.iter().copied());
+            assert!(is_whole, "{read:?}");
+            versions.fetch_add(1, Ordering::Relaxed);
         }
-        assert!(versions > 0);
+        writer.join().unwrap()
     });
+    assert!(versions.into_inner() > 0);
 
     // Where one of them holds another text by now, or is gone, all stay as they are.
     let stand =
-        || (0..FILES - 1).all(|n| std::fs::read_to_string(path(n)).unwrap() == text(n, STEPS));
+        || (0..FILES - 1).all(|n| std::fs::read_to_string(path(n)).unwrap() == text(n, steps));
     let last = path(FILES - 1);
     std::fs::write(&last, "(module b)").unwrap();
-    let problem = put_all_back(&step(STEPS, 0)).unwrap_err();
+    let problem = put_all_back(&step(steps, 0)).unwrap_err();
     assert_eq!(problem, format!("{}: {ANOTHER_TEXT}", last.display()));
     assert!(stand());
     std::fs::remove_file(&last).unwrap();
-    assert!(put_all_back(&step(STEPS, 0)).is_err());
+    assert!(put_all_back(&step(steps, 0)).is_err());
     assert!(stand());
     std::fs::remove_dir_all(folder).unwrap();
 }

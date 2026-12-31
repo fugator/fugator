@@ -920,6 +920,9 @@ fn a_version_waits_for_its_files() {
     assert_eq!(folder.media.opened.load(Ordering::Relaxed), 2);
 }
 
+/// How many ticks a computer that has much else to do leaves out at most in a short performance: those of ten seconds.
+const MOST_LEFT_OUT: usize = 600;
+
 /// Performs a program, and other versions of it one after the other, each for at least six ticks.
 fn performed_over(folder: &Folder, versions: &[String]) -> Vec<Told> {
     let mut next = versions[1..].iter();
@@ -957,8 +960,26 @@ fn what_a_version_brings_is_there_in_its_first_tick() {
         assert_eq!(of_each.len(), 3, "{told:?}");
         let script = "\n;; @ 0 x (Image :size 4 2)\n;; @ 0 y (Sound :duration 1.5)";
         let since = of_each[1..].concat();
-        let as_scripted = rehearsed(&format!("{brings}{script}"), since.len());
-        assert_eq!(since, as_scripted, "{reads}");
+        // Where a tick takes long on a busy computer, those behind it are left out and the time goes on (LAG-08): not more than
+        // that many here. No other tick is missing.
+        let from = |of: &Told| match of {
+            Told::Swapped { from, .. } => Some(*from),
+            _ => None,
+        };
+        let from: Vec<usize> = told.iter().filter_map(from).collect();
+        let is_on_time = !told.iter().any(|of| matches!(of, Told::Lasted { .. }));
+        assert!(
+            !is_on_time || from[1] - from[0] == of_each[1].len(),
+            "{told:?}"
+        );
+        let as_scripted = rehearsed(&format!("{brings}{script}"), since.len() + MOST_LEFT_OUT);
+        assert_eq!(since[0], as_scripted[0], "{reads}");
+        let mut run = as_scripted.iter().enumerate();
+        for (k, value) in since.iter().enumerate() {
+            let there = run.find(|(_, of)| of == value);
+            let is_so = there.is_some_and(|(at, _)| at == k || !is_on_time);
+            assert!(is_so, "{reads}, tick {k}: {since:?}");
+        }
     }
 }
 
@@ -1212,7 +1233,9 @@ fn a_film_counts_the_ticks_in_which_it_can_be_read() {
     let films: String = films.collect();
     let reads: String = (0..FILMS).map(|k| format!("(texture x{k})")).collect();
     let on_use = format!("{films}\n[{reads}]");
-    for text in ["(Video x :file \"a.mp4\")\n[(texture x)]", &on_use] {
+    let mut texts = vec!["(Video x :file \"a.mp4\")\n[(texture x)]", &on_use];
+    let begun = Instant::now();
+    while let Some(text) = texts.pop() {
         folder.media.waited.lock().unwrap().clear();
         let mut done = 0;
         let told = folder.performed_with(text, LONG, |told, lines, _| {
@@ -1236,11 +1259,16 @@ fn a_film_counts_the_ticks_in_which_it_can_be_read() {
             }
             _ => 0,
         });
-        let most = 2 + later.max().unwrap();
-        assert!(
-            waited.iter().all(|of| (1..=most).contains(of)),
-            "{waited:?}, at most {most}"
-        );
+        // What one has left over the next one has to do as well.
+        let most = 2 + later.sum::<u64>();
+        let is_so = |most| waited.iter().all(|of| (1..=most).contains(of));
+        if !is_so(most) {
+            // One more passes without a line for that where the tick that reads it ends before the next one is due. Then it plays
+            // once more: on a computer that keeps up the next time is the first one without.
+            let can_be_so = is_so(most + 1) && begun.elapsed() < Duration::from_secs(60);
+            assert!(can_be_so, "{waited:?}, at most {most}");
+            texts.push(text);
+        }
     }
 }
 
@@ -1401,12 +1429,12 @@ fn an_output_gets_the_voices_of_each_tick() {
     assert!(matches!(states(&told, "boxen")[..], [State::Open(says)] if says == "Pult 1 44100"));
     assert_eq!(outputs(&folder), ["Pult 1 44100", "closed Pult 1 44100"]);
     let played = folder.media.played.lock().unwrap();
-    // The ticks lie one behind the other, and none is missing.
-    assert!(
-        played
-            .windows(2)
-            .all(|two| two[1].at == two[0].at + two[0].lasts)
-    );
+    // The ticks lie one behind the other, and none is missing but behind one that has taken long on a busy computer.
+    let ends = |of: &Played| of.at + of.lasts;
+    assert!(played.windows(2).all(|two| two[1].at >= ends(&two[0])));
+    let missing = played.windows(2).filter(|two| two[1].at > ends(&two[0]));
+    let is_long = |of: &&Told| matches!(of, Told::Lasted { .. });
+    assert!(missing.count() <= told.iter().filter(is_long).count());
     let sounding: Vec<_> = played.iter().filter_map(|of| of.voices.first()).collect();
     assert_eq!(sounding[0].does, Does::Waits);
     assert!(sounding[1..].iter().all(|of| of.does == Does::Plays));
@@ -1650,7 +1678,8 @@ fn panic_silences_every_voice() {
 /// louder again behind it, as they do where the program says so.
 #[test]
 fn a_factor_that_is_not_finite_is_silence() {
-    let ticks_of = |loud: &str, quiet: &str| {
+    let begun = Instant::now();
+    let ticks_of = |loud: &str, quiet: &str| loop {
         let folder = Folder::new("not-finite");
         folder.write("a.wav", "Sound 30.0");
         let text = format!(
@@ -1658,14 +1687,19 @@ fn a_factor_that_is_not_finite_is_silence() {
              (let [t (+ (prev t 0) 1) fails (= (mod t 5) 0)]
                (output boxen (+ (* (if fails {loud} 0.5) (audio a)) (* (if fails {quiet} 0.25) (audio a)))))"
         );
-        folder.performed(&text, 40);
+        let told = folder.performed(&text, 40);
+        // Where a tick has taken long there are none for a while, and it plays once more.
+        let is_long = told.iter().any(|of| matches!(of, Told::Lasted { .. }));
+        if is_long && begun.elapsed() < Duration::from_secs(60) {
+            continue;
+        }
         let played = folder.media.played.lock().unwrap();
         let of_each = |of: &Played| {
             let voices = of.voices.iter();
             let voices: Vec<_> = voices.map(|of| (of.voice, of.does, of.factor)).collect();
             (of.at, voices)
         };
-        played.iter().map(of_each).collect::<Vec<_>>()
+        break played.iter().map(of_each).collect::<Vec<_>>();
     };
     let silent = ticks_of("0.0", "0.0");
     let factors = silent.iter().flat_map(|(_, voices)| voices);
@@ -1734,7 +1768,12 @@ fn a_microphone_says_how_loud_it_is_in_each_tick() {
     let folder = Folder::new("hums");
     folder.media.hums.store(HALF, Ordering::Relaxed);
     let text = "(AudioIn mic :device \"Pult\" :channels 2 :rate 44100)\n(port mic level)";
-    let told = folder.performed_with(text, LONG, |told, lines, _| match values(told).len() {
+    // Those that come late, behind a standstill of the computer, come many at once.
+    let on_time = |told: &[Told]| {
+        let is_on_time = |of: &&Told| matches!(of, Told::Tick { late: None, .. });
+        told.iter().filter(is_on_time).count()
+    };
+    let told = folder.performed_with(text, LONG, |told, lines, _| match on_time(told) {
         60 => folder.media.hums.store(HALF / 2, Ordering::Relaxed),
         120 => drop(lines.send(Ok(END.to_string()))),
         _ => {}

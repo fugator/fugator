@@ -131,7 +131,7 @@ impl<'s, 'e> Apart<'s, 'e> {
         let reads = post.for_a_tick(island.owner, &island.reads());
         let begun = island.begins(post);
         let mut there = island.as_it_leaves();
-        island.away = Some(begun);
+        island.away = Some(begun.clone());
         let trial = match island.owner {
             Owner::Main => self.trial.take(),
             _ => None,

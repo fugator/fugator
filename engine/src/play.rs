@@ -166,6 +166,8 @@ pub struct Sent {
     /// The name of the island that sends it.
     pub island: String,
     /// How long after the begin of the run the tick begins that sends it.
+    pub begins: Duration,
+    /// And how long after it the message leaves: once that tick has ended (ISLAND-07).
     pub at: Duration,
     /// What the wall clock shows in that tick (TIME-22); none where nobody has told the program one.
     pub wall_clock: Option<WallClock>,

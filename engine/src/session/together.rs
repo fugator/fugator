@@ -113,7 +113,8 @@ impl<'s> Together<'_, 's, '_, 's> {
         let (says, said) = channel();
         let ticks = begun.iter().zip(shares).enumerate();
         let mut here = Vec::new();
-        for (k, begun, share) in ticks.filter_map(|(k, (of, share))| Some((k, (*of)?, *share))) {
+        for (k, begun, share) in ticks.filter_map(|(k, (of, share))| Some((k, of.clone()?, *share)))
+        {
             let Share::On(hand) = share else {
                 here.push((k, begun));
                 continue;

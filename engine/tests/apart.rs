@@ -48,6 +48,8 @@ struct Evening {
     /// The versions to come, each with the tick of `show` behind which it does, and whether someone has said yes to it.
     versions: Vec<(u64, String, bool)>,
     coming: Option<(String, bool)>,
+    /// Whether it goes on until each of them has come or not: how many ticks that takes hangs on the computer.
+    until_they_came: bool,
     /// The time of day is to come in, for the version to come needs it.
     tells_time: bool,
     k: u64,
@@ -113,6 +115,7 @@ impl Evening {
             lasts: Duration::MAX,
             versions: Vec::new(),
             coming: None,
+            until_they_came: false,
             tells_time: false,
             k: 0,
             late: Duration::ZERO,
@@ -292,7 +295,9 @@ impl Host for Evening {
         let time = std::mem::take(&mut self.tells_time)
             .then(|| Incoming::Clock("wall-clock 2026-12-24T18:29:59+01:00".to_string()));
         let come = time.into_iter().chain(come.map(Incoming::Line));
-        let goes_on = k < self.until || self.took < self.until_took && k < MORE * self.until;
+        let is_coming = self.coming.is_some() || !self.versions.is_empty();
+        let lacks = self.took < self.until_took || self.until_they_came && is_coming;
+        let goes_on = k < self.until || lacks && k < MORE * self.until;
         self.left_before = self.left.len();
         goes_on.then(|| come.collect())
     }
@@ -843,9 +848,12 @@ fn an_evening_ends_with_all_that_is_due_before() {
                     in_one: 2,
                     ..Evening::of(&text, seed, if is_quick { 2 * ends } else { ends })
                 };
+                // The island computes beside the others, and `main` does not, whose ticks take less long: on a slow computer the
+                // border has to lie higher for that.
+                let higher = if seed < 40 { 0 } else { seed / 4 % 6 };
                 let blocks = Blocks {
                     threads: 3,
-                    apart: Duration::from_micros(20),
+                    apart: Duration::from_micros(20 << higher),
                     ..Blocks::NONE
                 };
                 let played = play_in_blocks(&Program::new(&text), blocks, &mut evening);
@@ -1059,6 +1067,7 @@ fn a_change_holds_up_nobody() {
     let text = format!("{island}(port quick n)");
     let evening = Evening {
         versions,
+        until_they_came: true,
         draws: Some(Slow {
             takes: Duration::from_millis(4),
             beside: Some(beside.clone()),
@@ -1087,6 +1096,7 @@ fn a_version_that_needs_the_time_of_day_comes() {
         // No recording of two versions holds the time of day yet (#810), so nothing is computed once more here.
         let mut evening = Evening {
             versions: vec![(30 + k % 5, text("wall-clock.time.hour"), false)],
+            until_they_came: true,
             waits: true,
             draws: Some(Slow {
                 takes: Duration::from_millis(4),
@@ -1175,6 +1185,7 @@ fn what_a_slow_island_holds_decides_whether_a_version_comes() {
     ] {
         let evening = Evening {
             versions: vec![(300, slow(stops), true)],
+            until_they_came: true,
             stops_later: true,
             waits: k > 1,
             until_took: 4,
@@ -1383,9 +1394,10 @@ fn what_was_seen_once_is_seen_from_then_on() {
     assert!(took > 500 && looked > 500, "{took} {looked}");
 }
 
-/// Someone who wants to see what the expressions give and cost, and what that was behind each tick.
-#[derive(Default)]
+/// Someone who wants to see what the expressions give and cost, and what that was behind each tick, until enough ticks have
+/// taken long, or for a few minutes: how long each takes nobody knows.
 struct Looks {
+    begun: Instant,
     ticks: usize,
     took: usize,
     values: Vec<Arc<[Looked]>>,
@@ -1402,7 +1414,7 @@ impl Host for Looks {
     fn comes_in(&mut self, _: u64) -> Option<Vec<Incoming>> {
         // A tick of the island takes far longer than that, and how long nobody knows.
         std::thread::sleep(Duration::from_micros(200));
-        (self.took < 40 && self.ticks < 100_000).then(Vec::new)
+        (self.took < 40 && self.begun.elapsed() < Duration::from_secs(300)).then(Vec::new)
     }
 
     fn judged(&mut self, _: u64, _: &Incoming, _: &str, _: Result<(), &'static str>) {}
@@ -1449,7 +1461,13 @@ fn what_an_island_gives_is_seen_while_it_computes() {
         apart: Duration::ZERO,
         ..Blocks::NONE
     };
-    let mut looks = Looks::default();
+    let mut looks = Looks {
+        begun: Instant::now(),
+        ticks: 0,
+        took: 0,
+        values: Vec::new(),
+        costs: Vec::new(),
+    };
     let played = play_in_blocks(&Program::new(text), blocks, &mut looks);
     assert!(matches!(played, Outcome::Values { .. }), "{played:?}");
     assert!(looks.took >= 40, "{}", looks.took);

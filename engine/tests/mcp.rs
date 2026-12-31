@@ -194,37 +194,51 @@ fn run_answers_as_the_command_does() {
 /// A program plays beside the server: lines go in, what it gives now can be asked for, and it ends.
 #[test]
 fn a_program_plays_beside_the_server() {
-    let mut server = Server::default();
+    let folder = folder("beside");
+    let mut server = Server::default().within(&folder).unwrap();
     let none = || Json::object([]);
     for tool in ["look", "stop"] {
         assert!(problem(&mut server, tool, none()).contains("no program plays"));
     }
-    let play = || Json::object([("program", text(COUNTS))]);
-    let (data, _) = given(&mut server, "play", play());
-    assert_eq!(data.get("plays"), Some(&Json::Bool(true)));
-    assert!(
-        data.get("findings")
-            .and_then(Json::items)
-            .unwrap()
-            .is_empty()
-    );
-    // One plays at a time.
-    assert!(problem(&mut server, "play", play()).contains("stop it first"));
-    let lines = Json::object([("lines", list(&["flash", "flush", "flash"]))]);
-    let (data, _) = given(&mut server, "send", lines);
-    let lines = data.get("lines").and_then(Json::items).unwrap();
-    let under = |name: &str| {
-        let texts = lines.iter().map(|of| of.get(name).and_then(Json::text));
-        texts.collect::<Vec<_>>()
-    };
-    assert_eq!(under("took"), [Some("flash"), None, Some("flash")]);
-    assert_eq!(under("refused"), [None, Some("flush"), None]);
-    // `show` has two ticks for each of the program, and the first of them comes before it.
-    let taken = [&lines[0], &lines[2]].map(|of| {
-        let count = |name: &str| of.get(name).and_then(Json::int).unwrap();
-        (count("at"), count("after"))
-    });
-    assert!(taken.iter().all(|(at, after)| (at + 1) / 2 == *after));
+    let begun = Instant::now();
+    for k in 0.. {
+        let evening = format!("evening-{k}.fuga");
+        let play = || Json::object([("program", text(COUNTS)), ("record", text(&evening))]);
+        let (data, _) = given(&mut server, "play", play());
+        assert_eq!(data.get("plays"), Some(&Json::Bool(true)));
+        assert!(
+            data.get("findings")
+                .and_then(Json::items)
+                .unwrap()
+                .is_empty()
+        );
+        // One plays at a time.
+        assert!(problem(&mut server, "play", play()).contains("stop it first"));
+        let lines = Json::object([("lines", list(&["flash", "flush", "flash"]))]);
+        let (data, _) = given(&mut server, "send", lines);
+        let lines = data.get("lines").and_then(Json::items).unwrap();
+        let under = |name: &str| {
+            let texts = lines.iter().map(|of| of.get(name).and_then(Json::text));
+            texts.collect::<Vec<_>>()
+        };
+        assert_eq!(under("took"), [Some("flash"), None, Some("flash")]);
+        assert_eq!(under("refused"), [None, Some("flush"), None]);
+        // `show` has two ticks for each of the program, and the first of them comes before it.
+        let taken = [&lines[0], &lines[2]].map(|of| {
+            let count = |name: &str| of.get(name).and_then(Json::int).unwrap();
+            (count("at"), count("after"))
+        });
+        assert!(taken.iter().all(|(at, after)| (at + 1) / 2 >= *after));
+        if taken.iter().all(|(at, after)| (at + 1) / 2 == *after) {
+            break;
+        }
+        // Where the computer stood still, the program has left out ticks, as its recording says, and it plays once more.
+        given(&mut server, "stop", none());
+        let recording = std::fs::read_to_string(folder.join(&evening)).unwrap();
+        let has_stood = recording.contains(" :stands ") || recording.contains(" :takes ");
+        let has_time = begun.elapsed() < Duration::from_secs(60);
+        assert!(has_stood && has_time, "{taken:?}\n{recording}");
+    }
     let number = |data: &Json| data.get("tick").and_then(Json::int).unwrap();
     // Time goes on without anyone asking.
     let first = given(&mut server, "look", none()).0;
@@ -247,6 +261,7 @@ fn a_program_plays_beside_the_server() {
     let value = in_short(&ticks[2].value.clone().unwrap());
     assert_eq!(last.get("value").and_then(Json::text), Some(value.as_str()));
     assert!(problem(&mut server, "look", none()).contains("no program plays"));
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// A line for a program of several modules names what is in one of them by its name (MOD-21), also in the version that
@@ -311,8 +326,12 @@ fn a_program_changes_while_it_plays() {
     let (data, _) = given(&mut server, "swap", Json::object(sure));
     let until = data.get("swapped").and_then(Json::int).unwrap();
     let number = last.get("tick").and_then(Json::int).unwrap();
-    assert!((from..until).contains(&number), "{from} {number} {until}");
     given(&mut server, "stop", Json::object([]));
+    // Where the computer stood still, the program has left out ticks, which count for the place of a swap only.
+    let recording = std::fs::read_to_string(folder.join("show/evening.fuga")).unwrap();
+    let has_stood = recording.contains(" :stands ") || recording.contains(" :takes ");
+    let is_there = number < until && (number >= from || has_stood);
+    assert!(is_there, "{from} {number} {until}\n{recording}");
 
     let run = [("file", text("evening.fuga")), ("ticks", Json::Int(until))];
     let (data, _) = given(&mut server, "run", Json::object(run));
@@ -507,9 +526,10 @@ fn files_lie_in_the_folder_of_the_server() {
     let ticks = again.get("ticks").and_then(Json::items).unwrap();
     assert_eq!(ticks.last().unwrap().get("value"), last.get("value"));
     let written = std::fs::read_to_string(show.join("lib/new.fuga")).unwrap();
-    // On a busy computer it also has a line for each time in which that has stood still.
+    // On a busy computer it also has a line for each time in which that has stood still, or in which a tick has taken long.
     let lines = written.lines().filter(|line| line.starts_with(";; @ "));
-    let of_the_client = lines.filter(|line| !line.contains(" :stands "));
+    let is_of_the_time = |line: &&str| line.contains(" :stands ") || line.contains(" :takes ");
+    let of_the_client = lines.filter(|line| !is_of_the_time(line));
     assert_eq!(of_the_client.count(), 1, "{written}");
     assert!(!folder.join("new.fuga").exists());
 

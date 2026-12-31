@@ -188,7 +188,10 @@ fn a_recording_holds_no_half_of_a_version() {
     lines.write_all(b"flash\n;; end\n").unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(2));
     let text = std::fs::read_to_string(&record).unwrap();
-    assert_eq!(text.trim_end(), COUNTS);
+    // How long the computer stood still or a tick has taken is no part of a version.
+    let is_of_the_time = |line: &&str| line.contains(" :stands ") || line.contains(" :takes ");
+    let rest: Vec<&str> = text.lines().filter(|line| !is_of_the_time(line)).collect();
+    assert_eq!(rest.join("\n").trim_end(), COUNTS);
     std::fs::remove_dir_all(folder).unwrap();
 }
 
