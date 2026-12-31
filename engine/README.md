@@ -961,6 +961,9 @@ src/graph/            the graph of a text: its nodes and wires, where they lie b
                       has put them, and the page, the picture and the data of it, below
 src/mapping.rs        where the surfaces of a mapping throw the picture, and their file beside the program,
                       for the window (window/README.md)
+src/together/         one show on several computers: `log.rs` what the leader writes down and sends, `join.rs` how a
+                      follower gets it and knows the time of the show, `wire.rs` the bytes; what the runs of both
+                      ask for goes through src/command/together.rs
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
@@ -1647,6 +1650,54 @@ cameras. What the engine does with them is the same for whoever reads them:
   as nobody sends a sample (PORT-03).
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound, microphone, instrument and camera, which device it is and how it goes.
+
+#### On several computers
+
+One computer leads, and others show the same at the same time, each on its own projectors:
+
+```
+fugator play show.fuga lib/ --size 1280x720 --lead
+fugator play --follow 192.168.0.10 pictures/
+```
+
+- **Who does what.** All devices hang on the leader: it hears MIDI, OSC, keys and sensors, and it alone sends light,
+  sound and messages, reads a `File`, keeps what is `Stored`, and writes. A follower gets from it the program with its
+  modules, `--size`, `--mode` and all that comes in, computes every tick itself, and shows the outputs. A line on the
+  standard input of a follower goes to the leader and counts for all; one that has not come back from there after six
+  seconds, as when the connection has just broken, it tells. In Fuga nothing of this is to be seen: which computer shows
+  which output no program says yet (box `cluster`).
+- **The same bits.** What comes in counts with the same tick everywhere, as in a recording (ZS-10). The wall clock is
+  that of the leader. So the values are the same to the bit as far as the computers compute alike: on the CPU they do,
+  and two graphics cards may round a `Float` otherwise ([gpu/README.md](gpu/README.md)), which grows where a picture
+  goes into the next one. Take the same Fugator for all, from one build: where the engine itself is another one the
+  leader says no, but it does not see whether what reads pictures or computes on the graphics card is.
+- **The same time.** A follower asks the leader again and again what time its show has, and takes the quickest answer.
+  Two commands on one computer told each tick within 0.3 milliseconds of each other. What a network between them and
+  the clocks of two projectors add, only real computers can show; projectors do not change their pictures in the same
+  moment.
+- **33 milliseconds.** With `--lead` what comes in counts four ticks of `show` later than without, for the leader,
+  too, so that it is with the followers in time. Where the network is slower, a follower is late and catches up.
+- **Another version** takes its place in the same tick everywhere, once each follower has read it. Whoever takes
+  longer than two seconds is not waited for, and no more is one that has said nothing for four. One that cannot go over
+  with the others says so, and begins the show anew.
+- **Late, or cut off.** A follower that comes in the middle computes the show from its beginning, as fast as it can:
+  eight seconds of a small program took it 0.06 seconds. A program whose pictures take most of a tick takes about as
+  long as the show has gone on, so start the followers ahead of it. Where the connection breaks, the picture stays,
+  and once it is there again the follower goes on from where it was. The leader keeps the last 512 MB of what it has
+  sent for that, which without anything from outside is weeks; for a show that has gone on longer nobody can come
+  late. A follower ends with the show; where that is gone because the leader has started another one, it begins with
+  that, and before there is a leader it waits for one.
+- **Pictures, films, sounds and fonts** do not go over the network: copy them, with their folders, to each follower,
+  and name the folder that takes the place of the one in which the program lies. A file that is missing or another one
+  is told; of one longer than a megabyte the length and sixteen pieces are looked at. Put another file at the followers
+  first, above all a font: the size of a text is a value like others. While a follower catches up, its films lack pictures, and what a program keeps of them can then be
+  otherwise.
+- **Not there.** The picture of a camera and what a microphone hears do not reach the followers, which the leader says
+  once: as if nothing came from them. When the leader fails, no other computer takes its place. What someone does with
+  keys and fingers in the window of a follower counts nowhere.
+- **Whoever is in the network** can follow without being asked, gets the text of the program and can turn its
+  Controls. Use it only in a network of your own. Without `--lead` no port is open. It is 7341, or the one that
+  `--port` names, and the firewall of the leader has to let it through; Windows asks at the first time.
 
 #### In which mode
 
