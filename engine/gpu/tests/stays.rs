@@ -479,7 +479,9 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
             1,
         ),
     ];
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        // Else it hangs on the tick in which a thread has compiled the shader of several passes.
+        let mut gpu = gpu.that_waits();
         for (body, times) in bodies {
             let mut in_ticks = |ticks| {
                 let begun = gpu.handed_over();
