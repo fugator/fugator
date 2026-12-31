@@ -43,6 +43,7 @@ src/standing.rs     which buffers of passes stay as they are, as what these read
 src/bound.rs        which buffers a pass had in the ticks before, and what it is bound to
 src/brought.rs      rasters that lie otherwise than a shader reads them, made so
 src/came.rs         a picture of a file or a camera on its way to a device
+src/beside.rs       a few threads that do something for the tick while that goes on, such as writing such pictures
 src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
 src/blocks.wgsl     the shader that unpacks these
 src/lanes.rs        values of one type, one for each lane
@@ -108,11 +109,10 @@ A raster stays on the GPU after its pass, and a later one reads it there, also i
 buffer in which the pass before has left it. Up go only the numbers from outside, a `sum` among them, the lists, the
 elements of a pool with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very
 many corners, twice at most as long as it stands, the probes that a text covers, and a raster that the CPU has
-computed, which only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are,
-and the places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
-pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a pool, the
-last 256 numbers at most of an aggregate over a raster, the texels that the CPU reads alone, and a raster of which it needs
-them all (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
+computed, which only a `fill`, what the CPU draws and more than 32 clips of a `Timeline` over each other are, and the places of the noise that a `paper-grain` makes for the
+columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the shader says for
+all lanes together, what it gives for a pool, the last 256 numbers at most of an aggregate over a raster, the texels that
+the CPU reads alone, and a raster of which it needs them all (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
 moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back while each raster came to the
 CPU. `Gpu::travelled` counts them.
 
@@ -188,7 +188,10 @@ its channels that a pass reads, red with green and blue with opacity. It goes up
 this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the
 CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
-28 now; no card was measured.
+28 now; no card was measured. Where it has more than some 260 000 texels, the thread of the tick only asks for the memory
+from which the card takes it. Up to four others write it there (`src/beside.rs`). Before the work of the tick goes over,
+the tick itself does what none of them has begun and waits for the rest. So eight films in Full HD cost the thread of the
+tick 4 ms for writing them where they took 15.
 
 So nothing is copied for a chain of effects, a feedback, or a drawing onto a picture. A shader has a buffer of its own for
 each raster that its kernel reads, with all numbers of its texels in it, such as the four of a colour, and which raster it
