@@ -2,6 +2,8 @@
 //! rule 30), only how far the two may lie apart: a probe near an edge may lie on its other side (GPU-90), and a colour may
 //! have another last digit (AN-03). A GPU made of software gives each colour to the bit, as every step to it rounds alike.
 
+#[path = "../../tests/shared/figure.rs"]
+mod figure;
 #[path = "shared/gpus.rs"]
 mod gpus;
 #[path = "../../tests/shared/scenes.rs"]
@@ -12,6 +14,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use figure::{MOVES, figure};
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
 use fugator::kernel::{Blocks, Computed, Device, Given, Kept, Kernel, Outside, Refusal};
@@ -122,6 +125,39 @@ fn a_gpu_draws_the_corners_that_it_computes() {
         let drawn = compared.drawn;
         assert!(drawn.near_an_edge * 1000 < drawn.texels, "{drawn:?}");
         assert!(drawn.with_corners as u64 > CROWDS * 9 / 10, "{drawn:?}");
+    }
+}
+
+/// DRAW-26, DRAW-29, DRAW-34, ADR-0119: a GPU also computes the corners of a mesh that has very many of them, for one instance or
+/// those of a list. From the second tick on it reads what stands of the mesh from where it lies there.
+#[test]
+fn a_gpu_bends_a_large_mesh() {
+    let turns = ":camera (camera :eye (vec3 (sin t) 0.0 2.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 60.0) :depth true";
+    for (instances, options, there) in [
+        ("", MOVES.to_string(), 4),
+        ("", format!("{MOVES} {turns}"), 4),
+        (
+            ":instances [0.0 1.0 2.0]",
+            format!("{MOVES} :blend :add"),
+            4,
+        ),
+        ("", turns.to_string(), 3),
+    ] {
+        let text = figure(1500, instances, &options);
+        let program = Program {
+            text: &text,
+            size: Size::Of(320, 180),
+        };
+        for gpu in gpus() {
+            let is_software = gpu.is_software();
+            let mut compared = Compared::on(gpu);
+            let outcome = run_on(&program, &Recording::ticks(4), &mut compared);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            let drawn = compared.drawn;
+            assert_eq!((drawn.with_corners, drawn.other), (there, 0), "{drawn:?}");
+            assert_eq!((compared.other, drawn.refused), (0, 0), "{drawn:?}");
+            assert!(!is_software || drawn.rounded == 0, "{drawn:?}");
+        }
     }
 }
 
