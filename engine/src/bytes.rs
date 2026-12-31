@@ -440,7 +440,8 @@ in_bytes!(Value:
     8 Pool { places, on_the_gpu }, 9 Record { name, fields }, 10 Vector(of), 11 Stereo(of),
     12 Case { name, payload }, 13 Unit, 14 ShowTime(of), 15 Duration(of), 16 Civil(of, count), 17 Id(of),
     18 Events(of), 19 Size(of), 20 Raster { size, texels }, 21 Layers(of), 22 Curve(of), 23 Mesh(of), 24 Anim(of),
-    25 Audio(of), 26 Layout(of), 27 ToWrite { name, content }, 28 OscMessage { address, arguments }, 29 Medium(of));
+    25 Audio(of), 26 Layout(of), 27 ToWrite { name, content }, 28 OscMessage { address, arguments }, 29 Medium(of),
+    30 Score { clips, free, reach });
 in_bytes!(Texels: 0 Int(of), 1 Float(of), 2 Bool(of), 3 Vector(of), 4 Others(of));
 in_bytes!(Events { values, at });
 in_bytes!(Civil: 0 WallTime, 1 Date, 2 TimeOfDay);

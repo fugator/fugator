@@ -122,10 +122,6 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Nobody knows the case that stands here ([`Walk::what_is_no_case`]).
     fn unknown_case(&mut self, node: usize, case: &'a str) {
-        if matches!(case, "Insert" | "Remove" | "Replace") {
-            // A case of the library that the engine lacks (SCORE-28).
-            self.unstated_at(node, part::SCORE);
-        }
         self.unknown_cases.push((node, case));
         self.opened += 1;
     }

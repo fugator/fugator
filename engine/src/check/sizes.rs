@@ -121,6 +121,11 @@ impl Checker<'_, '_> {
                 });
                 expressions.collect()
             }
+            // A `play` what its function gives (SCORE-14).
+            Role::OverScores(call) => {
+                let layer = self.layer_of_a_play(id);
+                layer.into_iter().chain(call.option(0)).collect()
+            }
             // A track what its clips give, where one blends, and all that stands behind its place, also where that is
             // wrong.
             Role::Reads(reading) => {
@@ -260,11 +265,12 @@ impl Checker<'_, '_> {
         self.any_within(of, |name| name != Name::Function, found)
     }
 
-    /// Whether a value of this type holds a collection, a curve or a mesh, and whether it holds an animation, also in
-    /// a field, in a payload or behind a `Some`; what these hold says nothing (GPU-28, ANIM-24), nor what a raster in
-    /// it is made of.
-    pub(super) fn unfixed_in(&mut self, of: Type) -> [bool; 2] {
+    /// Whether a value of this type holds a collection, a curve or a mesh, whether it holds an animation, and whether a
+    /// score, also in a field, in a payload or behind a `Some`; what these hold says nothing (GPU-28, ANIM-24, SCORE-38),
+    /// nor what a raster in it is made of.
+    pub(super) fn unfixed_in(&mut self, of: Type) -> [bool; 3] {
         let is_an_anim = |name| name == Name::Geometry(Geometry::Anim);
+        let is_a_score = |name| name == Name::Score;
         let is_unfixed = |name| {
             matches!(
                 name,
@@ -274,14 +280,18 @@ impl Checker<'_, '_> {
                     | Name::Events
                     | Name::Geometry(_)
                     | Name::Layout
+                    | Name::Score
             )
         };
         let goes_on = |name| !is_unfixed(name) && !matches!(name, Name::Function | Name::Raster(_));
-        let is_one = |name: Name| is_unfixed(name) && !is_an_anim(name);
+        let is_one = |name: Name| is_unfixed(name) && !is_an_anim(name) && !is_a_score(name);
         [
             self.any_within(of, goes_on, |types, of| types.name(of).is_some_and(is_one)),
             self.any_within(of, goes_on, |types, of| {
                 types.name(of).is_some_and(is_an_anim)
+            }),
+            self.any_within(of, goes_on, |types, of| {
+                types.name(of).is_some_and(is_a_score)
             }),
         ]
     }

@@ -408,7 +408,19 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
             let values = values.into_iter();
             Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
         }
-        (Value::Case { name, payload }, of @ (Declared::Option(_) | Declared::Result(_))) => {
+        (Value::Score { clips, free, reach }, Declared::Score(what)) => {
+            let one = Declared::clip(Declared::clone(what));
+            let clips = clips.into_iter().map(|clip| on_the_gpu(clip, &one, types));
+            Value::Score {
+                clips: clips.collect(),
+                free,
+                reach,
+            }
+        }
+        (
+            Value::Case { name, payload },
+            of @ (Declared::Option(_) | Declared::Result(_) | Declared::Edit(_)),
+        ) => {
             let case = Generic::of(&name).and_then(Generic::case);
             let held = case.and_then(|(_, case)| of.held_in(case));
             Value::Case {
@@ -435,9 +447,13 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
                     .collect(),
             )
         }
-        (Value::Record { name, fields }, &Declared::Named(number)) => {
-            let Parts::Record(of) = &types[number].parts else {
-                unreachable!("the checker gives a record its type")
+        (Value::Record { name, fields }, Declared::Named(_) | Declared::Clip(_)) => {
+            let of = match of {
+                Declared::Named(number) => match &types[*number].parts {
+                    Parts::Record(of) => of,
+                    Parts::Enum(_) => unreachable!("the checker gives a record its type"),
+                },
+                _ => of.args(),
             };
             let (names, values): (Vec<String>, Vec<Value>) = fields.into_iter().unzip();
             Value::Record {

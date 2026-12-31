@@ -17,15 +17,16 @@ use crate::library::{self, BuiltIn, Figured, Input, Spatial, Vector};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
+use crate::score;
 
 /// How deep types may hold one another before the engine stops, so that no walk over a value is
 /// deep.
 const DEEPEST: usize = 64;
 
 /// The heads of the types that hold values of other types, but for a list (TYPE-11).
-const HOLDERS: [&str; 11] = [
+const HOLDERS: [&str; 14] = [
     "Events", "Texture", "Volume", "GpuValue", "Option", "Result", "Curve", "Mesh", "Anim", "Pair",
-    "Map",
+    "Map", "Score", "Clip", "Edit",
 ];
 
 /// A record or an enum that the program defines, whose name holds in the whole program (REC-14); `Option` or
@@ -65,7 +66,13 @@ impl Scoped {
         match of {
             BuiltIn::Option => self.option,
             BuiltIn::Result => self.result,
+            BuiltIn::Edit => self.clip() + 1,
         }
+    }
+
+    /// The number of `Clip`, a record of the library whose field `what` is of any type (SCORE-03).
+    pub(crate) fn clip(&self) -> usize {
+        self.figured(Figured::ALL[0]) + Figured::ALL.len()
     }
 
     /// The number of this record of the library.
@@ -547,6 +554,19 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = of_the_library(Arc::new(of.names()), Parts::Record(fields));
             self.out.types.push(of);
         }
+        let of_a_clip = Declared::clip(Declared::Untyped);
+        let fields = Parts::Record(of_a_clip.args().to_vec());
+        let clip = || Declared::clip(Declared::Untyped);
+        let cases = vec![
+            vec![clip()],
+            vec![Declared::Int],
+            vec![Declared::Int, clip()],
+        ];
+        let names = Arc::clone(score::names_of_a_clip());
+        self.out.types.push(of_the_library(names, fields));
+        let names = Arc::new(library::names_of_an_edit());
+        let of = of_the_library(names, Parts::Enum(cases));
+        self.out.types.push(of);
         self.depth_of_types();
     }
 
@@ -726,9 +746,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 while let Some(of) = todo.pop() {
                     match of {
                         Declared::Named(k) => held.push(*k),
-                        Declared::Option(_) | Declared::Result(_) | Declared::Pair(_) => {
-                            todo.extend(of.args());
-                        }
+                        Declared::Option(_)
+                        | Declared::Result(_)
+                        | Declared::Pair(_)
+                        | Declared::Clip(_)
+                        | Declared::Edit(_) => todo.extend(of.args()),
                         _ => {}
                     }
                 }

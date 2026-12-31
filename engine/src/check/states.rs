@@ -201,6 +201,7 @@ impl Checker<'_, '_> {
             Name::Defined(of) => scoped.types[of].is_an_enum().then_some(of),
             Name::Option => Some(scoped.option),
             Name::Result => Some(scoped.built_in(BuiltIn::Result)),
+            Name::Edit => Some(scoped.built_in(BuiltIn::Edit)),
             _ => None,
         }
     }
@@ -284,6 +285,7 @@ impl Checker<'_, '_> {
         match self.types.name(typ) {
             Some(Name::Option) => Vec::from_iter((case == SOME).then(|| args[0])),
             Some(Name::Result) => vec![args[usize::from(case == ERR)]],
+            Some(Name::Edit) => self.payload_of_an_edit(case, args[0]),
             _ => self.payload(of, case, 0).1,
         }
     }

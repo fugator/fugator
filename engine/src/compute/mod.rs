@@ -133,6 +133,7 @@ mod resized;
 mod retain;
 mod same;
 mod samples;
+mod score;
 mod sequence;
 mod settling;
 mod sides;
@@ -171,7 +172,7 @@ use crate::effect::{Goal, SIGNATURES};
 use crate::half::in_format;
 use crate::island::Lapse;
 use crate::kernel::By;
-use crate::library::{Generic, Head};
+use crate::library::{Generic, Head, OverScores};
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
@@ -1102,7 +1103,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(());
         }
         match self.loops.get(&at) {
-            None | Some(Loop::Long(_)) => {}
+            None | Some(Loop::Long(_) | Loop::Playing(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(Loop::Sequence(_)) => return self.advance_sequence(at),
             Some(Loop::States(_)) => return self.advance_states(at),
@@ -1115,6 +1116,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Reads(reading) if !reading.clips.is_empty() => {
                 self.begin_to_mix_the_branches(at, active)?;
             }
+            Role::OverScores(call) => self.begin_to_mix_the_layers(at, call, active)?,
             _ => {}
         }
         let active: &Mask = &match self.frames[&at.0].begun(at.1) {
@@ -1176,6 +1178,9 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Draw(drawing) => self.begin_draw(at, drawing, active)?,
             Role::Reads(reading) => self.begin_the_clips(at, reading, active)?,
+            Role::OverScores(call) if call.of == OverScores::Play => {
+                self.begin_a_play(at, call, active)?
+            }
             Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             role if mixes(role) => self.begin_to_mix(at, active)?,
@@ -1357,6 +1362,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Content { of, .. } => self.needs_of_content(at, *of),
             Role::Look { .. } => self.needs_of_look(at, self.look(id), active),
             Role::Reads(reading) => self.needs_of_a_reading(at, reading, active),
+            Role::OverScores(call) => self.needs_of_a_play(at, call, active),
             Role::ToWrite { args, .. } | Role::Osc(args) => {
                 Task::each(instance, args.iter().copied(), active)
             }
@@ -1545,6 +1551,11 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
             Role::Reads(reading) => self.compute_a_reading(at, reading, active)?,
+            Role::OverScores(call) => self.compute_over_scores(at, call, active)?,
+            // SCORE-07.
+            Role::NoClips(_) => {
+                Column::new(Data::Score(vec![Arc::default(); active.len()]), active)
+            }
             Role::Silence => self.compute_silence(id, active)?,
             Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
             Role::Osc(args) => self.compute_osc(instance, args, active)?,

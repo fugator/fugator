@@ -529,7 +529,7 @@ impl Checker<'_, '_> {
 
     /// Whether a pool on the CPU holds it.
     fn is_held_here(&mut self, of: Type) -> bool {
-        let held = self.types.behind_the_built_in(of);
+        let held = self.types.behind_what_is_pooled(of);
         held.into_iter().all(|of| self.is_held(Holder::Pool, of))
     }
 
@@ -546,8 +546,15 @@ impl Checker<'_, '_> {
             if found(self, of) {
                 return true;
             }
-            let Some(Name::Defined(number)) = self.types.name(of) else {
-                continue;
+            let number = match self.types.name(of) {
+                Some(Name::Defined(number)) => number,
+                // A record with an `Int` as its number (SCORE-03).
+                Some(Name::Clip) => {
+                    todo.push(INT);
+                    todo.extend(self.types.args(of));
+                    continue;
+                }
+                _ => continue,
             };
             let is_enum = matches!(self.scoped.types[number].parts, Parts::Enum(_));
             if !met.contains(&number) && (into_enums || !is_enum) {

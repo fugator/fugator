@@ -75,6 +75,7 @@ mod places;
 mod raster;
 mod record;
 mod result;
+mod score;
 mod sequence;
 mod sides;
 mod signs;
@@ -1078,6 +1079,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args.sort_unstable();
                 args
             }
+            Role::OverScores(call) => call.parts().collect(),
             Role::Generic { args, .. }
             | Role::Merge(args)
             | Role::FormatTime { args, .. }
@@ -1263,6 +1265,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             // What it gives, the signature says.
             Role::Native(_) => ANY,
             Role::Reads(reading) => self.reads_a_timeline(id, reading),
+            Role::OverScores(call) => self.over_scores(id, call),
+            Role::NoClips(of) => {
+                let of = self.declared(of);
+                self.types.made(Name::Score, &[of])
+            }
             Role::ToWrite { is_a_picture, args } => self.file_to_write(id, *is_a_picture, args),
             Role::Osc(args) => self.osc_message(id, args),
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
@@ -1463,6 +1470,15 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let element = self.declared(of);
                 self.types.made(Name::Events, &[element])
             }
+            Declared::Score(_) | Declared::Clip(_) | Declared::Edit(_) => {
+                let what = self.declared(declared.carried());
+                let name = match declared {
+                    Declared::Score(_) => Name::Score,
+                    Declared::Clip(_) => Name::Clip,
+                    _ => Name::Edit,
+                };
+                self.types.made(name, &[what])
+            }
             Declared::Raster(of, texel) => {
                 let texel = self.declared(texel);
                 self.types.raster(*of, texel)
@@ -1515,6 +1531,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
             Given::Generic(of) => self.of_a_wrong_generic(*of, args),
+            Given::OverScores(of) => self.given_by_scores(*of, [ANY; 2]),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),

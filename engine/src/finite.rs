@@ -27,6 +27,7 @@ pub(crate) fn is_finite(value: &Value) -> bool {
         }
         Value::Events(events) => events.values.iter().all(is_finite),
         Value::Raster { texels, .. } => are_finite(texels),
+        Value::Score { clips, .. } => clips.iter().all(is_finite),
         Value::Int(_)
         | Value::Bool(_)
         | Value::String(_)
@@ -59,6 +60,7 @@ pub(crate) fn has_a_message_that_is_not(value: &Value) -> bool {
         Value::Map(entries) => entries.iter().any(|(_, of)| has_a_message_that_is_not(of)),
         Value::Pool { places, .. } => places.iter().flatten().any(has_a_message_that_is_not),
         Value::Record { fields, .. } => fields.iter().any(|(_, of)| has_a_message_that_is_not(of)),
+        Value::Score { clips, .. } => any(clips),
         _ => false,
     }
 }
@@ -92,6 +94,7 @@ pub(crate) fn has_a_finite_part(value: &Value) -> bool {
         Value::Raster { texels, .. } => {
             (0..texels.len()).any(|texel| has_a_finite_part(&texels.value(texel)))
         }
+        Value::Score { clips, .. } => clips.iter().any(has_a_finite_part),
         _ => is_finite(value),
     }
 }

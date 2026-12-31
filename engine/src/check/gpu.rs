@@ -421,25 +421,29 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// E-GPU-03 at a field that holds a collection, also in a record in it, but for a list that a `bounded` cuts
-    /// (GPU-28, GPU-70), and once more where it holds an animation (ANIM-24).
+    /// (GPU-28, GPU-70), and once more each where it holds an animation (ANIM-24) or a score (SCORE-38).
     fn fields_there(&mut self, typed: &[usize]) {
         let bounded = self.bounded();
-        let (mut found, mut anims) = (Vec::new(), Vec::new());
+        let (mut found, mut anims, mut scores) = (Vec::new(), Vec::new(), Vec::new());
         for &id in typed {
             if !self.is_a_path(id) {
                 continue;
             }
             let is_a_list = self.types.name(self.typ(id)) == Some(Name::List);
-            let [a_collection, an_anim] = self.unfixed_in(self.typ(id));
+            let [a_collection, an_anim, a_score] = self.unfixed_in(self.typ(id));
             if a_collection && !(is_a_list && bounded.contains(&id)) {
                 found.push(id);
             }
             if an_anim {
                 anims.push(id);
             }
+            if a_score {
+                scores.push(id);
+            }
         }
         self.found_at("E-GPU-03", &found);
         self.found_at("E-GPU-03", &anims);
+        self.found_at("E-GPU-03", &scores);
     }
 
     /// Whether this is a field path whose field holds a collection, also in a record in it (COLL-15).
@@ -462,18 +466,20 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// E-GPU-03 where a body reads a curve, a mesh or a text that is set by a name that is bound outside of it (GPU-24,
-    /// LETTER-08), and E-GPU-04 where it is an animation, which counts as a list there (ANIM-24).
+    /// LETTER-08), and E-GPU-04 where it is an animation or a score, which count as lists there (ANIM-24, SCORE-38).
     fn geometry_there(&mut self, typed: &[usize]) {
-        let (mut drawn, mut anims) = (Vec::new(), Vec::new());
+        let (mut drawn, mut anims, mut scores) = (Vec::new(), Vec::new(), Vec::new());
         for &id in typed.iter().filter(|&&id| !self.is_a_path(id)) {
             match self.types.name(self.typ(id)) {
                 Some(Name::Geometry(Geometry::Anim)) => anims.push(id),
                 Some(Name::Geometry(_) | Name::Layout) => drawn.push(id),
+                Some(Name::Score) => scores.push(id),
                 _ => {}
             }
         }
         self.found_in("E-GPU-03", self.lines_of_what_is_captured(&drawn));
         self.found_in("E-GPU-04", self.lines_of_what_is_captured(&anims));
+        self.found_in("E-GPU-04", self.lines_of_what_is_captured(&scores));
     }
 
     /// E-GPU-04 where a list whose length is not fixed comes into a GPU body or arises there, once: not at what gives
@@ -787,9 +793,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                     }
                     let element = self.types.args(of)[0];
                     let is_an_id = |checker: &Checker<'_, '_>, of| checker.types.now(of) == ID;
-                    if !is_an_id(self, element) && self.holds(element, false, is_an_id) {
-                        self.found_there("E-GPU-08", self.line(id));
+                    if is_an_id(self, element) || !self.holds(element, false, is_an_id) {
+                        continue;
                     }
+                    self.found_there("E-GPU-08", self.line(id));
                 }
                 Role::Operation {
                     of: Operation::Fold,

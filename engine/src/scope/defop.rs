@@ -17,7 +17,7 @@ use super::{
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Kind};
-use crate::library::{Input, SOME, Vector};
+use crate::library::{INSERT, Input, REMOVE, SOME, Vector};
 use crate::module;
 use crate::native::{self, DEFNATIVE, Native};
 use crate::op::Op;
@@ -68,6 +68,12 @@ pub(crate) enum Declared {
     Raster(Dimensions, Arc<Declared>),
     /// `(Curve A)`, `(Mesh A)` or `(Anim A)`: the type of the vertices (DRAW-01, DRAW-16) or of the keys (ANIM-02).
     Geometry(Geometry, Arc<Declared>),
+    /// `(Score A)`: the type of what its clips carry (SCORE-02).
+    Score(Arc<Declared>),
+    /// `(Clip A)`: the types of its fields in their order (SCORE-03).
+    Clip(Arc<[Declared; 7]>),
+    /// `(Edit A)`: the types of what its cases hold, a number and a clip (SCORE-28).
+    Edit(Arc<[Declared; 2]>),
     Camera,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Arc<(Vec<Declared>, Declared)>),
@@ -122,18 +128,56 @@ impl Declared {
             | Declared::Option(of)
             | Declared::Events(of)
             | Declared::Raster(_, of)
-            | Declared::Geometry(_, of) => slice::from_ref(of),
-            Declared::Result(of) | Declared::Pair(of) | Declared::Map(of) => &of[..],
+            | Declared::Geometry(_, of)
+            | Declared::Score(of) => slice::from_ref(of),
+            Declared::Result(of) | Declared::Pair(of) | Declared::Map(of) | Declared::Edit(of) => {
+                &of[..]
+            }
+            Declared::Clip(of) => &of[..],
             _ => &[],
         }
     }
 
-    /// What a case of an enum that the language has holds where this is its type: `Some`, `None`, `Ok` or `Err`.
+    /// The type of the clips that carry this.
+    pub(crate) fn clip(what: Declared) -> Declared {
+        let until = Declared::Option(Arc::new(Declared::Duration));
+        let time = Declared::Duration;
+        Declared::Clip(Arc::new([
+            Declared::Int,
+            what,
+            time.clone(),
+            until,
+            time.clone(),
+            time.clone(),
+            time,
+        ]))
+    }
+
+    /// The type of the edits of scores whose clips carry this.
+    pub(crate) fn edit(what: Declared) -> Declared {
+        Declared::Edit(Arc::new([Declared::Int, Declared::clip(what)]))
+    }
+
+    /// What the clips carry, where the type is made of that; else the type itself.
+    pub(crate) fn carried(&self) -> &Declared {
+        match self {
+            Declared::Score(of) => of,
+            Declared::Clip(of) => &of[1],
+            Declared::Edit(of) => of[1].carried(),
+            other => other,
+        }
+    }
+
+    /// What a case of an enum that the language has holds where this is its type: `Some`, `None`, `Ok` or `Err`, or that
+    /// of an edit.
     pub(crate) fn held_in(&self, case: usize) -> Option<&[Declared]> {
         Some(match (self, case) {
             (Declared::Option(of), SOME) => slice::from_ref(of),
             (Declared::Option(_), _) => &[],
             (Declared::Result(of), _) => slice::from_ref(&of[case]),
+            (Declared::Edit(of), INSERT) => &of[1..],
+            (Declared::Edit(of), REMOVE) => &of[..1],
+            (Declared::Edit(of), _) => &of[..],
             _ => return None,
         })
     }
@@ -151,6 +195,9 @@ impl Declared {
             Declared::Result(of) => Declared::Result(two(of)),
             Declared::Pair(of) => Declared::Pair(two(of)),
             Declared::Map(of) => Declared::Map(two(of)),
+            Declared::Score(of) => Declared::Score(one(of)),
+            Declared::Clip(of) => Declared::Clip(Arc::new(of.each_ref().map(&new))),
+            Declared::Edit(of) => Declared::Edit(two(of)),
             other => other.clone(),
         }
     }
@@ -722,6 +769,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                 reading.keys.push((parts[0].clone(), node));
                 Declared::Map(Arc::new(parts))
             }
+            Some((head @ ("Score" | "Clip" | "Edit"), &[of]))
+                if !self.definitions.types.contains_key(head) =>
+            {
+                let what = self.declared(of, depth + 1, reading);
+                match head {
+                    "Score" => Declared::Score(Arc::new(what)),
+                    "Clip" => Declared::clip(what),
+                    _ => Declared::edit(what),
+                }
+            }
             Some((head, &[of]))
                 if let Some(raster) = Dimensions::of(head)
                     && !self.definitions.types.contains_key(head) =>
@@ -801,9 +858,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             reading.bare.push((geometry, node));
             return Declared::Untyped;
         }
-        if part::is_of_a_score(name) {
-            reading.lacks.get_or_insert((node, part::SCORE));
-        } else if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
+        if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
             reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
@@ -826,9 +881,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return false;
         }
         let may_be_one = leaf::begins_with_a_capital(head);
-        if part::is_of_a_score(head) {
-            reading.lacks.get_or_insert((node, part::SCORE));
-        } else if may_be_one {
+        if may_be_one {
             reading.unknown.get_or_insert(node);
         }
         may_be_one

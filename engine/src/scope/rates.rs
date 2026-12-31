@@ -217,7 +217,7 @@ impl<'x, 'a> Program<'x, 'a> {
         if items[0] == place {
             return Some((holder, true));
         }
-        let runs_it = self.small.runs_a_function(holder) || self.small.runs_a_clip(holder);
+        let runs_it = self.small.runs_a_function(holder) || self.small.runs_it_once(holder);
         runs_it.then_some((holder, false))
     }
 

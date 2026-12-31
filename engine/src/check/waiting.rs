@@ -599,7 +599,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Key { of, .. }
             | Later::FixedSize {
                 of,
-                on_the_gpu: Some(_),
+                on_the_gpu: Some(true),
                 ..
             } => self.open_in_the_built_in(*of),
             // Of a value on the GPU that of its texel.
@@ -607,10 +607,14 @@ impl<'a> Checker<'_, 'a> {
                 let texel = self.types.off_the_gpu(*of);
                 root(&mut self.types, texel)
             }
-            // Of a value on the GPU also the one in it.
-            Later::FixedSize { of, .. } => {
-                let texel = self.types.texel_view(*of);
-                self.open_in_the_built_in(texel)
+            // Where it may lie on the CPU also what a clip carries (COLL-73), and where it may lie on either also the value in
+            // one on the GPU.
+            Later::FixedSize { of, on_the_gpu, .. } => {
+                let of = match on_the_gpu {
+                    None => self.types.texel_view(*of),
+                    Some(_) => *of,
+                };
+                self.open_of(self.types.behind_what_is_pooled(of))
             }
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
@@ -711,8 +715,12 @@ impl<'a> Checker<'_, 'a> {
 
     /// What is open of this type itself and of what an `Option` or a `Result` holds in the end.
     fn open_in_the_built_in(&self, of: Type) -> Vec<u32> {
-        let held = self.types.behind_the_built_in(of).into_iter();
-        held.filter_map(|of| self.types.root(of)).collect()
+        self.open_of(self.types.behind_the_built_in(of))
+    }
+
+    fn open_of(&self, types: Vec<Type>) -> Vec<u32> {
+        let open = types.into_iter().filter_map(|of| self.types.root(of));
+        open.collect()
     }
 
     /// A check runs now where the types that it needs are known, else once they are.

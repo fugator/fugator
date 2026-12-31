@@ -535,7 +535,9 @@ impl Checker<'_, '_> {
         let geometries = [Geometry::Curve, Geometry::Mesh].map(Name::Geometry);
         let of_one = [Name::List, Name::Events].into_iter().chain(rasters);
         let of_one = of_one.chain([Name::Option]).chain(geometries);
-        for name in of_one.chain([Name::Unbuilt("Anim"), Name::Pool]) {
+        let of_a_score = [Name::Score, Name::Clip, Name::Edit];
+        let of_one = of_one.chain([Name::Unbuilt("Anim")]).chain(of_a_score);
+        for name in of_one.chain([Name::Pool]) {
             let part = self.types.var(line);
             heads.push(self.types.made(name, &[part]));
         }

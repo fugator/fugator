@@ -21,10 +21,11 @@ use crate::civil::{Civil, DAY};
 use crate::device::{leaves_the_project, plain};
 use crate::finite::is_finite;
 use crate::identity::{Id, Made};
-use crate::library::{Generic, Vector};
+use crate::library::{BuiltIn, Generic, Vector};
 use crate::message::written;
 use crate::module::without_a_mark;
 use crate::scope::{Declared, Geometry, Parts, Scoped, Spelling};
+use crate::score::names_of_a_clip;
 use crate::session::Version;
 use crate::shown::shown_value;
 use crate::stored::{Declarations, Held, Store, Stored};
@@ -555,6 +556,10 @@ fn begins<'v>(
         Value::Mesh(values) => all(('(', "mesh", ')'), values),
         Value::Anim(values) => all(('(', "anim", ')'), values),
         Value::Pair(parts) => all(('(', "pair", ')'), &parts[..]),
+        Value::Score { clips, free, reach } => {
+            let reach = reach.map_or_else(String::new, |reach| reach.to_string());
+            all(('(', &format!("score {free} [{reach}]"), ')'), clips);
+        }
         Value::Map(entries) => {
             out.push('{');
             left.push(Step::Closes('}'));
@@ -887,6 +892,12 @@ impl<'t> Text<'t> {
             "mesh" => What::Mesh,
             "anim" => What::Anim,
             "pair" => What::Pair,
+            "score" => {
+                let free = self.number()?;
+                self.expects(&Word::Of('['))?;
+                let is_nowhere = self.takes(']')?;
+                What::Score(free, (!is_nowhere).then(|| self.reach()).transpose()?)
+            }
             "id" => What::Id(self.made()?),
             "osc" => What::Osc(self.text()?),
             "write-text" => What::ToWrite(self.text()?),
@@ -923,6 +934,13 @@ impl<'t> Text<'t> {
         Ok(Next::Is(Value::Civil(of, count)))
     }
 
+    /// How far `record` has written.
+    fn reach(&mut self) -> Result<i64, String> {
+        let reach = self.number()?;
+        self.expects(&Word::Of(']'))?;
+        Ok(reach)
+    }
+
     /// Where an `Id` was made, if it was by `new-id`.
     fn made(&mut self) -> Result<Option<Made>, String> {
         self.expects(&Word::Of('['))?;
@@ -956,6 +974,8 @@ enum What<'t> {
     Mesh,
     Anim,
     Pair,
+    /// With the number that is free, and how far `record` has written.
+    Score(i32, Option<i64>),
     Case(String),
     Record(String),
     Id(Option<Made>),
@@ -1029,6 +1049,11 @@ impl Begun<'_> {
                 let parts = <[Value; 2]>::try_from(values);
                 Value::Pair(Box::new(parts.map_err(|_| "a pair has two parts")?))
             }
+            What::Score(free, reach) => Value::Score {
+                clips: values,
+                free,
+                reach,
+            },
             What::Case(name) => Value::Case {
                 name,
                 payload: values,
@@ -1121,18 +1146,37 @@ pub(crate) fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Va
             };
             case(name, each(payload, from_ref(of))?)
         }
-        (Declared::Named(k), Value::Record { name, fields }) => {
-            let of = &types[*k];
-            let Parts::Record(held) = &of.parts else {
+        (Declared::Edit(_), Value::Case { name, payload }) => match Generic::of(name)?.case()? {
+            (BuiltIn::Edit, number) => case(name, each(payload, of.held_in(number)?)?),
+            _ => return None,
+        },
+        (Declared::Score(what), Value::Score { clips, free, reach }) => {
+            let clip = Declared::clip(Declared::clone(what));
+            let clips = fit(clips, &clip)?;
+            if !are_of_a_score(&clips, *free) {
                 return None;
+            }
+            Value::Score {
+                clips,
+                free: *free,
+                reach: *reach,
+            }
+        }
+        (Declared::Named(_) | Declared::Clip(_), Value::Record { name, fields }) => {
+            let (names, held) = match of {
+                Declared::Named(k) => match &types[*k].parts {
+                    Parts::Record(held) => (&types[*k].names, &held[..]),
+                    Parts::Enum(_) => return None,
+                },
+                _ => (names_of_a_clip(), of.args()),
             };
-            let is_named_so = without_a_mark(&of.names.name) == without_a_mark(name)
-                && fields.iter().map(|(field, _)| field).eq(&of.names.parts);
+            let is_named_so = without_a_mark(&names.name) == without_a_mark(name)
+                && fields.iter().map(|(field, _)| field).eq(&names.parts);
             let values: Vec<Value> = fields.iter().map(|(_, value)| value.clone()).collect();
             let values = each(&values, held).filter(|_| is_named_so)?;
             Value::Record {
-                name: of.names.name.clone(),
-                fields: of.names.parts.iter().cloned().zip(values).collect(),
+                name: names.name.clone(),
+                fields: names.parts.iter().cloned().zip(values).collect(),
             }
         }
         (Declared::Named(k), Value::Case { name, payload }) => {
@@ -1153,6 +1197,29 @@ pub(crate) fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Va
         _ if of.is_type_of(value, types) => value.clone(),
         _ => return None,
     })
+}
+
+/// Whether a score can hold these clips, whose next free number is this one: each has a smaller one of its own, and they stand
+/// in their order (SCORE-08, SCORE-34).
+fn are_of_a_score(clips: &[Value], free: i32) -> bool {
+    let places: Option<Vec<(i64, i32)>> = clips.iter().map(place_in_a_score).collect();
+    places.is_some_and(|places| {
+        let numbers: HashSet<i32> = places.iter().map(|&(_, number)| number).collect();
+        let are_free = numbers.iter().all(|number| (0..free).contains(number));
+        are_free && numbers.len() == clips.len() && places.is_sorted()
+    })
+}
+
+/// When a clip begins, and its number.
+fn place_in_a_score(clip: &Value) -> Option<(i64, i32)> {
+    let Value::Record { fields, .. } = clip else {
+        return None;
+    };
+    let field = |name: &str| fields.iter().find(|(field, _)| field == name);
+    match (&field("at")?.1, &field("nr")?.1) {
+        (&Value::Duration(at), &Value::Int(number)) => Some((at, number)),
+        _ => None,
+    }
 }
 
 /// Whether this field of a camera has a value of its type (CAM-03).
@@ -1259,7 +1326,24 @@ mod tests {
             tick: 7,
             elements: 0,
         };
+        let clip = |number: i32, at: i64| {
+            let fields = vec![
+                ("nr", Value::Int(number)),
+                ("what", keyword()),
+                ("at", Value::Duration(at)),
+                ("until", case("None", Vec::new())),
+            ];
+            record("Clip", fields)
+        };
+        let score = |clips: Vec<Value>, reach: Option<i64>| Value::Score {
+            clips,
+            free: 9,
+            reach,
+        };
         let mut all = vec![
+            score(Vec::new(), None),
+            score(Vec::new(), Some(-3)),
+            score(vec![clip(7, -1), clip(2, 5)], Some(i64::MAX)),
             Value::Unit,
             Value::Bool(true),
             Value::Bool(false),

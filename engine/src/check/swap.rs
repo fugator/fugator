@@ -130,6 +130,9 @@ impl Written {
             | Declared::Result(_)
             | Declared::Pair(_)
             | Declared::Map(_)
+            | Declared::Score(_)
+            | Declared::Clip(_)
+            | Declared::Edit(_)
             | Declared::Raster(..)
             | Declared::Geometry(..)
             | Declared::Events(_)
@@ -386,6 +389,9 @@ impl Checker<'_, '_> {
             | Name::Result
             | Name::Pair
             | Name::Map
+            | Name::Score
+            | Name::Clip
+            | Name::Edit
             | Name::Retained
             | Name::Geometry(_)
             // Only a `states` carries events in a cell.

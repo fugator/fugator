@@ -13,7 +13,7 @@ use super::{Hole, MANY_FINDINGS, Role, Scoped};
 use crate::check::{Side, Sides, Ways};
 use crate::collection::Operation;
 use crate::leaf;
-use crate::library::Generic;
+use crate::library::{Generic, OverScores};
 use crate::meant::Meant;
 use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
@@ -248,6 +248,7 @@ pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
             head,
             "contains?" | "distinct" | "drop" | "merge" | "reverse" | "set-at" | "sort" | "sort-by"
         )
+        || OverScores::named(head).is_some_and(OverScores::goes_over_all)
 }
 
 /// Whether a form with this head goes over a collection, and runs the function that it gets (INCR-17, INCR-21).
@@ -797,6 +798,7 @@ impl<'x, 'a> Small<'x, 'a> {
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
             Role::ForEach { .. } | Role::Generate { .. } | Role::Native(_) => false,
+            Role::OverScores(_) | Role::NoClips(_) => false,
             role if role.is_over_a_text() => false,
             Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
             role => match role.stateful() {
@@ -807,8 +809,19 @@ impl<'x, 'a> Small<'x, 'a> {
         is_one && self.tree.call_of(id).is_some()
     }
 
+    /// Whether this form runs a function that stands in it once, where it stands itself: a `play` (SCORE-12), or one that
+    /// reads a track in which a `fn` computes.
+    pub(super) fn runs_it_once(&self, id: usize) -> bool {
+        let is_a_play = match &self.out.roles[id] {
+            Role::OverScores(call) => call.of == OverScores::Play,
+            Role::Miscalled { .. } => self.tree.head(id) == Some("play"),
+            _ => false,
+        };
+        is_a_play || self.runs_a_clip(id)
+    }
+
     /// Whether this form reads a track in which a `fn` computes, which it runs once where it stands (LINE-41).
-    pub(super) fn runs_a_clip(&self, id: usize) -> bool {
+    fn runs_a_clip(&self, id: usize) -> bool {
         matches!(&self.out.roles[id], Role::Reads(reading) if !reading.clips.is_empty())
     }
 
@@ -1093,7 +1106,7 @@ impl<'x, 'a> Small<'x, 'a> {
             )
         });
         let is_given_to_one = holder.is_some_and(|holder| self.runs_a_function(holder));
-        let runs_there = is_the_head || holder.is_some_and(|holder| self.runs_a_clip(holder));
+        let runs_there = is_the_head || holder.is_some_and(|holder| self.runs_it_once(holder));
         match (runs_there, is_given_to_one) {
             (true, _) => self.function_around(place).map_or(Ok(YES), Err),
             (false, true) => Ok(NO),
