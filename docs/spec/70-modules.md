@@ -370,6 +370,8 @@ def unique_refs(node, taken=()):
     head = node.items[0].text.rpartition('/')[2] if is_call(node) and node.items[0].text not in taken else None
     if head in ASKS_BEHIND:
         return {(i + 1,) for i, (x, y) in enumerate(zip(node.items, node.items[1:])) if text_of(x) == ASKS_BEHIND[head] and is_name(y)}
+    if head == 'Clip' and (len(node.items) < 3 or is_call(node.items[1])):      # a type, or a Clip whose source is a fn (chapter 95)
+        return set()
     if head in ASKS:
         return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
     if is_call(node) and node.items[0].text in OWN_WORDS:
@@ -565,7 +567,7 @@ def own_names(program):
         if isinstance(node, Atom):
             meant = isinstance(node, Prefixed) or node.path in means or node.text in typed and node.path not in variables
             plain = node.path in local or small(node.text) and not meant
-            return type(node)(written_name(node.text), node.line, node.path) if plain else node
+            return replace(node, text=written_name(node.text)) if plain else node
         return Seq(node.open, tuple(map(over, node.items)), node.line, node.path)
     out = Program(map(over, program))
     out.modules = program.modules
