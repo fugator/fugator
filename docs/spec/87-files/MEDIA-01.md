@@ -90,6 +90,22 @@ Klingt in einem `for-each` jedes Element für sich ([[FILE-96]]), findet der Swa
 ['summen endet', 'summen spielt', 'summen spielt']
 ```
 
+Dasselbe gilt für eine Liste in einer Liste, auch wenn die innere in einem `fn` steht: Ein Klang hat dann zwei Schlüssel, den des Besuchers und seinen eigenen. Hier schreibt der Swap die innere aus dem `fn` in den Körper und nimmt die 10 heraus. Die Klänge der 20 spielen weiter:
+
+```pycon
+>>> kopf, ende = """(Sound summen :file "summen.wav")
+... (AudioOut boxen)
+... (let [t (+ (prev t (seconds 0.0)) tick-dt)""", "\n;; @ 0 summen (Sound :duration 9.0)"
+>>> innen = "(fold (silence) (for-each [c [10 20] :key c] (audio summen (+ t (seconds (* 0.5 (float (+ b c))))))) (fn [a b] (+ a b)))"
+>>> aussen = "\n  (output boxen (fold (silence) (for-each [b [1 2] :key b] KLANG) (fn [a b] (+ a b)))))"
+>>> im_fn = kopf + "\n      klang (fn [b] " + innen + ")]" + aussen.replace("KLANG", "(klang b)") + ende
+>>> im_koerper = kopf + "]" + aussen.replace("KLANG", innen) + ende
+>>> voices_played(im_fn, 'boxen', 4, [(3, im_koerper.replace('[10 20]', '[20]'))])[3]
+['summen endet', 'summen endet', 'summen spielt', 'summen spielt']
+>>> voices_played(im_koerper, 'boxen', 4, [(3, im_fn.replace('[10 20]', '[20]'))])[3]
+['summen endet', 'summen endet', 'summen spielt', 'summen spielt']
+```
+
 Ist die neue Fassung dieselbe oder nur anders geschrieben, ändert der Swap nichts ([[ZS-26]]), und jede Stimme geht weiter wie von jedem Tick zum nächsten ([[FILE-96]]). Hier beginnt die zweite Stelle im ersten Tick nach dem Swap, während die erste endet; sie führt sie nicht weiter:
 
 ```pycon

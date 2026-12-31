@@ -48,6 +48,26 @@ Sein Typ ist der, den `audio` in derselben Island hat ([[FILE-19]]), im Sample-T
 ;; @ 0 gong (Sound :duration 1.5)
 ```
 
+Im Körper eines `for-each` zählt auch hier jedes Element für sich ([[FILE-96]]), ob das `audio` dort steht oder in einem `fn`, den er aufruft. Geht der erste von dreien, endet sein Ton, und die anderen spielen weiter:
+
+```pycon
+>>> foyer = '''(Sound summen :file "summen.wav")
+... (AudioOut boxen)
+... (Timeline stueck (Track ton (Clip summen 0:00)))
+... (let [n (+ (prev n -1) 1)
+...       t (+ (prev t (seconds 0.0)) tick-dt)
+...       klang (fn [b] (audio stueck.ton (+ t (seconds (* 0.5 (float b))))))]
+...   (output boxen (fold (silence)
+...                   (for-each [b (if (< n 3) [1 2 3] [2 3]) :key b] (klang b))
+...                   (fn [a b] (+ a b)))))
+... ;; @ 0 summen (Sound :duration 9.0)'''
+>>> voices_played(foyer, 'boxen', 5)[2:]
+[['summen spielt', 'summen spielt', 'summen spielt'], ['summen endet', 'summen spielt', 'summen spielt'], ['summen spielt', 'summen spielt']]
+>>> im_koerper = foyer.replace('(klang b)', '(audio stueck.ton (+ t (seconds (* 0.5 (float b)))))')
+>>> voices_played(im_koerper, 'boxen', 5) == voices_played(foyer, 'boxen', 5)
+True
+```
+
 Die Stelle ist auch hier eine `Duration` und keine Zahl ([[LINE-10]]), und was herauskommt, ist ein Ton:
 
 ```fuga finding=E-TYP-09@3,E-TYP-09@4
@@ -86,7 +106,7 @@ def eval_audio_of(node, env, run):
     k = evaluate(node.items[2], env, run).units
     if reads_samples(run.island):
         return SILENT                                                                         # FILE-19
-    voices = [(source, t, shares, node.path + (n,)) for n, source, t, shares in clips_at(track_read(node, run), k)]
+    voices = [(source, t, shares, in_element(node.path, run) + (n,)) for n, source, t, shares in clips_at(track_read(node, run), k)]
     return Audio(tuple(Voice(source, t, blended(1.0, shares), call) for source, t, shares, call in voices
                        if content_of(run.island, source) is not None))
 ```
