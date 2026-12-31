@@ -233,9 +233,13 @@ impl Builder<'_, '_, '_, '_> {
             None => None,
             // Every element has its own.
             Some(Slower::Inside(_)) if rests_on_the_length => return Err(NO_KERNEL),
+            Some(_) if rests_on_the_length && self.is_of_a_tick() => return Err(NO_KERNEL),
             Some(Slower::Inside(_)) => None,
             Some(Slower::Outside(every, lane)) => Some((every, lane)),
         };
+        if moment == Moment::TickDt && self.is_of_a_tick() {
+            return self.length_of_a_tick();
+        }
         let value = self.walk.now().one_moment(at.1, moment, slower)?;
         self.held_outside(&value, 0, Type::Unknown)
     }

@@ -122,8 +122,7 @@ fn together(
             match &there[n] {
                 Some([of, _]) => copies.push((of.result.buffer()?, of.first, place)),
                 None => {
-                    let two = [2 * n, 2 * n + 1].map(|number| channel.halves(number));
-                    card.write_halves(&words, place * len, two);
+                    card.write_channels(&words, place * len, channel, [2 * n, 2 * n + 1]);
                     filled += bytes(1);
                 }
             }

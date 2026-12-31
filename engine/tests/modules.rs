@@ -770,3 +770,21 @@ fn a_device_behind_count_comes_before_a_definition() {
         }
     }
 }
+
+/// MOD-22: the last part of a word says whether it is a type or a declaration, however many stand before it.
+#[test]
+fn the_last_part_says_what_a_head_is() {
+    let says = |head: &str| {
+        let form = format!("({head} a)");
+        match answer(&block(&[
+            "(module haupt)\n(use m)\n1",
+            &format!("(module m)\n{form}"),
+        ])) {
+            Outcome::Values { .. } => panic!("{form} says nothing"),
+            other => format!("{other:?}"),
+        }
+    };
+    assert_eq!(says("x/y/Foo"), says("x/Foo"));
+    assert_eq!(says("x/Y/foo"), says("x/foo"));
+    assert_ne!(says("x/Foo"), says("x/foo"));
+}

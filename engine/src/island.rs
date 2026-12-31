@@ -202,12 +202,6 @@ impl Clock {
         self.time(k - k % self.block)
     }
 
-    /// Whether the ticks around tick `k` have all one length, to the unit.
-    pub(crate) fn is_even(&self, k: u64) -> bool {
-        let of = self.change_before(k);
-        of.step * SECOND % of.rate == 0
-    }
-
     /// How long the time from tick `k` to the next one is.
     pub(crate) fn lasts(&self, k: u64) -> i128 {
         self.time(k + 1) - self.time(k)

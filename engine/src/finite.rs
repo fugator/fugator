@@ -68,10 +68,17 @@ pub(crate) fn has_a_message_that_is_not(value: &Value) -> bool {
 fn are_finite(texels: &Texels) -> bool {
     match texels {
         Texels::Int(_) | Texels::Bool(_) => true,
-        Texels::Float(all) => all.iter().all(|x| x.is_finite()),
+        Texels::Float(all) => all_are_finite(all),
         Texels::Vector(components) => components.iter().all(are_finite),
         Texels::Others(all) => all.iter().all(is_finite),
     }
+}
+
+/// Whether each of these is finite. It looks at many of them in one step, which a search that may end at each one cannot.
+fn all_are_finite(numbers: &[f32]) -> bool {
+    const AT_ONCE: usize = 1 << 12;
+    let are_finite = |some: &[f32]| some.iter().fold(true, |all, x| all & x.is_finite());
+    numbers.chunks(AT_ONCE).all(are_finite)
 }
 
 /// Whether a part of this value is finite, if it has one: a number, a vector or a colour counts as a whole, as in a cell
@@ -104,5 +111,27 @@ pub(crate) fn as_a_start(value: Value, types: &[Defined]) -> Result<Value, &'sta
     match is_finite(&value) {
         true => Ok(value),
         false => compute::a_start_of(&value, types),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all_are_finite;
+
+    /// FINITE-06: one number that is not finite counts wherever it stands, also behind the last whole step.
+    #[test]
+    fn one_number_counts_wherever_it_stands() {
+        let mut numbers = vec![1.0; 9001];
+        for len in [0, 1, 4096, 4097, 9001] {
+            assert!(all_are_finite(&numbers[..len]));
+        }
+        for place in [0, 1, 4095, 4096, 8191, 8192, 9000] {
+            for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                numbers[place] = x;
+                assert!(!all_are_finite(&numbers), "{x} at {place}");
+                assert!(all_are_finite(&numbers[..place]));
+            }
+            numbers[place] = -0.0;
+        }
     }
 }

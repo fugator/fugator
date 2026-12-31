@@ -316,19 +316,22 @@ fn what_stands_only_once_is_not_copied() {
             "(sequence (wait 0.05) (for-each [x [1 2] :key x] «(send x -> p)»))",
             Refusal::Step,
         ),
-        // The engine would go on with none of these.
+        // The engine would not go on with this.
         (
             "«(Venue Foyer (Output wand :display 1))»\n1.0",
             stops("library: Venue"),
-        ),
-        (
-            "(use files :as f)\n«(f/File a :file \"a.txt\" :type String :else \"x\")»\n(f/file a)",
-            stops("library: File"),
         ),
     ] {
         let (into, _) = marked(from, ['«', '»']);
         assert_eq!(put(from, &into, "main"), Err(why), "{from}");
     }
+    // A declaration gets another name, also behind a prefix (MOD-22).
+    let from =
+        "(use files :as f)\n«(f/File a :file \"a.txt\" :type String :else \"x\")»\n(f/file a)";
+    let (into, _) = marked(from, ['«', '»']);
+    let line = "(f/File a :file \"a.txt\" :type String :else \"x\")\n";
+    let wanted = into.replace(line, &[line, &line.replace(" a ", " a2 ")].concat());
+    assert_eq!(put(from, &into, "main").as_deref(), Ok(&*wanted));
     // Two that call each other go into another program together.
     let from = "«(defop viertel [(x Float)] -> Float (halb (halb x)))»\n«(defop halb [(x Float)] -> Float (* x 0.5))»\n«(viertel 1.0)»";
     let wanted = "(defop viertel [(x Float)] -> Float (halb (halb x)))\n\n(defop halb [(x Float)] -> Float (* x 0.5))\n\n(let [viertel1 (viertel 1.0)] (sin 1.0))";

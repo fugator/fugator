@@ -1,7 +1,8 @@
 //! Which nodes fit where a new one is to go.
 //!
 //! The checker says it of each of them, with the node in the program: one fits if no error comes with it. It is asked
-//! only of those whose types can go there. What a node takes and gives it says of its call with a hole at each input.
+//! only of those whose types can go there, and of many at once first ([`Together`]). What a node takes and gives it says of
+//! its call with a hole at each input.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -25,6 +26,9 @@ const AT_ONCE: usize = 16;
 
 /// On how many threads at most. Half of what the computer has stays for the program that performs meanwhile.
 const THREADS: usize = 8;
+
+/// How the codes of errors begin that say something of a type.
+const OF_A_TYPE: &str = "E-TYP-";
 
 /// The name of what stands in the program only for a question to the checker.
 const PROBE: &str = "probe";
@@ -134,13 +138,23 @@ pub(super) fn fitting(
         .chain(of_the_library)
         .cloned()
         .collect();
-    of_these(program, &items, spot, &name, put, is_wanted)
+    let asked = Asked {
+        items: &items,
+        at_once: AT_ONCE,
+    };
+    of_these(program, asked, spot, &name, put, is_wanted)
+}
+
+/// Of which nodes one asks, and of how many of them at once.
+struct Asked<'t> {
+    items: &'t [Item],
+    at_once: usize,
 }
 
 /// Those of these nodes that fit there, as far as that is wanted.
 fn of_these(
     program: &Program<'_>,
-    items: &[Item],
+    Asked { items, at_once }: Asked<'_>,
     spot: Spot,
     name: &str,
     put: impl Fn(&str, Option<usize>, Option<&Brings>) -> Result<Change, Refusal> + Sync,
@@ -167,19 +181,239 @@ fn of_these(
             |(code, count): (&&str, &usize)| before.get(code).is_none_or(|had| had < count);
         (!is_in_it && !counted(&then.errors).iter().any(is_new)).then_some(())
     };
+    let mut together = Together {
+        is_heard: false,
+        place: &place,
+        before: &before,
+        size,
+        name,
+        is_read: matches!(spot, Spot::Before(_)),
+        put: &|node, hole| put(node, hole, None),
+    };
+    together.is_heard = together.can_be_asked();
+    let known = together.of(items, at_once, &is_wanted);
     let offers = on_threads(items.len(), |k| {
-        let tries = place.tries(&items[k]).into_iter();
-        let mut offers = tries.map(|wire| items[k].offer(wire));
-        let offer = offers.find(|offer| is_wanted() && is_right(offer).is_some())?;
-        Some(place.with_types(offer))
+        let tries = place.tries(&items[k]).into_iter().zip(&known[k]);
+        let tries = tries.filter(|(_, fits)| **fits != Some(false));
+        let mut offers = tries.map(|(wire, fits)| (items[k].offer(wire), *fits));
+        let is_right =
+            |offer: &Offer, fits: Option<bool>| fits == Some(true) || is_right(offer).is_some();
+        let offer = offers.find(|(offer, fits)| is_wanted() && is_right(offer, *fits))?;
+        Some(place.with_types(offer.0))
     });
     Ok(offers.into_iter().flatten().collect())
+}
+
+/// Many nodes in one text, of which none sees another one.
+///
+/// Where the checker says nothing new of such a text, each of them fits as far as it goes by itself; that is all where nobody
+/// reads a new node, as on free ground and behind a wire. And where the wire has the wrong type for a node, that one does not
+/// fit there. Of all others nothing is known. Nor is it where one node could say something for another one, or the checker says
+/// less of a node that stands alone:
+///
+/// - where the type of the wire is still open, or no operator of the program can take it: one stands before all the nodes, so
+///   that none of them says first what the wire is (`x` in a `(fn [x] …)` is what the first of its readers takes);
+/// - where the node binds a name that the wire has;
+/// - where the node is read and the program has an error, which can hide another one around it.
+struct Together<'t> {
+    /// Whether the checker is asked about many at once.
+    is_heard: bool,
+    place: &'t Place,
+    before: &'t BTreeMap<&'t str, usize>,
+    size: Size,
+    name: &'t str,
+    /// Something goes on from the new node.
+    is_read: bool,
+    put: &'t Put<'t>,
+}
+
+/// What brings a node into the program, with the wire at this hole.
+type Put<'t> = dyn Fn(&str, Option<usize>) -> Result<Change, Refusal> + Sync + 't;
+
+impl Together<'_> {
+    fn can_be_asked(&self) -> bool {
+        self.place.is_settled
+            && (!self.is_read || self.before.is_empty())
+            && (!self.place.has_a_wire || self.wrong_among(&[], &[]).is_some())
+    }
+
+    /// For each of these nodes and each input that the wire can go into, in the order of [`Place::tries`]: whether it fits, as
+    /// far as that is known now.
+    fn of(
+        &self,
+        items: &[Item],
+        at_once: usize,
+        is_wanted: impl Fn() -> bool + Sync,
+    ) -> Vec<Vec<Option<bool>>> {
+        let mut known: Vec<Vec<Option<bool>>> = Vec::new();
+        let mut asked = Vec::new();
+        for (k, item) in items.iter().enumerate() {
+            let tries = self.place.tries(item);
+            known.push(vec![None; tries.len()]);
+            // What comes into the program with a node is there for it alone.
+            if self.is_heard && item.brings.is_none() {
+                let tries = tries.into_iter().enumerate();
+                asked.extend(tries.filter_map(|(n, wire)| Some((k, n, self.written(item, wire)?))));
+            }
+        }
+        // A hole can hide an error anywhere in the program (FIND-17), so none stands beside a node that has none, but for one in a
+        // function.
+        let (open, whole): (Vec<_>, Vec<_>) =
+            asked.into_iter().partition(|(_, _, node)| has_a_hole(node));
+        let parts: Vec<_> = whole.chunks(at_once).chain(open.chunks(at_once)).collect();
+        let found = on_threads(parts.len(), |part| {
+            let nodes: Vec<&str> = parts[part].iter().map(|(_, _, node)| &**node).collect();
+            let mut fits = vec![None; nodes.len()];
+            self.asks(&nodes, (0..nodes.len()).collect(), &mut fits, &is_wanted);
+            fits
+        });
+        for ((k, n, _), fits) in parts.into_iter().flatten().zip(found.into_iter().flatten()) {
+            known[*k][*n] = fits;
+        }
+        known
+    }
+
+    /// The text of a node with the wire at this input; none if one has to ask of it alone.
+    fn written(&self, item: &Item, wire: Option<usize>) -> Option<String> {
+        let Some((mut node, at)) = wire.map(|of| item.with(of)) else {
+            // Only of a wire one hears where the node is read.
+            return (!self.is_read).then(|| item.node.clone());
+        };
+        let bound = node[..at].rsplit_once(']').map_or("", |of| of.0);
+        if words(bound).any(|name| words(&self.place.wire).any(|of| of == name)) {
+            return None;
+        }
+        node.replace_range(at..at + 1, self.name);
+        Some(node)
+    }
+
+    /// Asks the checker about those of the nodes with these numbers, until it has said something of each of them. What it
+    /// would say of one alone it is asked later, and so it is of each that is read: of those only one question says which of
+    /// them the wire has the wrong type for.
+    fn asks(
+        &self,
+        nodes: &[&str],
+        mut left: Vec<usize>,
+        fits: &mut [Option<bool>],
+        is_wanted: &impl Fn() -> bool,
+    ) {
+        while left.len() > 1 && is_wanted() {
+            let wrong = self.wrong_among(nodes, &left);
+            let surely = wrong
+                .iter()
+                .flatten()
+                .filter(|(_, is_the_wire)| **is_the_wire);
+            surely.for_each(|(&k, _)| fits[k] = Some(false));
+            if self.is_read {
+                return;
+            }
+            match wrong {
+                Some(wrong) if wrong.is_empty() => {
+                    left.iter().for_each(|&k| fits[k] = Some(true));
+                    return;
+                }
+                Some(wrong) => left.retain(|k| !wrong.contains_key(k)),
+                // One of them is enough for that.
+                None => {
+                    let others = left.split_off(left.len() / 2);
+                    self.asks(nodes, others, fits, is_wanted);
+                }
+            }
+        }
+    }
+
+    /// Those of these nodes in which the checker finds an error where they stand together in the program, and whether it is the
+    /// wire that has the wrong type for them, wherever they stand; none if there is an error elsewhere that was not there before.
+    /// No node sees another one, so that no hole in it says what is open there (TYPE-35).
+    fn wrong_among(&self, nodes: &[&str], among: &[usize]) -> Option<BTreeMap<usize, bool>> {
+        let name = self.name;
+        let (mut text, hole) = match self.place.has_a_wire {
+            true => (
+                format!("(let [{name} _ {name}-is ({name}-takes {name})"),
+                Some(0),
+            ),
+            false => ("(let [".to_string(), None),
+        };
+        let mut places = Vec::new();
+        for &k in among {
+            text += &format!(" {name}-{k} (let [{name}-{k} ");
+            places.push((k, text.len()..text.len() + nodes[k].len()));
+            text += &format!("{}] 0)", nodes[k]);
+        }
+        text += &format!("] {}", if self.place.has_a_wire { name } else { "0" });
+        // The hole for the wire is the only one that the text has before its first node.
+        let there = (self.put)(&(text.clone() + ")"), hole).ok()?.text;
+        let first = match self.place.has_a_wire {
+            true => format!(" {name}-is "),
+            false => format!(" {name}-{} ", among.first()?),
+        };
+        let there = match &self.place.fits_by {
+            Some(of) if self.place.has_a_wire => {
+                let takes = format!("(defop {name}-takes [(x {of})] -> Int 0)\n");
+                before_the_form(&there, there.find(&first)?, &takes)?
+            }
+            _ => there,
+        };
+        let then = judged(&Program {
+            text: &there,
+            size: self.size,
+        })?;
+        let begin = there.find(&first)? as isize - text.find(&first)? as isize;
+        let place_of = |at: usize| {
+            let at = usize::try_from(at as isize - begin).ok()?;
+            places
+                .iter()
+                .find(|(_, of)| of.contains(&at))
+                .map(|of| of.0)
+        };
+        let (mut wrong, mut others) = (BTreeMap::new(), Vec::new());
+        for of in then.errors {
+            match place_of(of.range.start) {
+                Some(k) => {
+                    let is_the_wire = there.get(of.range) == Some(name);
+                    let one = wrong.entry(k).or_insert(false);
+                    *one |= is_the_wire && of.code.starts_with(OF_A_TYPE);
+                }
+                None => others.push(of),
+            }
+        }
+        let is_new =
+            |(code, count): (&&str, &usize)| self.before.get(code).is_none_or(|had| had < count);
+        (!counted(&others).iter().any(is_new)).then_some(wrong)
+    }
+}
+
+/// The words of a text, each part of a field path as one of its own.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let is_between = |of: char| of.is_whitespace() || "()[]{}.".contains(of);
+    text.split(is_between).filter(|word| !word.is_empty())
+}
+
+/// Whether something can still come into this node that the program does at once, so not in a function.
+fn has_a_hole(node: &str) -> bool {
+    let Ok(tree) = read::read(node) else {
+        return true;
+    };
+    let functions = (0..tree.size()).filter(|&of| tree.head(of) == Some("fn"));
+    let functions: Vec<_> = functions.map(|of| of..tree.end(of)).collect();
+    let mut holes = (0..tree.size()).filter(|&of| tree.leaf(of) == Some("_"));
+    holes.any(|hole| !functions.iter().any(|of| of.contains(&hole)))
+}
+
+/// The text with this before the form of the top level in which the byte `at` stands.
+fn before_the_form(text: &str, at: usize, new: &str) -> Option<String> {
+    let tree = read::read(text).ok()?;
+    let mut ranges = tree.tops().iter().map(|&top| tree.nodes()[top].range());
+    let begin = ranges.find(|of| of.contains(&at))?.start;
+    Some(format!("{}{new}{}", &text[..begin], &text[begin..]))
 }
 
 /// Where the new node goes.
 struct Place {
     /// Whether a wire has to go into the node.
     has_a_wire: bool,
+    /// What stands there for the wire, as text.
+    wire: String,
     /// Whether the node can come in the place of what stands there.
     gives_way: bool,
     /// The type of what the wire carries, as far as it is known.
@@ -189,6 +423,8 @@ struct Place {
     fits_by: Option<String>,
     /// The codes of the errors that this has itself, wherever it goes.
     own: BTreeSet<String>,
+    /// Whether there is no wire, or nothing is open in the type of what it carries.
+    is_settled: bool,
 }
 
 impl Place {
@@ -203,10 +439,12 @@ impl Place {
             put("(let [] _)", None, None)?;
             return Ok(Place {
                 has_a_wire: false,
+                wire: String::new(),
                 gives_way: true,
                 carries: None,
                 fits_by: None,
                 own: BTreeSet::new(),
+                is_settled: true,
             });
         }
         let front = format!("(let [{name} ");
@@ -231,14 +469,19 @@ impl Place {
         let carries = known.and_then(|of| written(of.taken));
         let errors = judged(&Program { text: &text, size }).map_or(Vec::new(), |of| of.errors);
         let own = errors.into_iter().filter(|of| of.range == (begin..end));
+        let own: BTreeSet<String> = own.map(|of| of.code).collect();
+        // An `Int` may be a number that can be a `Float`, too.
+        let is_settled = |of: &String| !of.contains('?') && !of.contains("Int");
         let is_before = matches!(spot, Spot::Before(_));
         let is_a_hole = &text[begin..end] == "_";
         Ok(Place {
             has_a_wire: !is_a_hole,
+            wire: text[begin..end].to_string(),
             gives_way: is_before && (is_a_value || is_a_hole),
+            is_settled: own.is_empty() && (is_a_hole || fits_by.as_ref().is_some_and(is_settled)),
             carries,
             fits_by,
-            own: own.map(|of| of.code).collect(),
+            own,
         })
     }
 
@@ -386,7 +629,7 @@ fn at_its_core(a: &Tree<'_>, mut x: usize, b: &Tree<'_>, mut y: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::{Spot, own};
-    use super::{Item, PROBE, counted, judged, library, of_these};
+    use super::{Asked, Item, PROBE, counted, judged, library, of_these};
     use crate::edit::Change;
     use crate::graph::{End, Entry, Graph, of_text, same, wrong};
     use crate::{Program, Size};
@@ -579,7 +822,7 @@ mod tests {
     }
 
     /// Without the types the list has the same nodes at every so many of the spots of these programs, and how many it has.
-    /// The names in it are those of the nodes with which no error comes, as each of them is asked for by itself; of some it
+    /// The names in it are those of the nodes with which no error comes, as each of them is asked for by itself here; of some it
     /// is asked again when one has taken them.
     fn without_types(programs: &[&str], step: usize) -> usize {
         let mut found = 0;
@@ -612,7 +855,11 @@ mod tests {
                 let put = |node: &str, hole: Option<usize>, _: Option<&super::Brings>| {
                     graph.put(text, spot, node, hole)
                 };
-                let all = of_these(&program, &items, spot, PROBE, put, || true).unwrap();
+                let asked = Asked {
+                    items: &items,
+                    at_once: 1,
+                };
+                let all = of_these(&program, asked, spot, PROBE, put, || true).unwrap();
                 let names = |of: &[super::Offer]| -> Vec<(String, Option<usize>)> {
                     of.iter().map(|of| (of.name.clone(), of.wire)).collect()
                 };
@@ -628,7 +875,7 @@ mod tests {
         found
     }
 
-    /// The types only spare the checker questions.
+    /// The types and the many in one text only spare the checker questions.
     #[test]
     fn the_types_hide_nothing() {
         // Without the types each spot asks the checker about every node, so not all of them do.
@@ -648,5 +895,34 @@ mod tests {
         ];
         let found = without_types(&programs, 1);
         assert!(found > 700, "{found}");
+    }
+
+    /// Nor does what stands with others in one text: a name that a node binds and the wire has, an error beside the wire, and a
+    /// node that says what the wire is.
+    #[test]
+    fn what_stands_beside_hides_nothing() {
+        let programs = [
+            "(let [w 0.5] (* 2.0 w))",
+            "(let [x [0.5 1.0]] (first! x))",
+            "(defrecord Karte (pos Vec2)) (let [k _ m (Karte :pos k.pos)] (+ k.pos m.weg))",
+            // Only what stands behind the body says what the parameter is.
+            "(let [f (fn [x] (+ x x))] (f 1.5))",
+        ];
+        let found = without_types(&programs, 1);
+        assert!(found > 400, "{found}");
+    }
+
+    /// As many operators, with nodes of the library behind them, that one of these with a hole comes to stand beside one that
+    /// needs a size of reference (RASTER-17), which a hole hides (FIND-17).
+    #[test]
+    fn a_hole_beside_hides_nothing() {
+        let own = |k| format!("(defop f{k} [(xs (List Strich))] -> Int (count xs))\n");
+        let own: String = (0..13).map(own).collect();
+        let strokes = format!(
+            "(defrecord Strich (curve (Curve Vec2)) (width Float) (color Color))\n{own}\
+             (let [xs [(Strich :curve (curve [(vec2 0.0 0.0) (vec2 1.0 1.0)]) :width 0.1 :color (rgb 1.0 0.5 0.2))]] xs)"
+        );
+        let found = without_types(&[&strokes], 1);
+        assert!(found > 0, "{found}");
     }
 }
