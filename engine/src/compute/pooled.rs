@@ -22,6 +22,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::slice;
 use std::sync::Arc;
 
 use super::cells::{Cells, Element, ElementKey, Key, is_new};
@@ -1330,6 +1331,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// How much of the way the `smooth` at this place goes in this tick if it takes this time (STATE-24), as `covered`
     /// has it. It has a meaning only where the time is above zero.
     fn share_of_the_way(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        if self.is_of_a_tick() {
+            return self.share_in_this_tick(at, time);
+        }
         // Where the length of the tick and the time are the same for all elements the CPU computes it once, rounded
         // exactly.
         let mut covers = |_: &mut Self, times: &[&Data]| match times {
@@ -1348,7 +1352,35 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if !matches!(once, Err(NO_KERNEL)) {
             return once;
         }
-        let length = Held::of_step(self.seconds_of_a_tick(at, |lapse| lapse.dt)?);
+        let length = self.seconds_of_a_tick(at, |lapse| lapse.dt)?;
+        self.goes_in(length, time)
+    }
+
+    /// The same in a tick that is computed ahead, where no two need to have the same length.
+    fn share_in_this_tick(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        // What lies in the body of an `every-when` adds up the lengths.
+        if self.slower(at).is_some() {
+            return Err(NO_KERNEL);
+        }
+        let once = self.found_before(slice::from_ref(time), &mut |builder, _, known| {
+            let [Data::Float(time)] = known else {
+                unreachable!("the checker gives it a Float")
+            };
+            match time[0] > 0.0 {
+                true => builder.covers_in_this_tick(time[0]).map(Held::of_step),
+                false => builder.float(1.0),
+            }
+        });
+        if !matches!(once, Err(NO_KERNEL)) {
+            return once;
+        }
+        let length = self.seconds_of_this_tick()?;
+        self.goes_in(length, time)
+    }
+
+    /// How much of the way it goes in so many seconds.
+    fn goes_in(&mut self, seconds: usize, time: &Held) -> Result<Held, &'static str> {
+        let length = Held::of_step(seconds);
         let back = self.call(Op::Subtract, &[&length])?;
         let exponent = self.call(Op::Divide, &[&back, time])?;
         let left = self.name(Head::Exp, &[&exponent])?;
@@ -1650,8 +1682,14 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 _ => return Err(NO_KERNEL),
             },
         };
-        self.sees_no_gap(at)?;
-        Ok((context, self.slower(at)))
+        let slower = self.slower(at);
+        match (self.is_of_a_tick(), &slower) {
+            // The row knows how long its ticks were.
+            (true, None) => {}
+            (true, Some(_)) => return Err(NO_KERNEL),
+            (false, _) => self.sees_no_gap(at)?,
+        }
+        Ok((context, slower))
     }
 
     /// What an `xfade` with a `:time` keeps of each case.

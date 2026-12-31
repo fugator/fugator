@@ -592,7 +592,9 @@ it: a tick by the walk, a swap, what is kept for a restart. What stands ("What s
 where computing it anew takes at most two thousand steps, for all of them together sixteen thousand; the others the
 walk looks at. The row holds for as long as the lists have the same lengths and the ports give values of the same
 kind. Where something is different, the walk computes the tick, and after a few such ticks a new list is made, a long
-one later than a short one. A longer list takes longer to make, all of it in one tick: about ten times as long as a
+one later than a short one. How long a tick is it reads anew each time: on a screen with 59.94 pictures a second no two
+need to have the same length, and one behind a gap has a longer one. So `tick-dt` is two words there, as in a sample,
+what hangs on nothing but the time is computed before the steps, and how far a `smooth` goes, too. A longer list takes longer to make, all of it in one tick: about ten times as long as a
 tick of the walk. A program that is larger than one list has one all the same: it holds as many expressions as it has
 room for, or parts of a large one, and the walk computes the others. To find out which takes a few tries that together
 look at a bounded number of parts: some tenths of a second, and about one second where every bound is reached.

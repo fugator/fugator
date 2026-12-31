@@ -9,7 +9,8 @@
 //! that is not as it was, and one behind a swap where a body has still to run. Both ways give the same bits.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -19,12 +20,11 @@ use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Body, Builder, MOST_OF_A_TICK, NO_KERNEL, STEPS};
 use super::pooled::{Elements, Notes, State, Wrote};
-use super::samples::{Fed, Feed, LOOPS, OfASample, Row, Way, Ways};
+use super::samples::{Fed, Feed, LOOPS, Lasted, OfASample, Row, Way, Ways};
 use super::small::{kind_of, small_of};
 use super::{Task, Walk};
 use crate::check::Unfinished;
 use crate::column::{Column, Data};
-use crate::island::Lapse;
 use crate::kernel::{By, Scalar, Step};
 use crate::port::Owner;
 use crate::scope::{Role, Stay, Target};
@@ -89,7 +89,7 @@ pub(super) struct Beside {
     /// How many steps there is room for.
     room: usize,
     /// Those that read nothing but the time.
-    of_the_time: Arc<BTreeSet<usize>>,
+    of_the_time: Arc<OfTheTime>,
     /// Whether it leaves all loops to it.
     without_loops: bool,
     /// Of what may stand, or moves, and has begun how many steps a tick made before it, and how many of them in what moves;
@@ -113,6 +113,13 @@ pub(super) struct Beside {
     fails_at: Option<At>,
 }
 
+/// The largest expressions that read nothing but the time.
+#[derive(Default)]
+struct OfTheTime {
+    /// Of each the first one that says the same, and whether that hangs on the length of the tick.
+    as_in: BTreeMap<usize, (usize, bool)>,
+}
+
 /// What the tries at one kernel leave to the next one: how many nodes they have written out for nothing, and which
 /// expressions had a kernel.
 #[derive(Clone, Default)]
@@ -134,8 +141,6 @@ pub(super) struct Ahead {
     before: u32,
     hits: u64,
     misses: u64,
-    /// How long the last tick was.
-    length: Option<Lapse>,
 }
 
 /// What a tick computes ahead.
@@ -143,8 +148,6 @@ struct OfATick {
     way: Way,
     /// For each node one more than its number among what the way gives, 0 for all others.
     numbers: Vec<u32>,
-    /// How long the tick was in which it was made.
-    length: Lapse,
     /// Whether something may ask for what a slower part adds up.
     adds_up: bool,
     /// Those of its cells that the walk reads.
@@ -152,19 +155,21 @@ struct OfATick {
 }
 
 /// What some ticks have computed ahead one after the other and not brought to the cells, where nothing else reads it: the
-/// row behind the last one, and how many ticks there were before the first.
+/// row behind the last one, how many ticks there were before the first, and how long they were.
 #[derive(Clone)]
 pub(super) struct Open {
     of: Arc<OfATick>,
     row: Row,
     before: u64,
+    lasted: Lasted,
 }
 
 impl Cells {
     /// Brings to the cells what the ticks before have computed ahead, for someone who reads them.
     pub(super) fn settle(&mut self) {
-        if let Some(Open { of, row, before }) = self.open.take() {
-            self.take_over(&of.way, &row, (before, of.length), of.adds_up);
+        if let Some(open) = self.open.take() {
+            let (of, begins) = (open.of, (open.before, &open.lasted));
+            self.take_over(&of.way, &open.row, begins, of.adds_up);
         }
     }
 
@@ -183,6 +188,7 @@ pub(super) struct Computed {
     of: Arc<OfATick>,
     row: Row,
     before: u64,
+    lasted: Lasted,
     /// Which of the values that it gives the walk has asked for.
     asked: Vec<bool>,
     /// Whether the frame has all that every tick needs ([`Walk::brings_what_is_needed`]).
@@ -260,10 +266,12 @@ impl Builder<'_, '_, '_, '_> {
         self.what_is_beside().is_some()
     }
 
-    /// Whether the walk computes this node ahead, since it reads nothing but the time.
-    pub(super) fn is_of_the_time_alone(&self, node: usize) -> bool {
-        self.what_is_beside()
-            .is_some_and(|of| of.of_the_time.contains(&node))
+    /// The node that the walk computes ahead for this one, since it reads nothing but the time: in the body of an
+    /// `every-when` the length of the tick is another one.
+    pub(super) fn is_of_the_time_alone(&self, at: At) -> Option<usize> {
+        let of = &self.what_is_beside()?.of_the_time;
+        let &(node, has_the_length) = of.as_in.get(&at.1)?;
+        (!has_the_length || self.slower(at).is_none()).then_some(node)
     }
 
     pub(super) fn of_the_time(&mut self, node: usize) -> Result<Held, &'static str> {
@@ -481,9 +489,7 @@ impl Walk<'_, '_, '_> {
         ways: &mut Ways,
     ) -> Result<(), &'static str> {
         let ahead = &mut ways.ahead;
-        let (now, length) = (self.turn.since, self.turn.lapse());
-        // One that is made behind a gap fits no tick but such a one: it is worth it only where one follows the other.
-        let is_alone = ahead.length.replace(length) != Some(length) && length.gap() > 0;
+        let now = self.turn.since;
         let is_on = match &self.turn.by {
             By::Cpu(blocks) => blocks.ahead,
             By::Device(_) => true,
@@ -496,7 +502,6 @@ impl Walk<'_, '_, '_> {
             && !self.is_walked_for_a_look()
             // To make a way asks for all that the program reads, also in a branch that no tick has taken since.
             && !self.turn.post.book.is_read()
-            && self.turn.clock.is_even(self.turn.k)
             && self.cells.forced.is_empty()
             && self.cells.unread.is_empty()
             && self.typed.unfinished == Unfinished::default();
@@ -508,7 +513,6 @@ impl Walk<'_, '_, '_> {
         }
         let way = match &ahead.way {
             Some(way) => Arc::clone(way),
-            None if is_alone => return Ok(()),
             None => {
                 let mut looked = 0;
                 match self.way_of_a_tick(code, roots, &mut looked) {
@@ -520,7 +524,7 @@ impl Walk<'_, '_, '_> {
                 }
             }
         };
-        let row = match way.length == length && self.is_the_same_way(&way.way) {
+        let row = match self.is_the_same_way(&way.way) {
             true => {
                 let nodes = || way.way.of_the_time();
                 self.compute_these(nodes().map(of_the_top).collect())?;
@@ -530,7 +534,7 @@ impl Walk<'_, '_, '_> {
             }
             false => None,
         };
-        let Some((mut row, before)) = row else {
+        let Some((mut row, before, mut lasted)) = row else {
             self.cells.settle();
             ahead.misses += 1;
             let to_make_one = way.way.many_steps() / STEPS_FOR_A_TICK;
@@ -551,11 +555,18 @@ impl Walk<'_, '_, '_> {
         let read = |_: &_, _: &_| unreachable!("a tick computes such a time by itself");
         if !of_small(costs, by, way.way.costs(), read, &mut row, begins) {
             // The steps have left nothing yet.
-            let of = way;
-            self.cells.open = Some(Open { of, row, before });
+            self.cells.open = Some(Open {
+                of: way,
+                row,
+                before,
+                lasted,
+            });
             self.cells.settle();
             ahead.waits(now, 0);
             return Ok(());
+        }
+        if way.way.asks_how_long() {
+            lasted.goes_on(self.turn.lapse());
         }
         ahead.failed = 0;
         #[cfg(test)]
@@ -565,19 +576,20 @@ impl Walk<'_, '_, '_> {
             of: way,
             row,
             before,
+            lasted,
             asked,
             is_brought: false,
         });
         Ok(())
     }
 
-    /// The row before this tick, and how many ticks there were before those that it has seen: that behind the last tick, if
-    /// it was this way, else one of what the cells hold. None where the way does not fit any more.
-    fn row_for(&mut self, way: &Arc<OfATick>) -> Option<(Row, u64)> {
+    /// The row before this tick, how many ticks there were before those that it has seen, and how long these were: that
+    /// behind the last tick, if it was this way, else one of what the cells hold. None where the way does not fit any more.
+    fn row_for(&mut self, way: &Arc<OfATick>) -> Option<(Row, u64, Lasted)> {
         match self.cells.open.take() {
-            Some(mut open) if Arc::ptr_eq(&open.of, way) => {
+            Some(mut open) if Arc::ptr_eq(&open.of, way) && !open.lasted.is_full() => {
                 match self.goes_on_with(&mut open.row, &way.way) {
-                    Some(()) => Some((open.row, open.before)),
+                    Some(()) => Some((open.row, open.before, open.lasted)),
                     None => {
                         self.cells.open = Some(open);
                         None
@@ -587,7 +599,8 @@ impl Walk<'_, '_, '_> {
             open => {
                 self.cells.open = open;
                 self.cells.settle();
-                Some((self.row_of(&way.way)?, self.cells.ticks))
+                let row = self.row_of(&way.way)?;
+                Some((row, self.cells.ticks, Lasted::default()))
             }
         }
     }
@@ -635,13 +648,24 @@ impl Walk<'_, '_, '_> {
     /// Brings to the cells what the tick has computed ahead.
     pub(super) fn leave_what_is_ahead(&mut self) {
         if let Some(ahead) = self.ahead.take() {
-            let (of, mut row, before) = (ahead.of, ahead.row, ahead.before);
+            let Computed {
+                of,
+                mut row,
+                before,
+                lasted,
+                ..
+            } = ahead;
             of.way.ends(&mut row, &ahead.asked);
             self.tells_others(&of.way, &row);
             self.cells
                 .shows(&of.way, &row, &of.shown, self.cells.ticks + 1);
             let is_long = of.way.many(&row) >= MOST_OPEN;
-            self.cells.open = Some(Open { of, row, before });
+            self.cells.open = Some(Open {
+                of,
+                row,
+                before,
+                lasted,
+            });
             if is_long {
                 self.cells.settle();
             }
@@ -655,9 +679,11 @@ impl Walk<'_, '_, '_> {
         roots: &[usize],
         looked: &mut usize,
     ) -> Result<OfATick, &'static str> {
-        let of_the_time = self.what_reads_the_time_alone(&code)?;
-        let way = self.way_beside(&code, roots, &Arc::new(of_the_time.clone()), looked);
-        of_the_time.into_iter().for_each(|node| self.forget(node));
+        let of_the_time = Arc::new(self.what_reads_the_time_alone(&code)?);
+        let way = self.way_beside(&code, roots, &of_the_time, looked);
+        let nodes = of_the_time.as_in.iter();
+        let nodes = nodes.filter(|(node, of)| **node == of.0);
+        nodes.for_each(|(&node, _)| self.forget(node));
         way
     }
 
@@ -781,7 +807,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         code: &Range<usize>,
         roots: &[usize],
-        of_the_time: &Arc<BTreeSet<usize>>,
+        of_the_time: &Arc<OfTheTime>,
         looked: &mut usize,
     ) -> Result<OfATick, &'static str> {
         let mut left = Left::default();
@@ -907,7 +933,6 @@ impl Walk<'_, '_, '_> {
                     return Ok(OfATick {
                         way,
                         numbers,
-                        length: self.turn.lapse(),
                         adds_up: !self.scoped.slower.is_empty(),
                         shown,
                     });
@@ -989,21 +1014,27 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The largest expressions that read nothing but the time and give a number: the walk computes them ahead of the
-    /// steps, for a time is none.
+    /// steps, for a time is none, each once that stands there several times.
     fn what_reads_the_time_alone(
         &mut self,
         code: &Range<usize>,
-    ) -> Result<BTreeSet<usize>, &'static str> {
-        // Of each node whether it reads nothing else, and whether it reads the time.
-        let mut reads = vec![(false, false); self.tree.nodes().len()];
+    ) -> Result<OfTheTime, &'static str> {
+        // Of each node whether it reads nothing else, whether it reads the time, and whether it reads the length of the
+        // tick.
+        let mut reads = vec![(false, false, false); self.tree.nodes().len()];
         for node in (0..reads.len()).rev() {
             let args = match &self.scoped.roles[node] {
                 Role::Literal | Role::Constant(_) => {
-                    reads[node] = (true, false);
+                    reads[node] = (true, false, false);
                     continue;
                 }
                 Role::Moment(Moment::Now | Moment::WallClock) => {
-                    reads[node] = (true, true);
+                    reads[node] = (true, true, false);
+                    continue;
+                }
+                Role::Moment(Moment::TickDt | Moment::TickRate) => {
+                    let is_slower = self.scoped.slower.get(node).copied().flatten().is_some();
+                    reads[node] = (!is_slower, true, true);
                     continue;
                 }
                 Role::Operator(_) | Role::Timed(_) => self.arguments(node),
@@ -1011,31 +1042,45 @@ impl Walk<'_, '_, '_> {
                 _ => continue,
             };
             let all = args.iter().all(|&k| reads[k].0);
-            reads[node] = (all, all && args.iter().any(|&k| reads[k].1));
+            let any = |of: fn(&(bool, bool, bool)) -> bool| args.iter().any(|&k| of(&reads[k]));
+            reads[node] = (all, all && any(|of| of.1), all && any(|of| of.2));
         }
         let islands = &self.scoped.outside.islands;
         let islands = islands.iter().map(|of| of.node..self.scoped.ends[of.node]);
         let others: Vec<_> = islands.filter(|of| of.start != code.start).collect();
-        let mut found = BTreeSet::new();
+        let mut found = OfTheTime::default();
+        let mut said: HashMap<Vec<_>, Option<usize>> = HashMap::new();
         let mut node = 0;
         while node < reads.len() {
             if let Some(island) = others.iter().find(|of| of.start == node) {
                 node = island.end;
                 continue;
             }
-            if reads[node] == (true, true) {
-                self.compute_these(vec![of_the_top(node)])?;
-                let of = self.column((TOP, node));
-                let is_a_number = of.is_some_and(|of| {
-                    let data = matches!(of.data, Data::Int(_) | Data::Float(_) | Data::Bool(_));
-                    data && of.active[..] == [true]
-                });
-                if is_a_number {
-                    found.insert(node);
+            if let (true, true, has_the_length) = reads[node] {
+                let ends = &self.scoped.ends;
+                let words = (node..ends[node])
+                    .map(|k| (self.tree.leaf(k), ends[k] - k, self.typed.floats[k]));
+                let first = match said.entry(words.collect()) {
+                    Entry::Occupied(of) => *of.get(),
+                    Entry::Vacant(place) => {
+                        self.compute_these(vec![of_the_top(node)])?;
+                        let of = self.column((TOP, node));
+                        let is_a_number = of.is_some_and(|of| {
+                            let data =
+                                matches!(of.data, Data::Int(_) | Data::Float(_) | Data::Bool(_));
+                            data && of.active[..] == [true]
+                        });
+                        if !is_a_number {
+                            self.forget(node);
+                        }
+                        *place.insert(is_a_number.then_some(node))
+                    }
+                };
+                if let Some(first) = first {
+                    found.as_in.insert(node, (first, has_the_length));
                     node = self.scoped.ends[node];
                     continue;
                 }
-                self.forget(node);
             }
             node += 1;
         }
@@ -1344,6 +1389,40 @@ mod tests {
             let swapped = format!("{}\n;; === swap 20\n{}", text("2"), text("3"));
             let [ticks, _] = ahead(&swapped, 40);
             assert!(ticks >= 37, "{body}: {ticks}");
+        }
+    }
+
+    /// One list of steps is enough for ticks of any length: on a screen whose rate divides no second into equal parts, after a
+    /// late tick and behind a gap.
+    #[test]
+    fn a_tick_of_any_length_is_computed_ahead() {
+        let late: String = (3..30)
+            .map(|k| format!("\n;; @ {k} main :takes 0.0{}", 2 + k % 4))
+            .collect();
+        for body in [
+            "(let [s (+ (prev s 0.0) (seconds tick-dt))] s)",
+            "(let [d (+ (prev d (seconds 0.0)) tick-dt)] (seconds d))",
+            "[(* 0.5 tick-rate) (float (count-by n))]",
+            "(smooth (float n) 0.3)",
+            "(smooth (float n) (/ 1.0 (float n)))",
+            "[(smooth (float n) 0.3) (float (every-when (= (mod n 3) 0) (count-by 1)))]",
+        ] {
+            for comes in [
+                "\n;; @ 0 wall :shows 59",
+                "\n;; @ 0 wall :shows 143.981",
+                "\n;; @ 9 :stands 0.5",
+                &late,
+            ] {
+                let text = format!(
+                    "(Venue Foyer (Output wall :display 1))
+                     (output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+                     {COUNT}(let [n (+ (prev n 0) 1)] {body}){comes}"
+                );
+                TRIED.set([0; 2]);
+                let [ticks, asked] = ahead(&text, 40);
+                assert!(ticks == 39 && asked >= ticks, "{text}: {ticks}, {asked}");
+                assert_eq!(TRIED.get()[0], 1, "{text}");
+            }
         }
     }
 

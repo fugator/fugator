@@ -213,6 +213,121 @@ fn so_does_a_program_of_many_expressions() {
     }
 }
 
+/// What asks how long a tick was, and what counts time itself.
+const LENGTHS: &[&str] = &[
+    "[tick-rate (seconds tick-dt)]",
+    "[tick-dt (+ tick-dt tick-dt)]",
+    "[(* 0.5 tick-rate) (float (count-up))]",
+    "(let [s (+ (prev s 0.0) (* x (seconds tick-dt)))] s)",
+    "(let [d tick-dt] [(* 2.0 (seconds d)) (seconds (+ d d))])",
+    "(let [d (+ (prev d (seconds 0.0)) tick-dt)] (seconds d))",
+    "(let [d (if (> x 0.0) tick-dt (seconds 0.25))] (+ (seconds d) (cycle now (seconds 2.0))))",
+    "(let [f (fn [k] (* k (seconds tick-dt)))] (+ (f x) (f t)))",
+    "(sum (for-each [k (range 5)] (* (float k) (seconds tick-dt))))",
+    "[(seconds tick-dt) (seconds tick-dt) (+ (seconds tick-dt) (seconds now)) (+ (seconds tick-dt) (seconds now))]",
+    "(smooth x 0.2)",
+    "(smooth x (abs x))",
+    "(smooth x t)",
+    "(smooth x (if (> t 0.0) 0.1 0.5))",
+    "(smooth x (* 3.0 (seconds tick-dt)))",
+    "[(smooth x 0.2) (smooth t 0.2) (length (smooth (vec2 x t) 0.3))]",
+    "(sum (for-each [k (range 4)] (smooth x (* 0.1 (float k)))))",
+    "(xfade look :time 0.2 ((Bright) x) ((Dark) t))",
+    "(let [f (xfade look :time 0.2 ((Bright) x) ((Dark) t))] (+ f (low x 0.2) (smooth t 0.1)))",
+    "(+ (seconds (time-true (> x 0.0))) (low x 0.2))",
+    "(every-when (> x 0.2) (seconds tick-dt))",
+    "(every-when (> x 0.2) (smooth x 0.2))",
+    "[(float (every-when (> x 0.2) (count-up))) (smooth x 0.2)]",
+    "(if (> t 0.0) (every-when (> x 0.0) (count-up)) 0)",
+    "[(float (if (> t 0.0) (every-when (> x 0.0) (count-up)) 0)) (seconds tick-dt)]",
+    "(every-when (> x -0.2) (+ (count-up) (int (* 1000.0 (every-when (> x 0.0) (smooth x 0.1))))))",
+    "(every-when (pulse-every 3) (xfade look :time 0.2 ((Bright) x) ((Dark) t)))",
+    "(+ (now-and-then x) (now-and-then t))",
+];
+
+/// How the ticks come: on a screen whose rate divides no second into equal parts, late once, late again and again, behind a
+/// standstill, and all of that.
+const COMES: &[&str] = &[
+    ";; @ 0 wall :shows 59",
+    ";; @ 0 wall :shows 143.981",
+    ";; @ 9 main :takes 0.05",
+    ";; @ 5 main :takes 0.02\n;; @ 6 main :takes 0.03\n;; @ 7 main :takes 0.02\n;; @ 20 main :takes 0.04",
+    ";; @ 4 :stands 0.7\n;; @ 70 :stands 0.3",
+    ";; @ 0 wall :shows 59\n;; @ 3 main :takes 0.02\n;; @ 9 main :takes 0.05\n;; @ 12 :stands 0.3",
+];
+
+/// `main` with this body, which comes with a screen, beside these operators.
+fn in_a_venue(operators: &str, body: &str) -> String {
+    let look = format!("(let [look (if (< (mod n 8) 4) (Bright) (Dark))] {body})");
+    format!(
+        "(defenum Look (Bright) (Dark))\n(Venue Foyer (Output wall :display 1))
+         (output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n{operators}\n{}",
+        main_of(&look)
+    )
+}
+
+/// ISLAND-28, LAG-14, LAG-15: no two ticks need to have the same length.
+#[test]
+fn so_it_does_where_ticks_are_of_any_length() {
+    let operators =
+        "(defop now-and-then [(k Float)] -> Float (every-when (> k 0.0) (smooth k 0.1)))";
+    for body in LENGTHS {
+        for comes in COMES {
+            let text = format!("{}\n{comes}\n", in_a_venue(operators, body));
+            let outcome = all_ways(&text, 40);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{body}, {comes}: {outcome:?}"
+            );
+        }
+    }
+}
+
+/// LAG-15, EVERY-17: what an `every-when` has added up by a swap another body asks for, where the ticks were of any length and
+/// where a branch around it was entered behind a gap.
+#[test]
+fn a_swap_finds_what_an_every_when_has_added_up() {
+    let version = |asks: &str, body: &str| {
+        let every = format!("(every-when (> (mod n 7) 5) {body})");
+        match asks.contains("(asks ") {
+            true => {
+                let asks_for = "(defop asks [(k Int) (n Int)] -> Float (if (> k 0) EVERY 0.0))";
+                in_a_venue(&asks_for.replace("EVERY", &every), asks)
+            }
+            false => in_a_venue("", &asks.replace("EVERY", &every)),
+        }
+    };
+    let counts = "(let [c (+ (prev c 0) 1)] (float c))";
+    for asks in [
+        "EVERY",
+        "(if (> x 0.0) EVERY 0.0)",
+        "(if (> (mod n 5) 1) (if (> (mod n 3) 0) EVERY 0.0) 1.0)",
+        "(match look ((Bright) EVERY) ((Dark) 0.0))",
+        "(asks (- (mod n 5) 2) n)",
+    ] {
+        for (first, then) in [
+            (counts, "(seconds tick-dt)"),
+            (counts, "(seconds (time-true true))"),
+            (counts, "(smooth (float n) 0.3)"),
+        ] {
+            for comes in COMES {
+                for swap in [9, 10, 11, 14, 15] {
+                    let text = format!(
+                        "{}\n{comes}\n;; === swap {swap}\n{}\n",
+                        version(asks, first),
+                        version(asks, then)
+                    );
+                    let outcome = all_ways(&text, 30);
+                    assert!(
+                        matches!(outcome, Outcome::Values { .. }),
+                        "{text}: {outcome:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// MATCH-06, FADE-12: a case without a branch gives no value in the ticks in which it comes, and all else goes on.
 #[test]
 fn a_case_without_a_branch_has_no_value() {
