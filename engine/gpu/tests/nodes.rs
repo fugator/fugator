@@ -50,3 +50,34 @@ fn every_show_computes_on_the_gpu() {
         println!("{}", compared.counted());
     }
 }
+
+/// In a tick the CPU waits for the GPU once for all of it, when that ends, whatever a show draws and holds: a fluid has a record
+/// of rasters in a cell, and a soft body is drawn.
+#[test]
+fn a_show_lets_the_cpu_wait_once_a_tick() {
+    // As they are, without one of their Controls moved.
+    let shows: Vec<_> = (shows().into_iter())
+        .filter(|(name, _)| !name.contains(' '))
+        .collect();
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
+        for (name, text) in &shows {
+            let program = Program {
+                text,
+                size: Size::Of(32, 18),
+            };
+            let mut in_ticks = |ticks| {
+                let begun = gpu.handed_over();
+                let outcome = run_on(&program, &Recording::of_block(text, ticks), &mut gpu);
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{name}: {outcome:?}"
+                );
+                gpu.handed_over() - begun
+            };
+            let [five, eight] = [in_ticks(5), in_ticks(8)];
+            assert_eq!(eight - five, 3, "{name}");
+        }
+        assert_eq!(gpu.begun_again(), 0);
+    }
+}
