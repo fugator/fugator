@@ -89,7 +89,7 @@ impl Desk {
     }
 
     /// A place where nothing lies.
-    fn beside(&self) -> Pos2 {
+    pub fn beside(&self) -> Pos2 {
         self.table.sheet.place().unwrap().left_bottom() + Vec2::new(12.0, -12.0)
     }
 
