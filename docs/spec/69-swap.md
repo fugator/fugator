@@ -901,7 +901,8 @@ def cell_type(cell, side):
     own = typing(side.facts).own
     b = next((b for b in side.facts.bindings if (cell_place(b, side.facts), b.name) == (place, name)), None)
     read = [p.place for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding is b and is_name(side.nodes[p.place].items[1])]
-    return None if b is None else side.types[read[0]] if read else show_type(own[b])
+    value = bound_value(side.nodes.get(place), name)
+    return None if b is None else side.types[read[0]] if read else show_type(own[b]) if value is None else side.types[value.path]     # of a waiting step what its answer is, beside a hole too (STEP-14)
 
 
 def named_prevs(facts):

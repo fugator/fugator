@@ -841,8 +841,9 @@ def looked_at(place, facts):
 
 def unseen(facts):
     """The words with a prefix that mean nothing the program names, as the reader left them: a use is like a hole (FIND-12),
-    also where only the library knows the name; the reader stops there."""
-    return [word for code, place, word, m in (facts.modules.forced if facts.modules else ()) if is_prefixed(word)]
+    also where only the library knows the name; the reader stops there. And the places of a name that two modules bring (MOD-12)."""
+    return [place if code == 'E-NAME-06' else word for code, place, word, m in (facts.modules.forced if facts.modules else ())
+            if code == 'E-NAME-06' or is_prefixed(word)]
 
 
 LIKE_HOLES.append(unseen)
@@ -854,6 +855,16 @@ def forced_findings(facts, code, prefixed):
                      if c == code and is_prefixed(word) == prefixed and looked_at(place, facts)
                      and meant_here(place, node_at(facts, place).text, facts)})
     return [Finding(code, node_at(facts, place).line, 'ein Name, den das Modul so nicht sieht') for place in places]
+
+
+def brought_by_one(facts):
+    """Where two modules bring a module one name (MOD-12), for each of them the words there as if it alone brought the name."""
+    said, ms = [(place, word, m) for code, place, word, m in (facts.modules.forced if facts.modules else ())
+                if code == 'E-NAME-06' and meant_here(place, node_at(facts, place).text, facts)], facts.modules
+    for word, m in dict.fromkeys((word, m.index) for place, word, m in said):
+        first, *others = sight(ms.block[m], ms.program, ms.many, ms.block).brought[word]
+        for new in others:
+            yield {place: replace(node_at(facts, place), text=new + node_at(facts, place).text.removeprefix(first)) for place, w, x in said if (w, x.index) == (word, m)}
 ```
 
 ![[MOD-01]]

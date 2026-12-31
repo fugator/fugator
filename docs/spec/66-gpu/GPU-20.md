@@ -197,6 +197,25 @@ Heißt im Kernel etwas anderes so wie eine Funktion mit einem Loch, die außerha
     (let [f (fn [y] y)] (f x))))
 ```
 
+Steht das Loch außerhalb und fehlt damit nur ein Wert, gilt, was für jeden Wert gilt, der fehlt. `generate` bekommt eine Funktion und braucht alles, was sie von außen benutzt, auch in einem Zweig, den kein Texel nimmt ([[FAIL-02]]):
+
+```fuga clean value=_ unfinished=1
+(let [h _]
+  (generate (pixels 1 1) (fn [p] (if (> p.uv.x 5.0) h 1.0))))
+```
+
+Ein `for-each` über einen Pool auf der GPU bekommt keine Funktion. Sein Körper braucht `h` erst, wo ein Element bis dorthin rechnet ([[INCR-04]]); dann hat das ganze `for-each` keinen Wert ([[EACH-37]]):
+
+```fuga clean value=gpu<1.0|2.0> unfinished=1
+(let [h _]
+  (for-each [x (append (pool Float :capacity 2) [1.0 2.0])] (if (> x 5.0) h x)))
+```
+
+```fuga clean value=_ unfinished=1
+(let [h _]
+  (for-each [x (append (pool Float :capacity 2) [1.0 9.0])] (if (> x 5.0) h x)))
+```
+
 Eine Vorgabe mit einem Loch, die der Aufruf ersetzt, rechnet niemand:
 
 ```fuga clean value=2x1[1.25;1.75] size=2x1 unfinished=1

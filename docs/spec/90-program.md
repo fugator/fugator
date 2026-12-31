@@ -25,7 +25,7 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Beide gelten nebeneinander ([[FIND-01]]). An einer Frage hält er beim Gang an oder in einer Regel; die schreibt den Halt auf und prüft die anderen Stellen weiter ([[FIND-02]]). Hängt an dem Typ dessen, was `main` sendet, ein Trigger auslöst oder `merge` gibt, was eine Regel sagt, fragt er sie mit diesem Typ ein zweites Mal ([[61-ports]]).
 
-Haben zwei Definitionen einen Namen ([[TYPE-33]]), fragt er die Regeln auch zu jedem Programm, in dem nur noch eine von ihnen ihn hat: Die andere heißt dort anders oder fehlt. Nimmt eine solche Reparatur einen Befund weg und bringt keinen neuen, kam er vom Namen und fällt weg ([[TYPE-36]]); ebenso einer, den keine Reparatur übrig lässt.
+Haben zwei Definitionen einen Namen ([[TYPE-33]]), fragt er die Regeln auch zu jedem Programm, in dem nur noch eine von ihnen ihn hat: Die andere heißt dort anders oder fehlt. Nimmt eine solche Reparatur einen Befund weg und bringt keinen neuen, kam er vom Namen und fällt weg ([[TYPE-36]]); ebenso einer, den keine Reparatur übrig lässt. Bringen zwei `use` einen Namen ([[MOD-12]]), fragt er sie zu jedem Programm, in dem nur eines der Module ihn bringt.
 
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
@@ -77,7 +77,7 @@ def said_of_program(trees, size):
 def repairs(facts):
     """Where two definitions have one name, for each of them the program in which it alone has the name: the others with
     another name, and, where it is the name of a whole form, without the others. Each as the names or forms that are new,
-    by their place; with the second the lines of the definitions that are gone."""
+    by their place; with the second the lines of the definitions that are gone. And where two modules bring a name, for each."""
     named, twice = {}, facts.notes['two-definitions'] | {name for name in written_islands(facts.top) if written_islands(facts.top).count(name) > 1}
     for name, atom in ([(b.name, node.items[1]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
                        + [(m.items[0].text, m.items[0]) for m in methods_of(facts)] + [(text_of(d.items[1]), d.items[1]) for d in definitions(facts.top, 'defisland')]):
@@ -89,6 +89,7 @@ def repairs(facts):
         yield {atom.path: replace(atom, text=atom.text + new) for new, atom in others.items()}, (
             {form.path: placed(read(f'(defop {new} [] -> Int 1)')[0], form.path) for new, form in zip(others, forms)},
             {line for form in forms for line in range(form.line, max(a.line for a in atoms(form)) + 1)}) if all(len(atom.path) == 2 for atom in others.values()) else None
+    yield from ((words, None) for words in brought_by_one(facts))
 
 
 def with_these(facts, new):

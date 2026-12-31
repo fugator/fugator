@@ -103,6 +103,8 @@ def answer_type(until, waited, options, t):
             t.types[step] = resolved(whole.texel)
         elif any(whole is resolved(typ) for typ in t.facts.notes.get('taken-apart', [])):
             t.types[step] = Con(OPTION, (ANY,))            # an Option or a Result, and a Result it is never
+        elif ':timeout' in options:
+            t.types[step] = BOOL                          # as long as nothing says that it is an Option
         undo(t.trail, start)
 
     def check():
