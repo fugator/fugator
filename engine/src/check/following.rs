@@ -431,7 +431,12 @@ impl<'c, 'a> Following<'c, 'a> {
                 Shape::of(Is::UNHEARD)
             }
             role => {
-                let given = self.each(&items[1..], names, way);
+                let mut given = self.each(&items[1..], names, way);
+                if let Role::Reads(reading) = role {
+                    // It runs the clips of its track, which stand in no `let` (LINE-40).
+                    let clips: Vec<usize> = reading.clips.iter().map(|of| of.1).collect();
+                    given.extend(self.each(&clips, &Names::default(), way));
+                }
                 self.of_a_form(node, role, &given, way)
             }
         }

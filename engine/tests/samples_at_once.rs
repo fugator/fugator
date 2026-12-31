@@ -40,6 +40,24 @@ const DEFOPS: &str = "\
 (defop pair [(x Float)] -> Vec2 (let [v (+ (* 0.9 (prev v (vec2 0.0 1.0))) (vec2 x (* x x)))] v))
 ";
 
+/// Clips that compute (LINE-40). They stand only where a body reads them: with a `reset-when` and an `every-when` beside
+/// them the model leaves open what a program gives (box `fn-flow`).
+const LINE: &str = "\
+(Control wert :default 0.75)
+(Timeline line
+  (Track a (Clip (fn [z] (* (control wert) (seconds z))) 0:00.01 :from 0.5 :until 0.06)
+           (Clip (fn [z] (sin (* 900.0 (seconds z)))) 0:00.03 :until 0:00.09 :fade-in 0.02 :fade-out 0.03))
+  (Track b (Clip (fn [z] (+ z z)) 0:00.02 :until 0.05)))
+";
+
+/// What stands above a program with this body.
+fn above(body: &str) -> String {
+    match body.contains(" line.") {
+        true => format!("{DEFOPS}{LINE}"),
+        false => DEFOPS.to_string(),
+    }
+}
+
 /// An island with this body, whose value it sends as an event of each tick, and `main`, which shows them all. The island
 /// reads an event that `main` sends every so many ticks, if it does, and a value of an island with a slow clock.
 fn island(clock: &str, body: &str, taps: usize) -> String {
@@ -55,7 +73,7 @@ fn island(clock: &str, body: &str, taps: usize) -> String {
         false => "(vec2 e (port klang last))",
     };
     format!(
-        "{DEFOPS}(AudioOut boxen)
+        "{}(AudioOut boxen)
 (defisland slow :tick 30 :out [(w Float :init 0.5) (span Duration :init (seconds 0.25))]
   (let [c (+ (prev c 0.0) 0.37)] (send (fract c) -> w) (send (seconds c) -> span)))
 (defisland klang {clock} :in [(w Float :from slow)]
@@ -64,7 +82,8 @@ fn island(clock: &str, body: &str, taps: usize) -> String {
         out {body}]
     (do (send out -> all) (when (> x -0.2) (send (* 0.5 out) -> last)) (output boxen out))))
 (let [q (+ (prev q 0) 1)] (do {taps}
-  (for-each [e (port klang all)] {shows})))"
+  (for-each [e (port klang all)] {shows})))",
+        above(body)
     )
 }
 
@@ -299,6 +318,14 @@ const TIMES: &[&str] = &[
     "(do (when (> x 0.3) (send (seconds x) -> time)) (when (= (mod n 30) 1) (send now -> point)) x)",
     "(seconds (+ (port slow span) (seconds x)))",
     "(if (ended? gong (seconds x)) 1.0 0.0)",
+    // What a clip computes, at a time of its own for each sample (LINE-40).
+    "(track line.a (playhead line) :else x)",
+    "(track line.a (seconds (* 0.2 (abs x))) :else t)",
+    "(track line.a (seconds 0.04) :else 0.0)",
+    "(* x (track line.a (+ (playhead line) (seconds x)) :else (track line.a (seconds t) :else 0.5)))",
+    "(let [c (+ (prev c 0.0) (track line.a (playhead line) :else 1.0))] c)",
+    "(seconds (track line.b (playhead line) :else (seconds x)))",
+    "(let [k (playhead line)] (if (> x 0.0) (track line.a k :else 1.0) (cycle (track line.b k :else tick-dt) (seconds 0.01))))",
     // In loops, also as what goes from round to round.
     "(iterate x 20 (fn [a i] (+ (* 0.5 a) (seconds (seconds (* t (float i)))))))",
     "(iterate x 20 (fn [a i] (+ (* 0.5 a) (cycle now (seconds (+ 0.01 (* 0.001 (float i))))))))",
@@ -447,7 +474,7 @@ fn times_in_a_tick_give_the_same() {
                     "(defisland beside :tick 60 :out [(is Float :init 0.0)] (send {of} -> is))\n(port beside is)"
                 ),
             };
-            let text = format!("{DEFOPS}{program}\n{of}");
+            let text = format!("{}{program}\n{of}", above(body));
             let (program, recording) = (Program::new(&text), Recording::of_block(&text, 40));
             let [walked, ahead] = [false, true]
                 .map(|ahead| run_in_blocks(&program, &recording, Blocks { ahead, ..WALKED }));

@@ -1549,6 +1549,12 @@ impl<'t, 'a> View<'t, 'a> {
             let named = fonts.filter(|pair| self.tree.name(pair[1]).is_some());
             return named.map(|pair| pair[1]).collect();
         }
+        // The name of a type, or a clip whose source is a `fn`: that names what every `fn` does (LINE-40).
+        if without_a_prefix(head) == "Clip"
+            && (children.len() < 3 || self.tree.call_of(children[1]).is_some())
+        {
+            return Vec::new();
+        }
         if is_asking(head) {
             let of_the_show = head == "port"
                 && (children.get(1)).is_some_and(|&of| self.tree.leaf(of) == Some("show"));

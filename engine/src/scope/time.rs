@@ -87,7 +87,7 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
     let mut slower = vec![None; tree.nodes().len()];
     // A node comes before what stands in it.
     for node in 0..slower.len() {
-        for &child in tree.children(node) {
+        for child in tree.inside(node) {
             slower[child] = slower[node];
         }
         if let Role::EveryWhen { body, .. } = &scoped.roles[node] {

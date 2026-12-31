@@ -413,8 +413,8 @@ impl<'v> Swap<'v, '_> {
                 return Err(WAYS);
             }
             let (node, calls) = of;
-            let parts = version.side.tree.children(node).iter();
-            todo.extend(parts.map(|&part| (part, calls)));
+            let parts = version.side.tree.inside(node);
+            todo.extend(parts.map(|part| (part, calls)));
             if let Role::Call { defop, .. } | Role::Bare { defop, .. } = scoped.roles[node] {
                 let of = &scoped.defops[defop];
                 match of.method {

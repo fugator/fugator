@@ -112,7 +112,7 @@ use crate::native::{CODE, DEFNATIVE, Native};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
-use crate::read::{Bracket, Item, Tree};
+use crate::read::{Bracket, Clips, Item, Tree};
 use crate::reading::{Edge, Filter};
 use crate::stateful::Stateful;
 use crate::text::{Part, Text};
@@ -896,6 +896,9 @@ pub(crate) struct Scoped {
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
+    /// Each form that reads a track in which a `fn` computes, as long as that is not written out beside it (LINE-41). Nor does
+    /// anything else here say anything then.
+    pub(crate) clips: HashMap<usize, Clips>,
     /// The bare names of operators of the library ([`Role::BareOperator`]), each with the numbers of arguments that the
     /// operator may have.
     pub(crate) bare: Vec<(usize, Numbers)>,
@@ -1336,6 +1339,9 @@ enum Step {
     /// What follows is as pure as the body of a `fn`, which is at this place of a `states` (STATES-25).
     Pure(usize),
     PureDone,
+    /// What follows sees no name but those of the program, as the `fn` of a clip in its `Timeline` (LINE-41).
+    OnTop,
+    OnTopDone,
     /// The collections of this `for-each` are behind.
     Elements(usize, Context),
     /// A group of this `states`: its bracket first.
@@ -1352,13 +1358,18 @@ struct Frame {
     names: Vec<usize>,
 }
 
+/// For each name its bindings: frame, pair, binding.
+type Sight<'a> = HashMap<&'a str, Vec<(usize, usize, usize)>>;
+
 struct Walk<'t, 'a> {
     tree: &'t Tree<'a>,
     modules: &'t Modules,
     out: Scoped,
     frames: Vec<Frame>,
     /// For each name the bindings of it in sight, the innermost last: frame, pair, binding.
-    sight: HashMap<&'a str, Vec<(usize, usize, usize)>>,
+    sight: Sight<'a>,
+    /// Those of a form in which the walk is where the `fn` of a clip stands beside it.
+    out_of_sight: Vec<Sight<'a>>,
     steps: Vec<Step>,
     definitions: Definitions<'a>,
     /// The definitions on the top level that are not written as one, each with the lines of its findings.
@@ -1491,6 +1502,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.fns.pop();
                     self.pure -= 1;
                 }
+                Step::OnTop => self.out_of_sight.push(std::mem::take(&mut self.sight)),
+                Step::OnTopDone => self.sight = self.out_of_sight.pop().expect("they were seen"),
                 Step::Elements(node, context) => self.elements(node, context),
                 Step::Group(node, states, context) => {
                     self.group_of_states(node, states, context);
@@ -1811,10 +1824,10 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
     let nodes = tree.nodes();
     let mut ends = vec![0; nodes.len()];
     for id in (0..nodes.len()).rev() {
-        ends[id] = match &nodes[id].item {
-            Item::Seq { children, .. } => children.last().map_or(id + 1, |&last| ends[last]),
-            Item::Leaf(_) => id + 1,
-        };
+        // The `fn` of a clip that stands beside a form lies behind all that its text holds.
+        let clip = tree.clips(id).and_then(|clips| Some(clips.last()?.1));
+        let last = clip.or_else(|| tree.children(id).last().copied());
+        ends[id] = last.map_or(id + 1, |last| ends[last]);
     }
     ends
 }
@@ -1880,7 +1893,7 @@ pub(crate) fn resolve_beside(
         walk.out.sequences = sequences;
         walk.through(&unmet);
     }
-    if !walk.out.rewrites.is_empty() {
+    if !walk.out.rewrites.is_empty() || !walk.out.clips.is_empty() {
         return walk.out;
     }
     walk.after()
@@ -1930,6 +1943,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 brought_twice: Vec::new(),
                 first_operators: HashMap::new(),
                 rewrites: HashSet::new(),
+                clips: HashMap::new(),
                 bare: Vec::new(),
                 misread: None,
                 chains: Vec::new(),
@@ -1982,6 +1996,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             frames: Vec::new(),
             sight: HashMap::new(),
+            out_of_sight: Vec::new(),
             steps: Vec::new(),
             definitions: Definitions::default(),
             wrong: HashMap::new(),
@@ -2044,6 +2059,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.holes_in_declarations();
         self.stored();
         self.values_of_keys();
+        self.clips_that_read_their_track();
         self.of_modules();
         self.effects();
         let holes = self.definitions.holes.keys();

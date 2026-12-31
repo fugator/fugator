@@ -11,6 +11,7 @@ use crate::part::ISLAND_RASTERS;
 use crate::read::Tree;
 use crate::reading::Filter;
 use crate::scope::{Geometry, Kinds, Parts, Role, Scoped};
+use crate::timeline::Track;
 
 /// What the text shows as the value of an expression, in each of its branches.
 #[derive(Default)]
@@ -58,8 +59,10 @@ impl Checker<'_, '_> {
             return;
         }
         let elsewhere = self.in_other_islands();
+        let is_of_a_clip = scoped.is_of_a_clip();
+        let is_elsewhere = |id: usize| elsewhere[id] || is_of_a_clip(id);
         for &id in &scoped.unmeasured {
-            if !elsewhere[id] && (main[id] || scoped.defop_around(id).is_none()) {
+            if !is_elsewhere(id) && (main[id] || scoped.defop_around(id).is_none()) {
                 self.found_there("E-GROESSE-02", self.line(id));
             }
         }
@@ -117,6 +120,18 @@ impl Checker<'_, '_> {
                     _ => None,
                 });
                 expressions.collect()
+            }
+            // A track what its clips give, where one blends, and all that stands behind its place, also where that is
+            // wrong.
+            Role::Reads(reading) => {
+                let track = reading.of.map(|(k, n)| self.track(k, n));
+                let functions = track.into_iter().flat_map(Track::functions);
+                let last = functions.filter_map(|(_, of)| match &self.scoped.roles[of] {
+                    Role::Fn { body, .. } => body.last().copied(),
+                    _ => None,
+                });
+                let behind = self.tree.children(id).iter().skip(4).copied();
+                last.chain(behind).collect()
             }
             _ => self.args(id).to_vec(),
         };

@@ -442,7 +442,7 @@ impl Checker<'_, '_> {
         let mixes = |node: usize| {
             matches!(
                 self.scoped.roles[node],
-                Role::Operator(_) | Role::Fade { .. } | Role::Stateful { .. }
+                Role::Operator(_) | Role::Fade { .. } | Role::Stateful { .. } | Role::Reads(_)
             )
         };
         let mixed = self.mixed.iter().filter(|&(&node, _)| mixes(node));
@@ -616,9 +616,9 @@ impl Checker<'_, '_> {
         }
         let bindings = self.scoped.bindings.iter();
         let named = bindings.map(|binding| binding.expression);
-        let cells = |role: &Role| matches!(role, Role::Prev { .. } | Role::Read(_));
-        let cells = self.scoped.all(cells);
-        for node in named.chain(cells).chain(loops) {
+        let read = |role: &Role| matches!(role, Role::Prev { .. } | Role::Read(_) | Role::Reads(_));
+        let read = self.scoped.all(read);
+        for node in named.chain(read).chain(loops) {
             let of = self.types.off_the_gpu(self.typ(node));
             let held = match self.types.name(of) {
                 Some(Name::List | Name::Pool) => self.types.args(of)[0],

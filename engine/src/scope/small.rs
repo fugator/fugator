@@ -588,6 +588,16 @@ impl<'x, 'a> Small<'x, 'a> {
                 branches,
                 ..
             } => ([*value].into_iter().chain(*time).collect(), branches),
+            // The form that reads a track runs the `fn` of its clips (LINE-41).
+            Role::Reads(_) if self.runs_a_clip(id) => {
+                let clips = self.tree.clips(id).unwrap_or_default().iter();
+                let bodies = clips.filter_map(|&(_, function)| match &self.out.roles[function] {
+                    Role::Fn { body, .. } => Some(body),
+                    _ => None,
+                });
+                let args = self.tree.children(id).iter();
+                return Some(args.chain(bodies.flatten()).copied().collect());
+            }
             _ => return None,
         };
         parts.extend(self.expressions_of(branches));
@@ -795,6 +805,11 @@ impl<'x, 'a> Small<'x, 'a> {
             },
         };
         is_one && self.tree.call_of(id).is_some()
+    }
+
+    /// Whether this form reads a track in which a `fn` computes, which it runs once where it stands (LINE-41).
+    pub(super) fn runs_a_clip(&self, id: usize) -> bool {
+        matches!(&self.out.roles[id], Role::Reads(reading) if !reading.clips.is_empty())
     }
 
     /// Whether this is a call of a method or a form with which the library mixes, and an instance of the program computes
@@ -1078,7 +1093,8 @@ impl<'x, 'a> Small<'x, 'a> {
             )
         });
         let is_given_to_one = holder.is_some_and(|holder| self.runs_a_function(holder));
-        match (is_the_head, is_given_to_one) {
+        let runs_there = is_the_head || holder.is_some_and(|holder| self.runs_a_clip(holder));
+        match (runs_there, is_given_to_one) {
             (true, _) => self.function_around(place).map_or(Ok(YES), Err),
             (false, true) => Ok(NO),
             (false, false) => Ok(UNKNOWN),

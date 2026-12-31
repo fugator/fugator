@@ -255,7 +255,7 @@ impl Scoped {
     ) {
         // A node comes before what stands in it.
         for node in 0..there.len() {
-            for (k, &child) in tree.children(node).iter().enumerate() {
+            for (k, child) in tree.inside(node).enumerate() {
                 there[child] |= there[node] || is_meant(node, k, child);
             }
         }

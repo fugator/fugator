@@ -1063,8 +1063,51 @@ fn checked<'a>(
     let (tree, mut scoped) = resolved(tree, modules, given.program.size)?;
     scoped.versions = are_many;
     scoped.faces = given.faces.cloned().unwrap_or_default();
-    let (scoped, checked) = check::check(&tree, modules, scoped);
+    let (scoped, mut checked) = check::check(&tree, modules, scoped);
+    if tree.has_clips_beside() {
+        counted_once(&tree, &scoped, modules, &mut checked.findings);
+    }
     Ok((tree, scoped, checked))
+}
+
+/// What is found in the `fn` of a clip counts where it stands in its `Timeline`, and not once more beside each form that reads
+/// its track (LINE-41): as often as in the program in which none stands there, but once at least. What is dear in every tick
+/// has been counted by its place.
+fn counted_once(
+    tree: &read::Tree<'_>,
+    scoped: &scope::Scoped,
+    modules: &module::Modules,
+    findings: &mut Vec<Finding>,
+) {
+    let timelines = scoped.outside.timelines.iter();
+    let functions = timelines.flat_map(|of| &of.tracks);
+    let functions = functions.flat_map(|track| track.functions());
+    let lines = functions.flat_map(|(_, function)| function..tree.end(function));
+    let lines: HashSet<u32> = lines.map(|node| tree.nodes()[node].line).collect();
+    let mut seen = HashSet::new();
+    let is_there = |of: &Finding| of.code != "W-KOSTEN-02" && lines.contains(&of.line);
+    if findings
+        .iter()
+        .filter(|of| is_there(of))
+        .all(|of| seen.insert(of.clone()))
+    {
+        return;
+    }
+    let tree = tree.without_clips();
+    let mut alone = scope::resolve(&tree, modules, scoped.size);
+    alone.versions = scoped.versions;
+    alone.faces.clone_from(&scoped.faces);
+    let (_, alone) = check::check(&tree, modules, alone);
+    let mut most: HashMap<Finding, usize> = HashMap::new();
+    for of in alone.findings {
+        *most.entry(of).or_default() += 1;
+    }
+    let mut seen: HashMap<Finding, usize> = HashMap::new();
+    findings.retain(|of| {
+        let seen = seen.entry(of.clone()).or_default();
+        *seen += 1;
+        !is_there(of) || *seen <= most.get(of).copied().unwrap_or(1)
+    });
 }
 
 /// The names of a program that can be repaired, by where they stand in what is written.
@@ -1215,6 +1258,7 @@ fn version<'b>(
             size: given.program.size,
             written,
             modules: &program.modules,
+            same: tree.same_as_the_first(),
             tree,
             scoped,
             checked,
@@ -1440,8 +1484,9 @@ fn resolved<'a>(
     let mut are_called = false;
     loop {
         let scoped = scope::resolve(&tree, modules, size);
-        if !scoped.rewrites.is_empty() {
-            let written = tree.rewritten(&scoped.rewrites, &modules.names_of_cells);
+        if !scoped.rewrites.is_empty() || !scoped.clips.is_empty() {
+            let (rewrites, clips) = (&scoped.rewrites, &scoped.clips);
+            let written = tree.rewritten(rewrites, clips, &modules.names_of_cells);
             tree = written.ok_or(LARGE_REWRITES)?;
             continue;
         }

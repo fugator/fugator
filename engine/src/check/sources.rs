@@ -10,7 +10,6 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::result::alone;
-use super::timeline::named_as;
 use super::types::{FLOAT, INT, Types};
 use super::{Checked, Checker, Told, Unknown};
 use crate::Finding;
@@ -21,6 +20,7 @@ use crate::read::Tree;
 use crate::scope::resolve_beside;
 use crate::scope::{Declared, Dimensions, Hole, Reader, Role, Scoped, TimelineRead};
 use crate::source::Control;
+use crate::timeline::named_as;
 use crate::{compute, finite, source};
 
 /// What the line of each node has in a declaration that is typed alone: so no other node has its line.

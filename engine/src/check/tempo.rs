@@ -131,10 +131,12 @@ impl<'s, 'a> Following<'s, 'a> {
         let is_apart = |node: usize| matches!(scoped.roles[node], Role::Apart(_));
         let mut unread: HashMap<&str, bool> = HashMap::new();
         let defines =
-            |&&top: &&usize| matches!(tree.head(top), Some("defop" | "defrecord" | "defenum"));
-        for &top in tree.tops().iter().filter(defines) {
-            if let Some(name) = tree.children(top).get(1).and_then(|&name| tree.name(name)) {
-                unread.entry(name).or_insert(is_apart(top));
+            |&node: &usize| matches!(tree.head(node), Some("defop" | "defrecord" | "defenum"));
+        for node in nodes.clone().filter(defines) {
+            if let Some(name) = tree.children(node).get(1).and_then(|&name| tree.name(name)) {
+                // One below the top level is none (DEFOP-01).
+                let is_none = is_apart(node) || tree.parent(node).is_some();
+                unread.entry(name).or_insert(is_none);
             }
         }
         unread.retain(|_, is_one| *is_one);

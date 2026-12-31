@@ -20,7 +20,7 @@ use crate::module::{Marks, Prefix, Unseen};
 use crate::sign::Calls;
 
 pub(crate) use bare::MOST_PARAMETERS;
-pub(crate) use rewrite::{Cells, is_of_a_hold, is_of_a_try};
+pub(crate) use rewrite::{Cells, Clips, is_of_a_hold, is_of_a_try};
 
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -137,6 +137,9 @@ pub struct Tree<'a> {
     depth: usize,
     /// Each `cond` is read as the model does it, also where that breaks a rule ([`Tree::misread`]).
     misreads: bool,
+    /// The `fn` of the clips of a `Timeline`, each written out behind the form that reads its track, with the number of the
+    /// clip (LINE-41): for each such form, once that has been done.
+    clips: HashMap<usize, Vec<(usize, usize)>>,
 }
 
 impl<'a> Tree<'a> {
@@ -230,6 +233,53 @@ impl<'a> Tree<'a> {
         };
         let number = siblings.len();
         siblings.push(id);
+        self.push(open, number, line, from, item)
+    }
+
+    /// Adds the `fn` of the clip of this number beside what stands in the innermost open bracket, a form that reads its
+    /// track.
+    fn add_a_clip(
+        &mut self,
+        open: &[usize],
+        clip: usize,
+        line: u32,
+        from: usize,
+        item: Item<'a>,
+    ) -> usize {
+        let id = self.nodes.len();
+        let reader = *open.last().expect("a form that reads a track");
+        let clips = self.clips.entry(reader).or_default();
+        clips.push((clip, id));
+        let number = self.children(reader).len() + self.clips[&reader].len() - 1;
+        self.push(open, number, line, from, item)
+    }
+
+    /// Adds a node with this item, one of those that stand in the innermost open bracket or the `fn` of the clip of this number
+    /// beside them.
+    fn add_either(
+        &mut self,
+        open: &[usize],
+        clip: Option<usize>,
+        (line, from): (u32, usize),
+        item: Item<'a>,
+    ) -> usize {
+        match clip {
+            Some(clip) => self.add_a_clip(open, clip, line, from, item),
+            None => self.add(open, line, from, item),
+        }
+    }
+
+    /// The node behind all others, with this number in the innermost open bracket.
+    fn push(
+        &mut self,
+        open: &[usize],
+        number: usize,
+        line: u32,
+        from: usize,
+        item: Item<'a>,
+    ) -> usize {
+        let id = self.nodes.len();
+        let parent = open.last().copied();
         self.depth = self.depth.max(open.len() + 1);
         self.nodes.push(Node {
             line,
@@ -314,6 +364,68 @@ impl<'a> Tree<'a> {
             Item::Seq { children, .. } => children,
             Item::Leaf(_) => &[],
         }
+    }
+
+    /// Whether a `fn` of a clip stands beside a form that reads its track.
+    pub(crate) fn has_clips_beside(&self) -> bool {
+        self.clips.values().any(|clips| !clips.is_empty())
+    }
+
+    /// The tree without them.
+    pub(crate) fn without_clips(&self) -> Tree<'a> {
+        self.written_out((), |node, _| {
+            let clips = self.clips(node);
+            clips.map(|_| (write::Part::Reader(node, Vec::new()), ()))
+        })
+    }
+
+    /// The `fn` of the clips of the track that a form reads: the number of each clip and the node of its `fn`, which is none
+    /// of [`Tree::children`] but stands behind them; none before they are written out.
+    pub(crate) fn clips(&self, node: usize) -> Option<&[(usize, usize)]> {
+        self.clips.get(&node).map(Vec::as_slice)
+    }
+
+    /// Whether this stands in the `fn` of a clip beside a form that reads its track.
+    pub(crate) fn is_beside(&self, node: usize) -> bool {
+        let mut around = Some(node);
+        while let Some(node) = around {
+            around = self.parent(node);
+            let clips = around.and_then(|around| self.clips(around));
+            if clips.is_some_and(|clips| clips.iter().any(|&(_, function)| function == node)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// For each node of these copies but the first of each `fn` the node of that one: at one place of the text they are the
+    /// same expression, which several forms run.
+    pub(crate) fn same_as_the_first(&self) -> HashMap<usize, usize> {
+        let mut functions: Vec<usize> = self.clips.values().flatten().map(|of| of.1).collect();
+        functions.sort_unstable();
+        let mut first: HashMap<Range<usize>, usize> = HashMap::new();
+        let mut same = HashMap::new();
+        for function in functions {
+            let of = *first
+                .entry(self.nodes[function].range())
+                .or_insert(function);
+            if of != function {
+                let nodes = function..self.end(function);
+                let pairs = nodes.zip(of..self.end(of));
+                same.extend(
+                    pairs.filter(|&(k, of)| self.nodes[k].range() == self.nodes[of].range()),
+                );
+            }
+        }
+        same
+    }
+
+    /// All that computes in a node and stands in it or beside it: its children and the `fn` of the clips that it runs
+    /// ([`Tree::clips`]).
+    pub(crate) fn inside(&self, node: usize) -> impl Iterator<Item = usize> + '_ {
+        let clips = self.clips(node).unwrap_or_default().iter();
+        let clips = clips.map(|&(_, function)| function);
+        self.children(node).iter().copied().chain(clips)
     }
 
     /// The text of a leaf that is a name.
@@ -409,7 +521,17 @@ impl<'a> Tree<'a> {
     ) -> String {
         let (mut out, mut open) = (String::new(), Vec::new());
         let within = self.nodes.iter().enumerate();
+        let mut behind_a_clip = node;
         for (id, inner) in within.take(self.end(node)).skip(node) {
+            // What is written out beside a form is no part of its text.
+            let around = inner.parent.filter(|_| id > node);
+            let clips = around.and_then(|around| self.clips(around));
+            if clips.is_some_and(|clips| clips.iter().any(|of| of.1 == id)) {
+                behind_a_clip = behind_a_clip.max(self.end(id));
+            }
+            if id < behind_a_clip {
+                continue;
+            }
             while let Some(&(around, bracket)) = open.last()
                 && inner.parent != Some(around)
             {
@@ -435,10 +557,13 @@ impl<'a> Tree<'a> {
     /// The place after the last node in this one: the nodes are numbered in reading order.
     pub(crate) fn end(&self, node: usize) -> usize {
         let mut last = node;
-        while let Some(&next) = self.children(last).last() {
+        loop {
+            let clip = self.clips(last).and_then(|clips| Some(clips.last()?.1));
+            let Some(next) = clip.or_else(|| self.children(last).last().copied()) else {
+                return last + 1;
+            };
             last = next;
         }
-        last + 1
     }
 
     /// The tree of these forms on the top level alone, with some words for others, and with these marks.
@@ -502,10 +627,11 @@ impl<'a> Tree<'a> {
         'a: 'b,
     {
         let mut open = Vec::new();
-        // The nodes still to copy, the next on top; none closes the bracket that is open.
-        let mut todo: Vec<Option<usize>> = tops.iter().rev().copied().map(Some).collect();
+        // The nodes still to copy, the next on top, the `fn` of a clip with its number; none closes the bracket that is open.
+        let mut todo: Vec<Option<(usize, Option<usize>)>> =
+            tops.iter().rev().map(|&top| Some((top, None))).collect();
         while let Some(next) = todo.pop() {
-            let Some(id) = next else {
+            let Some((id, clip)) = next else {
                 open.pop();
                 continue;
             };
@@ -524,13 +650,18 @@ impl<'a> Tree<'a> {
                     )
                 }
             };
-            let new = out.add(&open, old.line, old.from, item);
+            let new = out.add_either(&open, clip, (old.line, old.from), item);
             out.nodes[new].written = old.written;
             out.nodes[new].marks = marks;
             if let Some(children) = children {
                 open.push(new);
                 todo.push(None);
-                todo.extend(children.iter().rev().copied().map(Some));
+                let clips = self.clips(id).map(|clips| clips.iter().rev());
+                if let Some(clips) = clips {
+                    out.clips.insert(new, Vec::new());
+                    todo.extend(clips.map(|&(clip, function)| Some((function, Some(clip)))));
+                }
+                todo.extend(children.iter().rev().map(|&k| Some((k, None))));
             }
         }
     }
@@ -543,13 +674,13 @@ impl<'a> Tree<'a> {
         let mut open = Vec::new();
         // The number on the top level of the sign that a new node is a call of.
         let mut signs = Vec::new();
-        // The nodes still to write, the next on top, or this step of a call; none closes the bracket that is
-        // open.
+        // The nodes still to write, the next on top, or this step of a call, or the `fn` of the clip of this number; none
+        // closes the bracket that is open.
         let tops = self.tops.iter().chain(&self.values).rev();
-        let mut todo: Vec<Option<(usize, Option<usize>)>> =
-            tops.map(|&top| Some((top, None))).collect();
+        type Next = (usize, Option<usize>, Option<usize>);
+        let mut todo: Vec<Option<Next>> = tops.map(|&top| Some((top, None, None))).collect();
         while let Some(next) = todo.pop() {
-            let Some((id, step)) = next else {
+            let Some((id, step, clip)) = next else {
                 open.pop();
                 continue;
             };
@@ -561,20 +692,25 @@ impl<'a> Tree<'a> {
             };
             // The last step stands around the others.
             let step = step.or(with.contains(&id).then(|| children.len().saturating_sub(3)));
-            let parts: Vec<(usize, Option<usize>)> = match step {
-                None => children.iter().map(|&k| (k, None)).collect(),
-                Some(0) => children.iter().take(3).map(|&k| (k, None)).collect(),
+            let whole = |&k: &usize| (k, None, None);
+            let mut parts: Vec<Next> = match step {
+                None => children.iter().map(whole).collect(),
+                Some(0) => children.iter().take(3).map(whole).collect(),
                 Some(k) => vec![
-                    (children[0], None),
-                    (id, Some(k - 1)),
-                    (children[k + 2], None),
+                    whole(&children[0]),
+                    (id, Some(k - 1), None),
+                    whole(&children[k + 2]),
                 ],
             };
             let item = Item::Seq {
                 bracket: *bracket,
                 children: Vec::new(),
             };
-            let new = out.add(&open, old.line, old.from, item);
+            let new = out.add_either(&open, clip, (old.line, old.from), item);
+            if let Some(clips) = self.clips(id) {
+                out.clips.insert(new, Vec::new());
+                parts.extend(clips.iter().map(|&(clip, of)| (of, None, Some(clip))));
+            }
             let known = old.sign.and_then(|top| self.tops.binary_search(&top).ok());
             let sign = step.map_or(known, |step| calls.get(&(id, step)).copied());
             signs.extend(sign.map(|sign| (new, sign)));
@@ -688,10 +824,10 @@ impl<'a> Tree<'a> {
     /// Adds a node of another tree with all that stands in it, on this line or each on its own.
     fn copy(&mut self, from: &Tree<'a>, node: usize, open: &[usize], line: Option<u32>) {
         let mut open = open.to_vec();
-        // The nodes still to copy, the next on top; none closes the bracket that is open.
-        let mut todo = vec![Some(node)];
+        // The nodes still to copy, the next on top, the `fn` of a clip with its number; none closes the bracket that is open.
+        let mut todo = vec![Some((node, None))];
         while let Some(next) = todo.pop() {
-            let Some(id) = next else {
+            let Some((id, clip)) = next else {
                 open.pop();
                 continue;
             };
@@ -707,14 +843,20 @@ impl<'a> Tree<'a> {
                     (item, Some(children))
                 }
             };
-            let new = self.add(&open, line.unwrap_or(old.line), old.from, item);
+            let line = line.unwrap_or(old.line);
+            let new = self.add_either(&open, clip, (line, old.from), item);
             let new_node = &mut self.nodes[new];
             (new_node.written, new_node.marks) = (old.written, old.marks);
             (new_node.sign, new_node.is_a_later_case) = (old.sign, old.is_a_later_case);
             if let Some(children) = children {
                 open.push(new);
                 todo.push(None);
-                todo.extend(children.iter().rev().copied().map(Some));
+                let clips = from.clips(id).map(|clips| clips.iter().rev());
+                if let Some(clips) = clips {
+                    self.clips.insert(new, Vec::new());
+                    todo.extend(clips.map(|&(clip, function)| Some((function, Some(clip)))));
+                }
+                todo.extend(children.iter().rev().map(|&k| Some((k, None))));
             }
         }
     }

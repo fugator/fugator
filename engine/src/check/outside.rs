@@ -214,10 +214,14 @@ impl Checker<'_, '_> {
         let node = entry.node;
         let of = match (&of.declared, of.owner) {
             (_, Owner::Main) => {
-                self.named_of_main
-                    .entry(output)
-                    .or_default()
-                    .push((named, node));
+                match self.sent.get(&output) {
+                    // A clip that sends comes before the islands.
+                    Some(&of) => self.soon(Later::Named { of, named, node }),
+                    None => {
+                        let named_there = self.named_of_main.entry(output).or_default();
+                        named_there.push((named, node));
+                    }
+                }
                 if self.is_open_output(output) {
                     self.at_end.push(Later::NamedInTheEnd {
                         output,

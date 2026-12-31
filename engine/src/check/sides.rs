@@ -144,7 +144,7 @@ impl Checker<'_, '_> {
             match &scoped.roles[node] {
                 Role::Call { .. } | Role::Apply(_) => add(Runner::Call(node)),
                 role if gets_functions(tree, node, role) => {
-                    let parts = tree.children(node).iter().copied();
+                    let parts = tree.inside(node);
                     parts
                         .filter(|&part| self.is_a_function(part))
                         .for_each(|part| add(Runner::Form(part)));

@@ -304,6 +304,20 @@ each tick, so it is computed on several threads, a channel after the other for a
 `Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
 conditions choose; a place that each texel computes for itself, as in `(track t.a (seconds p.uv.x))`, has no kernel.
 
+A clip whose source is a `fn` computes where its track is read (LINE-40, LINE-41). So `src/read.rs` writes the `fn`
+beside each form that reads the track, once for each such form: there its names, its state and its random numbers are
+its own (LINE-54, LINE-55), and all that is looked for in the form is looked for in it, too (`Tree::inside`). What
+stands in the `Timeline` itself is checked and never computed. Findings in a copy are those of the text and are said
+once; who looks at the values or the costs of a tick sees the copies of one `fn` as one (`Tree::same_as_the_first`). In
+each lane only those clips compute that hold there and that no other one covers (LINE-42, LINE-44,
+`src/compute/clips.rs`), and a fade is a `lerp` over what lies below (LINE-48). In a kernel the whole form is a value
+from outside where nothing in it reads what is of a texel or an element, and where nothing in it has state, an id or a
+random number, of which each element has its own (LINE-47, LINE-54): then the kernel is the same in every tick,
+whichever clips hold. Else the bodies of the clips that hold are a part of the kernel, as where an operator of the
+program reads the track or what stands behind `:else` is one of each texel; then one more kernel is made where a clip
+begins, blends or ends. What is checked grows with the clips and the forms that read them, for each form has each `fn`
+beside it: many places that read a track of many clips are better off with one operator that they call.
+
 **Modules and versions.** A block of several modules (`;; ---`) the engine writes as one program: the root and every
 module that `use` reaches (MOD-33), each name that a module defines with the name of its module, so it is the same one
 in two versions. A block of several versions (`;; ===`) is read and checked version by version (ADR-0076), and computed
@@ -815,7 +829,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
 - `hint for a swap` (#1281): one or two `Moved` that bring different values to one name which one expression had in the same
   tick, in two elements of a `for-each` or two calls of an operator. Neither stands further back than the other (SWAP-72);
-- `a clip with a function` (#1327): a `Clip` whose source is a `fn` (LINE-40 to LINE-55);
 - `a score as a value` (#1328): the score of a `Timeline` that a program records, plans and edits, with everything that is
   named after it (SCORE-01 to SCORE-41);
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
@@ -923,7 +936,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU, or of more than 4096 characters where a hole expects it; more steps through the types of a program than 16 777 216 |
 | `names with two definitions in a large program` | something else is wrong beside such names, and the programs in which each of these definitions is the only one of its name have more than 1 048 576 nodes together (TYPE-36); what it finds on the names it says all the same |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
-| `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
+| `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for, and the `fn` of each clip beside each form that reads its track, have 1 048 576 nodes more than the text: a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the seconds of the show, or what is multiplied by them, or what a `prev` gives on its way back to what it looks back at, reach more than 4 194 304 places, where each counts once more for each call that leads into its body (STATE-52, STATE-57), or 16 777 216 names and calls stand behind what they are multiplied by; the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
@@ -1140,7 +1153,7 @@ which matches the head or the role of a node and calls into the file of its part
 | records, enums, what builds a value of one, `with` | `record.rs` | `record.rs` | `record.rs` |
 | `match` and its patterns | `matching.rs` | `matching.rs` | `matching.rs` |
 | `states` and `state-time` | `states.rs` | `states.rs` | `states.rs` |
-| `Timeline`, `track`, `playhead`, `passed?`, and `texture` and `audio` of a track | `timeline.rs` | `timeline.rs` | `timeline.rs` |
+| `Timeline`, `track`, `playhead`, `passed?`, and `texture` and `audio` of a track | `timeline.rs` | `timeline.rs` | `timeline.rs`, `clips.rs` |
 | `xfade`, `retain` | `matching.rs`, `collections.rs` | `matching.rs`, `collections.rs` | `fade.rs`, `retain.rs` |
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |

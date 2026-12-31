@@ -618,13 +618,8 @@ const PLACES: &[(&str, &str, u32)] = &[
         "hel",
         3,
     ),
-    // A score as a value, and a clip that computes.
+    // A score as a value.
     ("(+ 1\n  (count\n    (clips (score []))))", "clips", 3),
-    (
-        "(Timeline t\n  (Track licht\n    (Clip (fn [t] 0.5) 0:02)))\n(track t.licht (seconds 5.0) :else 0.0)",
-        "Clip",
-        3,
-    ),
     // A call with state in a branch, beside another one, and events of which the text does not show whether they
     // are read.
     (

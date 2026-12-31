@@ -4,11 +4,14 @@
 //! The model is not determined at a `Timeline` without a name or below the top level, and at a reader with a hole in
 //! place of the name (box `library`).
 
-use super::{Context, Role, Walk};
+use std::ops::Range;
+
+use super::{Context, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
 use crate::part;
+use crate::read::{Clips, Tree};
 use crate::time::LONG;
-use crate::timeline::{Timeline, Track};
+use crate::timeline::{Clip, Timeline, Track};
 
 /// The kinds of sources that a `Clip` shows (LINE-30).
 const CLIPS: [&str; 3] = ["Image", "Video", "Sound"];
@@ -39,6 +42,11 @@ impl Reader {
         })
     }
 
+    /// Whether it reads a track.
+    pub(crate) fn reads_a_track(self) -> bool {
+        matches!(self, Reader::Track | Reader::Texture | Reader::Audio)
+    }
+
     /// Whether it reads what comes from outside, as from a source, and not only what the `Timeline` says (PURE-49).
     pub(super) fn is_like_a_source(self) -> bool {
         matches!(self, Reader::Texture | Reader::Audio)
@@ -47,6 +55,28 @@ impl Reader {
     /// Whether it holds a place until the next tick.
     pub(crate) fn has_state(self) -> bool {
         matches!(self, Reader::Playhead | Reader::Passed)
+    }
+}
+
+impl Scoped {
+    /// The form that reads a track, where this is the `fn` of a clip that stands beside it (LINE-41).
+    pub(crate) fn reader_beside(&self, tree: &Tree<'_>, function: usize) -> Option<usize> {
+        let reader = tree.parent(function)?;
+        let clips = tree.clips(reader)?;
+        clips.iter().any(|of| of.1 == function).then_some(reader)
+    }
+
+    /// Whether some `fn` of a clip in a `Timeline` holds this node: it computes where its track is read, beside each form
+    /// that reads it, and not where it is written (LINE-41).
+    pub(crate) fn is_of_a_clip(&self) -> impl Fn(usize) -> bool + use<> {
+        let tracks = self.outside.timelines.iter().flat_map(|of| &of.tracks);
+        let functions = tracks.flat_map(Track::functions);
+        let mut inside: Vec<Range<usize>> = functions.map(|(_, of)| of..self.ends[of]).collect();
+        inside.sort_unstable_by_key(|of| of.start);
+        move |node| {
+            let after = inside.partition_point(|of| of.start <= node);
+            after.checked_sub(1).is_some_and(|k| node < inside[k].end)
+        }
     }
 }
 
@@ -67,8 +97,11 @@ pub(crate) struct TimelineRead {
     pub(crate) leave: Option<usize>,
     /// Whether they are those that it takes.
     pub(crate) fits: bool,
-    /// What stands behind the `:else` of a track that a hole may still make one of Clips (FIND-17).
+    /// What stands behind the `:else` of a track of Clips (LINE-45), and whether only a hole may still make it one (FIND-17).
     pub(crate) otherwise: Option<usize>,
+    pub(crate) may_be_of_clips: bool,
+    /// The number of each clip of the track that computes, and its `fn` as it stands beside this form (LINE-41).
+    pub(crate) clips: Vec<(usize, usize)>,
 }
 
 impl Walk<'_, '_> {
@@ -89,12 +122,16 @@ impl Walk<'_, '_> {
         };
         let of = &timelines[timeline];
         let name = of.name.clone();
-        let values = of.tracks.iter().flat_map(|track| &track.keys);
-        let values: Vec<usize> = values.map(|key| key.value).collect();
-        let (faults, twice) = (of.faults.clone(), of.twice.clone());
-        let (is_beyond, computed) = (of.is_beyond, of.computed);
+        let values = of.tracks.iter().flat_map(|track| {
+            let values = track.keys.iter().map(|key| key.value);
+            values.chain(track.functions().map(|(_, function)| function))
+        });
+        let mut values: Vec<usize> = values.collect();
+        values.sort_unstable();
+        let (faults, twice, is_beyond) = (of.faults.clone(), of.twice.clone(), of.is_beyond);
         let clips = of.tracks.iter().flat_map(|track| &track.clips);
-        let sources: Vec<usize> = clips.map(|clip| clip.source).collect();
+        let sources = clips.filter(|clip| !clip.computes);
+        let sources: Vec<usize> = sources.map(|clip| clip.source).collect();
         for fault in faults {
             self.found("E-TIMELINE-01", self.line(fault));
         }
@@ -103,9 +140,6 @@ impl Walk<'_, '_> {
         }
         if is_beyond {
             self.unstated_at(node, LONG);
-        }
-        if let Some(clip) = computed {
-            self.unstated_at(clip, part::COMPUTED_CLIP);
         }
         for source in sources {
             self.source_of_a_clip(source);
@@ -185,12 +219,23 @@ impl Walk<'_, '_> {
             Reader::Playhead => self.options_of_a_playhead(given),
             _ => (has_no_place || given.len() == 1).then(Default::default),
         };
+        let clips = of.filter(|_| by == Reader::Track);
+        let is_of_clips = clips.is_some_and(|of| self.is_of_clips(of));
+        let may_be_of_clips = clips.is_some_and(|of| self.may_be_of_clips(of));
+        // Which of two tracks with one name is meant nothing says, and only that is to be reported (TYPE-36). The model lets the
+        // first one say whether an `:else` belongs there.
+        if clips.is_some() && self.has_a_twin_of_another_kind(&self.tree.text(name.unwrap_or(node)))
+        {
+            self.unstated_at(node, part::FAULT);
+        }
         let otherwise = match *given {
-            [_, word, value] if self.leaf(word) == Some(":else") => of
-                .filter(|&of| by == Reader::Track && self.may_be_of_clips(of))
-                .map(|_| value),
+            [_, word, value] if self.leaf(word) == Some(":else") => {
+                (is_of_clips || may_be_of_clips).then_some(value)
+            }
             _ => None,
         };
+        // LINE-46.
+        let options = options.filter(|_| !is_of_clips || has_no_place);
         let fits = options.is_some() || otherwise.is_some();
         let args: Vec<usize> = match (by, options) {
             // A keyword that stands where a value does is one, which has the wrong type.
@@ -206,6 +251,8 @@ impl Walk<'_, '_> {
             }
         };
         let [run, to, leave] = options.unwrap_or_default();
+        let clips = self.functions_of(node, of.filter(|_| by.reads_a_track() && !given.is_empty()));
+        let functions: Vec<usize> = clips.iter().map(|of| of.1).collect();
         self.out.roles[node] = Role::Reads(TimelineRead {
             by,
             of,
@@ -216,11 +263,36 @@ impl Walk<'_, '_> {
             leave,
             fits,
             otherwise,
+            may_be_of_clips,
+            clips,
         });
         if by.has_state() {
             self.site(node, context);
         }
-        self.children(node, &args, context);
+        self.steps.push(Step::Leave(node));
+        if !functions.is_empty() {
+            self.steps.push(Step::OnTopDone);
+            let functions = functions.into_iter().rev();
+            self.steps
+                .extend(functions.map(|function| Step::Enter(function, context)));
+            self.steps.push(Step::OnTop);
+        }
+        let args = args.into_iter().rev();
+        self.steps.extend(args.map(|arg| Step::Enter(arg, context)));
+    }
+
+    /// The `fn` of each clip of this track, as they stand beside the form that reads it; where they do not yet, that is
+    /// noted.
+    fn functions_of(&mut self, node: usize, of: Option<(usize, usize)>) -> Vec<(usize, usize)> {
+        if let Some(clips) = self.tree.clips(node) {
+            return clips.to_vec();
+        }
+        let track = of.map(|(k, n)| &self.out.outside.timelines[k].tracks[n]);
+        let functions = track.map(|track| (track.node, track.functions().collect::<Vec<_>>()));
+        if let Some((track, functions)) = functions.filter(|of| !of.1.is_empty()) {
+            self.out.clips.insert(node, Clips { track, functions });
+        }
+        Vec::new()
     }
 
     /// What stands behind `:run`, `:to` and `:leave` of a `playhead`; none where it takes something of it not (DEFOP-34).
@@ -237,12 +309,33 @@ impl Walk<'_, '_> {
         Some(options)
     }
 
+    /// Whether this track has Clips and no Keys (LINE-43).
+    fn is_of_clips(&self, (timeline, track): (usize, usize)) -> bool {
+        let track = &self.out.outside.timelines[timeline].tracks[track];
+        track.keys.is_empty() && !track.clips.is_empty()
+    }
+
     /// Whether a hole in this track may become a `Clip`: no `Key` and no `Clip` stands in it yet.
     fn may_be_of_clips(&self, (timeline, track): (usize, usize)) -> bool {
         let track = &self.out.outside.timelines[timeline].tracks[track];
         let entries = &self.tree.children(track.node)[2..];
         let has_a_hole = entries.iter().any(|&entry| self.is_a_hole(entry));
         !track.has_a_key && !track.has_a_clip && has_a_hole
+    }
+
+    /// Whether some of the tracks with this name have an `:else` and others none (LINE-46).
+    fn has_a_twin_of_another_kind(&self, text: &str) -> bool {
+        let Some((name, part)) = text.split_once('.') else {
+            return false;
+        };
+        let timelines = self.out.outside.timelines.iter().enumerate();
+        let mut kinds = timelines
+            .filter(|(_, of)| of.name == name)
+            .flat_map(|(k, of)| (0..of.tracks.len()).map(move |track| (k, track)))
+            .filter(|&(k, track)| self.out.outside.timelines[k].tracks[track].name == part)
+            .map(|of| self.is_of_clips(of) || self.may_be_of_clips(of));
+        let first = kinds.next();
+        kinds.any(|kind| Some(kind) != first)
     }
 
     /// The `Timeline` and the part of it that this form can read under this name (LINE-28).
@@ -288,13 +381,19 @@ impl Walk<'_, '_> {
             || of.is_some() && self.read_by(by, &format!("{name}._")).is_some()
     }
 
-    /// Whether a form reads such a track: `track` one of Keys, `texture` one of pictures and `audio` one of sounds. One that
-    /// holds both is not written as it must be, and that is its only finding (LINE-05, LINE-28).
+    /// Whether a form reads such a track: `track` one of Keys or of clips that all compute (LINE-43), `texture` one of pictures
+    /// and `audio` one of sounds. One that holds both is not written as it must be, and that is its only finding (LINE-05,
+    /// LINE-28).
     fn can_read(&self, by: Reader, track: &Track) -> bool {
         let gives: &[&str] = match by {
             Reader::Texture => &["Image", "Video"],
             Reader::Audio => &["Video", "Sound"],
-            _ => return track.has_a_key || !track.has_a_clip,
+            _ => {
+                let computes = |of: &Clip| of.computes || self.is_a_hole(of.source);
+                return track.has_a_key
+                    || !track.has_a_clip
+                    || track.functions().next().is_some() && track.clips.iter().all(computes);
+            }
         };
         let sources = &self.out.outside.sources;
         (track.has_a_clip || !track.has_a_key)
@@ -303,6 +402,43 @@ impl Walk<'_, '_> {
                 let kind = device.map(|of| of.kind.name);
                 kind.is_none_or(|kind| !CLIPS.contains(&kind) || gives.contains(&kind))
             })
+    }
+
+    /// LINE-53: the `fn` of a clip reads the track in which it stands, also through an operator or another track, whose `fn`
+    /// stand beside the form that reads it.
+    pub(super) fn clips_that_read_their_track(&mut self) {
+        let timelines = &self.out.outside.timelines;
+        let mut found = Vec::new();
+        for of in timelines {
+            for track in of
+                .tracks
+                .iter()
+                .filter(|of| of.functions().next().is_some())
+            {
+                let reads_it = |role: &Role| {
+                    let Role::Reads(reading) = role else {
+                        return false;
+                    };
+                    let of_it = reading.of.filter(|_| reading.by.reads_a_track());
+                    of_it.is_some_and(|(k, n)| {
+                        let (there, read) = (&timelines[k], &timelines[k].tracks[n]);
+                        there.name == of.name && read.name == track.name
+                    })
+                };
+                let on_it = self.out.reaching(|_, role| reads_it(role));
+                for (_, function) in track.functions() {
+                    let mut inside = function..self.out.ends[function];
+                    if inside.any(|k| {
+                        reads_it(&self.out.roles[k]) || self.named_at(k).is_some_and(|of| on_it[of])
+                    }) {
+                        found.push(function);
+                    }
+                }
+            }
+        }
+        for function in found {
+            self.found("E-KAUSAL-01", self.line(function));
+        }
     }
 
     /// What the whole program shows of the Keys: a value that is not free of its surroundings (LINE-08), and one that

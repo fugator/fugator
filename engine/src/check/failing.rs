@@ -455,6 +455,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             {
                 return (Vec::new(), stays); // Nobody needs an expression before the last one of a body (FAIL-04).
             }
+            Role::Fn { .. } if let Some(reader) = scoped.reader_beside(tree, form) => {
+                let more = reach.outward.then_some(Place::Node(reader));
+                return (more.into_iter().collect(), stays);
+            }
             Role::Fn { .. } => {
                 let (calls, others) = self.calls.goes_to(form, &mut Vec::new());
                 let others = others.into_iter().filter(|_| reach.outward);
@@ -683,6 +687,12 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             let runs_others = matches!(role, Role::Call { .. } | Role::Apply(_));
             let runs_others = runs_others || scoped.mixes(tree, node);
             leads.add(node, self.groups_at(node));
+            // What computes there for it (LINE-41).
+            if let Role::Reads(reading) = role {
+                for &(_, function) in &reading.clips {
+                    leads.add(node, vec![vec![vec![function]]]);
+                }
+            }
             if !is_of_the_language || runs_others {
                 for &arg in &tree.children(node)[1..] {
                     leads.add(node, self.run_by(arg));

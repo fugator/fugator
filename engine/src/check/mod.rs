@@ -1095,7 +1095,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 scale,
             } => [*picture, *strength].into_iter().chain(*scale).collect(),
             Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
-            Role::Reads(reading) => reading.args.clone(),
+            Role::Reads(reading) => {
+                let functions = reading.clips.iter().map(|of| of.1);
+                reading.args.iter().copied().chain(functions).collect()
+            }
             // First its keys, and then its values.
             Role::Map(items) => {
                 let of = |side: usize| items.iter().copied().skip(side).step_by(2);

@@ -245,7 +245,7 @@ impl<'v> Origins<'v> {
                     Some("port" | "stored" | "ok?" | "ready?" | "age" | "position") => {
                         return Depends::OnAll;
                     }
-                    _ => todo.extend(tree.children(node)),
+                    _ => todo.extend(tree.inside(node)),
                 }
                 continue;
             }

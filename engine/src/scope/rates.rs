@@ -21,6 +21,7 @@ use super::small::Small;
 use super::{Defop, Hole, Role};
 use crate::check::Side;
 use crate::part;
+use crate::read::Tree;
 use crate::time::Moment;
 
 /// The box of the model where only an instance knows whether something runs in every tick.
@@ -141,7 +142,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 starts[start] = true;
             }
             let head = tree.head(node);
-            for (k, &child) in tree.children(node).iter().enumerate() {
+            for (k, child) in tree.inside(node).enumerate() {
                 starts[child] |= starts[node];
                 functions[child] = functions[node];
                 around[child] = match head {
@@ -216,9 +217,8 @@ impl<'x, 'a> Program<'x, 'a> {
         if items[0] == place {
             return Some((holder, true));
         }
-        self.small
-            .runs_a_function(holder)
-            .then_some((holder, false))
+        let runs_it = self.small.runs_a_function(holder) || self.small.runs_a_clip(holder);
+        runs_it.then_some((holder, false))
     }
 
     /// Where each function computes: where it is called.
@@ -467,7 +467,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 rates.give(children.get(1).copied().unwrap_or(node), inside);
                 inside
             });
-            for (k, &child) in children.iter().enumerate() {
+            for (k, child) in tree.inside(node).enumerate() {
                 (deciding[child], renewing[child]) = (deciding[node], renewing[node]);
                 entering[child] = entering[node];
                 if let Some(inside) = inside.filter(|_| is_inside(k)) {
@@ -707,7 +707,7 @@ impl<'x, 'a> Program<'x, 'a> {
 
     /// Gives a parameter of a function, the one with this number, the rates of what the calls of it pass there.
     /// Where the form over a collection does not say which argument that is, the parameter gets those of all, more than it
-    /// must.
+    /// must, and so does that of a clip from the form that reads its track.
     fn arguments(
         &self,
         function: usize,
@@ -746,9 +746,8 @@ impl<'x, 'a> Program<'x, 'a> {
                     rates.give(arg, to);
                 }
             } else if !is_at_the_head {
-                rates
-                    .ways
-                    .extend(arguments.iter().map(|&arg| (arg, to, true)));
+                let all = tree.inside(call).skip(1);
+                rates.ways.extend(all.map(|arg| (arg, to, true)));
             } else {
                 let given = match defop {
                     Some(defop) => self.argument_of(call, defop, index),
@@ -827,6 +826,32 @@ pub(crate) struct EveryTick {
     pub(crate) misread: Option<usize>,
     /// Too many ways lead to a function to say it of all.
     pub(crate) is_large: bool,
+    /// What has a hint in the `fn` of a clip: by its line and its text the place where it is written.
+    of_clips: HashMap<(u32, String), usize>,
+}
+
+impl EveryTick {
+    /// Whether this place in the `fn` of a clip has its hint already: it stands beside each form that reads the track, and what
+    /// it costs is said at its line once (LINE-41). The model says it once, too, of two such places in a line that have the
+    /// same text.
+    fn is_told_of_a_clip(&mut self, tree: &Tree<'_>, node: usize) -> bool {
+        if !tree.is_beside(node) {
+            return false;
+        }
+        let of = &tree.nodes()[node];
+        match self.of_clips.entry((of.line, tree.text(node))) {
+            Entry::Vacant(entry) => {
+                entry.insert(of.range().start);
+                false
+            }
+            Entry::Occupied(told) => {
+                if *told.get() != of.range().start {
+                    self.misread.get_or_insert(node);
+                }
+                true
+            }
+        }
+    }
 }
 
 /// The functions that nothing calls, each with the holes outside of it that may call it, and for each of these the
@@ -852,7 +877,9 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
         return found;
     }
     let program = Program::new(small, Side::Cpu);
-    let costly = nodes.clone().filter(|&node| program.is_costly(node));
+    let is_of_a_clip = out.is_of_a_clip();
+    let costly = nodes.clone();
+    let costly = costly.filter(|&node| program.is_costly(node) && !is_of_a_clip(node));
     let mut costly: Vec<usize> = costly.collect();
     if costly.is_empty() || !nodes.any(|node| ticks(small, node) && !program.starts[node]) {
         return found;
@@ -956,8 +983,10 @@ fn every_tick_on(
         match is_sure {
             _ if differs => _ = found.misread.get_or_insert(node),
             true => {
-                found.lines.push(tree.nodes()[node].line);
                 told.insert(node);
+                if !found.is_told_of_a_clip(tree, node) {
+                    found.lines.push(tree.nodes()[node].line);
+                }
             }
             false => found.open.push((node, RATES)),
         }
