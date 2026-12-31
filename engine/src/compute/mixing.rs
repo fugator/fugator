@@ -460,11 +460,11 @@ pub(crate) struct ToMix<'v> {
     pub(crate) share: f32,
 }
 
-/// Mixes each of these outside of any tick of the program.
+/// Mixes each of these outside of any tick of the program. None where the `lerp` of the program gives no value.
 pub(crate) fn mixed_alone(
     (tree, scoped, typed): (&Tree<'_>, &Scoped, &Typed),
     all: &[ToMix<'_>],
-) -> Result<Vec<Value>, &'static str> {
+) -> Result<Vec<Option<Value>>, &'static str> {
     let active = vec![true];
     let parts = |to_mix: &ToMix<'_>| {
         let [a, b] = to_mix
@@ -473,7 +473,7 @@ pub(crate) fn mixed_alone(
         let share = Column::new(Data::Float(vec![to_mix.share].into()), active.clone());
         (a, b, share)
     };
-    let mut out = vec![Value::Unit; all.len()];
+    let mut out = vec![None; all.len()];
     let mut with_a_method = Vec::new();
     for (k, to_mix) in all.iter().enumerate() {
         if let Some(mixer) = Mixer::of(scoped, to_mix.of) {
@@ -482,7 +482,7 @@ pub(crate) fn mixed_alone(
         }
         let (a, b, share) = parts(to_mix);
         let mixed = Way::Library.mixed([&a.data, &b.data], &share, &mut std::iter::empty())?;
-        out[k] = Column::new(mixed, active.clone()).value(0);
+        out[k] = Some(Column::new(mixed, active.clone()).value(0));
     }
     if with_a_method.is_empty() {
         return Ok(out);
@@ -490,7 +490,7 @@ pub(crate) fn mixed_alone(
     let post = &mut Post::new(tree, scoped, 0)?;
     let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
     let mut walk = Walk::new(tree, scoped, typed, &mut cells, &mut turn);
-    for (k, mixer) in with_a_method {
+    'mixes: for (k, mixer) in with_a_method {
         let (a, b, share) = parts(&all[k]);
         let first = Portion {
             value: a,
@@ -506,14 +506,13 @@ pub(crate) fn mixed_alone(
             && !needed.is_empty()
         {
             walk.compute_these(needed.clone())?;
-            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1016).
             if !walk.are_there(&needed) {
-                return Err(FAULT);
+                continue 'mixes;
             }
             walk.advance_the_mixing(at)?;
         }
         let mixed = walk.all_mixed(at).ok_or(FAULT)?;
-        out[k] = Column::new(mixed, active.clone()).value(0);
+        out[k] = Some(Column::new(mixed, active.clone()).value(0));
     }
     Ok(out)
 }
