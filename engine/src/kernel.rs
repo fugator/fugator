@@ -976,6 +976,8 @@ pub trait Device: Send {
 pub struct Timed {
     pub number: u64,
     pub took: Duration,
+    /// Whether that is its part of work that several numbers share, and so an estimate.
+    pub is_a_part: bool,
 }
 
 /// How long the CPU has waited for a device since its beginning, and how many bytes went there and came back.

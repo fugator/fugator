@@ -68,12 +68,17 @@ fn a_gpu_says_what_it_computes_for_what() {
             "{light:?} {heavy:?} {all:?}"
         );
         // The picture comes of one pass, which two expressions share, each by its steps.
-        let [whole, inside] = ["(* 0.5 (mix dots heavy 0.5))", "(mix dots heavy 0.5)"]
-            .map(|at| of(&costs, at).own.gpu);
+        let [whole, inside] =
+            ["(* 0.5 (mix dots heavy 0.5))", "(mix dots heavy 0.5)"].map(|at| of(&costs, at).own);
         assert!(
-            whole > Duration::ZERO && inside > whole,
+            whole.gpu > Duration::ZERO && inside.gpu > whole.gpu,
             "{whole:?} {inside:?}"
         );
+        assert!(
+            whole.is_an_estimate && inside.is_an_estimate,
+            "{whole:?} {inside:?}"
+        );
+        assert!(!rasters[1].whole.is_an_estimate, "{:?}", rasters[1]);
         // The definition has the time of all its calls, and each call its own.
         let calls = ["(wave p.uv.x)", "(wave (wave (wave (+ t p.uv.y))))"]
             .map(|call| of(&costs, call).whole.gpu);
