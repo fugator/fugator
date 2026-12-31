@@ -369,6 +369,8 @@ impl Walk<'_, '_, '_> {
             && self.cells.ran()
             && now >= ahead.from
             && !self.turn.samples
+            // Whoever looks wants to see what each expression gives by itself.
+            && !self.is_walked_for_a_look()
             // To make a way asks for all that the program reads, also in a branch that no tick has taken since.
             && !self.turn.post.book.is_read()
             // Else the ticks have not one length.
@@ -478,6 +480,7 @@ impl Walk<'_, '_, '_> {
         #[cfg(test)]
         tests::note(1);
         let data = ahead.of.way.given()[number].made.data(&ahead.row);
+        self.is_computed_in_one_go((instance, node));
         Some(Rc::new(Column::new(data, vec![true])))
     }
 

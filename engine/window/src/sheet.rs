@@ -4,6 +4,7 @@
 //! a pin, and lets it go over an input; that changes the text (`written`), and so does what one moves in an open score.
 
 mod list;
+mod looks;
 mod score;
 mod wire;
 mod written;
@@ -72,6 +73,8 @@ const THROUGH: &str =
     "a node goes neither into a wire that leads through an edge nor into one of a prev";
 
 /// What the button for it does.
+const VALUES: &str =
+    "beside each node what it gives just now; rest the mouse on a node to see more of it";
 const SNAPS: &str = "what one moves in a score snaps to what stands beside it: markers, loops, Keys, Clips, \
     a playhead that stands still; Shift does the other one of the two";
 
@@ -129,6 +132,8 @@ pub struct Sheet {
     spans: Option<Spans>,
     /// Whether parts go past what stands beside them, and snap to it only with Shift.
     is_loose: bool,
+    /// Whether the nodes do not say what they give.
+    hides_values: bool,
     /// The playheads that stand still.
     still: Vec<Head>,
     /// The part that the last gesture has put in, by the node before that gesture.
@@ -269,6 +274,8 @@ enum Asked {
     Gone,
     /// Parts of a score are to snap, or no longer.
     Snap,
+    /// The nodes are to say what they give, or no longer.
+    Values,
 }
 
 /// The node that a gesture has put into the text. What a wire comes from can get its first name with this gesture, too. A
@@ -679,6 +686,11 @@ impl Sheet {
     /// Nobody sees it, as long as it is not shown again.
     pub fn hides(&mut self) {
         self.place = None;
+    }
+
+    /// Whether one sees in it what the expressions of the program give.
+    pub fn watches(&self) -> bool {
+        self.place.is_some() && !self.hides_values
     }
 
     /// Where it stands in the window; none where it is not seen.
@@ -1152,6 +1164,12 @@ impl Sheet {
                 if !self.before.is_empty() && ui.small_button("undo").clicked() {
                     asked = Some(Asked::Before);
                 }
+                if drawn.is_some() {
+                    let values = egui::Button::selectable(!self.hides_values, "values").small();
+                    if ui.add(values).on_hover_text(VALUES).clicked() {
+                        asked = Some(Asked::Values);
+                    }
+                }
                 if drawn.is_some_and(score::is_open) {
                     let snap = egui::Button::selectable(!self.is_loose, "snap").small();
                     let snap = ui.add(snap).on_hover_text(SNAPS);
@@ -1462,6 +1480,15 @@ impl Sheet {
                 &self.seen,
             );
             marks.iter().for_each(|mark| brush.draw(mark, None));
+            if !self.hides_values {
+                let layout = layout.unwrap_or(&drawn.layout.seen);
+                looks::draws(drawn, layout, &self.seen.values, &brush);
+                let is_free = self.held.is_none() && self.drags.is_none() && self.list.is_none();
+                let over = hand.hover_pos().filter(|_| is_free);
+                if let Some(node) = over.and_then(|at| drawn.at(on_the_sheet(view, at))) {
+                    looks::says_more(drawn, (node, &self.seen.values), &brush, ui);
+                }
+            }
         }
         let parts = (self.slides.as_ref(), self.part);
         score::draws(drawn, parts, heads, &brush);
@@ -1503,6 +1530,7 @@ impl Sheet {
             Some(Asked::ByItself) => self.puts(Places::default(), None),
             Some(Asked::Before) => self.takes_back(),
             Some(Asked::Snap) => self.is_loose = !self.is_loose,
+            Some(Asked::Values) => self.hides_values = !self.hides_values,
             Some(Asked::Gone) => {
                 self.takes_out();
                 ui.ctx().request_repaint();

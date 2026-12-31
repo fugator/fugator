@@ -597,6 +597,11 @@ impl Desk {
         self.picture = latest.sees.map(Into::into);
     }
 
+    /// Whether one sees what the expressions of the program give, so that the engine is to say it.
+    pub fn watches(&self) -> bool {
+        !self.is_alone && self.sheet.watches()
+    }
+
     /// The output for the picture shows this, which need not be from the last tick.
     pub fn shows(&mut self, picture: &Picture) {
         self.picture = Some(picture.size().into());
