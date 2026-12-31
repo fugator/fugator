@@ -153,6 +153,8 @@ HEAD_PARTS.append(with_sources)
 
 ![[NR-222]]
 
+![[SRC-36]]
+
 ![[SRC-06]]
 
 ![[SRC-07]]
@@ -160,6 +162,8 @@ HEAD_PARTS.append(with_sources)
 ![[SRC-26]]
 
 ![[SRC-27]]
+
+![[SRC-37]]
 
 ## Was die Show an einen Eingang schickt
 
