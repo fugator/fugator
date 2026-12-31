@@ -889,7 +889,8 @@ impl<'a> Walk<'_, 'a> {
                 let declared = match (is_used, fits[k]) {
                     (true, _) => Some(self.type_of_a_port(entry)),
                     (false, true) => self.type_of_an_idle_port(entry),
-                    (false, false) => self.type_of_an_unread_port(entry),
+                    // It has a finding, or is a lamp that nobody lights.
+                    (false, false) => None,
                 };
                 let Some(declared) = declared else {
                     continue;

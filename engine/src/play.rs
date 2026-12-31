@@ -576,7 +576,6 @@ pub fn play_in_blocks(program: &Program<'_>, blocks: Blocks, host: &mut dyn Host
 fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
     let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
-    let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
     let mut load = |text: String, after: After<'_, '_>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
@@ -609,7 +608,7 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
             program: Program { text, size },
             faces: Some(&faces),
         };
-        let version = crate::version(given, &read, program, Some(&mut names));
+        let version = crate::version(given, &read, program, true);
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
@@ -804,7 +803,7 @@ impl Comes<'_> {
         let version = program
             .as_ref()
             .ok()
-            .and_then(|program| crate::version(given, &read, program, None).ok());
+            .and_then(|program| crate::version(given, &read, program, false).ok());
         if let Some(version) = &version {
             self.sources_of(version, hears);
         }

@@ -646,7 +646,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Err(NO_KERNEL);
         }
-        self.walk.turn.carries(goal)?;
         let held = self.given((body, value));
         let held = self.with_times_in_words(&held)?;
         if !held.can_be_given() {

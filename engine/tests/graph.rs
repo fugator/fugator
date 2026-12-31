@@ -788,6 +788,32 @@ fn what_one_holds_goes_alone() {
     });
 }
 
+/// What the places say of a region hangs on nothing outside it: where someone first puts a node in it somewhere, they say
+/// the same wherever the region lies on the sheet.
+#[test]
+fn the_places_in_a_region_say_nothing_of_where_it_lies() {
+    let text =
+        "(let [a (f now) c (for-each [x a] (let [d (g x) e (h (k d) x)] e))] (output main c))";
+    let graph = of_text(text).expect("a text");
+    let [outside, inside] = ["a", "d"].map(|name| named(&graph, name));
+    let region = graph.nodes[inside].parent.expect("a region");
+    let after = |(x, y)| {
+        let (places, layout) = put(&graph, &Places::default(), outside, Point { x, y });
+        let (places, _) = put(&graph, &places, inside, Point { x: 40.0, y: 60.0 });
+        let lines = places.text();
+        let lines = lines.lines().filter(|line| line.contains(" > "));
+        let of_it: Vec<String> = lines.map(String::from).collect();
+        (layout.boxes[region], of_it)
+    };
+    let (first, places) = after((10.0, 10.0));
+    assert!(places.len() > 2, "{places:?}");
+    for by in [(-400.0, 0.0), (0.0, -300.0)] {
+        let (lies, others) = after(by);
+        assert!((lies.x - first.x).abs().max((lies.y - first.y).abs()) > 100.0);
+        assert_eq!(others, places, "{by:?}");
+    }
+}
+
 /// The text changes around nodes that someone has put somewhere: they stay, and so does everything of their region
 /// that lies on nothing new (ADR-0158 sentence 3).
 #[test]
