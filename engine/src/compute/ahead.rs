@@ -40,6 +40,8 @@ const FOR_LONG: u64 = 8;
 /// whether something has takes the walk about as long. And how many for all of them together.
 const MOST_ANEW: u64 = 1 << 11;
 const MOST_ANEW_IN_ALL: u64 = 1 << 14;
+/// After how many more steps it looks whether there are too many already.
+const STEPS_BETWEEN_LOOKS: u64 = 1 << 8;
 
 /// How many nodes a tick writes out at most in the bodies of elements, and how many more for each node of the program. The
 /// walk goes through such a body once for all elements, but to write it out takes about a microsecond for each node of
@@ -90,8 +92,10 @@ pub(super) struct Beside {
     of_the_time: Arc<BTreeSet<usize>>,
     /// Whether it leaves all loops to it.
     without_loops: bool,
-    /// Of what may stand, or moves, and has begun how many steps a tick made before it, and how many of them in what moves.
+    /// Of what may stand, or moves, and has begun how many steps a tick made before it, and how many of them in what moves;
+    /// and at which step it has looked at them last.
     begun: BTreeMap<At, (u64, u64)>,
+    looked_at: u64,
     /// How many of the steps so far lie in what moves, and how many in what may stand.
     moves: u64,
     anew: u64,
@@ -330,6 +334,34 @@ impl Builder<'_, '_, '_, '_> {
             true => Err(NO_KERNEL),
             false => Ok(()),
         }
+    }
+
+    /// Whether one of these, which wait for one another, may stand and has made too many steps already: its end would say so,
+    /// but only once all of it was written out, and that takes room and time from others. It is the last one of them then.
+    pub(super) fn has_too_many_anew(&mut self, todo: &mut Vec<At>) -> bool {
+        let steps = self.made;
+        let stays = &self.walk.typed.stays.of;
+        let beside = self.fed.as_mut().and_then(|fed| fed.beside.as_mut());
+        let Some(beside) = beside.filter(|of| of.looked_at.abs_diff(steps) >= STEPS_BETWEEN_LOOKS)
+        else {
+            return false;
+        };
+        beside.looked_at = steps;
+        // The steps of what moves count as such only once that has ended.
+        let moves = |at: &At| stays.get(at.1) == Some(&Stay::Moves);
+        let moving = beside.begun.iter().filter(|(at, _)| moves(at));
+        let last = moving.map(|(_, &(from, _))| from).max();
+        let has_too_many = |at: &At| {
+            let Some(&(from, moved)) = beside.begun.get(at).filter(|_| !moves(at)) else {
+                return false;
+            };
+            let of_it = beside.moves.saturating_sub(moved);
+            let anew = steps.saturating_sub(from.saturating_add(of_it));
+            anew > MOST_ANEW && last.is_none_or(|last| last < from)
+        };
+        let which = todo.iter().rposition(has_too_many);
+        todo.truncate(which.map_or(todo.len(), |k| k + 1));
+        which.is_some()
     }
 
     /// So many bodies with this code come next, one for each element of a list that this node goes over.
@@ -1099,6 +1131,9 @@ impl Builder<'_, '_, '_, '_> {
             let (from, made) = (self.steps.len(), self.made);
             let beside = self.of_the_tick();
             beside.had_one = beside.tried.had_one.contains(&node);
+            // What has failed before has begun more than it has ended.
+            beside.begun.clear();
+            let before = (beside.written, beside.moves, beside.anew);
             let written = beside.written;
             let walked = self.walk_through((0, node));
             if walked.is_err() && self.is_full() {
@@ -1123,7 +1158,7 @@ impl Builder<'_, '_, '_, '_> {
                 self.made = made;
                 let beside = self.of_the_tick();
                 beside.tried.in_vain += beside.written - written;
-                beside.written = written;
+                (beside.written, beside.moves, beside.anew) = before;
                 for node in self.what_fails(node, walked.err()) {
                     self.leave_to_the_walk(node);
                     more.push(node);
@@ -1476,6 +1511,24 @@ mod tests {
             (
                 format!("(defop large [(x Float)] -> Float (+{}))", products(700)),
                 format!("[{}]", many(300, " (str (large (+ x K.5))) (str (+ n K))")),
+            ),
+            // What may stand and has far more steps than a tick computes anew for that, for each element of a list.
+            (
+                String::new(),
+                format!(
+                    "(let [l [{}]{}{}] (+ 0.0{}{}))",
+                    many(50, " (* x K.0)"),
+                    many(
+                        12,
+                        &format!(
+                            " vK (sum (for-each [e l] (+ e{})))",
+                            products(200).replace('x', "e")
+                        )
+                    ),
+                    many(100, &format!(" gK (+ K.0{})", products(40))),
+                    many(12, " vK"),
+                    many(100, " gK")
+                ),
             ),
             // The bodies of functions count where these are called.
             (

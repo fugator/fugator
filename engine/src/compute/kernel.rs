@@ -1352,6 +1352,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             self.node = Some((at.0, at.1.checked_sub(nodes).unwrap_or(at.1)));
             self.times = self.bodies[at.0].times;
             self.begins_in_a_tick(at);
+            if self.has_too_many_anew(todo) {
+                return Err(NO_KERNEL);
+            }
             let mut before = self.before(at);
             self.more_parts(1 + before.len())?;
             before.retain(|&at| self.held(at).is_none());

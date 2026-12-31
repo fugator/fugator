@@ -595,17 +595,16 @@ kind. Where something is different, the walk computes the tick, and after a few 
 one later than a short one. A longer list takes longer to make, all of it in one tick: about ten times as long as a
 tick of the walk. A program that is larger than one list has one all the same: it holds as many expressions as it has
 room for, or parts of a large one, and the walk computes the others. To find out which takes a few tries that together
-look at a bounded number of parts, some tenths of a second at most.
+look at a bounded number of parts: some tenths of a second, and about one second where every bound is reached.
 
-So bodies of elements, which the walk goes through once for all of them, are part of the list only as far
-as all that is written out for them, with the operators that they call, stays in bounds of the size of the program, and
-as little is written out in vain; the elements of a list in the elements of another are mostly the walk's. Where a body
-has none, or a number that is not finite would go to a cell, the engine
-tries again later, after more and more ticks. These steps do not count for the limits of a tick; the list has limits
-of its own, also for the rounds of its loops, and what goes beyond them the walk computes. Both ways give the same
-bits, and `Blocks::ahead` in `src/kernel.rs` turns it off, so that the two can be compared. The ticks that a start
-computes once more ("What goes on after a restart") go by the walk alone: to make such a list asks for more than they
-asked for then.
+As a longer list takes longer to make, bodies of elements, which the walk goes through once for all of them, are part of
+it only as far as all that is written out for them, with the operators that they call, stays in bounds of the size of
+the program, and as little is written out in vain; the elements of a list in the elements of another are mostly the
+walk's. Where a body has none, or a number that is not finite would go to a cell, the engine tries again later, after
+more and more ticks. These steps do not count for the limits of a tick; the list has limits of its own, also for the
+rounds of its loops, and what goes beyond them the walk computes. Both ways give the same bits, and `Blocks::ahead` in
+`src/kernel.rs` turns it off, so that the two can be compared. The ticks that a start computes once more ("What goes on
+after a restart") go by the walk alone: to make such a list asks for more than they asked for then.
 
 **Little beside the arithmetic.** Under few lanes most of the time of the walk goes into what lies around a value, not into
 the value. A literal it reads from the text once. A name, a cell and an argument give their column on without a copy, and
