@@ -9,7 +9,7 @@ use super::body::{Body, Part, Spot};
 use super::content::{Into as Leads, stands_in};
 use super::fleeting::{Lying, Of};
 use super::guide::{NONE, What, Where};
-use super::hints::{Into, Start};
+use super::hints::{By, Into, Start};
 use super::pools::{Cell, In};
 use super::{Key, NEW, NO_CALL, OLD, Pair, Side, Swap, Whose, active, guide};
 use crate::column::{Column, Counts, Data};
@@ -111,21 +111,13 @@ pub(super) struct Cells {
     /// all lanes.
     handed: HashMap<Key, bool>,
     /// Where something was brought to, and from which cell in each lane.
-    brought: HashMap<Key, Vec<Option<Brought>>>,
+    brought: HashMap<Key, Vec<Option<At>>>,
 }
 
 /// What says which of the cells counts that a swap brings to one: the greater one, first the one that was computed last
 /// (SWAP-67), and of those of one tick the one for which a hint names just this place, then the one whose expression stands
 /// last in the old version (SWAP-72).
 type Rank = (u64, bool, usize);
-
-/// A cell of the old version that was brought to one of the new version.
-#[derive(Clone, Copy, Debug)]
-struct Brought {
-    cell: At,
-    /// Whether it goes there before it goes to any other one.
-    is_first: bool,
-}
 
 /// Up to so many steps the values are compared that two cells bring to one, and up to so many for each texel where they are
 /// rasters: more than one of any type takes.
@@ -879,7 +871,8 @@ impl<'v> Swap<'v, '_> {
             let names = crossed[side]
                 .iter()
                 .map(|&(_, defop)| match hints.goes_by(side, defop) {
-                    Some(new) => name(NEW, new),
+                    Some(By::New(new)) => name(NEW, new),
+                    Some(By::Sign(sign)) => sign.to_string().into(),
                     None => name(side, defop),
                 });
             names.collect::<Vec<_>>()
@@ -1147,7 +1140,7 @@ impl<'v> Swap<'v, '_> {
         let led = std::mem::take(&mut self.guides.cells.led);
         for of in &led {
             let goes_on = match of.to.first() {
-                Some(&first) => self.brings((of.lying, of.cell), first, true)?,
+                Some(&first) => self.brings((of.lying, of.cell), first)?,
                 None => false,
             };
             if goes_on || self.looks {
@@ -1166,7 +1159,7 @@ impl<'v> Swap<'v, '_> {
         }
         for of in &led {
             for &there in of.to.iter().skip(1) {
-                self.brings((of.lying, of.cell), there, false)?;
+                self.brings((of.lying, of.cell), there)?;
             }
         }
         Ok(())
@@ -1176,25 +1169,20 @@ impl<'v> Swap<'v, '_> {
     pub(super) fn brings_the_inputs(&mut self) -> Result<(), &'static str> {
         let inputs = std::mem::take(&mut self.guides.cells.inputs);
         for input in &inputs {
-            self.brings_to(input, false)?;
+            self.brings_to(input)?;
         }
         Ok(())
     }
 
-    /// Brings what this cell of the old version holds to that one of the new version; `is_first` where that is the one that it
-    /// is, and no other one that holds the same value (SWAP-51).
-    fn brings(
-        &mut self,
-        (lying, cell): (Lying, Kept),
-        to: At,
-        is_first: bool,
-    ) -> Result<bool, &'static str> {
+    /// Brings what this cell of the old version holds to that one of the new version: the one that it is, or one that holds the
+    /// same value (SWAP-51).
+    fn brings(&mut self, (lying, cell): (Lying, Kept), to: At) -> Result<bool, &'static str> {
         let loops = self.loops_from_outside(lying.instance);
         let node = to.1.stands_at(self.versions[NEW].side);
         // The elements that no hint names come together in one that a hint names.
         if self.loops_there((to.0, node)) < loops.len() {
             let input = self.goes_from((lying, cell), to, lying.instance)?;
-            return input.map_or(Ok(true), |(input, _)| self.brings_to(&input, is_first));
+            return input.map_or(Ok(true), |(input, _)| self.brings_to(&input));
         }
         let input = Input {
             lying,
@@ -1203,7 +1191,7 @@ impl<'v> Swap<'v, '_> {
             loops,
             lanes: None,
         };
-        self.brings_to(&input, is_first)
+        self.brings_to(&input)
     }
 
     /// The expression whose value this cell of the old version holds, or where it lies if it holds that of none.
@@ -1225,16 +1213,16 @@ impl<'v> Swap<'v, '_> {
     }
 
     /// How much this cell counts among those that go to that one, computed in this tick.
-    fn rank(&mut self, of: Brought, tick: Option<u64>, to: At) -> Result<Rank, &'static str> {
-        let stands_at = self.stands_at(of.cell.1);
-        let is_its_own = self.own_place(of.cell)? == Some(to);
+    fn rank(&mut self, of: At, tick: Option<u64>, to: At) -> Result<Rank, &'static str> {
+        let stands_at = self.stands_at(of.1);
+        let is_its_own = self.own_place(of)? == Some(to);
         // A value is there, so there is a tick that has computed it.
         Ok((tick.ok_or(FAULT)?, is_its_own, stands_at))
     }
 
     /// Brings what a cell holds to another one. Of several that go to one, only the one with the greatest [`Rank`] stays in
     /// each lane.
-    fn brings_to(&mut self, input: &Input, is_first: bool) -> Result<bool, &'static str> {
+    fn brings_to(&mut self, input: &Input) -> Result<bool, &'static str> {
         let &Input {
             lying,
             cell,
@@ -1257,18 +1245,14 @@ impl<'v> Swap<'v, '_> {
             return Ok(false);
         };
         let calls = [lying.calls, calls];
-        let mut pair = Pair::of_a_cell(
+        let pair = Pair::of_a_cell(
             [lying.instance, instance],
             calls,
             [lying.there, is_in_a_loop],
         );
-        pair.varied = self.are_varied(calls);
         let from = (lying.instance, cell.node(sides[OLD]));
         let to = (instance, there.node(sides[NEW]));
-        let mine = Brought {
-            cell: (lying.calls, cell),
-            is_first,
-        };
+        let mine = (lying.calls, cell);
         let mut before = self.to.only_at(to);
         let mut held = match lanes {
             Some(_) if lying.there || is_in_a_loop => return Err(HINTS),
@@ -1297,10 +1281,6 @@ impl<'v> Swap<'v, '_> {
             counts[lane] = match ranks[0].cmp(&ranks[1]) {
                 // Of two of one expression no sentence says which one it is.
                 Ordering::Equal => return Err(HINTS),
-                // The model goes by that first.
-                order if is_first != theirs.is_first && order.is_gt() != is_first => {
-                    return Err(FAULT);
-                }
                 order => order.is_gt(),
             };
         }

@@ -25,7 +25,7 @@ pub(super) struct Written {
     /// The bodies that the text writes (GPU-05).
     pub(super) bodies: Vec<usize>,
     /// The calls that are lifted over a raster.
-    lifted: Vec<usize>,
+    pub(super) lifted: Vec<usize>,
 }
 
 impl Written {
@@ -86,6 +86,11 @@ pub(super) struct Places<'t, 'a> {
 }
 
 impl Places<'_, '_> {
+    /// Whether nothing in the program computes on the GPU.
+    pub(super) fn is_all_on_the_cpu(&self) -> bool {
+        self.bodies.is_empty() && self.written.bodies.is_empty() && self.written.lifted.is_empty()
+    }
+
     pub(super) fn is_there(&self, node: usize) -> bool {
         self.there.get(node) == Some(&true)
     }
@@ -411,7 +416,7 @@ impl Checker<'_, '_> {
                     self.report(MISFIT, self.line(call));
                 }
             } else if !is_used_on_top && !on_top.is_empty() && self.is_on_the_gpu_at(&uses) {
-                // The use fits there (GPU-79), and the model does not know in time that it stands there (#1016).
+                // The use fits there (GPU-79), and the model does not know in time that it stands there (#1332).
                 self.unstated.get_or_insert(FAULT);
             } else if !on_top.is_empty() {
                 let (line, code) = match code {
@@ -420,7 +425,7 @@ impl Checker<'_, '_> {
                 };
                 self.report(code, line);
             } else if is_used_on_top {
-                // The use is wrong (GPU-82), but the model asks only where the place is that fixed its type (#1016).
+                // The use is wrong (GPU-82), but the model asks only where the place is that fixed its type (#1332).
                 self.unstated.get_or_insert(FAULT);
             }
         }

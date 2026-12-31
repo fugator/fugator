@@ -14,14 +14,14 @@ use super::lifted::{Texel, like_lanes, smoothed};
 use super::mixing::{Mixer, Way};
 use super::retain::{held_ones, there};
 use super::taken::{
-    as_the_first, holds_nothing, is_finite, last, lies_never, settled, taken, taken_beside,
+    as_the_first, can_have_others, holds_nothing, is_finite, last, lies_never, settled, taken,
+    taken_beside,
 };
 use super::{Walk, both};
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Counts, Data, Lists, Mask, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
-use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time;
@@ -143,7 +143,7 @@ impl Walk<'_, '_, '_> {
                 let depth: Vec<usize> = depth.collect();
                 let held = lists_in(before.as_ref());
                 match self.cells.partly.contains(&at)
-                    || self.is_guarded && !is_finite(&given[0].data, &active)
+                    || self.is_guarded && can_have_others(&given[0].data, &active)
                 {
                     true => {
                         let is_whole = !self.is_one_on_the_gpu((instance, args[0]));
@@ -230,15 +230,7 @@ impl Walk<'_, '_, '_> {
         let Some(before) = before.filter(|_| lanes.contains(&true)) else {
             return Ok(vec![false; lanes.len()]);
         };
-        let same = self.compare(|left| like_lanes(before, now, lanes, Counts::Bits, left))?;
-        // To the model it is a part of a pool how often the places were filled that it has lost, against INCR-41.
-        if (before.has_lost_places() || now.has_lost_places())
-            && self.compare(|left| like_lanes(before, now, lanes, Counts::BitsAndLost, left))?
-                != same
-        {
-            return Err(FAULT);
-        }
-        Ok(same)
+        self.compare(|left| like_lanes(before, now, lanes, Counts::Bits, left))
     }
 
     /// The time that a cell counts with that of this tick, where it goes on from what was there before, and else none
@@ -339,7 +331,7 @@ impl Walk<'_, '_, '_> {
                 let mut rasters: Vec<Raster> = now.clone();
                 let goes = self.of_one_size(&args, &goes);
                 for lane in (0..active.len()).filter(|&lane| goes[lane]) {
-                    rasters[lane] = self.raster_over(&texel, &args, lane)?;
+                    rasters[lane] = self.raster_over(&texel, Some(at.1), &args, lane)?;
                 }
                 Data::Raster(rasters)
             }
@@ -384,7 +376,7 @@ impl Walk<'_, '_, '_> {
         let taken = match self.is_guarded {
             true => {
                 let result = Column::new(result.clone(), ran.to_vec());
-                taken(&new, || Some(&result))
+                taken(&new, || Some(&result))?
             }
             false => None,
         };
@@ -481,7 +473,7 @@ impl Walk<'_, '_, '_> {
                 for &(lane, begin, _) in spans.iter().filter(|(_, _, length)| *length > 0) {
                     newest[lane] = Some(begin);
                 }
-                taken_beside(&value.data, &older, &newest)
+                taken_beside(&value.data, &older, &newest)?
             }
             false => value.data.clone(),
         };
@@ -560,12 +552,12 @@ impl Walk<'_, '_, '_> {
             Some((values, _)) => Data::clone(&values.of),
             None => value.pick(&[]),
         };
-        let taken = match self.is_guarded && !is_finite(value, active) {
+        let taken = match self.is_guarded && can_have_others(value, active) {
             true => {
                 let newest = of_each
                     .iter()
                     .map(|&(first, count)| (count > 0).then_some(first));
-                taken_beside(value, &older, &newest.collect::<Vec<_>>())
+                taken_beside(value, &older, &newest.collect::<Vec<_>>())?
             }
             false => value.clone(),
         };
@@ -754,8 +746,8 @@ impl Walk<'_, '_, '_> {
             });
             let new = lists.of.pick(&laid);
             let taken = match held {
-                Some(held) => taken_beside(&new, &held.of, &places),
-                None => as_the_first(new),
+                Some(held) => taken_beside(&new, &held.of, &places)?,
+                None => as_the_first(new)?,
             };
             if lies_never(&taken) {
                 self.cells.partly.insert(at);

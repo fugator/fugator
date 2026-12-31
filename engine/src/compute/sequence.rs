@@ -19,7 +19,7 @@ use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
 use crate::island::Lapse;
 use crate::library::{NONE, SOME};
-use crate::part::{FAULT, NEVER_WAITS};
+use crate::part::FAULT;
 use crate::row::Row;
 use crate::scope::{Limited, Role, Waiting, What};
 use crate::{Lack, time};
@@ -34,20 +34,21 @@ struct Thread {
     stands: Vec<usize>,
     /// The branch of the `match` whose value it has just asked for.
     taken: usize,
-    /// The action through which it goes behind the part that it has done.
-    behind: Option<Behind>,
+    /// The form with a hole through which it goes.
+    unfinished: Option<Unfinished>,
 }
 
-/// An action with a hole in it, whose last part the sequence did before a swap. It goes on behind that part, and nothing of
-/// this happens where a value is missing because of the hole (STEP-31, STEP-50).
-struct Behind {
+/// A form in which a hole stands for a step or for what it asks, which may wait: the sequence goes through it (STEP-05), but
+/// nothing of it happens while a value is missing (STEP-31). Where the sequence did its last part before a swap, it goes on
+/// behind that part (STEP-50).
+struct Unfinished {
     node: usize,
     /// How many forms are around it.
     depth: usize,
-    /// The first of the visits that come behind that part.
+    /// The first of the visits in it.
     visit: usize,
-    /// How it stood in the action when the tick began.
-    stood: Vec<(usize, Standing)>,
+    /// How the sequence stands there where a value is missing: before it, or behind the part that it has done.
+    stands: Vec<(usize, Standing)>,
 }
 
 /// A form through which a sequence goes, and how far it is there.
@@ -59,14 +60,13 @@ enum Level {
         next: usize,
     },
     /// The expressions that a `let` binds.
-    Let { node: usize, next: usize },
+    Let {
+        node: usize,
+        next: usize,
+    },
     /// An `if`, a `when` or a `match`.
     Choice(usize),
-    Repeat {
-        node: usize,
-        /// Whether it may have come through a waiting step in this round.
-        has_waited: bool,
-    },
+    Repeat(usize),
     Together {
         node: usize,
         next: usize,
@@ -202,7 +202,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }],
                 stands,
                 taken: 0,
-                behind: None,
+                unfinished: None,
             })
         });
         let mut running = Running {
@@ -354,16 +354,6 @@ impl<'t> Walk<'t, '_, '_> {
         // It is a context of its own (STEP-37).
         if !stateless {
             self.enter_a_branch((callee, node), &lanes, &lanes);
-            // Where a hole makes one computation of a form with steps, each of these is one, too.
-            if self.scoped.sequences.what(node) == Some(What::Unknown) {
-                let inside = self
-                    .scoped
-                    .sequences
-                    .computed_in(node, self.scoped.ends[node]);
-                for step in inside.collect::<Vec<usize>>() {
-                    self.enter_a_branch((callee, step), &lanes, &lanes);
-                }
-            }
         }
         let lasting = match self.scoped.sequences.what(node) {
             Some(What::Lasts(_)) => {
@@ -472,16 +462,6 @@ impl<'t> Walk<'t, '_, '_> {
         let place = (instance, visit.node);
         let what = self.scoped.sequences.what(visit.node);
         let lanes = visit.lanes.len();
-        if visit.lasting.is_some() || matches!(what, Some(What::Waits)) {
-            for lane in on(&visit.lanes) {
-                let thread = running.threads[lane].as_mut().expect("it waits");
-                for level in &mut thread.levels {
-                    if let Level::Repeat { has_waited, .. } = level {
-                        *has_waited = true;
-                    }
-                }
-            }
-        }
         // Before it stand the lanes in which this says why, and in a `stay` those in which its value lacks something.
         let (mut before, mut lacks) = (vec![false; lanes], vec![None; lanes]);
         let value = match (what, self.waiting(visit.node), &visit.stays) {
@@ -645,7 +625,7 @@ impl<'t> Walk<'t, '_, '_> {
                         } => to_come.extend([then, otherwise]),
                         _ => unreachable!("a form that chooses"),
                     },
-                    Level::Repeat { node, .. } => {
+                    Level::Repeat(node) => {
                         let is_the_last = match self.cells.standing((at.0, node), lane) {
                             Standing::Rounds(rounds) => rounds == 0,
                             _ => self.is_counted(node),
@@ -730,7 +710,7 @@ impl<'t> Walk<'t, '_, '_> {
         data: Data,
     ) -> Result<(), &'static str> {
         if ended.contains(&true) {
-            let column = self.shows((instance, node), Arc::new(Column::new(data, ended)));
+            let column = self.shows((instance, node), Arc::new(Column::new(data, ended)))?;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(node, column);
         }
@@ -828,7 +808,7 @@ impl<'t> Walk<'t, '_, '_> {
                 && !(thread.levels.iter()).any(|of| matches!(of, Level::Together { .. }));
             let is_done = loop {
                 steps += 1;
-                self.is_still_behind(at, &mut thread, running, lane, &event);
+                self.is_still_unfinished(at, &mut thread, running, lane, &event);
                 event = match event {
                     Event::Come(node) => {
                         match self.comes_to(at, &mut thread, running, lane, node) {
@@ -905,6 +885,14 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Option<Event> {
         let place = (instance, node);
         let what = self.scoped.sequences.what(node).expect("a step");
+        let is_unfinished = what == What::Unknown && self.scoped.ways(self.tree, node).is_some();
+        let (depth, visit) = (thread.levels.len(), running.visits);
+        let unfinished = |stands: Vec<(usize, Standing)>| Unfinished {
+            node,
+            depth,
+            visit,
+            stands,
+        };
         if thread.ago.is_none() {
             let standing = self.cells.standing(place, lane);
             let is_around = matches!(standing, Standing::Not)
@@ -914,13 +902,9 @@ impl<'t> Walk<'t, '_, '_> {
             let within = self.cells.steps.range(within);
             let stood: Vec<(usize, Standing)> = within.map(|(&(_, k), of)| (k, of[lane])).collect();
             let is_before = stood.iter().any(|(_, of)| matches!(of, Standing::Before));
-            if is_around && !is_before && self.scoped.ways(self.tree, node).is_some() {
-                thread.behind.get_or_insert(Behind {
-                    node,
-                    depth: thread.levels.len(),
-                    visit: running.visits,
-                    stood,
-                });
+            if is_around && !is_before && is_unfinished {
+                let of = unfinished(stood);
+                thread.unfinished.get_or_insert(of);
                 return Some(self.goes_through(instance, thread, lane, node));
             }
             // An action waits as a whole (STEP-31).
@@ -937,6 +921,10 @@ impl<'t> Walk<'t, '_, '_> {
             thread.ago = Some(0);
             return Some(Event::Past);
         }
+        if is_unfinished {
+            let of = unfinished(vec![(node, Standing::Before)]);
+            thread.unfinished.get_or_insert(of);
+        }
         if what == What::Together {
             thread.levels.push(Level::Together {
                 node,
@@ -948,7 +936,8 @@ impl<'t> Walk<'t, '_, '_> {
             });
             return Some(Event::Next);
         }
-        (what == What::Through).then(|| self.goes_through(instance, thread, lane, node))
+        let is_a_form = is_unfinished || what == What::Through;
+        is_a_form.then(|| self.goes_through(instance, thread, lane, node))
     }
 
     /// The lane comes to this form or stands in it, and goes through it step by step (STEP-05).
@@ -971,9 +960,7 @@ impl<'t> Walk<'t, '_, '_> {
                 return Event::Next;
             }
             Role::Repeat { times, .. } => {
-                // This round may have begun in a tick before.
-                let has_waited = true;
-                thread.levels.push(Level::Repeat { node, has_waited });
+                thread.levels.push(Level::Repeat(node));
                 let is_counted = matches!(self.cells.standing(place, lane), Standing::Rounds(_));
                 if let Some(times) = times.filter(|_| thread.ago.is_some() || !is_counted) {
                     return Event::Come(times);
@@ -993,9 +980,9 @@ impl<'t> Walk<'t, '_, '_> {
         self.takes(thread, node, way.expect("it stands in one"))
     }
 
-    /// Where the lane goes through an action behind the part that it has done ([`Behind`]), it is through, or it stands
-    /// before a value that is missing: then it stands where it stood, and nothing has happened.
-    fn is_still_behind(
+    /// Where the lane goes through a form with a hole ([`Unfinished`]), it is through, or it stands before a value that is
+    /// missing: then it stands before the form or where it stood, and nothing has happened.
+    fn is_still_unfinished(
         &mut self,
         (instance, id): Key,
         thread: &mut Thread,
@@ -1003,23 +990,26 @@ impl<'t> Walk<'t, '_, '_> {
         lane: usize,
         event: &Event,
     ) {
-        let is_through = |of: &mut Behind| thread.levels.len() <= of.depth;
+        let is_through = |of: &mut Unfinished| thread.levels.len() <= of.depth;
         let has_stopped = matches!(event, Event::Stand);
         if !has_stopped && !matches!(event, Event::Past) {
             return;
         }
-        let Some(behind) = thread.behind.take_if(|of| has_stopped || is_through(of)) else {
+        let of = thread
+            .unfinished
+            .take_if(|of| has_stopped || is_through(of));
+        let Some(of) = of else {
             return;
         };
         let lanes = running.threads.len();
-        self.put_down_within((instance, behind.node), lane);
+        self.put_down_within((instance, of.node), lane);
         if !has_stopped {
             return;
         }
-        for (node, standing) in behind.stood {
+        for (node, standing) in of.stands {
             self.cells.stand((instance, node), (lane, lanes), standing);
         }
-        let inside = behind.node..self.scoped.ends[behind.node];
+        let inside = of.node..self.scoped.ends[of.node];
         for (leaf, (_, held)) in &mut running.names {
             held[lane] &= !inside.contains(leaf);
         }
@@ -1027,7 +1017,7 @@ impl<'t> Walk<'t, '_, '_> {
             let place = &self.places((instance, id), lanes)[lane];
             let around = &place[..place.len() - 1];
             self.acts
-                .retain(|act| !act.is_a_step_from(around, id, behind.visit));
+                .retain(|act| !act.is_a_step_from(around, id, of.visit));
         }
     }
 
@@ -1191,7 +1181,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 _ => unreachable!("a form that chooses"),
             },
-            &mut Level::Repeat { node, .. } => {
+            &mut Level::Repeat(node) => {
                 let Role::Repeat {
                     times: Some(times), ..
                 } = scoped.roles[node]
@@ -1278,7 +1268,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Event, &'static str> {
         let lanes = running.threads.len();
         let node = match *thread.levels.last().expect("a form is around") {
-            Level::Repeat { node, has_waited } => {
+            Level::Repeat(node) => {
                 let place = (instance, node);
                 match self.cells.standing(place, lane) {
                     Standing::Rounds(0) => {
@@ -1294,12 +1284,7 @@ impl<'t> Walk<'t, '_, '_> {
                         thread.levels.pop();
                         return Ok(Event::Past);
                     }
-                    // One round like the other, and the tick has no end (STEP-25, #1226).
-                    _ if !has_waited => return Err(NEVER_WAITS),
                     _ => {}
-                }
-                if let Some(Level::Repeat { has_waited, .. }) = thread.levels.last_mut() {
-                    *has_waited = false;
                 }
                 return Ok(self.takes(thread, node, 0));
             }

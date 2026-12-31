@@ -15,8 +15,8 @@ use crate::library::Generic;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{
-    Common, Dimensions, Geometry, Given, GpuBody, Kinds, Parts, Role, Target, makes_a_collection,
-    most,
+    Binding, Common, Dimensions, Geometry, Given, GpuBody, Kinds, Parts, Role, Target,
+    makes_a_collection, most,
 };
 use crate::stateful::Stateful;
 
@@ -50,6 +50,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.places.bodies.is_empty() {
             return;
         }
+        self.functions_in_payloads();
         self.times_there();
         self.comparisons_there();
         self.forms_there();
@@ -420,25 +421,29 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// E-GPU-03 at a field that holds a collection, also in a record in it, but for a list that a `bounded` cuts
-    /// (GPU-28, GPU-70), and once more where it holds an animation (ANIM-24).
+    /// (GPU-28, GPU-70), and once more each where it holds an animation (ANIM-24) or a score (SCORE-38).
     fn fields_there(&mut self, typed: &[usize]) {
         let bounded = self.bounded();
-        let (mut found, mut anims) = (Vec::new(), Vec::new());
+        let (mut found, mut anims, mut scores) = (Vec::new(), Vec::new(), Vec::new());
         for &id in typed {
             if !self.is_a_path(id) {
                 continue;
             }
             let is_a_list = self.types.name(self.typ(id)) == Some(Name::List);
-            let [a_collection, an_anim] = self.unfixed_in(self.typ(id));
+            let [a_collection, an_anim, a_score] = self.unfixed_in(self.typ(id));
             if a_collection && !(is_a_list && bounded.contains(&id)) {
                 found.push(id);
             }
             if an_anim {
                 anims.push(id);
             }
+            if a_score {
+                scores.push(id);
+            }
         }
         self.found_at("E-GPU-03", &found);
         self.found_at("E-GPU-03", &anims);
+        self.found_at("E-GPU-03", &scores);
     }
 
     /// Whether this is a field path whose field holds a collection, also in a record in it (COLL-15).
@@ -461,18 +466,20 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// E-GPU-03 where a body reads a curve, a mesh or a text that is set by a name that is bound outside of it (GPU-24,
-    /// LETTER-08), and E-GPU-04 where it is an animation, which counts as a list there (ANIM-24).
+    /// LETTER-08), and E-GPU-04 where it is an animation or a score, which count as lists there (ANIM-24, SCORE-38).
     fn geometry_there(&mut self, typed: &[usize]) {
-        let (mut drawn, mut anims) = (Vec::new(), Vec::new());
+        let (mut drawn, mut anims, mut scores) = (Vec::new(), Vec::new(), Vec::new());
         for &id in typed.iter().filter(|&&id| !self.is_a_path(id)) {
             match self.types.name(self.typ(id)) {
                 Some(Name::Geometry(Geometry::Anim)) => anims.push(id),
                 Some(Name::Geometry(_) | Name::Layout) => drawn.push(id),
+                Some(Name::Score) => scores.push(id),
                 _ => {}
             }
         }
         self.found_in("E-GPU-03", self.lines_of_what_is_captured(&drawn));
         self.found_in("E-GPU-04", self.lines_of_what_is_captured(&anims));
+        self.found_in("E-GPU-04", self.lines_of_what_is_captured(&scores));
     }
 
     /// E-GPU-04 where a list whose length is not fixed comes into a GPU body or arises there, once: not at what gives
@@ -685,6 +692,28 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
+    /// Which function a pattern takes out of a payload is not followed, so nobody knows whether a hole stands in it or whether
+    /// it can fail (GPU-18, GPU-20): neither where a GPU body calls it nor where the program hands it on, perhaps to one.
+    fn functions_in_payloads(&mut self) {
+        let scoped = self.scoped;
+        let is_of_a_pattern = |of: &Binding| {
+            let is_a_branch = |form| matches!(scoped.roles[form], Role::Branch { .. });
+            of.expression == of.name && is_a_branch(of.form())
+        };
+        for of in &scoped.uses {
+            let binding = &scoped.bindings[of.binding];
+            if !is_of_a_pattern(binding) || !self.types.is_function(self.typ(binding.name)) {
+                continue;
+            }
+            let call = self.tree.parent(of.node);
+            let call = call.and_then(|call| self.tree.call_of(call));
+            let is_called = call.is_some_and(|call| call[0] == of.node);
+            if !is_called || self.places.is_there(of.node) {
+                self.leave_open_at(of.node, FLOW);
+            }
+        }
+    }
+
     /// The lines at which a map stands in a GPU body (GPU-41), but for one out of a field, which has its own finding
     /// (GPU-28).
     fn maps_there(&mut self, typed: &[usize]) -> BTreeSet<u32> {
@@ -764,9 +793,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                     }
                     let element = self.types.args(of)[0];
                     let is_an_id = |checker: &Checker<'_, '_>, of| checker.types.now(of) == ID;
-                    if !is_an_id(self, element) && self.holds(element, false, is_an_id) {
-                        self.found_there("E-GPU-08", self.line(id));
+                    if is_an_id(self, element) || !self.holds(element, false, is_an_id) {
+                        continue;
                     }
+                    self.found_there("E-GPU-08", self.line(id));
                 }
                 Role::Operation {
                     of: Operation::Fold,

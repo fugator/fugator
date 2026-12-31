@@ -42,8 +42,10 @@ struct Evening {
     /// So many ticks of `show`, and more until so many ticks have gone on beside others ([`MORE`]).
     until: u64,
     until_took: usize,
-    /// So many ticks of `main` it wants, and for how long it waits at the end for what is due before that.
+    /// So many ticks of `main` it wants, whether it says so before, and for how long it waits at the end for what is due before
+    /// that.
     wants: usize,
+    says_so: bool,
     lasts: Duration,
     /// The versions to come, each with the tick of `show` behind which it does, and whether someone has said yes to it.
     versions: Vec<(u64, String, bool)>,
@@ -112,6 +114,7 @@ impl Evening {
             until,
             until_took: 0,
             wants: usize::MAX,
+            says_so: false,
             lasts: Duration::MAX,
             versions: Vec::new(),
             coming: None,
@@ -230,8 +233,13 @@ impl Host for Evening {
         // The time that the last ticks have caught up with.
         self.late = self.late.saturating_sub(begins_at(k) - begins_at(self.k));
         (self.k, self.at_once) = (k, 0);
-        // It holds from that tick of `show` on, whatever `main` computes (CUE-49).
-        assert_eq!(self.is_put_out, self.panics % 2 == 1, "{:?}", self.lines);
+        // It holds from that tick of `show` on, whatever `main` computes (CUE-49), but where the run ends before that tick.
+        let ends = self.wants().is_some_and(|wants| wants == self.ticks.len());
+        assert!(
+            ends || self.is_put_out == (self.panics % 2 == 1),
+            "{:?}",
+            self.lines
+        );
         let comes = self.hangs_at_a_swap
             && self.coming.is_some()
             && !std::mem::replace(&mut self.has_hung, true);
@@ -373,8 +381,13 @@ impl Host for Evening {
         self.watches
     }
 
+    fn wants(&self) -> Option<usize> {
+        self.says_so.then_some(self.wants)
+    }
+
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         if self.ticks.len() == self.wants {
+            assert!(!self.says_so, "{:?}", self.lines);
             return ControlFlow::Break(());
         }
         // Whoever shows it has heard of Panic before that, unless that is off again since the tick has ended.
@@ -826,10 +839,12 @@ fn an_evening_ends_with_all_that_is_due_before() {
     let shows = "(Venue F (Output wall :display 1 :rate 240))\n\
                  (output wall (generate (pixels 2 1) (fn [p] (rgb p.uv.x 0.0 0.0))))\n";
     for is_quick in [false, true] {
-        let (mut took, mut seed) = (0, 0);
-        while seed < 40 || took < 10 {
-            assert!(seed < 40 * MORE, "{took}");
+        let (mut took, mut seed) = ([0; 2], 0);
+        while seed < 40 || took.iter().any(|&took| took < 10) {
+            assert!(seed < 40 * MORE, "{took:?}");
             let ends = 2 + 2 * (seed % 4);
+            // Whether it is known before how many ticks of `main` anyone wants, or shows only with the one behind them.
+            let says_so = seed / 4 % 2 == 0;
             let wants = match is_quick {
                 true => 2 * ends as usize - 1,
                 false => ends as usize / 2,
@@ -845,12 +860,17 @@ fn an_evening_ends_with_all_that_is_due_before() {
                 );
                 let mut evening = Evening {
                     wants,
+                    says_so,
                     in_one: 2,
-                    ..Evening::of(&text, seed, if is_quick { 2 * ends } else { ends })
+                    ..Evening::of(
+                        &text,
+                        seed,
+                        if is_quick || says_so { 2 * ends } else { ends },
+                    )
                 };
                 // The island computes beside the others, and `main` does not, whose ticks take less long: on a slow computer the
                 // border has to lie higher for that.
-                let higher = if seed < 40 { 0 } else { seed / 4 % 6 };
+                let higher = if seed < 40 { 0 } else { seed / 8 % 6 };
                 let blocks = Blocks {
                     threads: 3,
                     apart: Duration::from_micros(20 << higher),
@@ -867,11 +887,43 @@ fn an_evening_ends_with_all_that_is_due_before() {
                 let [played, rehearsed] =
                     [played, rehearsed].map(|of| matches!(of, Outcome::Stop { .. }));
                 assert_eq!(played, rehearsed, "{wants}\n{record}");
-                took += evening.took;
+                took[usize::from(says_so)] += evening.took;
             }
             seed += 1;
         }
     }
+}
+
+/// ZS-10, LAG-11: so does one that is to have only so many ticks of `main`, also where the computer stands still before it ends.
+#[test]
+fn also_where_the_computer_has_stood_still() {
+    let mut stopped = [0; 2];
+    for seed in 0..400 {
+        let wants = 1 + seed as usize % 5;
+        // The end can lie many ticks of the island behind the last one of `main` before the computer stands still.
+        let (rate, stops_at) = ([60, 120, 240][seed as usize / 5 % 3], 1 + seed / 15);
+        let text = format!(
+            "(Control regler :default 0)\n\
+             (defisland a :tick {rate} :out [(n Int :init 0)]\n  \
+             (let [t (+ (prev t 0) 1)] (send (count (range (if (< t {stops_at}) t 2000000000))) -> n)))\n(port a n)"
+        );
+        let mut evening = Evening {
+            wants,
+            says_so: true,
+            hangs: 40,
+            in_one: 2,
+            ..Evening::of(&text, seed, 1_000)
+        };
+        let played = play(&Program::new(&text), None, &mut evening);
+        evening.writes();
+        let record = &evening.record;
+        let rehearsed = run(&Program::new(record), &Recording::of_block(record, wants));
+        let [played, rehearsed] = [played, rehearsed].map(|of| matches!(of, Outcome::Stop { .. }));
+        assert_eq!(played, rehearsed, "{wants}\n{record}");
+        assert!(played || evening.ticks.len() == wants, "{record}");
+        stopped[usize::from(played)] += usize::from(evening.stood > 0);
+    }
+    assert!(stopped.iter().all(|&of| of > 40), "{stopped:?}");
 }
 
 /// Who ends a show does not wait for an island that has much to catch up with ([`Host::waits_at_the_end`]).

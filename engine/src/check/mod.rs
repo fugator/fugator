@@ -75,7 +75,9 @@ mod places;
 mod raster;
 mod record;
 mod result;
+mod score;
 mod sequence;
+mod sides;
 mod signs;
 mod sizes;
 mod sources;
@@ -109,7 +111,7 @@ use crate::library::Vector;
 use crate::meant::Meant;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Common, Declared, Given, Hole, Kinds, Role, Scoped, Status, Stays};
+use crate::scope::{Common, Declared, Given, Hole, Kinds, OfAValue, Role, Scoped, Status, Stays};
 use crate::sign::Calls;
 use display::Display;
 use operators::Call;
@@ -124,6 +126,7 @@ pub(crate) use draw::BLENDS;
 pub(crate) use each::DOMAINS;
 pub(crate) use listed::{TypeAt, numbers_of_names, types_at, unfinished};
 pub(crate) use result::{FromOutside, check, takes_from_main};
+pub(crate) use sides::{Side, Sides};
 pub(crate) use signs::own_calls;
 pub(crate) use sizes::shown_behind;
 pub(crate) use swap::{LiesThere, Written};
@@ -152,10 +155,12 @@ pub(crate) struct Checked {
     /// Where another version of the program follows or comes before, the types of the values that
     /// cells can hold, by the nodes that give them ([`swap`]).
     pub(crate) held: HashMap<usize, Written>,
+    /// There, too, the expressions that give a function, each with `true`, and those that give a value which holds one.
+    pub(crate) functions: HashMap<usize, bool>,
     /// There, too, what of its state lies on the GPU.
     pub(crate) lies_there: LiesThere,
     /// There, too, what the type variables of an operator stand for in each call of it.
-    pub(crate) variables: HashMap<usize, Written>,
+    pub(crate) variables: HashMap<usize, HashMap<String, Written>>,
     /// The nodes that read the time zone of the computer, as only their types say.
     pub(crate) zone_reads: ZoneReads,
     /// The steps of its sequences behind which nothing comes (STEP-20).
@@ -261,8 +266,6 @@ pub(crate) struct Typed {
     /// What each `changed?` and each `debounce` compares, by its node, where a value on the GPU can lie in it
     /// (NR-121). Of a value only a raster and a pool say themselves that they lie there.
     pub(crate) compared: HashMap<usize, Compared>,
-    /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
-    pub(crate) filled: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
     /// `prev`, if a signature can name it.
     pub(crate) outside: HashMap<usize, FromOutside>,
@@ -412,16 +415,13 @@ struct Unmet {
 /// A fault of the checker of the model. Where one makes a difference, the engine stops ([`FAULT`]).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Fault {
-    /// What `finite` gives is a `Float` to it where a hole leaves the type of its first argument open, also where the other
-    /// one or what the call is used for says that it is a vector or a colour (#937).
-    TakesFloats,
     /// It takes the body of a `for-each` for one on the CPU as long as it does not know that this goes over a pool on the GPU:
     /// so where a name meets a use there before that is known (GPU-79), and wherever the name of the pool is wrong itself
-    /// ([`Scoped::missed_pools`], TYPE-36; both #1016). The first look has this fault, as its end says which loops these
+    /// ([`Scoped::missed_pools`], TYPE-36; both #1332). The first look has this fault, as its end says which loops these
     /// are; the other one knows it from the start ([`Checker::loops_there`]).
     MissesALoop,
     /// It takes that body for one on the CPU, too, where nobody knows over what this goes, and finds there what is not wrong
-    /// if a pool on the GPU comes there (FIND-17, #1016). The first look has this fault, too.
+    /// if a pool on the GPU comes there (FIND-17, #1332). The first look has this fault, too.
     TakesForTheCpu,
 }
 
@@ -470,9 +470,6 @@ struct Checker<'t, 'a> {
     /// For each finding of the types the form whose parts do not fit there; and the expression whose type the
     /// checker learns now, also in a check that waited.
     found_in: HashMap<(u32, &'static str), Option<usize>>,
-    /// Those at a place that a number got from what it met. The model may name another one: what a use of a name says in a
-    /// trial stays with a number behind it (#1097).
-    handed: HashSet<((u32, &'static str), Option<usize>)>,
     here: Option<usize>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
     interfaces_met: Vec<Met>,
@@ -482,8 +479,6 @@ struct Checker<'t, 'a> {
     mixed: HashMap<usize, Type>,
     /// Those in whose type there is a number that only a hole leaves open.
     mixed_beside_a_hole: HashMap<usize, Type>,
-    /// Whether the model leaves an `Int` of a number beside a hole that is a `Float` ([`Checker::a_check_made_a_float`]).
-    leaves_an_int: bool,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -677,13 +672,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .collect(),
             there: Vec::new(),
             found_in: HashMap::new(),
-            handed: HashSet::new(),
             here: None,
             interfaces_met: Vec::new(),
             asked: Vec::new(),
             mixed: HashMap::new(),
             mixed_beside_a_hole: HashMap::new(),
-            leaves_an_int: false,
             next: starts.clone(),
             starts,
             cells: Vec::new(),
@@ -803,7 +796,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             open_outputs: open.or(self.open_outputs),
             emptied: self.emptied,
             listed: self.listed.map(listed::Listed::anew),
-            leaves_an_int: self.leaves_an_int,
             ..Checker::new(self.tree, self.scoped, self.known, types, starts)
         };
         next.round();
@@ -812,16 +804,6 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// What is found by the types once no round changes them any more.
     fn at_last(&mut self) {
-        if self.leaves_an_int {
-            self.leave_open(FAULT);
-        }
-        let mut found = self
-            .found
-            .iter()
-            .filter_map(|at| Some((*at, *self.found_in.get(at)?)));
-        if found.any(|of| self.handed.contains(&of)) {
-            self.unstated.get_or_insert(FAULT);
-        }
         self.find_ways();
         self.find_meant();
         self.find_places();
@@ -840,9 +822,6 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.report("E-FUNKTION-02", self.line(value));
             }
         }
-        if !is_wrong {
-            self.functions_in_cells();
-        }
         if let Some(&last) = self.scoped.main(self.tree).last() {
             let of_main = self.typ(last);
             if self.types.is_function(of_main) {
@@ -850,20 +829,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             } else if !is_wrong && self.types.has_function(of_main) {
                 self.leave_open_at(last, FUNCTION_INSIDE);
             }
-        }
-    }
-
-    /// No cell holds a function (FN-27). The model asks that of the start value, and misses it where a hole leaves the type
-    /// of that open and only the value says it.
-    fn functions_in_cells(&mut self) {
-        let scoped = self.scoped;
-        let cells = scoped.roles.iter().filter_map(|role| match role {
-            Role::Prev { target, .. } => Some(scoped.looked_at(*target)),
-            _ => None,
-        });
-        let mut cells = cells.filter(|&of| self.types.has_function(self.typ(of)));
-        if cells.next().is_some() {
-            self.unstated.get_or_insert(FAULT);
         }
     }
 
@@ -918,8 +883,16 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.walk_these(values.iter().copied());
         let scoped = self.scoped;
         if let (Some(of), &[value]) = (&scoped.of_a_value, values) {
-            let of = self.declared(of);
-            self.expect(of, self.typ(value), value, MISFIT);
+            match of {
+                OfAValue::Is(of) => {
+                    let of = self.declared(of);
+                    self.expect(of, self.typ(value), value, MISFIT);
+                }
+                OfAValue::Says(of) => {
+                    let of = self.declared(of);
+                    self.at_end.insert(0, Later::Said { of, value });
+                }
+            }
         }
         for island in &scoped.outside.islands {
             self.walk_these(island.body.iter().copied());
@@ -1106,6 +1079,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args.sort_unstable();
                 args
             }
+            Role::OverScores(call) => call.parts().collect(),
             Role::Generic { args, .. }
             | Role::Merge(args)
             | Role::FormatTime { args, .. }
@@ -1123,7 +1097,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 scale,
             } => [*picture, *strength].into_iter().chain(*scale).collect(),
             Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
-            Role::Reads(reading) => reading.args.clone(),
+            Role::Reads(reading) => {
+                let functions = reading.clips.iter().map(|of| of.1);
+                reading.args.iter().copied().chain(functions).collect()
+            }
             // First its keys, and then its values.
             Role::Map(items) => {
                 let of = |side: usize| items.iter().copied().skip(side).step_by(2);
@@ -1266,7 +1243,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Entered { .. } | Role::Fired(_) => BOOL,
             Role::Status { status, .. } => match status {
                 Status::Ok | Status::Ready => BOOL,
-                Status::Age => types::DURATION,
+                Status::Age | Status::Position => types::DURATION,
             },
             Role::Look {
                 look,
@@ -1288,6 +1265,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             // What it gives, the signature says.
             Role::Native(_) => ANY,
             Role::Reads(reading) => self.reads_a_timeline(id, reading),
+            Role::OverScores(call) => self.over_scores(id, call),
+            Role::NoClips(of) => {
+                let of = self.declared(of);
+                self.types.made(Name::Score, &[of])
+            }
             Role::ToWrite { is_a_picture, args } => self.file_to_write(id, *is_a_picture, args),
             Role::Osc(args) => self.osc_message(id, args),
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
@@ -1429,6 +1411,19 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.of[id].unwrap_or(ANY)
     }
 
+    /// What the value of a line of a script leaves open of its type its place says (PORT-17). What it writes as a whole
+    /// number is one, whatever its place is: there the engine stops.
+    fn said_by_its_place(&mut self, of: Type, value: usize) {
+        let inside = (value..self.tree.end(value)).map(|node| self.typ(node));
+        let numbers: Vec<Type> = inside.filter(|&of| self.types.is_number(of)).collect();
+        let is_open = |of: &Type| self.types.is_open(*of);
+        let numbers: Vec<Type> = numbers.into_iter().filter(is_open).collect();
+        self.types.unify(self.typ(value), of);
+        if numbers.iter().any(|&of| self.types.now(of) == FLOAT) {
+            self.leave_open(SIGNATURES);
+        }
+    }
+
     /// The type a signature or a definition names. It is not deep.
     fn declared(&mut self, declared: &Declared) -> Type {
         match declared {
@@ -1474,6 +1469,15 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::Events(of) => {
                 let element = self.declared(of);
                 self.types.made(Name::Events, &[element])
+            }
+            Declared::Score(_) | Declared::Clip(_) | Declared::Edit(_) => {
+                let what = self.declared(declared.carried());
+                let name = match declared {
+                    Declared::Score(_) => Name::Score,
+                    Declared::Clip(_) => Name::Clip,
+                    _ => Name::Edit,
+                };
+                self.types.made(name, &[what])
             }
             Declared::Raster(of, texel) => {
                 let texel = self.declared(texel);
@@ -1527,6 +1531,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
             Given::Generic(of) => self.of_a_wrong_generic(*of, args),
+            Given::OverScores(of) => self.given_by_scores(*of, [ANY; 2]),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
@@ -1636,7 +1641,7 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The finding that the type of this expression is not the one its place expects, or that the two are not as parts of
     /// these types; of a `fn` whose parameters fit, it is the finding of its result, at the last expression of its body
-    /// (TYPE-37). Where it stands, and in which form.
+    /// (TYPE-37).
     fn misplaced(
         &mut self,
         want: Type,
@@ -1644,12 +1649,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         node: usize,
         code: &'static str,
         is_whole: bool,
-    ) -> ((u32, &'static str), Option<usize>) {
+    ) {
         // That a case is of another type is a mistake of the pattern, which for an `is` stands where it does (LIB-56).
         if code == "E-MUSTER-02" {
-            let (at, form) = ((self.line(node), code), self.tree.parent(node));
-            self.find_in(at, form);
-            return (at, form);
+            return self.find_in((self.line(node), code), self.tree.parent(node));
         }
         let (mut want, mut got) = (want, got);
         let (mut node, mut code) = self.origin(node, code);
@@ -1666,9 +1669,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if is_whole {
             code = self.mismatch(want, got, code);
         }
-        let (at, form) = ((self.line(node), code), self.tree.parent(node));
-        self.find_in(at, form);
-        (at, form)
+        self.find_in((self.line(node), code), self.tree.parent(node));
     }
 
     fn have_the_same_parameters(&mut self, a: Type, b: Type) -> bool {
@@ -1782,7 +1783,6 @@ impl<'t, 'a> Checker<'t, 'a> {
                 todo.extend(parts);
                 continue;
             }
-            let is_handed = self.types.is_handed_to_a_number(want);
             let (code, mut place) = by.map_or((self.codes[node], node), |by| (by.code, by.node));
             let is_whole = by.is_none_or(|by| by.whole);
             let (now, before) = (self.types.now(own), self.types.now(want));
@@ -1799,10 +1799,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 true => (before, now),
                 false => (now, before),
             };
-            let found = self.misplaced(wanted, is, place, code, is_whole);
-            if is_handed {
-                self.handed.insert(found);
-            }
+            self.misplaced(wanted, is, place, code, is_whole);
             // What the place with this finding fixed, nothing else fixes (TYPE-20).
             self.types.let_go(want);
             dropped.extend([before, now]);
@@ -1929,11 +1926,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         let free: Vec<Type> = under.iter().copied().chain(unplaced.clone()).collect();
         let beside_a_hole = self.cells_beside(&under);
         self.never_fit(&under);
-        let open = self.open_literals();
         self.whatever_there(&free);
         self.either_number(&free);
         self.floats_there(around);
-        self.leaves_an_int |= self.a_check_made_a_float(&open);
         self.on_both_sides(&free);
         let numbers = self.literals.iter().map(|&(_, of)| self.types.root(of));
         let numbers: Vec<Option<u32>> = numbers.collect();
@@ -2378,10 +2373,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         fault: Fault,
         loops: Loops,
     ) -> Checker<'t, 'a> {
-        let knows_loops = matches!(fault, Fault::MissesALoop | Fault::TakesForTheCpu);
         Checker {
             fault: Some(fault),
-            loops_there: knows_loops.then_some(loops),
+            loops_there: Some(loops),
             ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
         }
     }

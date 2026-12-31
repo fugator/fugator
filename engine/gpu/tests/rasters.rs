@@ -3,6 +3,10 @@
 //! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
 //! the tests say how many texels differ.
 
+#[path = "shared/again.rs"]
+mod again;
+#[path = "../../tests/shared/clips.rs"]
+mod clips;
 #[path = "../../tests/shared/cues.rs"]
 mod cues;
 #[path = "../../tests/shared/drawings.rs"]
@@ -44,7 +48,9 @@ fn every_texel_is_the_same_on_the_gpu() {
         let of_cues = cues::PROGRAMS
             .iter()
             .map(|text| (text.to_string(), cues::TICKS));
-        for (text, ticks) in rasters::all_programs().map(|text| (text, 4)).chain(of_cues) {
+        let of_clips = clips::programs().map(|text| (text, clips::TICKS));
+        let all = rasters::all_programs().map(|text| (text, 4));
+        for (text, ticks) in all.chain(of_cues).chain(of_clips) {
             let recording = Recording::of_block(&text, ticks);
             let before = compared.rasters;
             assert_the_same(&rasters::program(&text), &recording, &mut compared);
@@ -52,6 +58,34 @@ fn every_texel_is_the_same_on_the_gpu() {
         }
         assert!(compared.not_finite > 0, "some leave the finite numbers");
         println!("{}", compared.counted());
+    }
+}
+
+/// A tick that begins again on the GPU gives the same as one that does not, whatever the GPU has computed and kept in the first go.
+#[test]
+fn a_tick_that_begins_again_is_the_same() {
+    let rasters = rasters::all_programs().map(|text| (text, 4));
+    let programs = rasters.chain(drawings::programs().map(|text| (text, 3)));
+    let programs: Vec<(String, usize)> = programs.collect();
+    for (gpu, again) in gpus().into_iter().zip(gpus()) {
+        let (mut gpu, mut again) = (gpu.that_waits(), again::Again(again.that_waits(), 0));
+        let mut assert_the_same = |program: &Program, recording: &Recording| {
+            let without = run_on(program, recording, &mut gpu);
+            let with = run_on(program, recording, &mut again);
+            assert_eq!(
+                format!("{with:?}"),
+                format!("{without:?}"),
+                "{}",
+                program.text
+            );
+        };
+        for &(ref text, ticks) in &programs {
+            assert_the_same(&rasters::program(text), &Recording::of_block(text, ticks));
+        }
+        for text in not_finite::programs() {
+            assert_the_same(&not_finite::program(&text), &not_finite::recording(&text));
+        }
+        assert!(again.1 > 1000, "{} ticks", again.1);
     }
 }
 

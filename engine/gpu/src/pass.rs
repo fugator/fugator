@@ -3,15 +3,17 @@
 use std::sync::Arc;
 
 use fugator::Texels;
-use fugator::kernel::{Computed, Refusal, Slice};
+use fugator::kernel::{Computed, Outside, Refusal, Slice};
 use wgpu::BufferUsages;
 
-use crate::card::{Card, Lay, Lent, OnTheCard, ROOM, Words};
+use crate::bound::Wish;
+use crate::card::{Card, Lay, Lent, OnTheCard, ROOM, Said, Words};
 use crate::gpu::{Error, slice};
+use crate::known::Known;
 use crate::lanes::Kind;
-use crate::own::{Lying, Put};
+use crate::own::{Lying, Put, laid_out, of_three};
 use crate::standing::{Filling, Lies};
-use crate::wgsl::Shader;
+use crate::wgsl::{Shader, WORKGROUP};
 
 /// What one pass computes.
 pub(crate) struct Pass<'a> {
@@ -47,7 +49,7 @@ pub(crate) enum Plane {
 
 impl Plane {
     /// The type and the place of each value in the word.
-    fn values(self) -> Vec<(Kind, Lay)> {
+    pub(crate) fn values(self) -> Vec<(Kind, Lay)> {
         match self {
             Plane::Of(kind) => vec![(kind, Lay::Whole)],
             Plane::Halves => Lay::HALVES.map(|lay| (Kind::Float, lay)).to_vec(),
@@ -68,7 +70,7 @@ pub(crate) struct Stage {
 pub(crate) const OF_EACH: usize = 3;
 
 /// A buffer, and of it so many bytes from this one on.
-type Part<'a> = (&'a wgpu::Buffer, u64, u64);
+pub(crate) type Part<'a> = (&'a wgpu::Buffer, u64, u64);
 
 /// How many lanes of such a shader make a workgroup.
 pub(crate) const OF_A_STAGE: usize = 64;
@@ -109,6 +111,42 @@ impl Card {
 }
 
 impl Card {
+    /// Lets this do the pass that computes a raster of these sides, whose texels stay there or not.
+    pub(crate) fn of_a_raster<T>(
+        self: &Arc<Card>,
+        known: &Known,
+        sides: &[u32],
+        outside: Outside<'_>,
+        stay: bool,
+        pass: impl FnOnce(Pass<'_>) -> Result<T, Error>,
+    ) -> Result<T, Refusal> {
+        let lanes: usize = sides.iter().map(|&side| side as usize).product();
+        let mut given = vec![0, 0];
+        given.extend(of_three(sides));
+        given.extend(outside.values.iter().map(|value| value.bits()));
+        let texels = outside.rasters.iter().map(|raster| raster.texels);
+        let texels: Vec<Slice<'_>> = texels.collect();
+        let brought = self.brought(&texels, &known.own.pairs)?;
+        let mut rasters = outside.rasters.to_vec();
+        for (place, texels) in &brought {
+            rasters[*place].texels = slice_of(texels);
+        }
+        let laid = laid_out(&rasters, &known.own, 0, &mut given)?;
+        let done = pass(Pass {
+            shader: known.shader.clone(),
+            given: &given,
+            rasters: &laid.rasters,
+            own: &laid.own,
+            groups: lanes.div_ceil(WORKGROUP),
+            lanes,
+            results: &known.gives,
+            together: 1 + known.asks,
+            asks: !stay || known.asks > 0,
+            stay,
+        });
+        done.map_err(refused)
+    }
+
     pub(crate) fn is_too_large(&self, bytes: u64) -> bool {
         let limits = self.device.limits();
         bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
@@ -119,53 +157,53 @@ impl Card {
         self.ask(|| self.pass(pass))
     }
 
-    fn pass(self: &Arc<Card>, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
-        let Pass { lanes, results, .. } = pass;
-        let bytes = 4 * (lanes as u64).saturating_mul(results.len() as u64);
+    /// What a pass gives and what it says for all lanes together, which it does once the device gets the work that waits.
+    pub(crate) fn begun(self: &Arc<Card>, pass: &Pass<'_>) -> Result<(Lent, Arc<Said>), Error> {
+        let bytes = 4 * (pass.lanes as u64).saturating_mul(pass.results.len() as u64);
         let groups = groups(&self.device, pass.groups).filter(|_| !self.is_too_large(bytes));
         let (across, down) = groups.ok_or(Error::TooLarge)?;
-        let mut given = self.filled(pass.given, pass.rasters)?;
+        let pipeline = self.pipeline(&pass.shader);
         let own = pass.own.iter().map(|of| match of {
             Some(Lying { words, end }) => Ok(Some((words.buffer()?, 0, 4 * *end as u64))),
             None => Ok(None),
         });
         let own = own.collect::<Result<Vec<_>, _>>()?;
-        let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
-        let pipeline = self.pipeline(&pass.shader);
-        let said = self.add_a_pass(pass.together, |work, said, how| {
+        let turn = self.bound().comes(&pipeline, &own);
+        let mut given = self.filled(pass.given, pass.rasters, turn.of(0))?;
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        let result = self.lend_for(turn.of(1), usage, bytes)?;
+        let together = 4 * pass.together as u64;
+        let said = self.add_a_pass(pass.together, turn.of(2), |work, said, how| {
             self.copy(&mut given, work);
             // The shader counts its lanes by how much it gets.
             let there: Part<'_> = (&given.there, 0, given.bytes);
-            let first = [
-                there,
-                (&result, 0, bytes),
-                (said, 0, 4 * pass.together as u64),
-            ];
+            let first = [there, (&result, 0, bytes), (said, 0, together)];
             let own = own.iter().map(|of| of.unwrap_or(there));
-            let group = self.bound(&first.into_iter().chain(own).collect::<Vec<_>>());
+            let parts: Vec<_> = first.into_iter().chain(own).collect();
+            let own = [given.there.number, result.number, said.number];
+            let group = self.bound().of(&turn, own, &parts, || self.group(&parts));
             let mut pass = work.begin_compute_pass(how);
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);
         })?;
         self.is_filled(given.filled)?;
+        Ok((result, said))
+    }
+
+    fn pass(self: &Arc<Card>, pass: Pass<'_>) -> Result<(Results, Vec<u32>), Error> {
+        if pass.asks {
+            self.begins_with_all();
+        }
+        let (result, said) = self.begun(&pass)?;
+        let Pass { lanes, results, .. } = pass;
         let of_all = || said.words.get().expect("the device has done it").clone();
         if pass.stay {
             if pass.asks {
                 self.answer(&[], |_| ())?;
             }
             let words = if pass.asks { of_all() } else { Vec::new() };
-            let result = Arc::new(Words {
-                there: result,
-                said,
-            });
-            let results = results.iter().enumerate().flat_map(|(k, plane)| {
-                let values = plane.values().into_iter();
-                values.map(move |value| (k * lanes, value))
-            });
-            let results =
-                results.map(|(first, value)| OnTheCard::new(self, &result, first, lanes, value));
-            let results = results.collect();
+            let results = self.lie(&Arc::new(Words::new((result, said))), lanes, results);
             return Ok((Results::There(results), words));
         }
         let results = self.answer(&[(&result, 0, lanes * results.len())], |words| {
@@ -179,11 +217,27 @@ impl Card {
         Ok((results, of_all()))
     }
 
-    /// A buffer with these words, and behind them each raster from its word on.
+    /// The values that these planes hold for so many lanes, one after the other in these words.
+    pub(crate) fn lie(
+        self: &Arc<Card>,
+        words: &Arc<Words>,
+        lanes: usize,
+        planes: &[Plane],
+    ) -> Vec<OnTheCard> {
+        let values = planes.iter().enumerate().flat_map(|(k, plane)| {
+            let values = plane.values().into_iter();
+            values.map(move |value| (k * lanes, value))
+        });
+        let values = values.map(|(first, value)| OnTheCard::new(self, words, first, lanes, value));
+        values.collect()
+    }
+
+    /// A buffer with these words, and behind them each raster from its word on; it is the one that this wishes, if that will do.
     fn filled<'a>(
         self: &Arc<Card>,
         given: &[u32],
         rasters: &[(Put<'a>, usize)],
+        wish: Wish,
     ) -> Result<Filled<'a>, Error> {
         let ends = rasters.iter().map(|(of, first)| first + of.len());
         let bytes = 4 * ends.fold(given.len(), usize::max) as u64;
@@ -193,7 +247,7 @@ impl Card {
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
         // Of a raster that no step reads nothing comes.
         if rasters.iter().all(|(of, _)| of.is_empty()) {
-            let there = self.lend_to_fill(usage, bytes)?;
+            let there = self.lend_to_fill(wish, usage, bytes)?;
             self.write_words(&there, given);
             return Ok(Filled {
                 filled: there.size(),
@@ -216,7 +270,7 @@ impl Card {
             let of = of.expect("others were read before");
             from.push(of.result.buffer()?);
             lies.push(Lies {
-                of: Arc::downgrade(&of.result.said),
+                of: Arc::downgrade(of.result.said()?),
                 from: of.first,
                 to: first,
                 words: of.len,
@@ -242,8 +296,8 @@ impl Card {
             }) => (there, lies),
             _ => {
                 let there = match is_sent {
-                    true => self.lend_to_fill(usage, bytes)?,
-                    false => self.lend(usage, bytes)?,
+                    true => self.lend_to_fill(wish, usage, bytes)?,
+                    false => self.lend_for(wish, usage, bytes)?,
                 };
                 if stays {
                     self.leave_room(ROOM / 2)?;
@@ -261,7 +315,7 @@ impl Card {
             }
         }
         let to_copy = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
-        let head = self.lend_to_fill(to_copy, 4 * words as u64)?;
+        let head = self.lend_to_fill(Wish::default(), to_copy, 4 * words as u64)?;
         self.write_words(&head, given);
         for (k, &(of, first)) in sent.iter().enumerate() {
             match own.get(1 + k) {
@@ -292,7 +346,7 @@ impl Card {
     }
 
     /// The buffers of a shader in their order: first those that each has ([`OF_EACH`]).
-    fn bound(&self, buffers: &[Part<'_>]) -> wgpu::BindGroup {
+    fn group(&self, buffers: &[Part<'_>]) -> wgpu::BindGroup {
         let entries = (0..).zip(buffers);
         let entries = entries.map(|(binding, &(buffer, offset, bytes))| wgpu::BindGroupEntry {
             binding,
@@ -338,7 +392,7 @@ impl Card {
             groups.ok_or(Error::TooLarge)
         });
         let groups = groups.collect::<Result<Vec<_>, _>>()?;
-        let mut given = self.filled(given, rasters)?;
+        let mut given = self.filled(given, rasters, Wish::default())?;
         // What single stages are given lies in one buffer, where each may begin.
         let step = self.device.limits().min_storage_buffer_offset_alignment as usize / 4;
         let mut alone = Vec::new();
@@ -351,12 +405,12 @@ impl Card {
         });
         let places: Vec<_> = places.collect();
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
-        let own = self.lend_to_fill(usage, 4 * alone.len() as u64)?;
+        let own = self.lend_to_fill(Wish::default(), usage, 4 * alone.len() as u64)?;
         self.write_words(&own, &alone);
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipelines = stages.iter().map(|stage| self.pipeline(&stage.shader));
         let pipelines: Vec<_> = pipelines.collect();
-        let said = self.add_a_pass(SAYS, |work, said, how| {
+        let said = self.add_a_pass(SAYS, Wish::default(), |work, said, how| {
             self.copy(&mut given, work);
             let mut pass = work.begin_compute_pass(how);
             for ((place, pipeline), &(across, down)) in places.iter().zip(&pipelines).zip(&groups) {
@@ -364,17 +418,14 @@ impl Card {
                     Some((begin, bytes)) => (&*own, *begin, *bytes),
                     None => (&**given.there, 0, given.bytes),
                 };
-                let group = self.bound(&[given, (&result, 0, bytes), (said, 0, 4 * SAYS as u64)]);
+                let group = self.group(&[given, (&result, 0, bytes), (said, 0, 4 * SAYS as u64)]);
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &group, &[]);
                 pass.dispatch_workgroups(across, down, 1);
             }
         })?;
         self.is_filled(given.filled + own.size())?;
-        Ok(Arc::new(Words {
-            there: result,
-            said,
-        }))
+        Ok(Arc::new(Words::new((result, said))))
     }
 }
 

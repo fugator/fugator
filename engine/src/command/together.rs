@@ -6,6 +6,9 @@
 //!
 //! Another version takes its place at a tick that the leader says once each follower has read it, or after
 //! [`READY`] without those that have not.
+//!
+//! A tick is left out on all of them or on none: a leader that does not keep up says as far ahead from when on and for how long
+//! all of them stand still (LAG-27), and a follower never says it of itself.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
@@ -14,6 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::{CONFIRM, Changed, Goes, Stage, State, Told};
+use crate::behind::Behind;
 use crate::disk::media::is_one as is_a_medium;
 use crate::dmx::Levels;
 use crate::kept::File;
@@ -25,7 +29,7 @@ use crate::mode::Mode;
 use crate::osc::Message;
 use crate::play::{
     self, Change, Computed, Contents, Host, Incoming, Looks, New, Peripheral, Seen, Sent, Snapshot,
-    Unreadable,
+    Unreadable, begins_at,
 };
 use crate::together::{AHEAD, Item, Joined, Log, Next, Programme, Together};
 use crate::typeface::Face;
@@ -47,6 +51,9 @@ const BACK: Duration = Duration::from_secs(6);
 /// How long a follower that waits looks at nothing else.
 const LOOKS: Duration = Duration::from_millis(50);
 
+/// By how much the leader has to be late for all of them to leave out ticks: with less than a picture nobody does.
+const LATE: Duration = Duration::from_micros(16_666);
+
 /// What the followers are called where there is something to tell of them.
 const FOLLOWERS: &str = "followers";
 
@@ -62,13 +69,22 @@ pub(super) fn play(
         None => play::play(program, device, stage),
         Some(Together::Leads(leader)) => {
             let log = leader.begins();
-            let begins = Programme::of(stage.project, program.size, stage.performance.confirm);
+            let begins = Programme {
+                wants: stage.performance.ticks,
+                ..Programme::of(stage.project, program.size, stage.performance.confirm)
+            };
             let mut leads = Leads {
                 stage,
                 log: Arc::clone(&log),
                 queue: BTreeMap::new(),
                 now: 0,
                 ends: 0,
+                last: None,
+                sent: 0,
+                stands: Stands::default(),
+                computes: Computes::default(),
+                shows: Shows::default(),
+                outputs: Vec::new(),
                 loaded: Vec::new(),
                 versions: 0,
                 swap: None,
@@ -78,7 +94,9 @@ pub(super) fn play(
             };
             leads.writes(&Item::Begins(begins));
             let outcome = play::play(program, device, &mut leads);
-            leads.writes(&Item::Ends(leads.ends));
+            if leads.last.is_none() {
+                leads.writes(&Item::Ends(leads.ends));
+            }
             log.is_over();
             outcome
         }
@@ -91,6 +109,9 @@ pub(super) fn play(
                 versions,
                 own,
                 ticks: VecDeque::new(),
+                first: 0,
+                stands: Stands::default(),
+                shows: Shows::default(),
                 now: 0,
                 is_read: false,
                 resumed: Duration::ZERO,
@@ -151,9 +172,9 @@ impl Stale {
         self.devices = devices.to_vec();
     }
 
-    /// What comes in with this tick without that.
-    fn without(&self, mut come: Vec<Incoming>, now: u64) -> Vec<Incoming> {
-        if now <= self.until {
+    /// What was to come in with this tick without that.
+    fn without(&self, mut come: Vec<Incoming>, k: u64) -> Vec<Incoming> {
+        if k <= self.until {
             come.retain(|of| device_of(of).is_none_or(|name| !self.names.contains(name)));
         }
         come
@@ -169,6 +190,7 @@ fn device_of(of: &Incoming) -> Option<&str> {
         | Incoming::Says(name, _)
         | Incoming::Turns(name, ..)
         | Incoming::Held(name, _)
+        | Incoming::Draws(name, _)
         | Incoming::Gone(name)
         | Incoming::Back(name)
         | Incoming::Picture(name, _)
@@ -193,7 +215,7 @@ macro_rules! is_told_the_stage {
             begins(findings: &[Finding]);
             stays_with(text: &str, change: Change<'_>, findings: &[Finding]);
             forgets(island: &str, why: &str);
-            shows_at(outputs: &[String]);
+            runs_like(k: u64, line: &str);
             uses(sources: Vec<&str>);
             lacks(k: u64, line: &str);
             judged(k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>);
@@ -203,8 +225,6 @@ macro_rules! is_told_the_stage {
             drops(expressions: Vec<Place>);
             leaves_out(device: &str, line: &str);
             sees(seen: Seen);
-            lies(at: Duration, next: Duration);
-            waits(until: Duration);
             gives(tick: Tick) -> ControlFlow<()>;
             looks_at_it() -> Option<Looks>;
         }
@@ -221,6 +241,10 @@ macro_rules! is_told_the_stage {
             self.stage.confirms()
         }
 
+        fn wants(&self) -> Option<usize> {
+            self.stage.wants()
+        }
+
         fn looks(&self) -> bool {
             self.stage.looks()
         }
@@ -235,19 +259,147 @@ macro_rules! is_told_the_stage {
     };
 }
 
-/// The tick of `show` in which this time of the run lies; it was rounded a little.
+/// The tick of `show` in which this time of the run lies; it was rounded down to a nanosecond.
 fn of_show(time: Duration) -> u64 {
-    let units = (time + Duration::from_micros(1)).as_nanos() * 120 / 1_000_000_000;
+    let units = (time + Duration::from_nanos(1)).as_nanos() * 120 / 1_000_000_000;
     units.try_into().unwrap_or(u64::MAX)
 }
 
-/// The first tick of `show` from this one on in which a tick of `main` begins, where two of them lie so.
-fn of_main_from(k: u64, [last, next]: [Duration; 2]) -> u64 {
-    let (every, mut at) = (next - last, next);
-    while of_show(at) < k {
-        at += every.max(Duration::from_millis(1));
+/// From which ticks of `show` on the computers stand still, and for how long, as far as the leader has said it ahead.
+#[derive(Default)]
+struct Stands(BTreeMap<u64, Duration>);
+
+impl Stands {
+    /// For how long they do from this tick on, together with what was to come with those before it that were left out.
+    fn at(&mut self, k: u64) -> Duration {
+        let to_come = self.0.split_off(&(k + 1));
+        std::mem::replace(&mut self.0, to_come).into_values().sum()
     }
-    of_show(at)
+
+    /// The first tick of `show` that lies behind all that are to come, where this one is the next.
+    fn end(&self, k: u64) -> u64 {
+        self.0
+            .iter()
+            .fold(k, |end, (&at, &lasts)| end.max(at) + of_show(lasts) + 2)
+    }
+}
+
+/// How many pictures a second the screen of each output shows, now and from later ticks of `show` on.
+#[derive(Default)]
+struct Shows(BTreeMap<String, VecDeque<(u64, Option<String>)>>);
+
+impl Shows {
+    fn last(&self, output: &str) -> Option<&str> {
+        self.0.get(output)?.back()?.1.as_deref()
+    }
+
+    fn will(&mut self, at: u64, output: String, rate: Option<String>) {
+        self.0.entry(output).or_default().push_back((at, rate));
+    }
+
+    fn at(&mut self, k: u64, output: &str) -> Option<String> {
+        let of = self.0.get_mut(output)?;
+        while of.get(1).is_some_and(|next| next.0 <= k) {
+            of.pop_front();
+        }
+        of.front().filter(|of| of.0 <= k)?.1.clone()
+    }
+}
+
+/// How long the leader computes at the ticks of `show`, without what it waits for the time of a picture; and which ones have a
+/// tick of `main`.
+#[derive(Default)]
+struct Computes {
+    begun: Option<Instant>,
+    waited: Duration,
+    /// How many ticks of `main` there have been since then.
+    pictures: usize,
+    /// How long the last two ticks took that had so many of `main`, the last one first.
+    lasted: BTreeMap<usize, VecDeque<Duration>>,
+    /// When the next tick of `main` begins, and how far apart the last ones lay. Behind a standstill one lies further.
+    next: Duration,
+    every: [Duration; 2],
+}
+
+impl Computes {
+    fn begins(&mut self) {
+        self.begun = Some(Instant::now());
+    }
+
+    fn ends(&mut self) {
+        let (pictures, waited) = (
+            std::mem::take(&mut self.pictures),
+            std::mem::take(&mut self.waited),
+        );
+        if let Some(begun) = self.begun.take() {
+            self.has(pictures, begun.elapsed().saturating_sub(waited));
+        }
+    }
+
+    /// A tick of `show` with so many of `main` has taken so long.
+    fn has(&mut self, pictures: usize, took: Duration) {
+        let lasted = self.lasted.entry(pictures).or_default();
+        lasted.truncate(1);
+        lasted.push_front(took);
+    }
+
+    /// A tick of `main` is given that lies here, and the one behind it there.
+    fn gives(&mut self, at: Duration, next: Duration) {
+        self.pictures += 1;
+        (self.next, self.every) = (next, [next.saturating_sub(at), self.every[0]]);
+    }
+
+    /// How long a tick of `show` with so many of `main` may compute: as long as the last such one, or as the one before that
+    /// where it was quicker, for then something took long only once.
+    fn of(&self, pictures: usize) -> Duration {
+        let two = self.lasted.get(&pictures).filter(|of| of.len() > 1);
+        let least = two.and_then(|of| of.iter().min());
+        least.copied().unwrap_or_default()
+    }
+
+    /// By how much the leader, which is so late with this tick of `show`, will be late with that one, where all stand still
+    /// like this until then. What it catches up with before the next tick of `main` holds nobody up.
+    fn will_be_late(&self, [mut k, at]: [u64; 2], late: Duration, stands: &Stands) -> Duration {
+        // Where `main` has few ticks or none, that is as far as it looks.
+        const FAR: u64 = 120;
+        let every = Ord::min(self.every[0], self.every[1]);
+        let mut stands = stands.0.iter().peekable();
+        let (mut now, mut next, mut until) = (begins_at(k) + late, self.next, begins_at(k));
+        let (mut there, mut least) = (None, late);
+        loop {
+            let mut pictures = 0;
+            if !every.is_zero() {
+                // Of those that are due behind a standstill the last one counts (LAG-02, LAG-08).
+                while next <= until {
+                    (pictures, next) = (1, next + every);
+                }
+                while of_show(next) <= k {
+                    (pictures, next) = (pictures + 1, next + every);
+                }
+            }
+            if k >= at {
+                let late = now.saturating_sub(begins_at(k));
+                least = least.min(late);
+                let there = *there.get_or_insert(late);
+                if least < LATE {
+                    return Duration::ZERO;
+                }
+                if pictures > 0 || k >= at + FAR {
+                    return there;
+                }
+            }
+            now += self.of(pictures);
+            k += 1;
+            let lasts: Duration = std::iter::from_fn(|| stands.next_if(|of| *of.0 <= k))
+                .map(|of| of.1)
+                .sum();
+            if !lasts.is_zero() {
+                until = begins_at(k) + lasts;
+                k = of_show(until);
+            }
+            now = now.max(begins_at(k));
+        }
+    }
 }
 
 struct Leads<'l, 's, 'k, 'g, 'h> {
@@ -255,9 +407,17 @@ struct Leads<'l, 's, 'k, 'g, 'h> {
     log: Arc<Log>,
     /// What comes in with the ticks of `show` that are still to begin.
     queue: BTreeMap<u64, Vec<Incoming>>,
-    /// The tick of `show` that is computed, and the first that is not.
+    /// The tick of `show` that is computed, the first that is not, and the first of which the others do not have what comes in.
     now: u64,
     ends: u64,
+    /// The tick of `show` before which it ends for all of them, once someone has ended it.
+    last: Option<u64>,
+    sent: u64,
+    stands: Stands,
+    computes: Computes,
+    shows: Shows,
+    /// The outputs for a picture that the program has.
+    outputs: Vec<String>,
     /// What stands in the files that the next version reads.
     loaded: Vec<Incoming>,
     /// How many versions there have been after the first.
@@ -294,6 +454,58 @@ impl Leads<'_, '_, '_, '_, '_> {
                 reason: "the computers that follow do not get this".to_string(),
             });
         }
+    }
+
+    /// Says for all of them how this computer runs, before they have what comes in with this tick of `show` ahead: whether they
+    /// stand still from it on, as far as this one will not have caught up until then, and what its screens show.
+    fn says_how_it_runs(&mut self, k: u64, at: u64) {
+        let late = self.stage.is_late(k);
+        let late = (self.computes).will_be_late([k, at], late, &self.stands);
+        // Nobody leaves out the tick with which another version comes, and none before it, once it is known when that is.
+        let comes = matches!(self.swap, Some((_, Some(_))));
+        if late >= LATE && k > 0 && !comes && self.stage.performance.keeps_up {
+            let micros = late.as_micros() as u64;
+            self.stands.0.insert(at, Duration::from_micros(micros));
+            self.writes(&Item::Stands(at, micros));
+        }
+        for output in std::mem::take(&mut self.outputs) {
+            let rate = self.stage.shows(&output);
+            if rate.as_deref() != self.shows.last(&output) {
+                self.shows.will(at, output.clone(), rate.clone());
+                self.writes(&Item::Shows(at, output.clone(), rate));
+            }
+            self.outputs.push(output);
+        }
+    }
+
+    /// Says to all of them what comes in with this tick of `show` ahead, or that it ends before that: until then the others
+    /// have what comes in already, and so all compute the same ticks. None where this one cannot go on.
+    fn says_what_comes(&mut self, k: u64, at: u64) -> Option<()> {
+        self.says_how_it_runs(k, at);
+        let come = self.stage.comes_in(k);
+        if come.is_none() && (k == 0 || self.stage.failed.is_some()) {
+            return None;
+        }
+        // Where this computer has stood still, nothing has come in for those between.
+        for _ in self.sent..at {
+            self.writes(&Item::Tick(Vec::new()));
+        }
+        let Some(mut come) = come else {
+            self.last = Some(at);
+            self.writes(&Item::Ends(at));
+            return Some(());
+        };
+        come.extend(self.log.lines().into_iter().map(Incoming::Line));
+        let sent = self.sent(&come);
+        self.queue.insert(at, come);
+        self.writes(&Item::Tick(sent));
+        if k == 0 {
+            for _ in 0..AHEAD {
+                self.writes(&Item::Tick(Vec::new()));
+            }
+        }
+        self.sent = k + AHEAD + 1;
+        Some(())
     }
 
     /// The same without what does not go over the network.
@@ -370,6 +582,39 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
         loaded
     }
 
+    fn is_late(&mut self, k: u64) -> Duration {
+        self.computes.ends();
+        self.stands.at(k)
+    }
+
+    fn lies(&mut self, at: Duration, next: Duration) {
+        self.computes.gives(at, next);
+        self.stage.lies(at, next);
+    }
+
+    fn waits(&mut self, until: Duration) {
+        let since = Instant::now();
+        self.stage.waits(until);
+        self.computes.waited += since.elapsed();
+    }
+
+    fn shows_at(&mut self, outputs: &[String]) {
+        self.outputs = outputs.to_vec();
+        self.stage.shows_at(outputs);
+    }
+
+    fn shows(&mut self, output: &str) -> Option<String> {
+        self.shows.at(self.now, output)
+    }
+
+    fn is_behind(&mut self, of: Behind) {
+        self.stage.is_behind(of);
+    }
+
+    fn is_behind_no_more(&mut self, island: &str) {
+        self.stage.is_behind_no_more(island);
+    }
+
     fn hears(&mut self, microphone: &str, ticks: Stretch) -> Option<Vec<[f32; 2]>> {
         self.leaves_out_of_it(microphone, "what it hears");
         self.stage.hears(microphone, ticks)
@@ -390,24 +635,27 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
             self.stage.ahead = AHEAD;
         }
         let at = k + self.stage.ahead;
-        if self.swap.is_some_and(|(_, swaps)| swaps == Some(at)) {
-            // The version before may have had no use for the last line that has set the wall clock.
+        if let Some((_, Some(swaps))) = self.swap
+            && swaps <= at
+        {
+            // The version before may have had no use for the last line that has set the wall clock, and the next one can come
+            // with each of these ticks: with the one in which `main` has its next tick.
             self.stage.clock.says_it_again();
         }
-        let mut come = self.stage.comes_in(k)?;
-        self.ends = k + 1;
-        come.extend(self.log.lines().into_iter().map(Incoming::Line));
-        let sent = self.sent(&come);
-        self.queue.insert(at, come);
-        if k == 0 {
-            self.writes(&Item::Tick(sent));
-            for _ in 0..AHEAD {
-                self.writes(&Item::Tick(Vec::new()));
-            }
-        } else {
-            self.writes(&Item::Tick(sent));
+        if self.last.is_none() {
+            self.says_what_comes(k, at)?;
         }
-        let now = self.queue.remove(&k).unwrap_or_default();
+        if let Some(last) = self.last {
+            // Nothing comes in any more, but up to the end each tick has its time.
+            let begins = self.stage.begins_with(k).filter(|_| k < last)?;
+            std::thread::sleep(begins.saturating_duration_since(Instant::now()));
+        }
+        self.ends = k + 1;
+        // What was for a tick that is left out comes with the next one.
+        let later = self.queue.split_off(&(k + 1));
+        let now = std::mem::replace(&mut self.queue, later).into_iter();
+        let now = now.flat_map(|(of, come)| self.stale.without(come, of));
+        let now = now.collect();
         let followers = self.log.followers();
         if followers != self.followers {
             self.followers = followers;
@@ -417,7 +665,8 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
                 many => State::Open(format!("{many} computers follow")),
             });
         }
-        Some(self.stale.without(now, k))
+        self.computes.begins();
+        Some(now)
     }
 
     fn changes(&mut self) -> Option<New> {
@@ -440,8 +689,9 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
             return k >= at;
         }
         if self.log.all_have(self.versions) || since.elapsed() > READY {
-            // The followers know it before they have what comes in with the tick before.
-            let at = of_main_from(k + AHEAD + 2, self.stage.lies);
+            // The followers know it before they have what comes in with the tick before, and what comes in from then on comes tick
+            // by tick, for nobody stands still any more. The version takes its place with the first tick of `main` from there on.
+            let at = self.stands.end(k) + AHEAD + 2;
             self.swap = Some((since, Some(at)));
             let loaded = std::mem::take(&mut self.loaded);
             let loaded = self.sent(&loaded);
@@ -535,8 +785,11 @@ struct Follows<'l, 's, 'k, 'g, 'h> {
     versions: Sender<Changed>,
     /// What someone at this computer wants of the versions.
     own: Option<&'l Receiver<Changed>>,
-    /// What comes in with the next ticks of `show`.
+    /// What comes in with the next ticks of `show`, and which one is the first of them.
     ticks: VecDeque<Vec<Incoming>>,
+    first: u64,
+    stands: Stands,
+    shows: Shows,
     now: u64,
     /// Whether the files of the version that is on its way are read here.
     is_read: bool,
@@ -617,6 +870,20 @@ impl Follows<'_, '_, '_, '_, '_> {
         }
     }
 
+    /// Says that nothing comes from the leader, once that has been so for a while.
+    fn misses_the_leader(&mut self, since: Instant) {
+        if since.elapsed() > MISSED && !std::mem::replace(&mut self.is_gone, true) {
+            let why = self.joined.is_gone();
+            self.tells(State::Gone(why.unwrap_or("nothing comes".to_string())));
+        }
+    }
+
+    fn has_the_leader(&mut self) {
+        if std::mem::take(&mut self.is_gone) {
+            self.tells(State::Open("the show goes on".to_string()));
+        }
+    }
+
     /// The next item, however long that takes; none once there is no more.
     fn next(&mut self) -> Option<Item> {
         if self.is_left {
@@ -626,24 +893,62 @@ impl Follows<'_, '_, '_, '_, '_> {
         loop {
             match self.joined.next(LOOKS) {
                 Next::Item(item) => {
-                    if std::mem::take(&mut self.is_gone) {
-                        self.tells(State::Open("the show goes on".to_string()));
-                    }
+                    self.has_the_leader();
                     return Some(item);
                 }
                 Next::Over(why) => {
                     self.fails(&why);
                     return None;
                 }
-                Next::Nothing => {
-                    if since.elapsed() > MISSED && !std::mem::replace(&mut self.is_gone, true) {
-                        let why = self.joined.is_gone();
-                        self.tells(State::Gone(why.unwrap_or("nothing comes".to_string())));
-                    }
-                }
+                Next::Nothing => self.misses_the_leader(since),
             }
             if !self.goes_on_here() {
                 return None;
+            }
+        }
+    }
+
+    /// Waits until it has all that comes in until this tick of `show`, and looks no further ahead than the leader does. None
+    /// where nothing more comes.
+    fn has_until(&mut self, k: u64) -> Option<()> {
+        loop {
+            let has = self.first + self.ticks.len() as u64;
+            if self.ends.is_some() || has > k + AHEAD || self.stage.failed.is_some() {
+                return Some(());
+            }
+            let item = match has <= k {
+                true => self.next()?,
+                false => match self.joined.next(Duration::ZERO) {
+                    Next::Item(item) => item,
+                    _ => return Some(()),
+                },
+            };
+            match item {
+                Item::Tick(come) => self.ticks.push_back(come),
+                Item::Stands(at, micros) => {
+                    self.stands.0.insert(at, Duration::from_micros(micros));
+                }
+                Item::Shows(at, output, rate) => self.shows.will(at, output, rate),
+                Item::Version(version) => self.come.push_back(version),
+                Item::Swaps(at, loaded) => {
+                    // Of those before it nothing hangs on any more, and to read them would take the time that it needs.
+                    let before = self.come.len().saturating_sub(1);
+                    self.come.drain(..before);
+                    self.has += before as u64;
+                    let version = self.has + self.come.len() as u64;
+                    self.swap = Some(Swap {
+                        version,
+                        at,
+                        loaded,
+                    });
+                }
+                Item::Took(there) => match self.took.take() == Some(there) {
+                    true => {}
+                    false if there => self.fails(STAYS),
+                    false => self.fails("only this computer went over to the new version"),
+                },
+                Item::Ends(at) => self.ends = Some(at),
+                _ => self.fails("something comes that is of no use in a show"),
             }
         }
     }
@@ -836,47 +1141,19 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
         if (self.swap.as_ref()).is_some_and(|swap| of_show(self.stage.lies[0]) >= swap.at) {
             self.fails(STAYS);
         }
-        // It looks no further ahead than the leader does, and waits only for what it needs.
-        while self.ends.is_none() && self.ticks.len() as u64 <= AHEAD && self.stage.failed.is_none()
-        {
-            let item = match self.ticks.is_empty() {
-                true => self.next()?,
-                false => match self.joined.next(Duration::ZERO) {
-                    Next::Item(item) => item,
-                    _ => break,
-                },
-            };
-            match item {
-                Item::Tick(come) => self.ticks.push_back(come),
-                Item::Version(version) => self.come.push_back(version),
-                Item::Swaps(at, loaded) => {
-                    // Of those before it nothing hangs on any more, and to read them would take the time that it needs.
-                    let before = self.come.len().saturating_sub(1);
-                    self.come.drain(..before);
-                    self.has += before as u64;
-                    let version = self.has + self.come.len() as u64;
-                    self.swap = Some(Swap {
-                        version,
-                        at,
-                        loaded,
-                    });
-                }
-                Item::Took(there) => match self.took.take() == Some(there) {
-                    true => {}
-                    false if there => self.fails(STAYS),
-                    false => self.fails("only this computer went over to the new version"),
-                },
-                Item::Ends(at) => self.ends = Some(at),
-                _ => self.fails("something comes that is of no use in a show"),
-            }
-        }
+        self.has_until(k)?;
         if self.ends.is_some_and(|ends| k >= ends) {
             return None;
         }
         if self.is_left {
             return None;
         }
-        let mut come = self.ticks.pop_front()?;
+        // What was for a tick that is left out comes with the next one.
+        let mut come = Vec::new();
+        while self.first <= k {
+            come.extend(self.stale.without(self.ticks.pop_front()?, self.first));
+            self.first += 1;
+        }
         for of in &come {
             if let Incoming::Line(line) = of
                 && let Some(own) = self.handed.iter().position(|(_, own)| own == line)
@@ -884,14 +1161,17 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
                 self.handed.remove(own);
             }
         }
-        // It has begun there, so its time comes at once.
+        // It has begun there, so its time comes once the first tick is computed, unless the leader is gone by now.
+        let since = Instant::now();
         while self.stage.failed.is_none() {
             let now = Instant::now();
             if let Some(time) = self.joined.time(now) {
                 (self.stage.begun, self.stage.before) = (Some(now), time);
                 self.stage.disk.show.is_at(self.resumed + time, now);
+                self.has_the_leader();
                 break;
             }
+            self.misses_the_leader(self.joined.begins_late().map_or(since, |at| at.max(since)));
             if let Next::Over(why) = self.joined.is_over() {
                 self.fails(&why);
             }
@@ -901,7 +1181,6 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
             std::thread::sleep(Duration::from_millis(1));
         }
         let here = self.stage.comes_in(k)?;
-        come = self.stale.without(come, k);
         come = self.with_what_lies_here(come, false);
         come.extend(self.takes_from_here(here));
         Some(come)
@@ -916,6 +1195,28 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
         // The stage has the other end.
         let _ = self.versions.send(Changed::Version { project, confirm });
         self.stage.changes()
+    }
+
+    fn is_late(&mut self, k: u64) -> Duration {
+        // Whether nothing more comes, it says when it is asked for that.
+        let _ = self.has_until(k);
+        self.stands.at(k)
+    }
+
+    fn lies(&mut self, at: Duration, next: Duration) {
+        self.stage.lies(at, next);
+    }
+
+    fn waits(&mut self, until: Duration) {
+        self.stage.waits(until);
+    }
+
+    fn shows_at(&mut self, outputs: &[String]) {
+        self.stage.shows_at(outputs);
+    }
+
+    fn shows(&mut self, output: &str) -> Option<String> {
+        self.shows.at(self.now, output)
     }
 
     fn takes_its_place(&mut self, k: u64) -> bool {
@@ -935,19 +1236,75 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use super::*;
 
-    use super::of_main_from;
+    /// A leader whose screen shows so many pictures a second, each of which takes as long as this says, for so many ticks of
+    /// `show`: how often it says that all stand still, how many pictures nobody computes, and how late the latest one begins.
+    fn plays(rate: u32, ticks: u64, takes: impl Fn(u32) -> Duration) -> (usize, u32, Duration) {
+        let (mut computes, mut stands) = (Computes::default(), Stands::default());
+        let (mut said, mut left_out, mut latest) = (0, 0, Duration::ZERO);
+        let (mut now, mut k, mut picture) = (Duration::ZERO, 0, 0);
+        let begins = |picture: u32| Duration::from_secs(1) * picture / rate;
+        while k < ticks {
+            let lasts = stands.at(k);
+            if !lasts.is_zero() {
+                let until = begins_at(k) + lasts;
+                k = of_show(until);
+                while begins(picture + 1) <= until {
+                    (picture, left_out) = (picture + 1, left_out + 1);
+                }
+            }
+            now = now.max(begins_at(k));
+            let at = k + AHEAD;
+            let late = computes.will_be_late([k, at], now - begins_at(k), &stands);
+            if !late.is_zero() {
+                stands.0.insert(at, late);
+                said += 1;
+            }
+            let (first, begun) = (picture, now);
+            while of_show(begins(picture)) <= k {
+                latest = latest.max(now.saturating_sub(begins(picture)));
+                now += takes(picture);
+                computes.gives(begins(picture), begins(picture + 1));
+                picture += 1;
+            }
+            computes.has((picture - first) as usize, now - begun);
+            k += 1;
+        }
+        (said, left_out, latest)
+    }
 
-    /// ISLAND-23: a tick of `main` begins in the tick of `show` that is found for it, at whatever rate the display goes.
+    const RATES: [u32; 9] = [24, 25, 30, 48, 50, 60, 100, 144, 240];
+
+    /// LAG-02: who is done with each picture before the next one is due leaves none out, and says nothing. Neither where one of
+    /// them now and then takes a little longer.
     #[test]
-    fn the_next_tick_of_main_is_found() {
-        for rate in [24, 25, 50, 60, 100, 120, 144, 240] {
-            let time = |n: u64| Duration::from_nanos(n * 1_000_000_000 / rate);
-            for (now, k) in (0..40).flat_map(|now| (0..200).map(move |k| (now, k))) {
-                let first = (now + 1..).map(|n| n * 120 / rate).find(|&at| at >= k);
-                let found = of_main_from(k, [time(now), time(now + 1)]);
-                assert_eq!(Some(found), first, "{rate} {now} {k}");
+    fn a_leader_that_keeps_up_says_nothing() {
+        for rate in RATES {
+            for [share, now_and_then] in [[0.1, 0.1], [0.5, 1.3], [0.8, 1.1], [0.95, 0.95]] {
+                let share = |k: u32| if k % 20 == 9 { now_and_then } else { share };
+                let takes = |k| Duration::from_secs(1).mul_f64(share(k)) / rate;
+                let (said, left_out, _) = plays(rate, 1200, takes);
+                assert_eq!((said, left_out), (0, 0), "{rate} {now_and_then}");
+            }
+        }
+    }
+
+    /// LAG-02, LAG-27: whose pictures take longer than they have does not get later and later, and leaves out no more of them
+    /// than it has no time for.
+    #[test]
+    fn a_leader_that_does_not_keep_up_leaves_pictures_out() {
+        for rate in RATES {
+            for share in [1.05, 1.2, 1.5, 1.9, 2.5, 3.0, 10.0] {
+                let takes = Duration::from_secs(1).mul_f64(share) / rate;
+                let (_, left_out, latest) = plays(rate, 6000, |_| takes);
+                let wants = 50 * rate;
+                let can = f64::from(wants) / share;
+                let shows = f64::from(wants - left_out);
+                assert!(shows > 0.8 * can, "{rate} {share}: {shows} of {can}");
+                // What a standstill takes off is so late: with it come the pictures that are due until then.
+                let until = u32::try_from(AHEAD + 2).unwrap() * rate / 120 + 2;
+                assert!(latest <= takes * until, "{rate} {share}: {latest:?}");
             }
         }
     }

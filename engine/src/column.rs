@@ -21,20 +21,21 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::slice;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
-use crate::kernel::{Channel, Computed, Kind, Slice, There};
+use crate::kernel::{Beyond, Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
 pub(crate) use crate::mask::Mask;
 use crate::port::Position;
 use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
+use crate::score::{self, Score};
 use crate::sound;
 use crate::{Events, Texels, Value, Voice, carried};
 
@@ -81,6 +82,8 @@ pub(crate) enum Data {
     ToWrite(Vec<Arc<(String, Value)>>),
     /// Messages for the network (DEVICE-91): the address and the arguments.
     OscMessage(Vec<Arc<(String, Vec<Value>)>>),
+    /// Scores (SCORE-01).
+    Score(Vec<Arc<Score>>),
     /// Texels of a raster that lie on a device, or as they came from outside; only in a [`Raster`].
     Away(Arc<Away>),
 }
@@ -107,6 +110,8 @@ pub(crate) struct Away {
     here: OnceLock<Data>,
     /// How often the CPU has asked the device for some of them alone, in all ticks.
     asked: AtomicUsize,
+    /// Whether it is known that every number is finite.
+    are_finite: AtomicBool,
 }
 
 /// So often the CPU asks a device for some texels of a raster alone, as each time costs a pass and often it waits; then it
@@ -120,11 +125,31 @@ impl Away {
             cases: None,
             here: OnceLock::new(),
             asked: AtomicUsize::new(0),
+            are_finite: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn there(&self) -> &Arc<dyn There> {
         &self.there
+    }
+
+    /// Whether every number is finite. The CPU waits for the device, unless that is known.
+    pub(crate) fn are_finite(&self) -> bool {
+        if self.are_known_as_finite() {
+            return true;
+        }
+        let are_finite = self.there.beyond() == Beyond::Nothing;
+        if are_finite {
+            self.are_finite.store(true, Relaxed);
+        }
+        are_finite
+    }
+
+    /// Whether that is known, or no other number is possible.
+    pub(crate) fn are_known_as_finite(&self) -> bool {
+        self.there.kind() != Kind::Float
+            || self.are_finite.load(Relaxed)
+            || self.there.are_known_as_finite()
     }
 
     /// The same as the numbers of the cases of this enum.
@@ -333,14 +358,10 @@ pub(crate) struct Pools {
 pub(crate) enum Counts {
     /// Every bit: the two zeros of a `Float` are two values.
     Bits,
-    /// The same, and how often the places were filled that the pools have lost with a swap.
-    BitsAndLost,
     /// The same as for the bits, and in which order the places were filled each time.
     BitsAndPast,
     /// What an equality compares: the two zeros are one.
     Value,
-    /// The same, and in which order the places were filled each time.
-    ValueAndPast,
 }
 
 /// A place of a pool.
@@ -649,6 +670,7 @@ impl Data {
             Data::Layout(v) => v.len(),
             Data::ToWrite(v) => v.len(),
             Data::OscMessage(v) => v.len(),
+            Data::Score(v) => v.len(),
             Data::Away(v) => v.there.len(),
         }
     }
@@ -680,6 +702,15 @@ impl Data {
             Data::Case(v) if all || Arc::strong_count(v) == 1 => {
                 let payloads = v.payloads.iter().map(|(_, payload)| each(payload));
                 payloads.fold(0, usize::saturating_add)
+            }
+            Data::Score(v) => {
+                let entries = v
+                    .iter()
+                    .map(|score| match all || Arc::strong_count(score) == 1 {
+                        true => score.entries(all),
+                        false => 0,
+                    });
+                entries.fold(0, usize::saturating_add)
             }
             _ => 0,
         }
@@ -719,6 +750,10 @@ impl Data {
             }
             _ => None,
         };
+        let of_clips = match of {
+            Some(Declared::Score(of)) => Some(Declared::clip(Declared::clone(of))),
+            _ => None,
+        };
         let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&[Declared]>| {
             let mut parts = parts.iter().enumerate();
             parts.any(|(k, part)| part.any_within(lanes, of.and_then(|of| of.get(k)), types, holds))
@@ -729,6 +764,7 @@ impl Data {
             Data::Record(v) => {
                 let of = match (of, parts) {
                     (Some(Declared::Pair(of)), _) => Some(&of[..]),
+                    (Some(Declared::Clip(of)), _) => Some(&of[..]),
                     (_, Some(Parts::Record(of))) => Some(&of[..]),
                     _ => entries.as_ref().map(slice::from_ref),
                 };
@@ -741,6 +777,12 @@ impl Data {
                 };
                 let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);
                 in_parts(payload, &with.collect::<Vec<_>>(), of)
+            }),
+            Data::Score(v) => lanes.iter().any(|&lane| {
+                v[lane].pieces().any(|clips| {
+                    let all: Vec<usize> = (0..clips.len()).collect();
+                    clips.any_within(&all, of_clips.as_ref(), types, holds)
+                })
             }),
             _ => false,
         }
@@ -767,6 +809,7 @@ impl Data {
             Data::Case(of) => of.has_rasters,
             Data::List(of) => of.of.has_rasters(),
             Data::Pool(of) => of.values.of.has_rasters(),
+            Data::Score(of) => of.iter().any(|score| score.pieces().any(Data::has_rasters)),
             _ => false,
         }
     }
@@ -819,6 +862,9 @@ impl Data {
                 values: lists(&of.values)?,
                 ..of.clone()
             }),
+            Data::Score(of) => Data::Score(with(of, |score| {
+                score.each(|clips| clips.with_rasters(other)).map(Arc::new)
+            })?),
             _ => return None,
         })
     }
@@ -885,6 +931,7 @@ impl Data {
             Data::Layout(v) => Data::Layout(pick(v, lanes)),
             Data::ToWrite(v) => Data::ToWrite(pick(v, lanes)),
             Data::OscMessage(v) => Data::OscMessage(pick(v, lanes)),
+            Data::Score(v) => Data::Score(pick(v, lanes)),
             Data::Away(_) => self.here().pick(lanes),
         }
     }
@@ -934,6 +981,7 @@ impl Data {
             Data::Layout(v) => grow(v, lanes),
             Data::ToWrite(v) => grow(v, lanes),
             Data::OscMessage(v) => grow(v, lanes),
+            Data::Score(v) => grow(v, lanes),
             Data::Away(_) => unreachable!("{IN_A_RASTER}"),
         }
     }
@@ -984,6 +1032,7 @@ impl Data {
             Some(Data::Layout(_)) => of!(Layout),
             Some(Data::ToWrite(_)) => of!(ToWrite),
             Some(Data::OscMessage(_)) => of!(OscMessage),
+            Some(Data::Score(_)) => of!(Score),
             Some(Data::Away(_)) => unreachable!("{IN_A_RASTER}"),
             Some(Data::Civil(kind, _)) => {
                 let mut all = Vec::new();
@@ -1095,7 +1144,7 @@ impl Data {
                 let payloads = v.payloads.iter().flat_map(|(_, payload)| payload);
                 payloads.map(Data::text).fold(0, usize::saturating_add)
             }
-            Data::List(_) => {
+            Data::List(_) | Data::Score(_) => {
                 let written = self.sizes().into_iter().fold(0, usize::saturating_add);
                 written.saturating_add(self.entries(true))
             }
@@ -1179,6 +1228,11 @@ impl Data {
                 let size = |of: &Events| 1 + of.values.iter().map(carried::size).sum::<usize>();
                 v.iter().map(size).collect()
             }
+            Data::Score(v) => {
+                let clips = |of: &Data| of.sizes().into_iter().fold(0, usize::saturating_add);
+                let size = |of: &Arc<Score>| of.pieces().map(clips).fold(3, usize::saturating_add);
+                v.iter().map(size).collect()
+            }
             _ => vec![1; self.len()],
         }
     }
@@ -1239,6 +1293,7 @@ impl Data {
                     on_the_gpu: v.kinds[lane].on_the_gpu,
                 }
             }
+            Data::Score(v) => v[lane].value(),
             _ => self.value_without_parts(lane),
         }
     }
@@ -1279,9 +1334,12 @@ impl Data {
                     arguments: arguments.clone(),
                 }
             }
-            Data::Away(_) | Data::Record(_) | Data::Case(_) | Data::List(_) | Data::Pool(_) => {
-                unreachable!("other values stand in it")
-            }
+            Data::Away(_)
+            | Data::Record(_)
+            | Data::Case(_)
+            | Data::List(_)
+            | Data::Pool(_)
+            | Data::Score(_) => unreachable!("other values stand in it"),
         }
     }
 
@@ -1318,6 +1376,15 @@ impl Data {
         }
     }
 
+    /// The same where it is known that every number is finite.
+    pub(crate) fn computed_as_finite(texels: Computed) -> Data {
+        let texels = Data::computed(texels);
+        if let Data::Away(of) = &texels {
+            of.are_finite.store(true, Relaxed);
+        }
+        texels
+    }
+
     /// One value in each of so many lanes. The walk is as deep as the value goes, so what needs more room stands in a
     /// function of its own, and a loop takes the place of an iterator that collects, as in `value`.
     pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
@@ -1337,7 +1404,11 @@ impl Data {
                 parts.push(Data::of(&both[0], lanes, types));
                 parts.push(Data::of(&both[1], lanes, types));
             }
-            Value::List(of) | Value::Curve(of) | Value::Mesh(of) | Value::Anim(of) => {
+            Value::List(of)
+            | Value::Curve(of)
+            | Value::Mesh(of)
+            | Value::Anim(of)
+            | Value::Score { clips: of, .. } => {
                 for of in of {
                     parts.push(Data::of(of, 1, types));
                 }
@@ -1385,8 +1456,9 @@ impl Data {
                     of.name == *name && of.parts.iter().eq(fields.iter().map(|(name, _)| name))
                 };
                 let names = records.map(|of| &of.names).find(is_of);
+                let of_a_clip = Some(score::names_of_a_clip()).filter(is_of);
                 let of_a_camera = Names::of_a_camera();
-                Data::record(names.unwrap_or(&of_a_camera), parts, lanes)
+                Data::record(names.or(of_a_clip).unwrap_or(&of_a_camera), parts, lanes)
             }
             Value::Vector(of) => Data::record(&Vector::of_these(of).names(), parts, lanes),
             Value::Stereo(_) => Data::record(&Vector::STEREO.names(), parts, lanes),
@@ -1414,6 +1486,11 @@ impl Data {
                 Data::OscMessage(vec![one; lanes])
             }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
+            Value::Score { free, reach, .. } => {
+                let clips = Data::one_by_one(&parts);
+                let one = Arc::new(Score::restored(&clips, *free, *reach));
+                Data::Score(vec![one; lanes])
+            }
             Value::Pair(_) => Data::record(&Names::of_a_pair(), parts, lanes),
             Value::Map(_) => Data::map(Data::List(list(parts)), lanes),
             Value::Curve(_) => Data::geometry(Geometry::Curve, Data::List(list(parts)), lanes),
@@ -1576,6 +1653,10 @@ impl Data {
             Data::Case(of) => of.size,
             Data::List(of) => of.of.size().saturating_add(1),
             Data::Pool(of) => of.values.of.size().saturating_add(1),
+            Data::Score(of) => {
+                let sizes = of.iter().flat_map(|score| score.pieces()).map(Data::size);
+                sizes.max().unwrap_or(0).saturating_add(1)
+            }
             _ => 1,
         }
     }
@@ -1592,6 +1673,10 @@ impl Data {
             Data::Events(of) => {
                 let values = of.iter().flat_map(|of| &of.values);
                 1 + values.map(carried::depth).max().unwrap_or(0)
+            }
+            Data::Score(of) => {
+                let depths = of.iter().flat_map(|score| score.pieces()).map(Data::depth);
+                1 + depths.max().unwrap_or(0)
             }
             _ => 1,
         }
@@ -1802,6 +1887,7 @@ impl Data {
                     "the checker compares no sounds, no texts that are set, no files and no messages"
                 )
             }
+            (Data::Score(_), _) => unreachable!("the checker compares no scores"),
             (
                 Data::Int(_)
                 | Data::Float(_)
@@ -1985,21 +2071,8 @@ impl Data {
             | Data::Audio(_)
             | Data::Layout(_)
             | Data::ToWrite(_)
-            | Data::OscMessage(_) => unreachable!("they have no equality"),
-        }
-    }
-
-    /// Whether a pool in it, in whichever lane, has lost places with a swap that were filled.
-    pub(crate) fn has_lost_places(&self) -> bool {
-        match self.here() {
-            Data::Pool(of) => of.pasts.iter().any(|past| past.lost.is_some()),
-            Data::List(of) => of.of.has_lost_places(),
-            Data::Record(of) => of.fields.iter().any(Data::has_lost_places),
-            Data::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, parts)| parts);
-                parts.any(Data::has_lost_places)
-            }
-            _ => false,
+            | Data::OscMessage(_)
+            | Data::Score(_) => unreachable!("they have no equality"),
         }
     }
 
@@ -2122,7 +2195,7 @@ impl Data {
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let is_a_value = matches!(what, Counts::Value | Counts::ValueAndPast);
+                let is_a_value = what == Counts::Value;
                 let is_same =
                     |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]) || is_a_value && a[k] == b[l];
                 return lanes.iter().map(is_same).collect();
@@ -2166,8 +2239,7 @@ impl Data {
                 let kinds = |[i, j]: [usize; 2]| a.kinds[i] == b.kinds[j];
                 let pasts = |[i, j]: [usize; 2]| match what {
                     Counts::Bits | Counts::Value => true,
-                    Counts::BitsAndLost => a.pasts[i].lost == b.pasts[j].lost,
-                    Counts::BitsAndPast | Counts::ValueAndPast => a.pasts[i] == b.pasts[j],
+                    Counts::BitsAndPast => a.pasts[i] == b.pasts[j],
                 };
                 let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
                 same = once(lanes, spans, |[i, j]| {
@@ -2229,6 +2301,18 @@ impl Data {
                     },
                 );
             }
+            (Data::Score(a), Data::Score(b)) => {
+                let of = |[i, j]: [usize; 2]| [&a[i], &b[j]].map(Arc::as_ptr);
+                same = once(lanes, of, |[i, j]| {
+                    let Some(rows) = a[i].beside(&b[j]) else {
+                        return false;
+                    };
+                    rows.iter().all(|[a, b]| {
+                        let all: Vec<[usize; 2]> = (0..a.len()).map(|k| [k, k]).collect();
+                        !a.same(b, &all, what, left).contains(&false)
+                    })
+                });
+            }
             (Data::Function(_) | Data::TexelPlace(_), _) => {
                 unreachable!("no cell holds a function, and none here the place of a texel")
             }
@@ -2278,6 +2362,7 @@ impl Data {
             (Data::Layout(a), Data::Layout(b)) => Data::Layout(pick(condition, a, b)),
             (Data::ToWrite(a), Data::ToWrite(b)) => Data::ToWrite(pick(condition, a, b)),
             (Data::OscMessage(a), Data::OscMessage(b)) => Data::OscMessage(pick(condition, a, b)),
+            (Data::Score(a), Data::Score(b)) => Data::Score(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {
                 Data::record(&a.names, each(condition, &a.fields, &b.fields), a.lanes)
             }
@@ -2509,6 +2594,11 @@ impl Data {
                     parts.for_each(|part| part.find_away_in(&lanes, away));
                 }
             }
+            Data::Score(of) => {
+                let of = of.iter().zip(lanes).filter(|&(_, &here)| here);
+                let clips = of.flat_map(|(score, _)| score.pieces());
+                clips.for_each(|clips| clips.find_away_in(&vec![true; clips.len()], away));
+            }
             _ => {}
         }
     }
@@ -2524,6 +2614,9 @@ impl Data {
             }
             Data::List(of) => of.of.holds_rasters(),
             Data::Pool(of) => of.values.of.holds_rasters(),
+            Data::Score(of) => of
+                .iter()
+                .any(|score| score.pieces().any(Data::holds_rasters)),
             _ => false,
         }
     }
@@ -2554,6 +2647,14 @@ impl Data {
                 };
                 *left = rest;
                 (begin..begin + length).all(|lane| of.of.is_of_few(lane, left))
+            }
+            Data::Score(of) => {
+                let Some(rest) = left.checked_sub(of[lane].len()) else {
+                    return false;
+                };
+                *left = rest;
+                let mut clips = of[lane].pieces();
+                clips.all(|of| (0..of.len()).all(|lane| of.is_of_few(lane, left)))
             }
             _ => true,
         }
@@ -2751,6 +2852,37 @@ pub(crate) struct Known {
     pub(crate) has_never: OnceLock<bool>,
     /// The raster that stands for it as a start value (FINITE-15).
     pub(crate) start: OnceLock<Raster>,
+    /// Said of colours with a number that binary16 does not hold, which only the grey of a film without pictures has.
+    pub(crate) is_finer: OnceLock<()>,
+    /// What cells have taken of it without a question to the device that has it.
+    gave: Mutex<Given>,
+}
+
+/// Rasters by the place of their texels.
+#[derive(Debug, Default)]
+struct Given {
+    of: HashMap<usize, Identity>,
+    /// Once there are so many, those go that nobody holds any more.
+    room: usize,
+}
+
+impl Known {
+    /// Whether a cell that holds this one has taken it of the raster of which this is known.
+    pub(crate) fn gave(&self, held: &Raster) -> bool {
+        let gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        let given = gave.of.get(&held.place());
+        given.is_some_and(|of| of.has_the_texels_of(held))
+    }
+
+    /// A cell takes this one.
+    pub(crate) fn gives(&self, taken: &Raster) {
+        let mut gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        if gave.of.len() >= gave.room {
+            gave.of.retain(|_, of| !of.is_gone());
+            gave.room = (2 * gave.of.len()).max(8);
+        }
+        gave.of.insert(taken.place(), taken.identity());
+    }
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2820,6 +2952,20 @@ impl Raster {
             fields: self.fields.clone(),
             other: self.other.as_ref().map(Arc::downgrade),
             laid: self.laid,
+        }
+    }
+
+    /// Where its texels lie, as long as someone holds them.
+    fn place(&self) -> usize {
+        Arc::as_ptr(&self.whole).addr()
+    }
+
+    /// One that has just been computed and has the same texels.
+    pub(crate) fn computed_again(&self) -> Raster {
+        Raster {
+            other: None,
+            laid: None,
+            ..self.clone()
         }
     }
 

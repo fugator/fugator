@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::wire::{Item, Programme};
@@ -120,9 +120,10 @@ impl Follower {
             come: Mutex::default(),
             grows: Condvar::new(),
             looks: Mutex::default(),
+            begins_late: Mutex::default(),
             says: Mutex::new(stream.try_clone().ok()),
             has: AtomicU64::new(0),
-            confirms: AtomicBool::new(false),
+            begins: OnceLock::new(),
             ends: AtomicBool::new(false),
         }))));
         let show = Arc::clone(&joined.0.0);
@@ -144,11 +145,7 @@ impl Follower {
             return Err(Refusal::now(NOT_UNDERSTOOD));
         };
         let size = programme.size;
-        joined
-            .0
-            .0
-            .confirms
-            .store(programme.confirm, Ordering::Relaxed);
+        let _ = (joined.0.0.begins).set((programme.confirm, programme.wants));
         let project = joined.project(programme, here);
         Ok((project.ok_or(Refusal::now(NOT_UNDERSTOOD))?, size))
     }
@@ -193,12 +190,14 @@ struct Show {
     come: Mutex<Come>,
     grows: Condvar,
     looks: Mutex<VecDeque<Look>>,
+    /// When the leader last said that the show has no time yet.
+    begins_late: Mutex<Option<Instant>>,
     /// Where it tells the leader something.
     says: Mutex<Option<TcpStream>>,
     /// How many versions of the program are read here.
     has: AtomicU64,
-    /// Whether the program that performs first may lose something of the one before.
-    confirms: AtomicBool,
+    /// Whether the program that performs first may lose something of the one before, and how many ticks the show is to have.
+    begins: OnceLock<(bool, Option<usize>)>,
     ends: AtomicBool,
 }
 
@@ -260,7 +259,12 @@ impl Joined {
 
     /// Whether the program that performs first may lose something of the one before.
     pub(crate) fn confirms(&self) -> bool {
-        self.0.0.confirms.load(Ordering::Relaxed)
+        self.0.0.begins.get().is_some_and(|of| of.0)
+    }
+
+    /// How many ticks the show is to have, where that is known.
+    pub(crate) fn wants(&self) -> Option<usize> {
+        self.0.0.begins.get()?.1
     }
 
     /// The project of a program that the leader performs.
@@ -317,6 +321,11 @@ impl Joined {
         let looks = held(&self.0.0.looks);
         let look = looks.iter().min_by_key(|look| look.took)?;
         Some(look.time + now.saturating_duration_since(look.at))
+    }
+
+    /// When the leader last said that the show has no time yet, as in a first tick that takes long.
+    pub(crate) fn begins_late(&self) -> Option<Instant> {
+        *held(&self.0.0.begins_late)
     }
 
     /// Tells the leader that so many versions of the program are read here.
@@ -426,34 +435,39 @@ impl Show {
         while !self.has_ended() {
             if let Ok((mut stream, _)) = connects(&self.address, TO_KNOW_THE_TIME, self.id, 0) {
                 let mut number = 0;
-                while !self.has_ended() && self.looks_once(&mut stream).is_ok() {
+                while !self.has_ended()
+                    && let Ok(has_a_time) = self.looks_once(&mut stream)
+                {
                     std::thread::sleep(EACH[usize::from(number >= QUICK)]);
-                    number += 1;
+                    number += usize::from(has_a_time);
                 }
             }
             std::thread::sleep(AGAIN);
         }
     }
 
-    fn looks_once(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+    /// Whether the show has a time yet.
+    fn looks_once(&self, stream: &mut TcpStream) -> std::io::Result<bool> {
         let begun = Instant::now();
         stream.write_all(&[0])?;
         let mut nanos = [0; 8];
         stream.read_exact(&mut nanos)?;
         let took = begun.elapsed();
         let nanos = u64::from_le_bytes(nanos);
-        if nanos != u64::MAX {
-            let mut looks = held(&self.looks);
-            looks.push_back(Look {
-                at: begun + took / 2,
-                time: Duration::from_nanos(nanos),
-                took,
-            });
-            if looks.len() > LOOKS {
-                looks.pop_front();
-            }
+        if nanos == u64::MAX {
+            *held(&self.begins_late) = Some(Instant::now());
+            return Ok(false);
         }
-        Ok(())
+        let mut looks = held(&self.looks);
+        looks.push_back(Look {
+            at: begun + took / 2,
+            time: Duration::from_nanos(nanos),
+            took,
+        });
+        if looks.len() > LOOKS {
+            looks.pop_front();
+        }
+        Ok(true)
     }
 }
 

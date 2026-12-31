@@ -114,6 +114,13 @@ impl Checker<'_, '_> {
         }
         let written = self.types.written(of);
         match (name, written) {
+            // SCORE-36.
+            (Some(Name::Score), _) if interface == Common::Eq => false,
+            (Some(Name::Clip | Name::Edit), _) if interface == Common::Eq => {
+                let mut parts = self.types.args(of).to_vec();
+                parts.retain(|&part| !self.types.is_open(part));
+                self.each_has(interface, &parts, node)
+            }
             // DATA-38, and of an enum that holds one value (LIB-44) or one of two (FAIL-27); a pair has what both of its
             // parts have (DATA-07).
             (

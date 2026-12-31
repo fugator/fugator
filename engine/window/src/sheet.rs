@@ -78,8 +78,7 @@ const LONGEST: usize = 200;
 const ANOTHER_END: &str = "the gesture before has changed what this wire would join";
 
 /// Why two clicks on a wire open no list.
-const THROUGH: &str =
-    "a node goes neither into a wire that leads through an edge nor into one of a prev";
+const THROUGH: &str = "a node goes into no wire that leads through an edge, to a prev or to the function that a call calls";
 
 /// What the buttons for the nodes that are chosen do.
 const DELETES: &str = "the nodes that are chosen go, and a hole stays where one was read";

@@ -4,7 +4,7 @@
 //! The shader looks at bits alone and copies words, of which one of a colour holds two numbers. So nothing here hangs on what a
 //! compiler makes of NaN and infinity.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use fugator::kernel::{Computed, Goes, Kind, NEVER, Parts, Refusal, Slice, There, narrowed};
 
@@ -60,6 +60,24 @@ fn is_beyond(bits: u32) -> bool { return is_one_beyond(bits); }
 fn was_never(bits: u32) -> bool { return (bits & 0xffffu) == NEVERu || (bits >> 16u) == NEVERu; }
 ";
 
+/// The shader for numbers or for colours. The parts and what stands in their place have a buffer each.
+fn shader(of_colors: bool) -> Shader {
+    static ALL: LazyLock<[Shader; 2]> = LazyLock::new(|| {
+        let of_a_color = [HALVES, OF_A_COLOR].concat();
+        let never = narrowed(f32::from_bits(NEVER));
+        [(OF_A_NUMBER, NEVER), (&of_a_color, never.into())].map(|(looks, never)| {
+            let names = [
+                ("WORKGROUP", WORKGROUP.to_string()),
+                ("HEAD", HEAD.to_string()),
+                ("NEVER", never.to_string()),
+            ];
+            let text = |text: String, (word, by): &(&str, String)| text.replace(word, by);
+            Shader::new(names.iter().fold(format!("{SHADER}{looks}"), text), 2)
+        })
+    });
+    ALL[usize::from(of_colors)].clone()
+}
+
 impl Card {
     /// See [`There::settled`].
     pub(crate) fn settled(
@@ -78,15 +96,14 @@ impl Card {
             for (place, texels) in &brought {
                 all[*place] = slice_of(texels);
             }
-            let (plane, words, instead, never) = match parts.are_colors {
+            let (plane, words, instead) = match parts.are_colors {
                 true => {
                     let instead = u32::from(narrowed(parts.instead));
-                    let never = narrowed(f32::from_bits(NEVER));
-                    (Plane::Halves, 2, instead | instead << 16, never.into())
+                    (Plane::Halves, 2, instead | instead << 16)
                 }
                 false => {
                     let instead = parts.instead.to_bits();
-                    (Plane::Of(Kind::Float), parts.of.len(), instead, NEVER)
+                    (Plane::Of(Kind::Float), parts.of.len(), instead)
                 }
             };
             let mut given = vec![
@@ -108,21 +125,8 @@ impl Card {
                     given.push(u32::try_from(place).map_err(|_| Refusal::TooLarge)?);
                 }
             }
-            let names = [
-                ("WORKGROUP", WORKGROUP.to_string()),
-                ("HEAD", HEAD.to_string()),
-                ("NEVER", never.to_string()),
-            ];
-            let looks = match parts.are_colors {
-                true => [HALVES, OF_A_COLOR].concat(),
-                false => OF_A_NUMBER.to_string(),
-            };
-            let text = |text: String, (word, by): &(&str, String)| text.replace(word, by);
             let passed = self.run(Pass {
-                shader: Shader {
-                    text: names.iter().fold(format!("{SHADER}{looks}"), text),
-                    own: laid.own.len(),
-                },
+                shader: shader(parts.are_colors),
                 given: &given,
                 rasters: &laid.rasters,
                 own: &laid.own,

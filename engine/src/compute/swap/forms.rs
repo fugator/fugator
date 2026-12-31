@@ -590,10 +590,6 @@ impl<'v> Found<'v> {
         if !new.binders(spot, of).is_empty() {
             return Ok(Some(spot));
         }
-        // To the model the name of an operator is bound where its parameters are.
-        if of == Names::All && (old.is_of(spot.name) || new.is_of(spot.name)) {
-            return Err(FAULT);
-        }
         Ok(old.only(spot.name, of).and(new.only(spot.name, of)))
     }
 
@@ -628,18 +624,18 @@ impl<'v> Found<'v> {
             .map(|of| (of.nodes[OLD], of.nodes[NEW]))
             .into_iter()
             .collect();
-        let Some(left) = &versions[OLD].left else {
+        if versions.iter().all(|of| of.left.is_none()) {
             found.extend(self.calls_but_for(&found, codes, versions, (forms, pairs), true)?);
             return Ok(found);
-        };
+        }
         // First by the names of what has wandered to another module, and then by those that the operators had there.
         found.extend(self.calls_but_for(&found, codes, versions, (forms, pairs), false)?);
-        let old = VersionOf {
-            code: Arc::clone(left),
+        let versions = versions.map(|of| VersionOf {
+            code: Arc::clone(of.left.as_ref().unwrap_or(&of.code)),
             left: None,
-            ..versions[OLD].clone()
-        };
-        let versions = [&old, versions[NEW]];
+            ..of.clone()
+        });
+        let versions = versions.each_ref();
         found.extend(self.calls_but_for(&found, codes, versions, (forms, pairs), true)?);
         Ok(found)
     }

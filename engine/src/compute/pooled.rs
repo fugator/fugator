@@ -22,6 +22,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::slice;
 use std::sync::Arc;
 
 use super::cells::{Cells, Element, ElementKey, Key, is_new};
@@ -31,10 +32,12 @@ use super::each::{Arranged, Each};
 use super::fading::{Kept, KeptByLane, Weights};
 use super::held::{Agree, Held, What};
 use super::instances::Types;
+use super::kept::From;
 use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower, fields_of};
 use super::lifted::Texel;
 use super::outside::Type;
 use super::raster::InBlocks;
+use super::samples::DEEPEST;
 use super::stateful::covered;
 use super::taken::is_finite;
 use super::{Task, Walk, both, raster};
@@ -565,6 +568,7 @@ impl Walk<'_, '_, '_> {
             entered: Entered::Inside,
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
             call: None,
+            from: From::Here,
         };
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).
@@ -886,7 +890,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let of = self.bodies[body].state?;
         let instance = of.instance;
         Some(State {
-            instance: instance.and_then(|of| self.walk.cells.called_at((of, call))),
+            instance: instance.and_then(|of| self.walk.now().cells.called_at((of, call))),
             call: Some((body, call)),
             number: 0,
             ..of
@@ -932,7 +936,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(held);
         }
         let scoped = self.walk.scoped;
-        let keeps = self.walk.cells.keeps;
+        let keeps = self.walk.now().cells.keeps;
         // What stands in the branches is there by now.
         let is_read = |branches: &[usize]| {
             let mut branches = branches.iter();
@@ -1002,7 +1006,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// has some.
     pub(super) fn has_elements(&mut self, at: At) -> Result<Option<usize>, &'static str> {
         let (body, _) = at;
-        if self.bodies[body].state.is_none() || !self.walk.cells.keeps {
+        if self.bodies[body].state.is_none() || !self.walk.now().cells.keeps {
             return Ok(None);
         }
         // The walk knows more of its elements than whether there are some, and so does a swap after it.
@@ -1103,7 +1107,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(false);
         };
         let at = (instance, node);
-        let cell = self.walk.cells.values.get(&at);
+        let cell = self.walk.now().cells.values.get(&at);
         cell.map_or(Ok(false), |cell| {
             self.waits(at, &cell.data.behind(fields_of(path)))
         })
@@ -1130,7 +1134,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, node) = at;
         // One for each element of a list in the body has no place in the cells of a `for-each`.
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let walk = self.walk;
+        let walk = self.walk.now();
         let cell = state
             .instance
             .and_then(|of| walk.cells.values.get(&(of, node)));
@@ -1214,7 +1218,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let mut runs = due;
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let forced = &self.walk.cells.forced;
+        let forced = &self.walk.now().cells.forced;
         if let Some(waiting) = state.instance.and_then(|of| forced.get(&(of, node))) {
             let waits = self.flag(|lane| waiting.get(lane) == Some(&true))?;
             runs = self.push(Step::Call(or, vec![due, waits]))?;
@@ -1234,7 +1238,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Held, &'static str> {
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let walk = self.walk;
+        let walk = self.walk.now();
         let counts = state
             .instance
             .and_then(|of| walk.cells.counts.get(&(of, node)));
@@ -1328,6 +1332,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// How much of the way the `smooth` at this place goes in this tick if it takes this time (STATE-24), as `covered`
     /// has it. It has a meaning only where the time is above zero.
     fn share_of_the_way(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        if self.is_of_a_tick() {
+            return self.share_in_this_tick(at, time);
+        }
         // Where the length of the tick and the time are the same for all elements the CPU computes it once, rounded
         // exactly.
         let mut covers = |_: &mut Self, times: &[&Data]| match times {
@@ -1346,7 +1353,35 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if !matches!(once, Err(NO_KERNEL)) {
             return once;
         }
-        let length = Held::of_step(self.seconds_of_a_tick(at, |lapse| lapse.dt)?);
+        let length = self.seconds_of_a_tick(at, |lapse| lapse.dt)?;
+        self.goes_in(length, time)
+    }
+
+    /// The same in a tick that is computed ahead, where no two need to have the same length.
+    fn share_in_this_tick(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        // What lies in the body of an `every-when` adds up the lengths.
+        if self.slower(at).is_some() {
+            return Err(NO_KERNEL);
+        }
+        let once = self.found_before(slice::from_ref(time), &mut |builder, _, known| {
+            let [Data::Float(time)] = known else {
+                unreachable!("the checker gives it a Float")
+            };
+            match time[0] > 0.0 {
+                true => builder.covers_in_this_tick(time[0]).map(Held::of_step),
+                false => builder.float(1.0),
+            }
+        });
+        if !matches!(once, Err(NO_KERNEL)) {
+            return once;
+        }
+        let length = self.seconds_of_this_tick()?;
+        self.goes_in(length, time)
+    }
+
+    /// How much of the way it goes in so many seconds.
+    fn goes_in(&mut self, seconds: usize, time: &Held) -> Result<Held, &'static str> {
+        let length = Held::of_step(seconds);
         let back = self.call(Op::Subtract, &[&length])?;
         let exponent = self.call(Op::Divide, &[&back, time])?;
         let left = self.name(Head::Exp, &[&exponent])?;
@@ -1372,7 +1407,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let around = self.bodies[context.0]
             .state
             .and_then(|state| state.instance);
-        let cells = &self.walk.cells;
+        let cells = &self.walk.now().cells;
         let places = around.zip(state.instance);
         let seen = places.and_then(|(around, of)| {
             let place = ((around, context.1), (of, node));
@@ -1404,7 +1439,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             && matches!(&self.walk.scoped.roles[of.code.start],
             Role::ForEach { body, .. } if body[0] == node);
         let new = elements.new;
-        let walk = self.walk;
+        let walk = self.walk.now();
         let round = std::mem::take(&mut self.round);
         let entering = match is_the_body {
             // The walk computes the first sample of an element.
@@ -1439,6 +1474,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// All that the bodies write down, in the order in which the CPU does: first where state is taken
     /// away, then what ran, then the cells.
     pub(super) fn what_it_writes(&mut self) -> Result<Notes, &'static str> {
+        let mut last = None;
+        let notes = self.what_is_written(&mut last);
+        if let Some(at) = last.filter(|_| notes.is_err()) {
+            self.fails_in_a_tick(at);
+        }
+        notes
+    }
+
+    /// The same, and at which node it is.
+    fn what_is_written(&mut self, last: &mut Option<At>) -> Result<Notes, &'static str> {
         let mut notes = Notes::default();
         let elements = self.elements.as_ref().expect("it has some");
         let marks = elements.marks.clone();
@@ -1446,6 +1491,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (mut ran, mut cells) = (Vec::new(), Vec::new());
         // The first node of a body stands before all others in it.
         for (&at, &mark) in &marks {
+            *last = Some(at);
             let (body, node) = at;
             // The cells of parameters, or of binders, run with the body.
             let with_a_body = |callee: usize| {
@@ -1462,7 +1508,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             match &scoped.roles[node] {
                 Role::Call { .. } => {
                     let callee = self.bodies[body].called[&node];
-                    if self.walk.cells.keeps {
+                    if self.walk.now().cells.keeps {
                         let at = (callee, self.bodies[callee].code.start);
                         notes.add(mark, at, None, Vec::new(), Wrote::Called);
                     }
@@ -1553,9 +1599,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         for (mark, at) in ran {
+            *last = Some(at);
             self.what_ran(mark, at, &mut notes)?;
         }
         for (mark, at, under, of) in cells {
+            *last = Some(of);
             let held = self.given(of);
             let held = self.with_times_in_words(&held)?;
             // What else counts there counts already: whoever needs the mark needs the value.
@@ -1575,17 +1623,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 notes.add(mark, at, None, Vec::new(), Wrote::Pulse);
                 return Ok(());
             }
-            Role::EveryWhen { branch, .. } => {
-                let context = match branch {
-                    Some(branch) => (self.owner_of(body, *branch)?, *branch),
-                    None => match self.bodies[body].entered {
-                        Entered::In(context, _) => context,
-                        Entered::Outside([None, _]) if self.fed.is_some() => OUTSIDE_ALL,
-                        _ => return Err(NO_KERNEL),
-                    },
-                };
-                let slower = self.slower(at);
-                self.sees_no_gap(at)?;
+            Role::EveryWhen { .. } => {
+                let (context, slower) = self.clock_of(at)?;
                 let elements = self.elements.as_ref().expect("it has some");
                 let [_, due] = elements.every[&at];
                 notes.add(mark, at, None, vec![due], Wrote::Every(context, slower));
@@ -1618,7 +1657,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         for (branch, taking) in branches {
             let elements = self.elements.as_ref().expect("it has some");
             // Another version of the program may ask what this one does not.
-            if self.is_asked(elements, (body, branch)) || self.walk.cells.keeps {
+            if self.is_asked(elements, (body, branch)) || self.walk.now().cells.keeps {
                 let taking = match taking {
                     Some(taking) => taking,
                     None => self.push(Step::Literal(Scalar::Bool(true)))?,
@@ -1627,6 +1666,44 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The branch in which this `every-when` runs, and the one around it: where nobody can write them down, or what it
+    /// counts there hangs on a gap, there is no kernel.
+    pub(super) fn clock_of(&self, at: At) -> Result<(At, Option<Slower>), &'static str> {
+        let (body, node) = at;
+        let Role::EveryWhen { branch, .. } = &self.walk.scoped.roles[node] else {
+            unreachable!("an `every-when`")
+        };
+        let context = match branch {
+            Some(branch) => (self.owner_of(body, *branch)?, *branch),
+            None => match self.bodies[body].entered {
+                Entered::In(context, _) => context,
+                Entered::Outside([None, _]) if self.fed.is_some() => OUTSIDE_ALL,
+                _ => return Err(NO_KERNEL),
+            },
+        };
+        let slower = self.slower(at);
+        match &slower {
+            // The row knows how long its ticks were; the first sample behind a gap is in none.
+            None | Some(Slower::Inside(_)) if self.fed.is_some() => self.has_room_to_count(at)?,
+            Some(Slower::Outside(..)) if self.is_of_a_tick() => return Err(NO_KERNEL),
+            _ => self.sees_no_gap(at)?,
+        }
+        Ok((context, slower))
+    }
+
+    /// Whether the row can count for this `every-when`: not where too many others stand around it, each in the body of the
+    /// next one ([`DEEPEST`]).
+    fn has_room_to_count(&self, at: At) -> Result<(), &'static str> {
+        let around = std::iter::successors(Some(at), |&at| match self.slower(at) {
+            Some(Slower::Inside(every)) => Some(every),
+            _ => None,
+        });
+        match around.take(DEEPEST + 1).count() > DEEPEST {
+            true => Err(NO_KERNEL),
+            false => Ok(()),
+        }
     }
 
     /// What an `xfade` with a `:time` keeps of each case.
