@@ -4,6 +4,8 @@
 #[path = "shared/scenes.rs"]
 mod scenes;
 
+use std::time::Duration;
+
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, Size, run_in_blocks};
 use scenes::Dice;
@@ -19,6 +21,10 @@ const WAYS: [Blocks; 3] = [
         for_a_part: 0,
         rounds: 0,
         stands: false,
+        samples: false,
+        ahead: false,
+        beside: Duration::ZERO,
+        apart: Duration::MAX,
     },
     Blocks {
         from: 1,
@@ -26,6 +32,10 @@ const WAYS: [Blocks; 3] = [
         for_a_part: 0,
         rounds: 0,
         stands: true,
+        samples: true,
+        ahead: true,
+        beside: Duration::ZERO,
+        apart: Duration::MAX,
     },
     Blocks {
         from: 256,
@@ -33,6 +43,10 @@ const WAYS: [Blocks; 3] = [
         for_a_part: 1,
         rounds: 16,
         stands: true,
+        samples: true,
+        ahead: true,
+        beside: Duration::ZERO,
+        apart: Duration::MAX,
     },
 ];
 

@@ -9,7 +9,8 @@
 use std::ops::Range;
 
 use super::{Carries, End, Entry, Graph, Kind, Wire};
-use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, module_at};
+use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, declared, module_at};
+use crate::meaning::Meanings;
 use crate::read;
 
 impl Graph {
@@ -172,30 +173,26 @@ impl Graph {
     }
 }
 
-/// Gives a node of a text the name that someone typed in the place of the one that the tool chose, which is
-/// bound there (ADR-0157 sentence 2).
-pub fn rename(text: &str, at: &Range<usize>, name: &str) -> Result<Change, Refusal> {
-    written(text, at, |module| {
-        let (node, name) = (module.place(at)?, name.to_string());
-        Ok(Gesture::Name { node, name })
-    })
-}
-
 /// A gesture in the module in which these bytes of a text stand.
 pub(super) fn written(
     text: &str,
     at: &Range<usize>,
     gesture: impl FnOnce(&Module) -> Result<Gesture, Refusal>,
 ) -> Result<Change, Refusal> {
+    let gesture = gesture(&module(text, at)?)?;
+    change_at(text, at.start, &gesture)
+}
+
+/// The module in which these bytes of a text stand.
+pub(super) fn module<'t>(text: &'t str, at: &Range<usize>) -> Result<Module<'t>, Refusal> {
     let range = module_at(text, at.start)?;
     let tree = read::read(&text[range.clone()]).map_err(|_| Refusal::Unread)?;
-    let gesture = gesture(&Module { range, tree })?;
-    change_at(text, at.start, &gesture)
+    Ok(Module { range, tree })
 }
 
 /// The module of a text in which a gesture is made.
 pub(super) struct Module<'t> {
-    range: Range<usize>,
+    pub(super) range: Range<usize>,
     tree: read::Tree<'t>,
 }
 
@@ -212,7 +209,74 @@ impl Module<'_> {
         node.ok_or(Refusal::Place)
     }
 
+    /// The bytes of the first expression that begins at this byte of the text.
+    pub(super) fn expression_at(&self, at: usize) -> Option<Range<usize>> {
+        let mut nodes = self.tree.nodes().iter().map(read::Node::range);
+        let of = nodes.find(|of| of.start + self.range.start == at)?;
+        Some(of.start + self.range.start..of.end + self.range.start)
+    }
+
+    /// Under which bytes the checker knows what an expression gives. It has a chain as the calls for which that stands, of
+    /// which each begins where its stage does and has no words of its own, and a `cond`, `try` or `hold-when` in the same way.
+    pub(super) fn computed_at(&self, at: &Range<usize>) -> Option<Range<usize>> {
+        let mut node = self.node(at).ok()?;
+        while let &[_, _, .., last] = self.tree.children(node)
+            && self.tree.head(node) == Some("|>")
+        {
+            node = last;
+        }
+        let around = self.tree.around(node);
+        let is_a_stage = around.is_some_and(|of| self.tree.head(of) == Some("|>"));
+        let start = self.tree.nodes()[node].range().start + self.range.start;
+        let is_written_out = self.tree.is_a_rewrite(node);
+        Some(
+            match is_written_out || is_a_stage && self.tree.number(node) > 1 {
+                true => start..start,
+                false => start..start + self.tree.nodes()[node].range().len(),
+            },
+        )
+    }
+
+    /// All expressions in the form on the top level in which these bytes stand.
+    pub(super) fn expressions_around(&self, at: &Range<usize>) -> Vec<Range<usize>> {
+        let by = self.range.start;
+        let tops = self.tree.tops();
+        let nodes = self.tree.nodes();
+        let of = tops.partition_point(|&top| nodes[top].range().start + by <= at.start);
+        let Some(top) = of.checked_sub(1).map(|of| tops[of]) else {
+            return Vec::new();
+        };
+        let meanings = Meanings::of(&self.tree);
+        let is_one = |&node: &usize| meanings.is_an_expression(node);
+        let all = (top..self.tree.end(top)).filter(is_one);
+        let range = |node: usize| nodes[node].range();
+        all.map(|node| range(node).start + by..range(node).end + by)
+            .collect()
+    }
+
     pub(super) fn place(&self, at: &Range<usize>) -> Result<Place, Refusal> {
         Ok(self.tree.place(self.node(at)?))
+    }
+
+    /// The bytes of the name that the form at these gives a definition, an island or a declaration.
+    pub(super) fn declared(&self, form: &Range<usize>) -> Option<Range<usize>> {
+        let top = self.node(form).ok()?;
+        declared(&self.tree, top)?;
+        let name = self.tree.nodes()[*self.tree.children(top).get(1)?].range();
+        Some(name.start + self.range.start..name.end + self.range.start)
+    }
+
+    /// The number among the children of the node at the first bytes of the one in which that at the others stands. What a
+    /// stage of a chain gets from the one before it counts as its first.
+    pub(super) fn input_of(&self, node: &Range<usize>, input: &Range<usize>) -> Option<usize> {
+        let (node, mut inner) = (self.node(node).ok()?, self.node(input).ok()?);
+        while let Some(around) = self.tree.around(inner) {
+            if around == node {
+                return Some(self.tree.number(inner));
+            }
+            inner = around;
+        }
+        let chain = self.tree.around(node)?;
+        (self.tree.head(chain) == Some("|>")).then_some(1)
     }
 }

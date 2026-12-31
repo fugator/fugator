@@ -5,7 +5,7 @@
 
 use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::again::{Beside, Found, Of};
 use super::cells::Key;
@@ -497,7 +497,7 @@ impl<'t> Walk<'t, '_, '_> {
                 Scene::Strokes(Strokes::new(part(elements, begin, count), count))
             }
             Draws::Texts => match &self.computed(of).data {
-                Data::Layout(texts) => Scene::Texts(Texts::of_one(Rc::clone(&texts[lane]), 1.0)),
+                Data::Layout(texts) => Scene::Texts(Texts::of_one(Arc::clone(&texts[lane]), 1.0)),
                 _ => {
                     self.no_events(of)?;
                     let elements = self.elements_in(of);
@@ -514,7 +514,7 @@ impl<'t> Walk<'t, '_, '_> {
                 });
                 let fonts = self.fonts_of(at.1);
                 let text = self.set(instance, &drawing.lettering(), &fonts, lane)?;
-                Scene::Texts(Texts::of_one(Rc::new(text), opacity.unwrap_or(1.0)))
+                Scene::Texts(Texts::of_one(Arc::new(text), opacity.unwrap_or(1.0)))
             }
             Draws::Mesh => {
                 let (vertices, begin, of_each) = self.computed(of).data.vertices().piece(lane);
@@ -779,7 +779,7 @@ impl<'t> Walk<'t, '_, '_> {
             let is_over = match (&mut current.scene, says) {
                 (_, Says::Fragment) => {
                     // What the texels of these hits had is gone with them.
-                    self.elements -= current.elements - current.lasting;
+                    self.fewer_elements(current.elements - current.lasting);
                     current.elements = current.lasting;
                     current.painted(answer)
                 }
@@ -847,7 +847,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.counts_again(aside);
             current.elements = current.lasting;
         }
-        self.elements -= current.elements;
+        self.fewer_elements(current.elements);
     }
 
     /// Counts what a drawing makes and holds while it goes on, before it makes it.
@@ -1098,7 +1098,15 @@ impl<'t> Walk<'t, '_, '_> {
                 is_near_an_edge: &is_near_an_edge,
             },
         );
-        let drawn = self.turn.by.device().draw(&drawing);
+        let number = self.costs_a_pass(None);
+        let drawn = {
+            let mut device = self.turn.by.device();
+            device.times(number);
+            device.draw(&drawing)
+        };
+        if let Some(costs) = self.turn.costs {
+            costs.goes_on_beside(&self.turn.by);
+        }
         self.for_the_sheets += steps.for_the_sheet.get();
         let parts = match drawn {
             Ok(parts) => parts,
@@ -1153,7 +1161,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn look_at_signs(&mut self, of: &mut Texts, rays: &Rays) -> Result<(), &'static str> {
         let held = self.room_for(of.sizes_make())?;
         of.is_seen_by(rays);
-        self.elements -= held;
+        self.fewer_elements(held);
         for beside in BESIDE {
             // What the values of its hits take must have room, too.
             let points = self.steps_left() / STEPS_OF_AN_ELEMENT + 1;
@@ -1217,7 +1225,8 @@ impl<'t> Walk<'t, '_, '_> {
             let lanes = vec![true; call.now];
             if self.has_applied(at, &lanes) {
                 let part = self.applied(at, &lanes).data;
-                self.elements -= self.leave(at);
+                let held = self.leave(at);
+                self.fewer_elements(held);
                 self.more_steps(part.text())?;
                 self.hold(current, part.size().saturating_mul(call.now))?;
                 call.parts.push(part);
@@ -1230,7 +1239,8 @@ impl<'t> Walk<'t, '_, '_> {
                 let Some((lane, why)) = first.filter(|_| !says.is_on_the_gpu()) else {
                     return Err(FAULT);
                 };
-                self.elements -= self.leave(at);
+                let held = self.leave(at);
+                self.fewer_elements(held);
                 current.fails(says, call.done + lane, why);
                 call = current.asks(says);
             }

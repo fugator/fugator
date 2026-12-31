@@ -81,6 +81,22 @@ Ebenso über einen Neustart, nach dem eine Island weiterrechnet ([[STORE-22]]). 
 (port logik xs)
 ```
 
+Auch hier zählt die Zeit und nicht die Reihenfolge. Stehen die Elemente andersherum, hat vor dem Neustart das zweite als letztes gerechnet, in Tick 4 mit 8, und das erste gibt danach 10 − 8. Mit der 4 aus seinem eigenen letzten Mal gäbe es 6:
+
+```fuga clean value=[0|0],[2|2],[2|0],[0|0],[0|0],[2|0],[0|0]
+(defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))
+(defisland logik :tick 60 :resume true :out [(xs (List Int) :init [0 0])]
+  (let [t (+ (prev t 0) 1) a (* 2 t)]
+    (send (for-each [x [2 1]] (if (or (<= t x) (= t (+ x 3))) (g a) 0)) -> xs)))
+(port logik xs)
+;; === restart 4
+(Moved [logik for-each (then) g d] [logik for-each (then) d])
+(defisland logik :tick 60 :resume true :out [(xs (List Int) :init [0 0])]
+  (let [t (+ (prev t 0) 1) a (* 2 t)]
+    (send (for-each [x [2 1]] (if (or (<= t x) (= t (+ x 3))) (let [d (- a (prev a 0))] d) 0)) -> xs)))
+(port logik xs)
+```
+
 Es zählt die Zeit der Show, nicht die Nummer des Ticks, denn mit einem anderen `:tick` zählen die Ticks einer Island anders. Hier läuft `logik` nach Tick 5 nur noch halb so oft. Das erste Element rechnet zuletzt im fünften Tick von `logik`, das zweite danach im sechsten, dessen Nummer kleiner ist. Beim zweiten Swap geht dessen 12 über, und der siebte gibt 14 − 12:
 
 ```fuga clean value=[0|0],[2|2],[2|0],[2|0],[2|0],[2|0],[2|0],[0|10],[0|10],[0|2],[0|2]
@@ -119,4 +135,19 @@ Bei Klang beginnen die Samples eines Blocks zusammen ([[ISLAND-22]]), und doch r
         ds (for-each [x [1 2]] (if (or (= x 1) vorn) (let [d (- a (prev a 0))] d) 0))]
     (when vorn (send ds -> xs))))
 (port logik xs)
+```
+
+Das gilt auch, wo ein Zuordnungshinweis den Platz selbst nennt; erst unter Werten, die zugleich gerechnet wurden, geht seiner vor ([[SWAP-72]]). Hier sagt der erste, `x` heiße jetzt `p`, und der zweite, `k` stehe jetzt in `p` und gebe dort dessen Wert ([[SWAP-51]]). `x` hat zuletzt in Tick 2 gerechnet und hält die 20, `k` in Tick 3 und hält die 9. Die 9 geht über:
+
+```fuga clean value=[10|0],[30|3],[0|6],[9|4],[20|5]
+(let [t (+ (prev t 0) 1)
+      u (if (< t 3) (let [x (* 10 t)] (+ x (prev x 0))) 0)
+      k (* 3 t)]
+  [u (prev k 0)])
+;; === swap 3 confirm
+(Moved [main u (then) x] [main p])
+(Moved [main k] [main p k])
+(let [t (+ (prev t 0) 1)
+      p (let [k (* 5 t) o (prev k 0)] k)]
+  [(prev p 0) t])
 ```

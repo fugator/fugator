@@ -49,6 +49,17 @@ Auch in einem anderen Takt zählt eine Island weiter: Im ersten Takt rechnet sie
 (port i o)
 ```
 
+Das gilt auch für Ticks, die sie nach dem Swap nachholt ([[LAG-12]]). `i` steht hier von 8 bis 46 Millisekunden und holt dann ihre Ticks 1 bis 3 mit der alten Fassung nach; bei 50 liest `main` die Zahl von Tick 3, danach die von Tick 4 und 5, den ersten der neuen Fassung:
+
+```fuga clean value=0.0,0.7724543213844299,0.7724543213844299,0.48790669441223145,0.8470485806465149,0.8470485806465149,0.8470485806465149,0.6716911196708679
+(defisland i :tick 120 :out [(o Float :init 0.0)] (send (random 1) -> o))
+(port i o)
+;; @ 1 i :stands 0.0375
+;; === swap 2
+(defisland i :tick 20 :out [(o Float :init 0.0)] (send (random 1) -> o))
+(port i o)
+```
+
 Eine Island, die eine Fassung lang fehlt, beginnt dagegen neu ([[SWAP-03]]), und ihr Tick wieder bei 0:
 
 ```fuga clean value=0.0,0.7724543213844299,1.0,0.0,0.7724543213844299,0.8736114501953125

@@ -1,7 +1,7 @@
 //! A `Timeline` as its text writes it (`docs/spec/95-timeline.md`): its tracks, loops and markers, the times in it, and
 //! what in it is not written as the chapter says.
 
-use crate::island::SECOND;
+use crate::island::{Lapse, SECOND};
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
 use crate::time;
@@ -438,6 +438,49 @@ impl Timeline {
         Head {
             at,
             leaves: leaves && self.around(at).is_some(),
+            ..Head::default()
+        }
+    }
+
+    /// Where a head that ran before a gap and runs in this tick, with these values of `:leave`, stands at the end of the
+    /// gap: each `Loop` held it as often as the time brought it round (LAG-18), but where `:leave` was true on both sides,
+    /// it was so all the time, and one that is shorter than a period holds nothing here, as in any tick (LINE-23).
+    pub(crate) fn through(&self, head: Head, lapse: Lapse, leave: bool) -> Head {
+        let (
+            Head {
+                mut at, mut leaves, ..
+            },
+            end,
+        ) = (head, head.at + lapse.gap());
+        let loops = self.loops.iter().map(|&times| times.map(sound));
+        let holds = |[begins, ends]: &[i128; 2]| ends - begins >= lapse.beat;
+        let mut loops: Vec<_> = loops.filter(holds).collect();
+        if leave && head.leave {
+            loops.clear();
+        }
+        loops.sort_unstable();
+        for &[begins, ends] in &loops {
+            if at < ends && ends <= end {
+                if !(leaves && begins <= at) {
+                    return Head {
+                        at: begins + (end - begins) % (ends - begins),
+                        leaves: false,
+                        ..head
+                    };
+                }
+                // Out at its end (LINE-24).
+                (at, leaves) = (ends, false);
+            }
+        }
+        let around = |place| {
+            loops
+                .iter()
+                .find(|[begins, ends]| (*begins..*ends).contains(&place))
+        };
+        Head {
+            at: end,
+            leaves: leaves && around(end).is_some() && around(end) == around(at),
+            ..head
         }
     }
 
@@ -452,6 +495,7 @@ impl Timeline {
             return Head {
                 at: begins + now - ends,
                 leaves: false,
+                ..before
             };
         }
         self.head_at(now, leave || before.leaves && self.around(now) == around)
@@ -463,18 +507,24 @@ fn sound(time: Option<i128>) -> i128 {
     time.expect("the checker saw a time")
 }
 
-/// Where a `playhead` stands, and whether its `:leave` was true since it is in the `Loop` in which it stands.
+/// Where a `playhead` stands, whether its `:leave` was true since it is in the `Loop` in which it stands, and whether its
+/// `:run` and its `:leave` were true in the last tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Head {
     pub(crate) at: i128,
     pub(crate) leaves: bool,
+    pub(crate) runs: bool,
+    pub(crate) leave: bool,
 }
 
-/// The place from which a tick of this length came to another one: that of the tick before, unless a jump lies between
-/// them (LINE-27).
-pub(crate) fn came_from(before: Option<i128>, now: i128, length: i128) -> i128 {
-    let is_near = |before: &i128| (now - before).abs() <= 4 * length;
-    before.filter(is_near).unwrap_or(now - length)
+/// The place from which a tick that took this long came to another one: that of the tick before, unless a jump lies between
+/// them (LINE-27). Behind a gap every step back is a jump (LAG-19).
+pub(crate) fn came_from(before: Option<i128>, now: i128, lapse: Lapse) -> i128 {
+    let is_near = |&before: &i128| match now - before {
+        back if back < 0 => lapse.gap() == 0 && -back <= 4 * lapse.beat,
+        on => on <= 4 * lapse.whole,
+    };
+    before.filter(is_near).unwrap_or(now - lapse.beat)
 }
 
 impl Showing {

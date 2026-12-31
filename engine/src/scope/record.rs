@@ -2,19 +2,18 @@
 //! `with` (REC-01 to REC-17, ENUM-01 to ENUM-05, TYPE-09 to TYPE-11).
 
 use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::defop::Reading;
 use super::interface::Common;
 use super::names::circles;
-use super::{Context, Declared, Role, Scoped, Walk};
+use super::{Context, Declared, Dimensions, Geometry, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
-use crate::library::{self, BuiltIn, Input, Spatial, Vector};
+use crate::library::{self, BuiltIn, Figured, Input, Spatial, Vector};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -40,13 +39,8 @@ pub(crate) struct Defined {
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Arc<Names>,
     pub(crate) parts: Parts,
-    /// The cases of an enum whose name means that of an enum before it: what they hold counts where the text of the
-    /// definition does, but no value has it.
-    pub(crate) meant_elsewhere: HashSet<usize>,
     /// Each type that stands behind a name that two fields of a record have, with the number of the field.
     pub(crate) twice: Vec<(usize, Declared)>,
-    /// Whether another definition has its name, too: what it is then shows only the repair (TYPE-33).
-    pub(crate) has_two: bool,
 }
 
 impl Scoped {
@@ -64,17 +58,6 @@ impl Scoped {
         let mut named = named.filter(|of| matches!(of.parts, Parts::Enum(_)));
         let head = tree.head(call);
         head.is_some_and(|head| named.any(|of| of.names.parts.iter().any(|case| case == head)))
-    }
-
-    /// The first case that has the name of this one, with its enum.
-    pub(crate) fn first_of_a_case(&self, of: usize, case: usize) -> Option<(usize, usize)> {
-        let name = &self.types[of].names.parts[case];
-        let enums = self.types.iter().enumerate();
-        let mut enums = enums.filter(|(_, of)| matches!(of.parts, Parts::Enum(_)));
-        enums.find_map(|(of, defined)| {
-            let mut cases = defined.names.parts.iter();
-            Some((of, cases.position(|of| of == name)?))
-        })
     }
 
     /// The number of this enum.
@@ -98,6 +81,11 @@ impl Scoped {
     /// The number of this type of the module `input`.
     pub(crate) fn input(&self, of: Input) -> usize {
         self.error + 1 + Spatial::ALL.len() + of as usize
+    }
+
+    /// The number of this record of a model file.
+    pub(crate) fn figured(&self, of: Figured) -> usize {
+        self.input(Input::ALL[0]) + Input::ALL.len() + of as usize
     }
 
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
@@ -196,9 +184,7 @@ impl Defined {
             Parts::Record(fields) => (&fields[..], &[][..]),
             Parts::Enum(cases) => (&[][..], &cases[..]),
         };
-        let cases = cases.iter().enumerate();
-        let own = cases.filter(|(case, _)| !self.meant_elsewhere.contains(case));
-        fields.iter().chain(own.flat_map(|(_, payload)| payload))
+        fields.iter().chain(cases.iter().flatten())
     }
 
     /// The number of the field of this name; none for an enum, which has cases and no fields.
@@ -292,37 +278,11 @@ impl Tree<'_> {
 }
 
 /// How a type is written, with the definitions of all that it names, by which two versions of a program have the
-/// same one (SWAP-11, DEVICE-55).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Spelled {
-    /// As the model reads it, which tells the modules apart by their numbers in the block.
-    by_number: Spelling,
-    /// With the name of each module instead.
-    by_module: Arc<Spelling>,
-}
-
-/// The text of a type and those of the definitions.
+/// same one (SWAP-11, DEVICE-55). A module goes by its name, so that it means the same in every run.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Spelling {
     pub(crate) text: String,
     pub(crate) definitions: BTreeSet<String>,
-}
-
-impl Spelled {
-    /// Whether both are one type; the reason to stop where a module has another place in the block or another
-    /// name, so that the two readings say something else.
-    pub(crate) fn is(&self, other: &Spelled) -> Result<bool, &'static str> {
-        let is_same = self.by_number == other.by_number;
-        match is_same == (self.by_module == other.by_module) {
-            true => Ok(is_same),
-            false => Err(FAULT),
-        }
-    }
-
-    /// How it is written where a module goes by its name: that means the same in every run.
-    pub(crate) fn by_module(&self) -> &Arc<Spelling> {
-        &self.by_module
-    }
 }
 
 impl Scoped {
@@ -331,37 +291,35 @@ impl Scoped {
         &self,
         tree: &Tree<'_>,
         modules: &Modules,
-        text: String,
+        text: &str,
         named: &[usize],
-    ) -> Spelled {
+    ) -> Spelling {
+        self.spelled_as(tree, |word| modules.told(word), text, named)
+    }
+
+    /// The same with this for each name.
+    pub(crate) fn spelled_as(
+        &self,
+        tree: &Tree<'_>,
+        told: impl for<'w> Fn(&'w str) -> Cow<'w, str>,
+        text: &str,
+        named: &[usize],
+    ) -> Spelling {
         // A type variable is none of the names that a module defines.
-        fn told<'w>(modules: &Modules, word: &'w str) -> Cow<'w, str> {
-            match leaf::initial(word) {
-                Initial::Small => module::without_a_number(word),
-                _ => modules.told(word),
-            }
-        }
-        let (mut by_number, mut by_module) = (BTreeSet::new(), BTreeSet::new());
-        for node in self.definitions(tree, named) {
-            by_number.insert(tree.text(node));
-            by_module.insert(tree.text_as(node, |_, word| told(modules, word)));
-        }
+        let told = |word| match leaf::initial(word) {
+            Initial::Small => module::without_a_mark(word),
+            _ => told(word),
+        };
+        let definitions = self.definitions(tree, named).into_iter();
+        let definitions = definitions.map(|node| tree.text_as(node, |_, word| told(word)));
         let is_between = |c: char| "()[] ".contains(c);
         let words = text.split_inclusive(is_between).map(|part| {
             let word = part.trim_end_matches(is_between);
-            format!("{}{}", told(modules, word), &part[word.len()..])
+            format!("{}{}", told(word), &part[word.len()..])
         });
-        let by_module = Spelling {
+        Spelling {
             text: words.collect(),
-            definitions: by_module,
-        };
-        let by_number = Spelling {
-            text,
-            definitions: by_number,
-        };
-        Spelled {
-            by_number,
-            by_module: Arc::new(by_module),
+            definitions: definitions.collect(),
         }
     }
 
@@ -406,11 +364,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The records and enums on the top level: their names hold everywhere, before the walk begins. Of two
-    /// records or two enums of one name the first is read (REC-14); the later enums stand behind them.
-    pub(super) fn written_types(&mut self) -> (Vec<Definition<'a>>, Vec<Written>) {
+    /// definitions of one name none says what it means (TYPE-33): only the types in them are read.
+    pub(super) fn written_types(&mut self) -> (Vec<Definition<'a>>, Vec<Definition<'a>>) {
         let tree = self.tree;
-        let (mut read, mut later): (Vec<Definition<'a>>, _) = (Vec::new(), Vec::new());
-        let mut names = HashSet::new();
+        let (mut read, mut doubled): (Vec<Definition<'a>>, _) = (Vec::new(), Vec::new());
         for &top in tree.tops() {
             let is_record = match tree.head(top) {
                 Some("defrecord") => true,
@@ -431,25 +388,27 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.fields_with_one_name(&written);
             }
             let name = self.leaf(written.name).expect("a name");
-            if !names.insert((is_record, name)) {
-                if !is_record {
-                    later.push(written);
-                }
-                continue;
-            }
-            self.definitions.types.entry(name).or_insert(read.len());
-            read.push(Definition {
+            let of = Definition {
                 top,
                 is_record,
                 name,
                 written,
-            });
+            };
+            if self.definitions.holes.get(name) == Some(&true) {
+                doubled.push(of);
+                continue;
+            }
+            self.definitions.types.insert(name, read.len());
+            read.push(of);
         }
-        (read, later)
+        (read, doubled)
     }
 
     /// Reads the types that the records and enums hold (TYPE-09).
-    pub(super) fn define_types(&mut self, (written, later): (Vec<Definition<'a>>, Vec<Written>)) {
+    pub(super) fn define_types(
+        &mut self,
+        (written, doubled): (Vec<Definition<'a>>, Vec<Definition<'a>>),
+    ) {
         // Those of the library stand behind them.
         self.out.option = written.len();
         self.out.result = written.len() + 1;
@@ -458,10 +417,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.types_in_types(&written);
         for of in written {
             let number = self.out.types.len();
-            let (mut twice, mut meant_elsewhere) = (Vec::new(), HashSet::new());
+            let mut twice = Vec::new();
             let (names, parts) = match of.is_record {
                 true => self.fields(&of.written, &mut twice),
-                false => self.cases(number, &of.written, &mut meant_elsewhere),
+                false => self.cases(number, &of.written),
             };
             self.out.types.push(Defined {
                 node: Some(of.top),
@@ -471,23 +430,22 @@ impl<'t, 'a> Walk<'t, 'a> {
                     of: Of::Named,
                 }),
                 parts,
-                meant_elsewhere,
                 twice,
-                has_two: self.definitions.holes.get(of.name) == Some(&true),
             });
         }
-        for (_, payload) in later.into_iter().flat_map(|of| of.parts) {
-            for part in payload {
-                self.type_of_a_payload(part);
+        for of in doubled {
+            for part in of.written.parts.iter().flat_map(|(_, parts)| parts) {
+                match of.is_record {
+                    true => _ = self.type_at(*part),
+                    false => _ = self.type_of_a_payload(*part),
+                }
             }
         }
         let of_the_library = |names, parts| Defined {
             node: None,
             names,
             parts,
-            meant_elsewhere: HashSet::new(),
             twice: Vec::new(),
-            has_two: false,
         };
         let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
         let of_a_result = vec![vec![Declared::Untyped], vec![Declared::Untyped]];
@@ -538,6 +496,39 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .types
                 .push(of_the_library(Arc::new(of.names()), parts));
         }
+        for of in Figured::ALL {
+            let named = |of| Declared::Named(self.out.figured(of));
+            let list = |of| Declared::List(Arc::new(of));
+            let pose = || Declared::Named(self.out.spatial(Spatial::Pose));
+            let fields = match of {
+                Figured::Model => {
+                    let color = Arc::new(Declared::Vector(Vector::COLOR));
+                    vec![
+                        list(named(Figured::Joint)),
+                        list(named(Figured::Motion)),
+                        list(named(Figured::Part)),
+                        list(Declared::Raster(Dimensions::Two, color)),
+                    ]
+                }
+                Figured::Joint => vec![Declared::String, Declared::Int, pose()],
+                Figured::Motion => vec![Declared::String, Declared::Duration, list(list(pose()))],
+                Figured::Part => vec![
+                    Declared::Geometry(Geometry::Mesh, Arc::new(named(Figured::Corner))),
+                    list(pose()),
+                    Declared::Vector(Vector::COLOR),
+                    Declared::Int,
+                ],
+                Figured::Corner => {
+                    let mut fields = vec![Declared::Vector(Vector::VEC3); 2];
+                    fields.push(Declared::Vector(Vector::VEC2));
+                    fields.extend(vec![Declared::Int; 4]);
+                    fields.extend(vec![Declared::Float; 4]);
+                    fields
+                }
+            };
+            let of = of_the_library(Arc::new(of.names()), Parts::Record(fields));
+            self.out.types.push(of);
+        }
         self.depth_of_types();
     }
 
@@ -579,12 +570,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The cases of an enum, each with what stands behind it; of two of one name the first with what stands behind the
     /// later one, and the later one with nothing.
-    fn cases(
-        &mut self,
-        number: usize,
-        written: &Written,
-        meant_elsewhere: &mut HashSet<usize>,
-    ) -> (Vec<&'a str>, Parts) {
+    fn cases(&mut self, number: usize, written: &Written) -> (Vec<&'a str>, Parts) {
         let names = written.parts.iter().map(|&(case, _)| self.leaf(case));
         let names: Vec<&'a str> = names.map(|name| name.expect("a leaf")).collect();
         let read = written.parts.iter().map(|(_, payload)| {
@@ -599,9 +585,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             payloads[case] = std::mem::take(&mut read[last]);
-            match self.definitions.cases.entry(name) {
-                Entry::Vacant(free) => _ = free.insert((number, case)),
-                Entry::Occupied(_) => _ = meant_elsewhere.insert(case),
+            // Which of two of the name is meant, shows only the repair (TYPE-33).
+            if self.definitions.holes.get(name) != Some(&true) {
+                self.definitions.cases.insert(name, (number, case));
             }
         }
         (names, Parts::Enum(payloads))
@@ -757,6 +743,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The number of the record of the library that has this name.
     pub(super) fn record_of_the_library(&self, name: &str) -> Option<usize> {
         let of_input = Input::record(name).map(|of| self.out.input(of));
+        let of_a_figure = || Figured::named(name).map(|of| self.out.figured(of));
+        let of_input = of_input.or_else(of_a_figure);
         of_input.or_else(|| Some(self.out.spatial(Spatial::named(name)?)))
     }
 

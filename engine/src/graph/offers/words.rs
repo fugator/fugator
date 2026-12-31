@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use super::{Input, Item, Offer, own, trial};
 use crate::device::Kind;
-use crate::lexed::Sort;
+use crate::lexed::{Sort, is_a_name};
 use crate::module;
 use crate::project::Project;
 use crate::scope;
@@ -148,6 +148,33 @@ impl Words {
         };
         words.sort_by_key(|of| place.rank(&of.word));
         Some((typed, words))
+    }
+
+    /// The bytes of the word around this place of a text, and what there is to say about it as it stands there; none where the
+    /// list of nodes says nothing of it.
+    pub fn of_the_one(
+        &self,
+        text: &str,
+        pieces: &Pieces,
+        at: usize,
+    ) -> Option<(Range<usize>, Word)> {
+        let is_there = |(of, _): &&(Range<usize>, Sort)| of.start <= at && at <= of.end;
+        let mut there = pieces.iter().filter(is_there);
+        let (place, _) = there.find(|(_, sort)| is_a_name(*sort) || *sort == Sort::Keyword)?;
+        let (_, words) = self.at(text, pieces, place.end)?;
+        // What the library has behind the prefix of one of its modules is what it has by the name alone.
+        let word = &text[place.clone()];
+        let name = word.rsplit_once('/').map_or(word, |of| of.1);
+        let is_it = |of: &&Offer| of.name == name;
+        let is_said = |of: &Word| of.word == word && (of.node.is_some() || of.input.is_some());
+        let word = words.into_iter().find(is_said).or_else(|| {
+            Some(Word {
+                word: word.to_string(),
+                node: Some(self.nodes[self.own..].iter().find(is_it)?.clone()),
+                input: None,
+            })
+        });
+        Some((place.clone(), word?))
     }
 
     /// The names that go on like the one there: those that stand in the same form first, then those that the other ones
@@ -413,10 +440,6 @@ impl<'t> Place<'t> {
             _ => Around::Call(name),
         }
     }
-}
-
-fn is_a_name(sort: Sort) -> bool {
-    matches!(sort, Sort::Capital | Sort::Head | Sort::Name)
 }
 
 #[cfg(test)]

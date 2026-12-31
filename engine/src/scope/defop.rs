@@ -1,9 +1,6 @@
 //! `defop` (`52-defop`): definitions, signatures and calls (DEFOP-01, DEFOP-02, DEFOP-06, DEFOP-10,
 //! DEFOP-21, DEFOP-34, DEFOP-36, DEFOP-37, DEFOP-39), and the chain `|>` that is not written as one
 //! (DEFOP-31, DEFOP-32).
-//!
-//! The reasons to stop here: a default that is no literal, which the engine does not compute, and a chain
-//! beside a bound head of a rewrite have reasons of their own (#435).
 
 use std::ops::Range;
 use std::slice;
@@ -13,7 +10,10 @@ use super::definitions::Meaning;
 use super::effect::top_of;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, Walk, unknown};
+use super::{
+    CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, TOP_LEVEL_FORMS, Walk,
+    unknown,
+};
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Kind};
@@ -161,9 +161,6 @@ impl Declared {
     }
 }
 
-/// The reason to stop at a default that is no literal.
-const DEFAULTS: &str = "default that is no literal";
-
 /// What the types of one definition are read with, and what is found in them.
 #[derive(Default)]
 pub(super) struct Reading<'a> {
@@ -267,7 +264,8 @@ pub(crate) struct Defop {
     pub(super) pure: bool,
     /// It is a method of an instance: it reads nothing and has no state (PURE-22).
     pub(crate) free: bool,
-    /// It is an own sign: this operator, for the types of its parameters (SIGN-01).
+    /// It is an own sign: this operator, for the types of its parameters (SIGN-01), also where only the repair shows for
+    /// which types that is (FIND-12).
     pub(crate) sign: Option<Op>,
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
@@ -395,10 +393,15 @@ impl Tree<'_> {
                 }
                 _ => return None,
             };
-            if let Some(word) = self.keyword(entry)
-                && word.strip_prefix(':') != self.leaf(name)
-            {
-                return None;
+            if let Some(word) = self.keyword(entry) {
+                // With the prefix of a module too, which MOD-24 reports.
+                let word = match self.nodes()[name].prefix() {
+                    Some(_) => word.split_once('/').map(|(_, name)| name),
+                    None => word.strip_prefix(':'),
+                };
+                if word != self.leaf(name).map(module::written) {
+                    return None;
+                }
             }
             parameters.push(Parameter {
                 name,
@@ -512,6 +515,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut params: Vec<usize> = defop.params.clone();
         let body = defop.body.clone();
         let defaults: Vec<usize> = defop.defaults.iter().copied().flatten().collect();
+        // Of one with an option that nobody knows the model reads neither (box `options`).
+        let is_read = defop.is_typed;
         for &param in &params {
             self.out.roles[param] = Role::Param;
             self.out.order.push(param);
@@ -527,11 +532,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.steps.push(Step::Enter(expression, Context::default()));
         }
         self.steps.push(Step::Ready(frame, usize::MAX));
-        for &default in defaults.iter().rev() {
+        for &default in defaults.iter().rev().filter(|_| is_read) {
             self.steps.push(Step::Enter(default, Context::default()));
-        }
-        if let Some(&default) = defaults.iter().find(|&&k| !self.is_a_literal(k)) {
-            self.open_at(default, DEFAULTS);
         }
     }
 
@@ -542,15 +544,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             matches!(self.out.roles[form], Role::Defop(k) if !self.out.defops[k].is_typed);
         // Not a method of an instance.
         is_untyped && self.tree.parent(form).is_none()
-    }
-
-    fn is_a_literal(&self, node: usize) -> bool {
-        self.leaf(node).is_some_and(|text| {
-            matches!(
-                leaf::kind(text),
-                Kind::Number | Kind::Bool | Kind::String | Kind::Keyword
-            )
-        })
     }
 
     /// Reads a `defop` on the top level: its name holds everywhere, before the walk begins.
@@ -585,9 +578,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.read_types(&reading);
         let variables = self.bounds(top, options.bounds, reading.variables());
-        self.out
-            .defaults
-            .extend(parameters.iter().filter_map(|of| of.default));
+        for of in &parameters {
+            if let Some(default) = of.default {
+                self.out.defaults.insert(default);
+                self.out.stand_ins.insert(of.name, default);
+            }
+        }
         self.out.roles[top] = Role::Defop(self.out.defops.len());
         self.out.defops.push(Defop {
             variables,
@@ -599,12 +595,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             is_typed,
             pure: options.pure,
-            sign: self
-                .definitions
-                .signs
-                .get(&top)
-                .and_then(|sign| sign.as_ref())
-                .map(|sign| sign.op),
+            sign: match self.definitions.signs.contains_key(&top) {
+                true => self.leaf(children[1]).and_then(Op::of_a_sign),
+                false => None,
+            },
             ..Defop::new(
                 top,
                 parameters.iter().map(|of| of.name).collect(),
@@ -964,6 +958,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Meaning::Unread,
                 _,
             ) => {
+                let place = self.place(node);
+                self.out.effects.of_holes.push((place, word));
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
@@ -983,10 +979,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         let name = self
             .leaf(node)
             .filter(|name| leaf::kind(name) == Kind::Name);
-        let Some(name) = name.filter(|name| self.sight.get(name).is_none_or(Vec::is_empty)) else {
+        let Some(name) = name.filter(|name| !self.is_hidden_here(node, name)) else {
             return false;
         };
-        match self.definitions.meanings.get(name) {
+        match self.defined(node, name) {
             Some(meaning) => matches!(
                 meaning,
                 Meaning::Builder(_) | Meaning::Unbuilt | Meaning::UnbuiltCase
@@ -999,16 +995,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// the walk begins anew. Of any other the value and what the steps hold are read, but nothing in a step that binds
     /// names (FIND-10).
     pub(super) fn chain(&mut self, node: usize, context: Context) {
-        let is_bound = |head: &str| {
-            self.definitions.meanings.contains_key(head)
-                || self.sight.get(head).is_some_and(|of| !of.is_empty())
-        };
-        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be. No definition hides `defnative`.
-        let is_a_form = |head: &str| match head {
-            DEFNATIVE => !self.has_a_binding(head),
-            _ => KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound(head)),
-        };
-        if self.tree.is_a_chain(node, is_a_form) {
+        if self
+            .tree
+            .is_a_chain(node, |head| self.is_a_form_in_a_chain(head))
+        {
             self.out.chains.push(node);
             return self.apart(node, &[], context);
         }
@@ -1017,16 +1007,37 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.apart_in(node, &parts);
     }
 
-    /// The value and what the steps hold, also in a step that is a chain itself.
+    /// Whether the language means a form with this head of a step, and not a name of the program: a core form is never
+    /// bound, the head of a rewrite may be (LET-10, LET-11), and `defnative`.
+    fn is_a_form_in_a_chain(&self, head: &str) -> bool {
+        let is_bound = || {
+            self.definitions.meanings.contains_key(head)
+                || self.sight.get(head).is_some_and(|of| !of.is_empty())
+        };
+        (head == DEFNATIVE || KERN_FORMS.contains(&head))
+            && (CORE_FORMS.contains(&head) || !is_bound())
+    }
+
+    /// The value and what the steps hold, also in a step that is a chain itself. What binds names or defines something is
+    /// no step of one, and nobody says what stands in it.
     fn expressions_in_chain(&mut self, node: usize, context: Context) -> Vec<(usize, Context)> {
         let tree = self.tree;
         let mut parts = Vec::new();
         // Each with whether it is a step, and no value.
         let mut todo = vec![(node, true)];
         while let Some((node, is_a_step)) = todo.pop() {
-            let call = tree.call_of(node).filter(|_| is_a_step);
-            match call.map(|call| (self.leaf(call[0]), call)) {
-                Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
+            // A call without a name is an expression of its own, also here.
+            let call = tree
+                .call_of(node)
+                .filter(|call| is_a_step && tree.leaf(call[0]).is_some());
+            // `for-each` is a form, too, which only may be a stage of a chain.
+            let is_a_form = |head: &str| head == "for-each" || self.is_a_form_in_a_chain(head);
+            let form = |head: usize| self.leaf(head).filter(|of| is_a_form(of));
+            match call.map(|call| (form(call[0]), call)) {
+                Some((Some(head), _))
+                    if BINDING.contains(&head)
+                        || TOP_LEVEL_FORMS.contains(&head)
+                        || head == DEFNATIVE => {}
                 Some((Some("|>"), call)) => {
                     // One alone may be the value or a step.
                     let first = if call.len() > 2 { 2 } else { 1 };
@@ -1043,16 +1054,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                     let each = branches.iter();
                     parts.extend(each.map(|&of| (of, self.branch_of(node, of, context))));
                 }
-                Some((Some(DEFNATIVE), _)) if !self.has_a_binding(DEFNATIVE) => {
-                    self.out.natives.push(node);
-                }
-                Some((Some(_), call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
-                _ => parts.push((node, context)),
+                Some((_, call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
+                None => parts.push((node, context)),
             }
         }
         parts
     }
 }
+
+/// The forms that bind names in an expression.
+const BINDING: [&str; 5] = ["let", "fn", "for-each", "match", "xfade"];
 
 /// The box of the model at an option of a `defop` that it does not know.
 const OPTIONS: &str = "options";

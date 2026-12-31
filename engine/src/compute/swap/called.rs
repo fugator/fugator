@@ -11,12 +11,14 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::forms::Version;
+use super::guide::{Level, Reads};
 use super::handed::{DEEPEST, FOLLOWED, MOST_FOR_ONE, MOST_VISITED};
+use super::hints::Start;
 use super::slower::told_apart;
 use crate::compute::instances::Types;
 use crate::compute::mixing;
 use crate::library::Generic;
-use crate::part::HINTS;
+use crate::part::{FAULT, HINTS};
 use crate::scope::Role;
 
 /// The number of [`Runs`] that stands for the top level.
@@ -78,6 +80,8 @@ enum Sort {
     /// A value from here that holds one.
     From(usize, usize),
     Lost,
+    /// What a default of the run gets that is told from others.
+    Itself,
 }
 
 /// By which methods the types of a run differ, its code, the arguments, and the sort of the run around a `fn`.
@@ -175,6 +179,24 @@ impl<'r, 'v> Runs<'r, 'v> {
         });
         self.numbers.insert((of, call), self.all.len() - 1);
         self.all.len() - 1
+    }
+
+    /// The calls of operators around the body to which this code belongs, the outermost first.
+    fn calls_to(&self, mut run: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        while run != TOP {
+            let Run { of, call, .. } = &self.all[run];
+            // The names in a `fn` are those from where it stands.
+            run = match self.is_a_fn(of.code) {
+                true => of.at.1,
+                false => {
+                    out.push(call.0);
+                    call.1
+                }
+            };
+        }
+        out.reverse();
+        out
     }
 
     fn is_a_fn(&self, node: usize) -> bool {
@@ -293,10 +315,13 @@ impl<'r, 'v> Runs<'r, 'v> {
                 Role::Apply(used) => {
                     calls.clear();
                     let used = &scoped.uses[*used];
+                    // It gives no function, whichever it is.
+                    if self.shape(used.binding) == Shape::Function {
+                        break Meant::Other(at);
+                    }
                     match self.meant((used.node, run), deep + 1)? {
                         Meant::Function(function) => at = self.end_of(function, at),
                         Meant::Never => break Meant::Never,
-                        _ if self.shape(used.binding) == Shape::Function => break Meant::Other(at),
                         _ => break Meant::Lost,
                     }
                 }
@@ -443,6 +468,10 @@ impl<'r, 'v> Runs<'r, 'v> {
         }
         let scoped = self.version.side.scoped;
         let of = self.all[run].of;
+        let types = told_apart(scoped, &self.all[run].types)?;
+        // A default stands in the run for which it is the argument, but it sees no parameter of that (DEFOP-39).
+        let itself = self.number_of((types.clone(), of.code, vec![Sort::Itself], 0));
+        self.all[run].sort = Some(itself);
         let params = match &scoped.roles[of.code] {
             Role::Fn { params, .. } => params,
             &Role::Defop(operator) => &scoped.defops[operator].params,
@@ -476,24 +505,57 @@ impl<'r, 'v> Runs<'r, 'v> {
             true => self.sort(of.at.1, deep + 1)?,
             false => 0,
         };
-        let types = told_apart(scoped, &self.all[run].types)?;
-        let next = self.sorts.len() + 1;
-        let sort = *(self.sorts.entry((types, of.code, sorts, around))).or_insert(next);
+        let sort = self.number_of((types, of.code, sorts, around));
         self.all[run].sort = Some(sort);
         Ok(sort)
+    }
+
+    fn number_of(&mut self, of: Sorts) -> usize {
+        let next = self.sorts.len() + 1;
+        *self.sorts.entry(of).or_insert(next)
+    }
+}
+
+/// The number of the text of a code of a version, as it is seen from a part of a body where these calls lead from there to
+/// that run of the operator.
+type TextOfARun<'a> = dyn FnMut(usize, usize, usize, &[usize]) -> u32 + 'a;
+
+/// The texts of the runs of the operators that are apart.
+pub(super) struct Apart<'a> {
+    pub(super) text: &'a mut TextOfARun<'a>,
+    /// Through how many calls the way of a hint leads.
+    pub(super) longest: usize,
+}
+
+/// What two codes look like in two runs, with the calls on the way to both that a hint can follow.
+#[derive(PartialEq, Eq, Hash)]
+struct Looks {
+    /// In the levels in which each lies, and in the outer one of these.
+    texts: [[u32; 2]; 2],
+    calls: [Vec<usize>; 2],
+}
+
+impl Looks {
+    /// Whether the two texts are the same; none where they do not tell: where they lie in different levels, the numbers of
+    /// the names do not say the same.
+    fn are_one(&self) -> Option<bool> {
+        let [seen, outer] = self.texts.map(|[old, new]| old == new);
+        (seen == outer).then_some(seen)
     }
 }
 
 /// Whether the bodies of these two `every-when` are the same code, each where it runs in these calls, the outermost first:
-/// each has the same text, and call by call the same code is called. None where that is open. In the
-/// operators that are `apart` a hint names something for some of their calls only: the texts of these do not tell, and that
-/// is the reason to stop where nothing else differs.
+/// each has the same text, and call by call the same code is called. None where that is open. Its names are those that
+/// hints give in the innermost of these levels around it, of which the first is that of the `every-when` (SWAP-46). In the
+/// operators that are apart a hint names something for some of their calls only, and each of their runs has a text of its
+/// own.
 pub(super) fn are_the_same(
-    versions: &[Version<'_>; 2],
+    levels: &[Level<'_>],
     everies: [usize; 2],
     around: &[Vec<usize>; 2],
-    apart: &[Vec<usize>; 2],
+    apart: &mut Apart<'_>,
 ) -> Result<Option<bool>, &'static str> {
+    let versions = &levels[0].reads.versions;
     let (old, before) = Runs::of(&versions[0], &around[0]);
     let (new, after) = Runs::of(&versions[1], &around[1]);
     let mut runs = [old, new];
@@ -503,43 +565,77 @@ pub(super) fn are_the_same(
     }
     let pairs = a.iter().zip(b);
     let bodies: Vec<[In; 2]> = pairs.map(|(&a, &b)| [(a, before), (b, after)]).collect();
-    let are_same = compare(&mut runs, &bodies, Asked::Called, apart)?;
-    // The model counts a function that a method calls in any instance (#837).
-    let others = versions.each_ref().map(Version::hands_to_other_methods);
-    if are_same == Some(false) || are_same.is_some() && others == [false; 2] {
+    let are_same = compare(&mut runs, &bodies, Asked::Called, (levels, apart))?;
+    if are_same.is_some() {
         return Ok(are_same);
     }
-    let is_all_same = compare(&mut runs, &bodies, Asked::Reached, apart)?;
-    Ok(is_all_same.filter(|&same| same && others[0] == others[1]))
+    let is_all_same = compare(&mut runs, &bodies, Asked::Reached, (levels, apart))?;
+    Ok(is_all_same.filter(|&same| same))
 }
 
-/// Whether one of these operators, or functions, of the two versions is `apart`.
-fn is_apart(versions: [&Version<'_>; 2], codes: [usize; 2], apart: &[Vec<usize>; 2]) -> bool {
-    let mut all = versions.iter().zip(codes).zip(apart);
-    all.any(|((of, code), apart)| {
-        matches!(&of.side.scoped.roles[code], Role::Defop(operator) if apart.contains(operator))
-    })
+fn looks(
+    runs: [&Runs<'_, '_>; 2],
+    codes: [In; 2],
+    (levels, own): (&[Level<'_>], &mut Apart<'_>),
+) -> Looks {
+    let calls = [0, 1].map(|side| runs[side].calls_to(codes[side].1));
+    let seen = [0, 1].map(|side| {
+        let mut levels = levels.iter();
+        let seen = levels.position(|level| calls[side].starts_with(&level.calls[side]));
+        seen.expect("the last one is that of the island")
+    });
+    let mut text = |side: usize, level: usize| {
+        let of = &levels[level];
+        let Reads { versions, apart } = &of.reads;
+        let (version, code) = (&versions[side], codes[side].0);
+        let behind = &calls[side][of.calls[side].len()..];
+        match version.side.home(code) {
+            Start::Defop(operator) if !behind.is_empty() && apart[side].contains(&operator) => {
+                (own.text)(side, of.part, code, behind)
+            }
+            _ => version.code.whole[code],
+        }
+    };
+    let outer = [seen[0].max(seen[1]); 2];
+    let texts = [seen, outer].map(|[old, new]| [text(0, old), text(1, new)]);
+    let last = |calls: Vec<usize>| calls[calls.len().saturating_sub(own.longest + 1)..].to_vec();
+    Looks {
+        texts,
+        calls: calls.map(last),
+    }
 }
 
+/// Whether the codes of these bodies are the same, with all that is called in them. The model looks only at the first of the
+/// runs that it takes for the same, whatever a hint names in another one (#1097): where only such a one differs, that is the
+/// reason to stop.
 fn compare(
     runs: &mut [Runs<'_, '_>; 2],
     bodies: &[[In; 2]],
     asked: Asked,
-    apart: &[Vec<usize>; 2],
+    (levels, own): (&[Level<'_>], &mut Apart<'_>),
 ) -> Result<Option<bool>, &'static str> {
     // What is called first comes first: an operator that calls itself may hand on ever another function.
     let mut todo: VecDeque<[In; 2]> = bodies.iter().copied().collect();
     let mut seen = HashSet::new();
-    let (mut is_open, mut is_told) = (false, true);
+    let (mut is_open, mut is_told, mut differs) = (false, true, false);
+    let mut of_all = levels.iter().flat_map(|level| level.reads.apart.iter());
+    let are_apart = of_all.any(|of| !of.is_empty());
     while let Some([a, b]) = todo.pop_front() {
         let [old, new] = runs;
-        if !seen.insert([(a.0, old.sort(a.1, 0)?), (b.0, new.sort(b.1, 0)?)]) {
+        let sorts = [(a.0, old.sort(a.1, 0)?), (b.0, new.sort(b.1, 0)?)];
+        if !are_apart && !seen.insert((sorts, None)) {
             continue;
         }
-        if is_apart([old.version, new.version], [a.0, b.0], apart) {
-            is_told = false;
-        } else if old.version.code.whole[a.0] != new.version.code.whole[b.0] {
-            return Ok(Some(false));
+        let looks = looks([old, new], [a, b], (levels, own));
+        let is_one = looks.are_one();
+        if are_apart && !seen.insert((sorts, Some(looks))) {
+            continue;
+        }
+        differs |= is_one == Some(false);
+        match is_one {
+            Some(false) if !are_apart => return Ok(Some(false)),
+            Some(_) => {}
+            None => is_told = false,
         }
         let (called, others) = (old.called(a, asked)?, new.called(b, asked)?);
         let is_known = !called.iter().chain(&others).any(|of| of.1.is_none());
@@ -553,8 +649,41 @@ fn compare(
         let both = called.into_iter().zip(others);
         todo.extend(both.filter_map(|((_, a), (_, b))| Some([a?, b?])));
     }
+    if differs {
+        return match does_the_first_differ(runs, bodies, asked, (levels, own))? {
+            true => Ok(Some(false)),
+            false => Err(FAULT),
+        };
+    }
     match is_open || is_told {
         true => Ok((!is_open).then_some(true)),
         false => Err(HINTS),
     }
+}
+
+/// Whether the model finds two texts that differ: of all runs of a code that differ only by the calls on the way to them it
+/// reads the first one, and what is called last comes first.
+fn does_the_first_differ(
+    [old, new]: &mut [Runs<'_, '_>; 2],
+    bodies: &[[In; 2]],
+    asked: Asked,
+    (levels, own): (&[Level<'_>], &mut Apart<'_>),
+) -> Result<bool, &'static str> {
+    let mut todo = vec![bodies.to_vec()];
+    let mut seen = HashSet::new();
+    while let Some(pairs) = todo.pop() {
+        for [a, b] in pairs {
+            if !seen.insert([(a.0, old.sort(a.1, 0)?), (b.0, new.sort(b.1, 0)?)]) {
+                continue;
+            }
+            match looks([old, new], [a, b], (levels, own)).are_one() {
+                Some(true) => {}
+                Some(false) => return Ok(true),
+                None => return Ok(false),
+            }
+            let both = old.called(a, asked)?.into_iter().zip(new.called(b, asked)?);
+            todo.push(both.filter_map(|((_, a), (_, b))| Some([a?, b?])).collect());
+        }
+    }
+    Ok(false)
 }

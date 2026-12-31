@@ -3,7 +3,6 @@
 //! DRAW-48).
 
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Walk;
@@ -46,7 +45,7 @@ pub(super) struct Target {
 #[derive(Clone)]
 struct Last {
     texels: Raster,
-    changes: Rc<Changes>,
+    changes: Arc<Changes>,
 }
 
 /// What comes out.
@@ -381,7 +380,7 @@ impl Target {
         };
         self.last = Some(Last {
             texels: rasters[0].clone(),
-            changes: Rc::new(changes),
+            changes: Arc::new(changes),
         });
     }
 
@@ -449,7 +448,7 @@ impl Target {
                 Kind::Enum(_) => {
                     let names = field.before.names();
                     match next() {
-                        Data::Away(cases) => Data::Away(Rc::new(cases.of_an_enum(names))),
+                        Data::Away(cases) => Data::Away(Arc::new(cases.of_an_enum(names))),
                         cases => Data::without_payload(names, cases.numbers_of_cases()),
                     }
                 }
@@ -731,7 +730,7 @@ impl Target {
             .into_iter()
             .map(|field| {
                 let texels = field.after.texels(field.kind);
-                (field.name, Raster::new(size, Rc::new(texels)))
+                (field.name, Raster::new(size, Arc::new(texels)))
             })
             .collect();
         fields.extend(
@@ -742,7 +741,7 @@ impl Target {
         fields.extend(
             depths
                 .take()
-                .map(|of| (Some(DEPTH.to_string()), Raster::new(size, Rc::new(of)))),
+                .map(|of| (Some(DEPTH.to_string()), Raster::new(size, Arc::new(of)))),
         );
         let raster_of = |name: &String| {
             let mut fields = fields.iter();
@@ -764,7 +763,7 @@ impl Target {
                     .iter()
                     .map(|name| raster_of(name).texels().clone());
                 let texels = Data::record(&names, texels.collect(), size.texels() as usize);
-                Data::Raster(vec![Raster::new(size, Rc::new(texels))])
+                Data::Raster(vec![Raster::new(size, Arc::new(texels))])
             }
         }
     }

@@ -5,7 +5,7 @@ title: "Kein zweiter Befund an einem ersten"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`of_name`, `give_up` und `still_open` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt"
+implementation: "`of_name`, `give_up` und `still_open` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt; `healed_by_a_name` in [[90-program]]: was an einem Namen mit zwei Definitionen hängt, zeigt jede Reparatur"
 ---
 # TYPE-36 Kein zweiter Befund an einem ersten
 
@@ -71,4 +71,84 @@ Was nicht davon abhängt, bekommt seinen Befund:
 ```fuga finding=E-TYP-07@1,E-TYP-09@2
 (let [b (filter 1 (fn [x] true))]
   (not 1))
+```
+
+```fuga finding=E-NAME-07@1,E-NAME-02@2,E-TYP-09@3
+(defop a [] -> Int (+ 1 (x/nix 1)))
+(defop a [] -> Int 1)
+(+ 1 true)
+```
+
+```fuga finding=E-MODUL-01@1,E-NAME-02@3
+(use nirgends)
+(defop a [] -> Int 1)
+(defop a [] -> Int 2)
+(a)
+```
+
+Auch wohin ein Argument geht, hängt daran, welches `f` gemeint ist. In nur einer der beiden Definitionen ist die `Seq` ein Fehler ([[COLL-65]]):
+
+```fuga finding=E-NAME-02@2
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(defop f [(xs (List Int))] -> Int (count xs))
+(f (range 2))
+```
+
+```fuga finding=E-NAME-02@2
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(defop f [(xs (List Int))] -> Int (count xs))
+(let [g f] (g (range 2)))
+```
+
+Ob an einem Port ein `:init` steht ([[PORT-07]]), hängt daran, welche Island gemeint ist, auch wenn es hier beiden fehlt:
+
+```fuga finding=E-NAME-02@2
+(defisland welt :tick 60 :out [(z Float)] (send 1.0 -> z))
+(defisland welt :tick 120 :out [(z Float)] (send 2.0 -> z))
+(port welt z)
+```
+
+Ob `F` schon ein `Eq` hat ([[IFACE-05]]), hängt an `K`:
+
+```fuga finding=E-NAME-02@2
+(defrecord K (n Float))
+(defrecord K (n Int))
+(defenum F (A K) (B))
+(derive Eq F)
+```
+
+Schreibt das Programm die Instanz zweimal, ist die zweite falsch, welches `K` auch bleibt:
+
+```fuga finding=E-NAME-02@2,E-TYP-14@5
+(defrecord K (n Int))
+(defrecord K (n Int))
+(defrecord F (a K))
+(derive Eq F)
+(derive Eq F)
+```
+
+Ein Befund, den die Reparatur wegnimmt, hängt am Namen. Hier gibt jedes der beiden `w` dem `fn` eine `Seq`, und neben ihr darf `(range 2)` stehen ([[GPU-41]]):
+
+```fuga finding=E-NAME-02@2
+(defop w [(f (Fn [(List Int)] (Volume Int)))] -> (Volume Int) (f (range 3)))
+(defop w [(f (Fn [(List Int)] (Volume Int)))] -> (Volume Int) (f (range 2)))
+(w (fn [xs] (generate (vox 2 1 1) (fn [p] (sum (if true xs (range 2)))))))
+```
+
+Ebenso bei drei Definitionen eines Namens. In zweien der drei `f` ist die `Seq` ein Fehler, im dritten nicht:
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(defop f [(xs (List Int))] -> (List Int) (append xs [1]))
+(defop f [(xs (List Int))] -> (List Int) (append xs [2]))
+(defop f [(xs (List Int))] -> Int (count xs))
+(f (range 2))
+```
+
+Bleibt nur eines der drei `a`, gibt nur eine Island an `boxen` ([[PORT-46]]):
+
+```fuga finding=E-NAME-02@3,E-NAME-02@4
+(AudioOut boxen :channels 1)
+(defisland a :tick 48000 :block 256 :out [(l Float :to boxen)] (send 0.0 -> l))
+(defisland a :tick 48000 :block 256 :out [(l Float :to boxen)] (send 0.5 -> l))
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```

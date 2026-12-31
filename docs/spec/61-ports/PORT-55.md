@@ -26,3 +26,12 @@ Trägt die Nachricht nichts, geht sie wie sonst:
 (defisland a :tick 60 :out [(e (Events Unit))] (send (nothing) -> e))
 (count (port a e))
 ```
+
+Ebenso eine `OscMessage` an einem Port, mit einem Argument, das nicht endlich ist ([[DEVICE-91]]):
+
+```fuga clean value=0,1,0,1
+(defisland a :tick 60 :out [(m (Events OscMessage))]
+  (let [k (+ (prev k 0) 1)]
+    (send (osc "/a" (if (= k 2) (/ 1.0 0.0) (float k)) k) -> m)))
+(count (port a m))
+```

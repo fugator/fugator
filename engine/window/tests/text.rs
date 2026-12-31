@@ -2,6 +2,7 @@
 //! is not stated here (AGENTS.md rule 30).
 
 use std::path::PathBuf;
+use std::slice::from_ref;
 use std::time::{Duration, Instant};
 
 use egui::epaint::TextShape;
@@ -12,12 +13,16 @@ use egui::{
 };
 use fugator::Size;
 use fugator::command::{At, Placed, Reason, Told};
-use fugator::files::{Root, gathered};
+use fugator::files::{Root, Watched, gathered};
 use fugator::project::Project;
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::performer::News;
-use fugator_window::text::{ALL, BOTH, KEEPS, Marked, ONE, TAKES, TORN, Text, UNSENT, WHOLE};
+use fugator_window::text::{
+    ALL, ALONE, BACK, BOTH, EVERYWHERE, GIVES, GONE, KEEPS, Marked, NOWHERE, ONE, RENAME, TAKES,
+    TO_IT, TOGETHER, TORN, Text, UNSENT, WHOLE,
+};
+use fugator_window::texts::{in_a_line, of_a_finding, of_a_node, plain};
 
 /// A folder with these files, that is gone again behind the test.
 struct Folder(PathBuf);
@@ -127,7 +132,7 @@ impl Field {
     fn lets_go(&mut self) -> bool {
         match &mut self.shows {
             Shows::Text(text) => text.lets_go(),
-            Shows::Desk(desk, _) => desk.lets_go(),
+            Shows::Desk(desk, _) => desk.lets_go(Instant::now()),
         }
     }
 
@@ -137,16 +142,23 @@ impl Field {
     }
 
     fn clicks(&mut self, at: Pos2) {
-        self.frame(vec![Event::PointerMoved(at)]);
+        self.clicks_with(Modifiers::NONE, at);
+    }
+
+    fn clicks_with(&mut self, modifiers: Modifiers, at: Pos2) {
+        self.frame(vec![
+            Event::ModifiersChanged(modifiers),
+            Event::PointerMoved(at),
+        ]);
         for pressed in [true, false] {
             self.frame(vec![Event::PointerButton {
                 pos: at,
                 button: PointerButton::Primary,
                 pressed,
-                modifiers: Modifiers::NONE,
+                modifiers,
             }]);
         }
-        self.frame(Vec::new());
+        self.frame(vec![Event::ModifiersChanged(Modifiers::NONE)]);
     }
 
     fn presses(&mut self, modifiers: Modifiers, key: Key) {
@@ -258,7 +270,10 @@ impl Field {
     }
 
     fn clicks_on(&mut self, text: &str) {
-        let place = self.beside(text).unwrap_or_else(|| panic!("no {text}"));
+        let place = self.beside(text).unwrap_or_else(|| {
+            let all = self.texts.iter().map(|of| of.0.galley.text());
+            panic!("no {text} in {:?}", all.collect::<Vec<_>>())
+        });
         self.clicks(place.center());
     }
 }
@@ -328,6 +343,9 @@ fn what_is_typed_is_written_once_it_is_sent() {
     field.types("2");
     field.clicks_on("send");
     assert_eq!(folder.holds("a.fuga"), PROGRAM.replace("1.0", "121.0"));
+    // One goes on in the text behind it.
+    field.types("3");
+    assert_eq!(field.text(), PROGRAM.replace("1.0", "1231.0"));
 }
 
 /// A line of its own begins where the form goes on that is open there, and Tab moves on by two.
@@ -578,7 +596,10 @@ fn between_two_typed_places_all_stays() {
     };
     text.marks(Some(marked), true);
     field.rests();
-    let (note, line) = (field.beside("E-NAME-01").unwrap(), field.place("2.0"));
+    let (note, line) = (
+        field.beside(&in_a_line(&["E-NAME-01"])).unwrap(),
+        field.place("2.0"),
+    );
     assert!((note.top() - line.top()).abs() < 1.0, "{note} {line}");
     let is_lit = |of: &Rect| of.left_top().distance(line.left_top()) < 2.0;
     assert!(field.lit.iter().any(is_lit), "{line} {:?}", field.lit);
@@ -662,7 +683,7 @@ fn nothing_typed_is_lost_unasked() {
     let project = folder.project("a.fuga");
     let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
     desk.hears(News::Begins(project.performing()));
-    assert!(desk.lets_go(), "nothing is typed");
+    assert!(desk.lets_go(Instant::now()), "nothing is typed");
     let mut field = Field::with(Shows::Desk(Box::new(desk), Box::default()));
     field.goes_before("1.0");
     field.types("1");
@@ -720,8 +741,11 @@ fn a_finding_stands_at_its_line() {
     other.file = "other.fuga".to_string();
     field.findings = vec![finding("E-NAME-01", 4), finding("W-HINWEIS-01", 4), other];
     let stands = |field: &Field| {
-        let (note, line) = (field.beside("E-NAME-01  W-HINWEIS-01"), field.place("(+ a"));
-        let note = note.unwrap();
+        // The codes stand before the words, so one sees them where the area ends, too (ADR-0191 sentence 3).
+        let codes = ["E-NAME-01", "W-HINWEIS-01"];
+        let words = codes.map(|of| plain(&of_a_finding(of).unwrap().says));
+        let says = format!("E-NAME-01, W-HINWEIS-01  {}", words.join("  "));
+        let (note, line) = (field.beside(&says).unwrap(), field.place("(+ a"));
         assert!((note.top() - line.top()).abs() < 1.0, "{note} {line}");
         assert!(note.left() > line.left());
         line.top()
@@ -987,6 +1011,9 @@ fn a_word_is_taken_from_the_list() {
     let (marked, all) = field.list().expect("some words begin so");
     assert!(all.contains(&"smoothstep") && all.iter().all(|of| of.starts_with("smo")));
     let first = marked.to_string();
+    // What the marked one does stands below them.
+    let words = of_a_node(&first).unwrap();
+    assert!(field.says(&plain(&words.says)) && field.says(&plain(&words.more)));
     field.presses(Modifiers::NONE, Key::Tab);
     assert!(field.list().is_none());
     assert_eq!(
@@ -1497,4 +1524,622 @@ fn a_list_follows_what_is_typed() {
     field.frame(vec![key(Key::Backspace), key(Key::Tab)]);
     field.frame(Vec::new());
     assert_eq!(field.text(), PROGRAM.replace("1.0", "1.0 (sm  "));
+}
+
+/// Two files, the first of which uses the second.
+const SHOW: &str = "\
+(module show)
+(use ton)
+(let [x 1.0
+      y (let [x 2.0] (abs x))]
+  (laut (+ x y)))
+";
+const TON: &str = "\
+(module ton)
+; laut is loud
+(defop leise [(x Float)] -> Float (cos x))
+(defop laut [(x Float)] -> Float (leise x))
+";
+
+fn with_two_files(name: &str) -> (Folder, Field) {
+    let folder = Folder::of(name, &[("show.fuga", SHOW), ("ton.fuga", TON)]);
+    let field = Field::of(&folder.project("show.fuga"));
+    (folder, field)
+}
+
+/// One clicks with the key held while the file becomes a shorter one.
+#[test]
+fn the_text_changes_on_the_way() {
+    let short = "(let [a 1.0] a)\n";
+    let long = format!("{short}{}(let [ende 1.0] ende)\n", "; ä\n".repeat(20));
+    let folder = Folder::of("changes", &[("a.fuga", &long)]);
+    // It looks at its files not in each frame, so one of these comes between the click and what follows it.
+    for frames in 0..16 {
+        folder.writes("a.fuga", &long);
+        let mut field = Field::of(&folder.project("a.fuga"));
+        let at = field.place("ende)").center();
+        folder.writes("a.fuga", short);
+        (0..frames).for_each(|_| field.frame(Vec::new()));
+        field.clicks_with(Modifiers::COMMAND, at);
+        field.rests();
+        assert_eq!(field.text(), short);
+    }
+}
+
+/// From a call one goes to its operator in another file, from there to the next one, and back in as many steps.
+#[test]
+fn one_goes_to_a_definition_and_back() {
+    let (_folder, mut field) = with_two_files("definition");
+    let goes = |field: &mut Field| field.presses(Modifiers::NONE, Key::F12);
+    let returns = |field: &mut Field| field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.goes_before("aut (+");
+    goes(&mut field);
+    assert_eq!(field.text(), TON);
+    field.goes_before("eise x)");
+    goes(&mut field);
+    // Whoever is at the place itself does not leave it, so that is no step.
+    goes(&mut field);
+    returns(&mut field);
+    field.types("1");
+    assert_eq!(field.text(), TON.replace("(leise x", "(l1eise x"));
+    field.presses(Modifiers::NONE, Key::Backspace);
+    returns(&mut field);
+    field.types("2");
+    assert_eq!(field.text(), SHOW.replace("(laut", "(l2aut"));
+    // There is no step more, and the hand stays.
+    returns(&mut field);
+    field.types("3");
+    assert_eq!(field.text(), SHOW.replace("(laut", "(l23aut"));
+}
+
+/// LET-04: of two bindings that are called the same the nearest one is meant. A click with the key held leads there, and a
+/// button does, too.
+#[test]
+fn one_goes_to_the_nearest_binding() {
+    for piece in ["x))]", "x y)"] {
+        let (_folder, mut field) = with_two_files("nearest");
+        let given = if piece == "x))]" { "x 2.0" } else { "x 1.0" };
+        let at = field.place(piece).center();
+        field.clicks_with(Modifiers::COMMAND, at);
+        field.frame(Vec::new());
+        field.types("1");
+        assert_eq!(field.text(), SHOW.replace(given, &format!("1{given}")));
+    }
+    let (_folder, mut field) = with_two_files("button");
+    field.goes_before("x y)");
+    field.clicks_on(TO_IT);
+    field.rests();
+    field.clicks_on(BACK);
+    field.rests();
+    field.types("1");
+    assert_eq!(field.text(), SHOW.replace("x y)", "1x y)"));
+}
+
+/// What is typed counts, sent or not, and the way back leads to the same sign, also where lines have come before it. While
+/// nobody can read what is typed the program says it.
+#[test]
+fn what_is_typed_has_its_definition() {
+    let (_folder, mut field) = with_two_files("typed");
+    field.goes_before("(laut (+");
+    field.types("(neu 1.0)\n");
+    field.goes_before("(module");
+    field.types("(defop neu [(z Float)] -> Float z)\n");
+    field.goes_before("eu 1.0");
+    field.presses(Modifiers::NONE, Key::F12);
+    field.types("ganz-\n\n");
+    assert!(field.text().starts_with("(defop ganz-\n\nneu [(z"));
+    field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.types("1");
+    assert!(field.text().contains("(n1eu 1.0)"));
+
+    let (_folder, mut field) = with_two_files("unread");
+    field.goes_before("(let [x 1.0");
+    field.types("(laut-er (");
+    field.goes_before("aut (+");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert_eq!(field.text(), TON);
+    // What is typed there stands in no program yet.
+    field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.goes_before("aut-er");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert!(field.says(&format!("laut-er: {NOWHERE}")));
+}
+
+/// A name of the library has no place in the program, so it is said what it takes and gives, as in the list of words. Of a
+/// name that nobody knows it says so, until one goes on.
+#[test]
+fn a_name_of_the_library_says_what_it_is() {
+    let (_folder, mut field) = with_two_files("library");
+    field.learns();
+    field.goes_before("bs x)");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert_eq!(field.list(), Some(("abs", vec!["abs"])));
+    field.presses(Modifiers::NONE, Key::Escape);
+    assert_eq!(field.list(), None);
+    assert_eq!(field.text(), SHOW);
+    // The button does the same.
+    field.goes_before("bs x)");
+    field.clicks_on(TO_IT);
+    field.rests();
+    assert_eq!(field.list(), Some(("abs", vec!["abs"])));
+    field.goes_before("se ton");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert!(field.says(&format!("use: {NOWHERE}")));
+    field.goes_before("x y)");
+    assert!(!field.says(NOWHERE));
+}
+
+/// Of a name that only its own module sees it says no more than that.
+#[test]
+fn a_name_that_is_not_seen_says_so() {
+    let ton = TON.replace("(module ton)", "(module ton :private [laut])");
+    let folder = Folder::of("unseen", &[("show.fuga", SHOW), ("ton.fuga", &ton)]);
+    let mut field = Field::of(&folder.project("show.fuga"));
+    field.learns();
+    field.goes_before("aut (+");
+    field.presses(Modifiers::NONE, Key::F12);
+    assert!(field.says(&format!("laut: {NOWHERE}")));
+    assert_eq!(field.text(), SHOW);
+}
+
+/// The graph follows to the node of the definition, as with a click.
+#[test]
+fn the_graph_follows_to_a_definition() {
+    let (_folder, mut field, _, last) = with_a_finding("follows", Areas::default());
+    field.clicks_on(&format!("E-NAME-01  ton.fuga line {last}"));
+    field.rests();
+    field.clicks_on("show");
+    field.rests();
+    field.goes_before("aut 1.0");
+    field.presses(Modifiers::NONE, Key::F12);
+    field.rests();
+    assert!(field.says(&format!("line {}:  ", last - 1)));
+    field.presses(Modifiers::ALT, Key::ArrowLeft);
+    field.rests();
+    assert!(field.says("line 3:  (laut 1.0)"));
+}
+
+/// One finds in all files of the program: the places of the next file come behind those of this one, and each file stands
+/// below with their number.
+#[test]
+fn one_finds_in_all_files() {
+    let (_folder, mut field) = with_two_files("everywhere");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("x");
+    let counts = [SHOW, TON].map(|of| of.matches('x').count());
+    let all: usize = counts.iter().sum();
+    let stands = |field: &Field, k: usize, text: &str| {
+        assert!(field.beside(&format!("{k} of {all}")).is_some(), "{k}");
+        assert_eq!(field.text(), text);
+    };
+    stands(&field, 1, SHOW);
+    for (title, count) in ["show", "ton"].iter().zip(counts) {
+        assert!(field.beside(&format!("{title}  {count}")).is_some());
+    }
+    for k in 2..=all {
+        field.presses(Modifiers::NONE, Key::Enter);
+        stands(&field, k, if k > counts[0] { TON } else { SHOW });
+    }
+    // Behind the last one comes the first again, and before that the last.
+    field.presses(Modifiers::NONE, Key::Enter);
+    stands(&field, 1, SHOW);
+    field.presses(Modifiers::SHIFT, Key::Enter);
+    stands(&field, all, TON);
+    field.clicks_on(&format!("show  {}", counts[0]));
+    stands(&field, 1, SHOW);
+    // There one has the hand in the text, and going on into the next file it stays in the text.
+    field.presses(Modifiers::SHIFT, Key::F3);
+    stands(&field, all, TON);
+    field.presses(Modifiers::NONE, Key::F3);
+    stands(&field, 1, SHOW);
+    // Without the sign one looks only in the file that is open.
+    field.clicks_on(EVERYWHERE);
+    assert!(field.beside(&format!("1 of {}", counts[0])).is_some());
+    field.clicks_on(EVERYWHERE);
+    stands(&field, 1, SHOW);
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("module ton");
+    assert!(field.beside("1 of 1").is_some());
+    assert_eq!(field.text(), TON);
+    field.presses(Modifiers::NONE, Key::Escape);
+    field.types("module hall");
+    assert_eq!(field.text(), TON.replace("module ton", "module hall"));
+}
+
+/// One replaces in all files, which is said, and nothing of it is written until one sends it. All of it is sent at once, so
+/// no version performs with a half of it, and one step takes it back.
+#[test]
+fn one_replaces_in_all_files_and_sends_them_together() {
+    let (folder, mut field) = with_two_files("together");
+    let program = folder.0.join("show.fuga");
+    let (_, mut watched) = Watched::gathered(&program, from_ref(&folder.0), None).unwrap();
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("laut");
+    let by = field.beside("replace with").expect("a field for it");
+    field.clicks(by.center());
+    field.writes("hall");
+    field.clicks_on(ALL);
+    let places = SHOW.matches("laut").count() + TON.matches("laut").count();
+    let said = format!("{places} replaced in 2 files");
+    assert!(field.beside(&said).is_some(), "it says so");
+    let [show, ton] = [SHOW, TON].map(|of| of.replace("laut", "hall"));
+    assert_eq!(field.text(), show);
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), TON);
+
+    // Who has opened the line anew is not told of that any more.
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    assert!(field.beside(&said).is_none());
+
+    // Someone looks at the files all the time meanwhile.
+    let versions = std::thread::spawn(move || {
+        let begin = Instant::now();
+        let mut versions = Vec::new();
+        while begin.elapsed() < Duration::from_secs(20) && versions.is_empty() {
+            versions.extend(watched.look());
+        }
+        versions
+    });
+    field.clicks_on(TOGETHER);
+    assert_eq!(folder.holds("show.fuga"), show);
+    assert_eq!(folder.holds("ton.fuga"), ton);
+    let versions = versions.join().unwrap();
+    let first = versions[0].as_ref().expect("it can be read");
+    let texts: Vec<&str> = first.files().map(|of| of.text.as_str()).collect();
+    assert_eq!(texts, [&show, &ton]);
+    assert!(field.beside(TOGETHER).is_none(), "nothing is left to send");
+
+    // One goes on in the text at once, and one step takes it back in both.
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), SHOW);
+    field.clicks_on("ton *");
+    assert_eq!(field.text(), TON);
+    field.goes_before("(module");
+    // The keys send all as well.
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), TON);
+}
+
+/// In a file that is not open the cursor stays where it is, too, also between two places of one line.
+#[test]
+fn each_cursor_stays_where_it_is() {
+    let (_folder, mut field) = with_two_files("cursors");
+    field.clicks_on("ton");
+    field.goes_before("leise x)");
+    field.clicks_on("show");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("x");
+    let by = field.beside("replace with").expect("a field for it");
+    field.clicks(by.center());
+    field.writes("welle");
+    field.clicks_on(ALL);
+    field.clicks_on("ton *");
+    let ton = TON.replace('x', "welle");
+    assert_eq!(field.text(), ton);
+    // There stands the name of the first operator.
+    field.clicks_on(TO_IT);
+    field.rests();
+    field.types("s");
+    assert_eq!(field.text(), ton.replace("(defop leise", "(defop sleise"));
+}
+
+/// Where one of the files cannot be written, as somebody else has changed the same line in it, none is.
+#[test]
+fn half_of_it_is_never_sent() {
+    let (folder, mut field) = with_two_files("half");
+    field.goes_before("1.0");
+    field.types("2");
+    field.clicks_on("ton");
+    field.goes_before("cos x");
+    field.types("a");
+    // It has not looked at the file since, so it finds that only now.
+    let other = TON.replace("cos x", "sin x");
+    folder.writes("ton.fuga", &other);
+    field.clicks_on("show *");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    assert!(field.beside(TORN).is_some());
+    assert!(field.text().contains("acos x"), "one sees which it is");
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), other);
+    field.clicks_on(KEEPS);
+    field.clicks_on(TOGETHER);
+    assert!(folder.holds("show.fuga").contains("21.0"));
+    assert!(folder.holds("ton.fuga").contains("acos x"));
+
+    // Nor where a file is gone.
+    field.goes_before("cos x");
+    field.types("b");
+    field.clicks_on("show");
+    field.goes_before("1.0");
+    field.types("3");
+    let shown = folder.holds("show.fuga");
+    std::fs::remove_file(folder.0.join("ton.fuga")).unwrap();
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert_eq!(folder.holds("show.fuga"), shown);
+    assert!(field.says("ton.fuga: "));
+    assert!(field.text().contains("abcos x"));
+}
+
+/// Where the last of the files cannot be written, the first has its text again, and one is told why until one sends again.
+#[test]
+fn what_cannot_be_sent_is_said_until_one_sends_again() {
+    let (folder, mut field) = with_two_files("locked");
+    for (title, before) in [("show", "1.0"), ("ton", "cos x")] {
+        field.clicks_on(title);
+        field.goes_before(before);
+        field.types(if title == "show" { "2" } else { "a" });
+    }
+    let last = folder.0.join("ton.fuga");
+    let open = std::fs::metadata(&last).unwrap().permissions();
+    let mut locked = open.clone();
+    locked.set_readonly(true);
+    std::fs::set_permissions(&last, locked).unwrap();
+    field.clicks_on(TOGETHER);
+    std::fs::set_permissions(&last, open).unwrap();
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    assert_eq!(folder.holds("ton.fuga"), TON);
+    assert!(field.says("ton.fuga: "));
+    field.clicks_on(TOGETHER);
+    assert!(folder.holds("show.fuga").contains("21.0"));
+    assert!(folder.holds("ton.fuga").contains("acos x"));
+    assert!(!field.says("ton.fuga: "));
+}
+
+/// The line for finding can send, too. Where the text becomes another one by that, the place that was chosen is not known
+/// any more.
+#[test]
+fn one_sends_from_the_line_that_finds() {
+    let folder = Folder::of("find-sends", &[("a.fuga", "; Der\ry\n(sin x)\n; x")]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("y\n");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.presses(Modifiers::COMMAND, Key::F);
+    field.writes("x");
+    field.presses(Modifiers::SHIFT, Key::Enter);
+    assert!(field.beside("2 of 2").is_some());
+    field.presses(Modifiers::COMMAND, Key::Enter);
+    let sent = "; Der\r\ny\n(sin x)\n; x";
+    assert_eq!(folder.holds("a.fuga"), sent);
+    assert_eq!(field.text(), sent.replace("\r\n", "\n"));
+    field.presses(Modifiers::NONE, Key::Escape);
+    field.types("y");
+    assert_eq!(field.text(), sent.replace("\r\n", "\n") + "y");
+}
+
+/// What is left from the program before is no file of this one: it is found and sent only by itself.
+#[test]
+fn a_file_of_another_program_stays_out_of_it() {
+    let (folder, mut field) = with_two_files("others");
+    folder.writes("vorher.fuga", "; laut\n(sin 1.0)\n; Ende\n; Ende\n");
+    field.goes_before("1.0");
+    field.types("2");
+    field.has(&folder.project("vorher.fuga"));
+    field.clicks_on("vorher");
+    field.goes_before("1.0");
+    field.types("3");
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::F);
+    field.writes("laut");
+    assert!(field.beside("1 of 1").is_some());
+    assert!(field.beside(TOGETHER).is_none());
+    field.presses(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter);
+    assert!(folder.holds("vorher.fuga").contains("31.0"));
+    assert_eq!(folder.holds("show.fuga"), SHOW);
+    field.clicks_on("show *");
+    field.goes_before("21.0");
+    field.sends();
+    assert!(folder.holds("show.fuga").contains("21.0"));
+}
+
+/// A name gets another one in all files, as one sees them. One step takes it back in all of them, and one brings it again.
+#[test]
+fn a_name_gets_another_one_everywhere() {
+    let (folder, mut field) = with_two_files("rename");
+    // What one has typed counts, sent or not.
+    field.goes_before("(laut");
+    field.types("(leise 2.0) ");
+    let typed = SHOW.replace("(laut", "(leise 2.0) (laut");
+    let [show, ton] = [&typed, TON].map(|of| {
+        // The comment stays as it is.
+        of.replace("(laut", "(hell")
+            .replace("defop laut", "defop hell")
+    });
+    field.goes_before("aut (+");
+    field.presses(Modifiers::NONE, Key::F2);
+    assert!(field.beside("2 places in 2 files").is_some());
+    field.writes("hell");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.rests();
+    assert_eq!(field.text(), show);
+    assert!(field.says("hell: 2 places in 2 files"));
+    // The hand is in the text again, behind the new name.
+    field.types("x");
+    assert_eq!(field.text(), show.replace("(hell", "(hellx"));
+    field.presses(Modifiers::NONE, Key::Backspace);
+    field.clicks_on("ton *");
+    assert_eq!(field.text(), ton);
+    assert_eq!(folder.holds("ton.fuga"), TON, "nothing is sent");
+
+    let steps = |field: &mut Field, keys: Modifiers, key: Key, [show, ton]: [&str; 2]| {
+        field.goes_before("(module");
+        field.presses(keys, key);
+        let (title, text, sent) = match field.text() == show {
+            true => ("ton", ton, TON),
+            false => ("show", show, SHOW),
+        };
+        let sign = if text == sent { "" } else { " *" };
+        field.clicks_on(&format!("{title}{sign}"));
+        assert_eq!(field.text(), text);
+    };
+    steps(&mut field, Modifiers::COMMAND, Key::Z, [&typed, TON]);
+    steps(
+        &mut field,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+        Key::Z,
+        [&show, &ton],
+    );
+    steps(&mut field, Modifiers::COMMAND, Key::Z, [&typed, TON]);
+    steps(&mut field, Modifiers::COMMAND, Key::Y, [&show, &ton]);
+    // What one has typed behind that goes back first, and only there.
+    field.goes_before("(module");
+    let there = field.text().to_string();
+    field.types("; new\n");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), there);
+    steps(&mut field, Modifiers::COMMAND, Key::Z, [&typed, TON]);
+}
+
+/// Where one has typed on in one of the files, a step in another one goes back only there, and it says so. What one types
+/// behind a step back is what comes again.
+#[test]
+fn a_step_that_goes_back_in_one_file_says_so() {
+    let renamed = |name: &str| {
+        let (folder, mut field) = with_two_files(name);
+        field.goes_before("aut (+");
+        field.presses(Modifiers::NONE, Key::F2);
+        field.writes("hell");
+        field.presses(Modifiers::NONE, Key::Enter);
+        field.rests();
+        (folder, field)
+    };
+    let (_folder, mut field) = renamed("alone");
+    field.clicks_on("ton *");
+    field.goes_before("(module");
+    field.types("; new\n");
+    let ton = field.text().to_string();
+    field.clicks_on("show *");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), SHOW);
+    assert!(field.says(&format!("{ALONE} ton")));
+    field.clicks_on("ton *");
+    assert_eq!(field.text(), ton);
+
+    // The other file keeps the change alone, and what one had typed there goes back first.
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), TON);
+    field.clicks_on("show");
+    assert_eq!(field.text(), SHOW);
+
+    // Two names one after the other: each step says it.
+    let (_folder, mut field) = renamed("twice");
+    field.goes_before("ell (+");
+    field.presses(Modifiers::NONE, Key::F2);
+    field.writes("grell");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.rests();
+    field.clicks_on("ton *");
+    field.goes_before("(module");
+    field.types("; new\n");
+    field.clicks_on("show *");
+    for was in ["hell", "laut"] {
+        field.goes_before("(module");
+        field.presses(Modifiers::COMMAND, Key::Z);
+        assert_eq!(field.text(), SHOW.replace("(laut", &format!("({was}")));
+        assert!(field.says(&format!("{ALONE} ton")), "{was}");
+    }
+
+    let (_folder, mut field) = renamed("again");
+    field.goes_before("(module");
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), SHOW);
+    field.goes_before("(module");
+    field.types("; new\n");
+    let there = field.text().to_string();
+    field.presses(Modifiers::COMMAND, Key::Z);
+    assert_eq!(field.text(), SHOW);
+    field.presses(Modifiers::COMMAND, Key::Y);
+    assert_eq!(field.text(), there);
+    field.clicks_on("ton");
+    assert_eq!(field.text(), TON);
+}
+
+/// Where somebody else has written another name there meanwhile, that one stays.
+#[test]
+fn a_name_that_is_gone_gets_no_other_one() {
+    let (folder, mut field) = with_two_files("gone");
+    field.clicks_on("ton");
+    field.goes_before("eise x)");
+    field.presses(Modifiers::NONE, Key::F2);
+    let other = TON.replace("(leise x)", "(laut x)");
+    folder.writes("ton.fuga", &other);
+    field.rests();
+    field.writes("hell");
+    field.presses(Modifiers::NONE, Key::Enter);
+    assert!(field.says(&format!("leise: {GONE}")));
+    assert_eq!(field.text(), other);
+}
+
+/// What another name changes beside itself is said as well.
+#[test]
+fn a_new_name_says_what_else_it_changes() {
+    let text = "(let [a (random) b 2.0]\n  (+ a b a))\n";
+    let folder = Folder::of("beside", &[("a.fuga", text)]);
+    let mut field = Field::of(&folder.project("a.fuga"));
+    field.goes_before("a (random");
+    field.presses(Modifiers::NONE, Key::F2);
+    field.writes("noise");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.rests();
+    let said = "noise: 3 places in 1 file; random gives other numbers by it";
+    assert!(field.says(said));
+    assert!(field.text().contains("(+ noise b noise))"));
+}
+
+/// Where it cannot have the name, the line says why, and one types another one.
+#[test]
+fn a_name_that_is_taken_is_refused() {
+    let (_folder, mut field) = with_two_files("taken");
+    field.clicks_on("ton");
+    field.goes_before("eise x)");
+    field.clicks_on(RENAME);
+    field.rests();
+    field.writes("laut");
+    field.clicks_on(GIVES);
+    assert!(field.says("something else has this name: laut"));
+    assert_eq!(field.text(), TON);
+    field.writes("x");
+    assert!(!field.says("something else has this name"));
+    field.presses(Modifiers::NONE, Key::Backspace);
+    for _ in 0.."laut".len() {
+        field.presses(Modifiers::NONE, Key::Backspace);
+    }
+    field.writes("still");
+    field.presses(Modifiers::NONE, Key::Enter);
+    field.rests();
+    assert_eq!(field.text(), TON.replace("leise", "still"));
+    assert!(field.beside(GIVES).is_none());
+
+    // Escape closes the line, and one goes on where one was.
+    field.goes_before("x))\n(defop laut");
+    field.presses(Modifiers::NONE, Key::F2);
+    field.writes("y");
+    field.presses(Modifiers::NONE, Key::Escape);
+    field.rests();
+    assert!(field.beside(GIVES).is_none());
+    field.types("z");
+    assert_eq!(
+        field.text(),
+        TON.replace("leise", "still").replace("cos x", "cos zx")
+    );
+
+    // A name of the library is none of the program.
+    field.presses(Modifiers::NONE, Key::Backspace);
+    field.goes_before("os x");
+    field.presses(Modifiers::NONE, Key::F2);
+    assert!(field.says(NOWHERE));
+    assert!(field.beside(GIVES).is_none());
+    // Nor is there any in what nobody can read.
+    field.types("(");
+    field.presses(Modifiers::NONE, Key::F2);
+    assert!(field.says("the text cannot be read"));
 }

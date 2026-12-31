@@ -195,8 +195,8 @@ impl Standing {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     use fugator::{Outcome, Program, Recording, Size, run, run_on};
 
@@ -256,12 +256,11 @@ mod tests {
     fn what_was_never_copied_does_not_stand() {
         let text = over(&[&["a", "(if even b c)"]]);
         for gpu in Gpu::all() {
-            let kernels = Rc::new(Cell::new(0));
-            let asked = Rc::clone(&kernels);
+            let kernels = Arc::new(AtomicU32::new(0));
+            let asked = Arc::clone(&kernels);
             let forgets = move |gpu: &mut Gpu, kept| {
-                asked.set(asked.get() + 1);
                 // The first two ticks make the rasters.
-                if asked.get() <= 5 {
+                if asked.fetch_add(1, Relaxed) < 5 {
                     return Some(kept);
                 }
                 finds_no_memory(gpu);
@@ -270,7 +269,7 @@ mod tests {
             let ticks = Recording::ticks(12);
             let given = run_on(&program(&text), &ticks, &mut Then(gpu.unwrap(), forgets));
             assert_eq!(given, run(&program(&text), &ticks));
-            assert_eq!(kernels.get(), 5 + 10);
+            assert_eq!(kernels.load(Relaxed), 5 + 10);
         }
     }
 

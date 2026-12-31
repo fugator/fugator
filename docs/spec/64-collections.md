@@ -297,6 +297,7 @@ def aggregate_type(result, collection, node, t):
     """What an aggregate gives: over a raster or a pool on the GPU a value on the GPU (RASTER-84, GPU-61)."""
     out = t.var(node.line, left=WAITS)
     out.texel, out.near = result, True
+    t.facts.notes.setdefault('follows', []).append(([collection], out))      # what a hole here leaves open (TYPE-35)
 
     def check():
         whole = seen(collection, t)
@@ -340,7 +341,7 @@ def type_pool(node, t):
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
         fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
-    elif got is not None and not is_blank(node.items[1]):
+    elif got is not None and not is_blank(node.items[1]) and not (is_name(node.items[1]) and like_a_hole(t.use_at[node.items[1].path], t)):
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
         return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)
@@ -379,6 +380,18 @@ Am Kopf von `list` oder `pool` ist nur ein Name mit großem Anfangsbuchstaben ei
 
 ```fuga clean open=library
 (count (list Int 1))
+```
+
+Ein kleiner Name am Kopf eines Pools ist deshalb kein Typ, auch wenn nichts ihn bindet, und das ist `E-TYP-03`. Was er sonst heißt, weiß das Modell nicht:
+
+```fuga finding=E-TYP-03@1 open=library
+(let [a (pool nt :capacity 2)]
+  (count a))
+```
+
+```fuga finding=E-TYP-03@1 open=library unfinished=2
+(let [a (pool nt :capacity 2)]
+  (+ (count a) _))
 ```
 
 Ein Argument zu viel passt nicht zu den Parametern; was es enthält, liest der Prüfer trotzdem:
@@ -1464,8 +1477,8 @@ class Following:
                 continue
             f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else here
             places, defaults = parameter_places(f)
-            taken = {**{i: self.follow(e, {}, way) for i, e in defaults.items()}, **{places[k]: s for k, s in given.items() if k in places}}
-            if written and (len(taken) < len(places) or any(k not in places for k in given)):
+            taken = {places[k]: s for k, s in given.items() if k in places}
+            if written and (len({*taken, *defaults}) < len(places) or any(k not in places for k in given)):
                 self.unfit.add(path)
                 continue
             if not lies_in(node.path, path):             # else it calls itself
@@ -1481,6 +1494,7 @@ class Following:
                 results.append(LOST)
             else:
                 self.open.append((key, here))
+                names.update({(path, i): handed(self.follow(e, {}, way), None, here) for i, e in defaults.items() if i not in taken})     # DEFOP-33
                 body = fn_parts(f)[1] if f.items[0].text == 'fn' else split_options(defop_parts(f)[3])[1]
                 self.gives[key, here] = one_of([self.gives.get((key, here), UNSEEN), self.each(body, names, inner)[-1]])
                 self.open.pop()
@@ -1582,6 +1596,32 @@ Was ein Operator gibt, hängt auch davon ab, was er sich selbst gibt. Hier gibt 
   (if (= n 0) [[1]]
               (for-each [i (fold [1] (f 0) (fn [a x] x))] (range i))))
 (append (f 1) [[2]])
+```
+
+Die Vorgabe eines Parameters rechnet nur ein Aufruf, der ihn nicht nennt ([[DEFOP-33]]), und nur dort folgt er ihr. Hier ruft die Vorgabe von `k` denselben Operator auf und nennt `k`; der Weg endet dort, und der Fehler dahinter steht für sich:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k Float :default (g 0.0 :k 1.0))] -> Float x)
+(+ (g 1.0) (sum (append (bounded [1.0] 3) [2.0])))
+```
+
+Ruft sie ihn ohne `k` auf, liefe sie ohne Ende. Auch damit kommt der Prüfer zu Ende:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k Float :default (g 0.0))] -> Float x)
+(+ (g 1.0 :k 1.0) (sum (append (bounded [1.0] 3) [2.0])))
+```
+
+Was die Vorgabe gibt, kommt im Körper nur an, wo sie gilt. In Zeile 2 gilt sie für den ersten Aufruf, und die Folge aus `bounded` steht vorn in einem `append` ([[COLL-69]]); ein Aufruf mit `:k` allein ist richtig:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k (List Float) :default (bounded [1.0] 2))] -> Float (sum (append k [x])))
+(+ (g 1.0) (g 1.0 :k [2.0]))
+```
+
+```fuga clean value=3.0
+(defop g [(x Float) :k (k (List Float) :default (bounded [1.0] 2))] -> Float (sum (append k [x])))
+(g 1.0 :k [2.0])
 ```
 
 Passen die Argumente eines Aufrufs nicht zu den Parametern, folgt er ihm nicht: Es bleibt bei dem einen Fehler ([[FIND-16]]), und was an den Parametern ankäme, meldet er nicht:
@@ -1798,11 +1838,17 @@ Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, a
 
 ```python
 STANDING = []             # functions(node, facts): does something stand per element in the body of this for-each? (chapter 71)
+LIKE_STATE = []           # functions(node, facts): does something in the body go on from tick to tick like state? (chapter 87)
 
 
 def has_state(node, facts):
     """Does a cell arise in the body of this for-each?"""
     return any(state_in(node, facts))
+
+
+def lasts_per_element(node, facts):
+    """Does each element of this for-each have something of its own that goes on from tick to tick?"""
+    return has_state(node, facts) or any(like(node, facts) for like in LIKE_STATE)
 ```
 
 Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-56]]):

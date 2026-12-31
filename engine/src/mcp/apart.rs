@@ -46,7 +46,9 @@ impl Apart {
         let answer = match request.tool() {
             Some("run") => self.run(line),
             Some("play") => self.play(line),
-            Some("swap" | "send" | "look" | "stop") if self.player.is_some() => self.play(line),
+            Some("swap" | "send" | "look" | "nodes" | "stop") if self.player.is_some() => {
+                self.play(line)
+            }
             _ => return Some(self.server.answered(&request)),
         };
         Some(answer.unwrap_or_else(|problem| request.given(&self.server, Err(problem))))

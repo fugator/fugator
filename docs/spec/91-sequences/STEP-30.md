@@ -87,3 +87,23 @@ Er kommt in dem Tick an, in dem der Wert da ist, und nicht davor: Die 25 ms zäh
 (let [n (+ (prev n -1) 1)]
   (sequence (when (< (if (= n 0) _ 1) 2) (wait 0.025)) (send 1 -> p)))
 ```
+
+Ein Loch kann noch ein Schritt werden, der wartet ([[STEP-05]]). Steht eines hinter einem Namen, bleibt der Ablauf auch dann dort, wenn niemand den Namen braucht; ginge er weiter, liefe dieses `repeat` in einem Tick ohne Ende:
+
+```fuga clean value=_,_,_ effects=-,-,- unfinished=1
+(sequence (repeat (let [x _] (send 1 -> p))))
+```
+
+Steht eines in einem Zweig, wartet er davor auf die Bedingung, auch wo sie nicht wegen des Lochs keinen Wert hat:
+
+```fuga finding=W-HINWEIS-30@3 effects=-,-,1->p,- unfinished=3
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (when (< (if (< n 2) (raise "still") 1) 0) _)
+    (send 1 -> p)))
+```
+
+```fuga finding=W-HINWEIS-30@2 effects=-,-,- unfinished=2,2
+(let [n (+ (prev n -1) 1)]
+  (sequence (repeat (if (< (if (< n 1) (raise "still") 1) 2) _ _))))
+```

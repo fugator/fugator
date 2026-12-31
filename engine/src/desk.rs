@@ -57,6 +57,8 @@ pub(crate) struct CueList {
 pub(crate) struct Cue {
     pub(crate) node: usize,
     pub(crate) key: String,
+    /// What stands behind that as its title (CUE-03).
+    pub(crate) title: Option<usize>,
     /// The name of a preset.
     pub(crate) recall: Option<usize>,
     pub(crate) set: Vec<Pair>,
@@ -286,6 +288,12 @@ impl Bind {
             Does::Else(_) => None,
         }
     }
+
+    /// Whether it turns `Panic` on and off.
+    pub(crate) fn is_for_panic(&self) -> bool {
+        self.action()
+            .is_some_and(|of| matches!(of.what, What::Panic))
+    }
 }
 
 /// What stands in a call with this head behind it.
@@ -349,6 +357,7 @@ fn cue_of(tree: &Tree<'_>, node: usize) -> Option<Cue> {
     let mut cue = Cue {
         node,
         key,
+        title: title.copied(),
         recall: None,
         set: Vec::new(),
         fade: None,

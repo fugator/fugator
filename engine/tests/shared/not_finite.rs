@@ -9,7 +9,7 @@ const NOT_FINITE: [&str; 3] = ["(/ 0.0 0.0)", "(/ 1.0 0.0)", "(/ -1.0 0.0)"];
 
 const DEFINED: &str = "(defrecord P (a Float) (v Vec2) (n Int))
 (defenum Light (Lamp Float) (Pair Float Vec2) (Dark))
-(defop trails [(x Float)] -> Float (+ x (prev x 0.5)))
+(defop trails [(x (GpuValue Float))] -> (GpuValue Float) (+ x (prev x x)))
 ";
 
 /// Numbers that are not finite now and then, or in the first ticks.
