@@ -14,6 +14,7 @@ use crate::device::Ports;
 use crate::effect::{BUILT_IN, SIGNATURES, TARGETS};
 use crate::island::Island;
 use crate::leaf::{self, Kind};
+use crate::module;
 use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
@@ -37,10 +38,18 @@ impl<'a> Walk<'_, 'a> {
     fn gather_outside(&mut self, faulty: &HashSet<usize>) {
         let tree = self.tree;
         self.out.outside = Outside::default();
-        // The name of an island is taken however and wherever it is written (FIND-11).
-        let named = (0..tree.nodes().len()).filter(|&node| tree.head(node) == Some("defisland"));
+        // The name of an island is taken however and wherever it is written (FIND-11), but a pattern defines nothing
+        // (MATCH-01).
+        let none = &self.definitions.no_definitions;
+        let named = (0..tree.nodes().len())
+            .filter(|node| tree.head(*node) == Some("defisland") && !none.contains(node));
         let named = named.filter_map(|node| tree.name(*tree.children(node).get(1)?));
-        self.out.outside.written = named.map(str::to_string).collect();
+        for name in named {
+            // What one reads of two islands with one name is like a hole (TYPE-33).
+            if !self.out.outside.written.insert(name.to_string()) {
+                self.out.outside.hidden.insert(name.to_string());
+            }
+        }
         for &top in tree.tops() {
             let children = tree.children(top);
             if let Some(head) = tree.head(top).filter(|head| is_a_declaration(head)) {
@@ -70,18 +79,11 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.heads.sort_unstable();
     }
 
-    /// The outputs of an island, and what the show sends to it. One whose head has a fault has none, and it
-    /// hides a later one of its name.
+    /// The outputs of an island, and what the show sends to it. One whose head has a fault has none (FIND-12).
     fn outputs_of(&mut self, island: Island, is_faulty: bool) {
         let outside = &mut self.out.outside;
         if is_faulty {
-            if !outside
-                .islands
-                .iter()
-                .any(|other| other.name == island.name)
-            {
-                outside.hidden.insert(island.name);
-            }
+            outside.hidden.insert(island.name);
             return;
         }
         let owner = Owner::Island(outside.islands.len());
@@ -163,7 +165,8 @@ impl<'a> Walk<'_, 'a> {
         let mut read: Vec<&str> = read.collect();
         for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
             let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
-            read.extend(tree.name(entry.name).filter(|_| is_of_main));
+            let name = tree.name(entry.name).map(module::written);
+            read.extend(name.filter(|_| is_of_main));
         }
         let outside = &mut self.out.outside;
         for name in read {
@@ -190,6 +193,9 @@ impl<'a> Walk<'_, 'a> {
                 if !matches!(self.leaf(word), Some("true" | "false")) {
                     faults.push((island.node, self.line(island.node)));
                 }
+            }
+            if !island.says_how_it_catches_up(self.tree) {
+                faults.push((island.node, self.line(island.node)));
             }
             for entry in &island.inputs {
                 let source = entry.from.and_then(|from| self.leaf(from));
@@ -353,7 +359,7 @@ impl<'a> Walk<'_, 'a> {
         Some(Entry {
             node,
             name,
-            word: word.to_string(),
+            word: module::written(word).to_string(),
             of: one.unwrap_or(of),
             declared: Declared::Untyped,
             events,
@@ -561,32 +567,36 @@ impl<'a> Walk<'_, 'a> {
             return self.open_at(at, FAULT);
         }
         let [source, port] = [named, called].map(|node| self.leaf(node).unwrap_or_default());
+        // An input is written like every name that something binds.
+        let port = module::written(port);
         let outside = &self.out.outside;
         let mut devices = outside.sources.devices.iter();
         let is_a_device = outside.sources.device(source).is_some();
         let declared = outside.declared.get(source).copied();
         let has_none = outside.output(source, port).is_none();
         let is_an_island = outside.is_an_island(source);
+        let is_written = outside.written.contains(source);
         let is_a_trigger = outside.sources.triggers.contains_key(source);
         let is_built_in = source == "main" || BUILT_IN.contains(&source);
-        let is_known = is_built_in || outside.written.contains(source) || declared.is_some();
+        let is_known = is_built_in || is_written || declared.is_some();
         let is_wrong = [
-            // SRC-02. Without its entries nobody knows what a device brings.
-            has_none
-                && !is_an_island
-                && devices.any(|of| of.name == source && of.entries.is_some()),
+            // SRC-02. Without its entries nobody knows what a device brings, and which of the two is meant where an
+            // island has its name.
+            has_none && !is_written && devices.any(|of| of.name == source && of.entries.is_some()),
             // SRC-23.
             is_a_trigger && !is_input,
-            // PORT-18, PORT-19. An island with a fault is like a hole.
+            // PORT-18, PORT-19. An island with a fault is like a hole, and so are two with one name (TYPE-33).
             has_none
                 && match source {
                     "main" => true,
-                    // What a use may bring, that a program may have (MOD-52).
+                    // What a use may bring, that a program may have (MOD-52). An input binds the name, whatever the
+                    // module sees.
+                    "show" if is_input => !self.is_unsure(called),
                     "show" => !self.may_be_brought(called),
                     _ => is_an_island,
                 },
             // PORT-51.
-            declared == Some(true) && !is_an_island && !is_a_trigger && !is_a_device,
+            declared == Some(true) && !is_written && !is_a_trigger && !is_a_device,
             // PORT-44.
             !is_known && !self.may_be_brought(named),
         ];
@@ -653,12 +663,8 @@ impl<'a> Walk<'_, 'a> {
             return Vec::new();
         }
         let mut places = self.out.main(self.tree);
-        let mut names = HashSet::from(["main"]);
-        for island in &outside.islands {
-            if names.insert(&island.name) && !island.samples {
-                places.extend(&island.body);
-            }
-        }
+        let whole = outside.islands.iter().filter(|island| !island.samples);
+        places.extend(whole.flat_map(|island| &island.body));
         let reached = paths.reached(&places);
         let wrong = offsets
             .into_iter()

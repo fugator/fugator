@@ -270,6 +270,10 @@ impl Lies for Closes {
             false => self.0.opens(name),
         }
     }
+
+    fn beside(&self, name: &str) -> io::Result<File> {
+        self.0.beside(name)
+    }
 }
 
 #[test]

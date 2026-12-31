@@ -244,6 +244,12 @@ pub(super) enum Later<'a> {
         either: Type,
         node: usize,
     },
+    /// What stands in a hole says it ([`Checker::one_says_it`]).
+    OneSays {
+        want: Type,
+        either: Type,
+        node: usize,
+    },
     /// What a size says of a raster, or a raster of a size.
     ByRaster {
         what: ByRaster,
@@ -379,6 +385,8 @@ pub(super) enum Later<'a> {
     Listed(Type, Type),
     /// What nothing says anything of is like a hole in the end.
     GivenUp(Type),
+    /// What a hole that reads it may still fix, but not what a number in the text is (FIND-17).
+    BesideAHole(Type),
     /// What a `prev` writes into its cell.
     Cell {
         cell: Type,
@@ -392,10 +400,21 @@ pub(super) enum Later<'a> {
         limited: Limited,
         out: Type,
     },
-    /// What uses the answer of this step, at the end of the round (STEP-57).
+    /// What uses the answer of this step, at the end of the round (STEP-57); and what it waits for, where that is the
+    /// answer, too.
     Answered {
         step: usize,
         out: Type,
+        waited: Option<Type>,
+    },
+    /// This sequence gives values, and it may end (STEP-20): at the end of the round, and once their type is known.
+    MayEnd {
+        of: Type,
+        node: usize,
+    },
+    Ends {
+        of: Type,
+        node: usize,
     },
     /// A step gives nothing that somebody takes (STEP-40).
     Unheard {
@@ -448,10 +467,13 @@ pub(super) struct Trial {
     heard: usize,
     computed: usize,
     interfaces_met: usize,
+    asked: usize,
     found: BTreeSet<(u32, &'static str)>,
     found_in: HashMap<(u32, &'static str), Option<usize>>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
+    placeless: Option<&'static str>,
+    stops: usize,
 }
 
 /// What a trial found, each with the form in which it did.
@@ -489,6 +511,7 @@ impl Later<'_> {
                 | Later::Texel { .. }
                 | Later::TexelOf { .. }
                 | Later::Answer { .. }
+                | Later::Ends { .. }
                 | Later::Unheard { .. }
                 | Later::Vertex { .. }
                 | Later::Instance { .. }
@@ -557,6 +580,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Texel { of, .. }
             | Later::TexelOf { got: of, .. }
             | Later::Answer { of, .. }
+            | Later::Ends { of, .. }
             | Later::Unheard { got: of, .. }
             | Later::Vertex { of, .. }
             | Later::Instance { got: of, .. }
@@ -614,6 +638,13 @@ impl<'a> Checker<'_, 'a> {
                     false => self.open_shapes(&[*want, *either]),
                 }
             }
+            Later::OneSays { want, either, .. } => {
+                let open = [*want, *either].map(|of| self.types.root(of));
+                match open.contains(&None) {
+                    true => Vec::new(),
+                    false => open.into_iter().flatten().collect(),
+                }
+            }
             Later::Held { got, .. } | Later::HeldInStates { of: got, .. } => {
                 match self.types.is_open(*got) || !self.types.has_function(*got) {
                     true => self.types.open(*got),
@@ -658,8 +689,10 @@ impl<'a> Checker<'_, 'a> {
             Later::Cell { .. }
             | Later::NamedInTheEnd { .. }
             | Later::Answered { .. }
+            | Later::MayEnd { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
+            | Later::BesideAHole(_)
             | Later::AsTheName { .. }
             | Later::OneWay { .. }
             | Later::EndOfAnEach(_) => Vec::new(),
@@ -674,13 +707,21 @@ impl<'a> Checker<'_, 'a> {
 
     /// A check runs now where the types that it needs are known, else once they are.
     pub(super) fn soon(&mut self, check: Later<'a>) {
+        if let Later::Needs {
+            interface,
+            of,
+            node,
+        } = check
+        {
+            self.asked.push((node, interface, of));
+        }
         let waits = self.waits_for(&check);
         if waits.is_empty() {
             self.run(check);
         } else {
             // What a name takes as it is comes before anything else that waits for its type.
             let number = match check {
-                Later::Images { .. } => {
+                Later::Images { .. } | Later::OneSays { .. } => {
                     self.waiting.first -= 1;
                     self.waiting.first
                 }
@@ -767,10 +808,13 @@ impl<'a> Checker<'_, 'a> {
             heard: self.heard.len(),
             computed: self.computed.len(),
             interfaces_met: self.interfaces_met.len(),
+            asked: self.asked.len(),
             found: std::mem::take(&mut self.found),
             found_in: std::mem::take(&mut self.found_in),
             open: self.open,
             place: self.place,
+            placeless: self.placeless,
+            stops: self.stops.len(),
         }
     }
 
@@ -863,6 +907,7 @@ impl<'a> Checker<'_, 'a> {
         self.heard.truncate(trial.heard);
         self.computed.truncate(trial.computed);
         self.interfaces_met.truncate(trial.interfaces_met);
+        self.asked.truncate(trial.asked);
         for node in tried.mixed {
             self.mixed.remove(&node);
         }
@@ -876,6 +921,8 @@ impl<'a> Checker<'_, 'a> {
             self.lacking.remove(&form);
         }
         (self.open, self.place) = (trial.open, trial.place);
+        self.placeless = trial.placeless;
+        self.stops.truncate(trial.stops);
         let found = std::mem::replace(&mut self.found, trial.found);
         let found_in = std::mem::replace(&mut self.found_in, trial.found_in);
         let found = found.into_iter();
@@ -894,7 +941,13 @@ impl<'a> Checker<'_, 'a> {
     /// Runs the checks that wait until none of them gets further: over and over from the first to the
     /// last, those too that came meanwhile.
     pub(super) fn run_waiting(&mut self) {
+        self.run_waiting_in(None);
+    }
+
+    /// The same, but only for the checks that this place waits for, or something in it.
+    pub(super) fn run_waiting_in(&mut self, whole: Option<usize>) {
         let here = self.here;
+        let mut elsewhere = Vec::new();
         let mut from = i64::MIN;
         loop {
             self.note_changes();
@@ -906,6 +959,13 @@ impl<'a> Checker<'_, 'a> {
                 continue;
             };
             self.waiting.changed.remove(&number);
+            if let (Some(whole), Some((_, place))) = (whole, self.waiting.checks.get(&number))
+                && !place.is_some_and(|place| self.lies_in(place, whole))
+            {
+                elsewhere.push(number);
+                from = number + 1;
+                continue;
+            }
             if let Some(tried) = &mut self.waiting.tried {
                 tried.looked_at.push(number);
             }
@@ -926,6 +986,7 @@ impl<'a> Checker<'_, 'a> {
                 self.wait(number, waits);
             }
         }
+        self.waiting.changed.extend(elsewhere);
         self.here = here;
     }
 
@@ -973,6 +1034,10 @@ impl<'a> Checker<'_, 'a> {
             Later::OverEither { of, node, out, .. } => self.over_either(of, node, out),
             Later::Raised { of, given, out } => self.is_raised(of, given, out),
             Later::GivenUp(of) => self.give_up(&[of]),
+            Later::BesideAHole(of) => {
+                let open = self.types.open_but_numbers(of).into_iter();
+                self.holes.extend(open.map(Type::Var));
+            }
             Later::Listed(of, element) => {
                 let list = self.types.list(element);
                 self.types.unify(of, list);
@@ -1046,11 +1111,8 @@ impl<'a> Checker<'_, 'a> {
                 out,
             } => self.which_method(interface, &values, node, out),
             Later::Images { want, either, node } => self.is_an_image(want, either, node),
-            Later::AsTheName { want, either, node } => {
-                if self.types.has_open(want) {
-                    self.expect(either, want, node, MISFIT);
-                }
-            }
+            Later::AsTheName { want, either, node } => self.no_other_says_it(want, either, node),
+            Later::OneSays { want, either, node } => self.one_says_it(want, either, node),
             Later::ByRaster {
                 what,
                 got,
@@ -1134,7 +1196,9 @@ impl<'a> Checker<'_, 'a> {
                 limited,
                 out,
             } => self.answer(of, until, limited, out),
-            Later::Answered { step, out } => self.is_answered(step, out),
+            Later::Answered { step, out, waited } => self.is_answered(step, out, waited),
+            Later::MayEnd { of, node } => self.soon(Later::Ends { of, node }),
+            Later::Ends { of, node } => self.gives_values_and_ends(of, node),
             Later::Unheard { got, node } => {
                 self.expect(UNIT, got, node, "E-TYP-08");
             }

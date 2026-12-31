@@ -9,9 +9,9 @@ use super::cells::Key;
 use super::instances::Context;
 use super::{Walk, over, put};
 use crate::column::{Column, Data, Mask};
-use crate::island::SECOND;
+use crate::island::{Lapse, SECOND};
 use crate::op::Op;
-use crate::time::{self, LONG, Moment, Timed};
+use crate::time::{self, Moment, Timed};
 
 impl Walk<'_, '_, '_> {
     /// The innermost `every-when` in whose body a node stands, with its instance: in its own code
@@ -23,29 +23,82 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// `tick-dt` at a node in each lane.
-    pub(super) fn length(&self, instance: usize, node: usize) -> Vec<i128> {
-        match self.slower(instance, node) {
-            Some((every, lanes)) => over(&self.lengths[&every], &lanes),
-            None => vec![self.turn.tick_dt(); self.frames[&instance].lanes()],
+    /// The time that ends with this tick at a node in each lane.
+    pub(super) fn lapse(&self, instance: usize, node: usize) -> Vec<Lapse> {
+        let mut lapses = match self.slower(instance, node) {
+            Some((every, lanes)) => over(&self.lapses[&every], &lanes),
+            None => vec![self.turn.lapse(); self.frames[&instance].lanes()],
+        };
+        if lapses.iter().any(|lapse| lapse.gap() > 0) {
+            let begins = self.only_begins((instance, node), lapses.len());
+            for (lapse, _) in lapses.iter_mut().zip(begins).filter(|(_, begins)| *begins) {
+                *lapse = lapse.of_what_begins();
+            }
         }
+        lapses
+    }
+
+    /// In which of the lanes of its instance this node only begins to compute in this tick, after a pause or for the first
+    /// time: a branch around it that does, inside the `every-when` in whose body it stands (LAG-15).
+    fn only_begins(&self, (mut here, mut node): Key, lanes: usize) -> Vec<bool> {
+        let every = |instance, node| self.slower(instance, node).map(|(every, _)| every);
+        let body = every(here, node);
+        let mut begins = vec![false; lanes];
+        // The lane there for each lane here.
+        let mut there: Vec<usize> = (0..lanes).collect();
+        loop {
+            let frame = &self.frames[&here];
+            for of in std::iter::successors(Some(node), |&of| self.tree.around(of))
+                .take_while(|&of| frame.holds(of))
+            {
+                if every(here, of) != body {
+                    return begins;
+                }
+                if let Some(entering) = self.entering.get(&(here, of)) {
+                    for (begins, &lane) in begins.iter_mut().zip(&there) {
+                        *begins |= entering[lane];
+                    }
+                }
+            }
+            let Some(((outer, at), lanes)) = frame.stands_at() else {
+                return begins;
+            };
+            there.iter_mut().for_each(|lane| *lane = lanes[*lane]);
+            (here, node) = (outer, at);
+        }
+    }
+
+    /// `tick-dt` at a node in each lane.
+    pub(super) fn tick_dt(&self, instance: usize, node: usize) -> Vec<i128> {
+        let lapse = self.lapse(instance, node);
+        lapse.iter().map(|lapse| lapse.dt).collect()
+    }
+
+    /// The whole time at a node in each lane, as what counts time itself does (LAG-14).
+    pub(super) fn whole_time(&self, instance: usize, node: usize) -> Vec<i128> {
+        let lapse = self.lapse(instance, node);
+        lapse.iter().map(|lapse| lapse.whole).collect()
     }
 
     /// Adds the length of the tick around it to the sum of an `every-when` that is active: its body
     /// takes it where it runs, and where it is due then, it begins anew.
-    pub(super) fn add_up(&mut self, at: Key, around: &[i128], active: &[bool], due: &[bool]) {
+    pub(super) fn add_up(&mut self, at: Key, around: &[Lapse], active: &[bool], due: &[bool]) {
         if self.scoped.slower.is_empty() && !self.cells.keeps {
             return;
         }
         let lanes = active.len();
         let sums = &mut self.cells.sums;
         let sums = sums.entry(at).or_insert_with(|| vec![None; lanes]);
-        let mut since = vec![0; lanes];
+        let mut since = vec![Lapse::default(); lanes];
         for lane in (0..lanes).filter(|&lane| active[lane]) {
-            since[lane] = sums[lane].unwrap_or(0) + around[lane];
-            sums[lane] = Some(if due[lane] { 0 } else { since[lane] });
+            since[lane] = sums[lane].unwrap_or_default() + around[lane];
+            sums[lane] = Some(if due[lane] {
+                Lapse::default()
+            } else {
+                since[lane]
+            });
         }
-        put(self.lengths.entry(at).or_default(), &since, active);
+        put(self.lapses.entry(at).or_default(), &since, active);
     }
 
     pub(super) fn compute_moment(
@@ -57,7 +110,7 @@ impl Walk<'_, '_, '_> {
         let data = match moment {
             Moment::Now => Data::ShowTime(vec![self.turn.clock.time(self.turn.k); active.len()]),
             Moment::WallClock => self.wall_clock(self.tree.fields(id), &active)?,
-            _ => of_a_length(moment, &self.length(instance, id), &active)?,
+            _ => of_a_length(moment, &self.tick_dt(instance, id), &active),
         };
         Ok(Column::new(data, active))
     }
@@ -70,14 +123,14 @@ impl Walk<'_, '_, '_> {
         moment: Moment,
         slower: Option<(Key, usize)>,
     ) -> Result<Data, &'static str> {
-        let length = || match slower {
-            Some((every, lane)) => self.lengths[&every][lane],
-            None => self.turn.tick_dt(),
+        let lapse = || match slower {
+            Some((every, lane)) => self.lapses[&every][lane],
+            None => self.turn.lapse(),
         };
         match moment {
             Moment::Now => Ok(Data::ShowTime(vec![self.turn.clock.time(self.turn.k)])),
             Moment::WallClock => self.wall_clock(self.tree.fields(node), &[true]),
-            _ => of_a_length(moment, &[length()], &[true]),
+            _ => Ok(of_a_length(moment, &[lapse().dt], &[true])),
         }
     }
 
@@ -89,20 +142,20 @@ impl Walk<'_, '_, '_> {
 }
 
 /// `tick-dt` or `tick-rate` where a tick has these lengths.
-fn of_a_length(moment: Moment, length: &[i128], active: &[bool]) -> Result<Data, &'static str> {
+fn of_a_length(moment: Moment, length: &[i128], active: &[bool]) -> Data {
     // A lane that does not compute has a value of no meaning.
     let lanes = length.iter().zip(active);
     let of = lanes.map(|(&length, &active)| if active { length } else { SECOND });
-    Ok(match moment {
+    match moment {
         Moment::TickRate => {
             let rates = of.map(time::rate);
             Data::Float(rates.collect())
         }
         _ => {
-            let lengths = of.map(|length| i64::try_from(length).map_err(|_| LONG));
-            Data::Duration(lengths.collect::<Result<_, _>>()?)
+            // TIME-49.
+            Data::Duration(of.map(time::bounded).collect())
         }
-    })
+    }
 }
 
 /// What `seconds` or `cycle` gives for these arguments.

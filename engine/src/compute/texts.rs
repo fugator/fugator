@@ -3,7 +3,6 @@
 //! A sign that one does not see is left out before its picture has lines, and how many lines each one has depends on how
 //! large one sees it alone: so a long text costs what is seen of it, however near the camera passes by a part of it.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::draw::ascending;
@@ -91,7 +90,7 @@ impl Texts {
     }
 
     /// One text alone (LETTER-32, LETTER-41).
-    pub(super) fn of_one(text: Rc<Layout>, opacity: f32) -> Texts {
+    pub(super) fn of_one(text: Arc<Layout>, opacity: f32) -> Texts {
         let element = Data::record(&Spatial::Text.names(), vec![Data::Layout(vec![text])], 1);
         Texts {
             opacity,
@@ -192,7 +191,7 @@ impl Texts {
                 self.colors = (0..self.count).map(of).collect();
             }
             Says::Text => {
-                let empty = Rc::new(Layout::empty());
+                let empty = Arc::new(Layout::empty());
                 let texts = match or_field("text") {
                     Some(Data::Layout(texts)) => texts,
                     None => vec![empty; self.count],

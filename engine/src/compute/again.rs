@@ -15,7 +15,7 @@
 //! not ask for it.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::stands::Restless;
@@ -79,7 +79,7 @@ impl Of {
 
 /// The last picture at its place, of which only the tiles around some strokes come out as others.
 pub(super) struct Beside {
-    of: Rc<Of>,
+    of: Arc<Of>,
     pub(super) partly: Partly,
     pub(super) picture: Data,
 }
@@ -102,7 +102,7 @@ struct Last {
 
 #[derive(Clone)]
 struct Kept {
-    of: Rc<Of>,
+    of: Arc<Of>,
     picture: Data,
 }
 
@@ -176,7 +176,7 @@ impl Pictures {
         }
         self.holds += of.holds;
         last.kept = Some(Kept {
-            of: Rc::new(of),
+            of: Arc::new(of),
             picture: picture.clone(),
         });
     }

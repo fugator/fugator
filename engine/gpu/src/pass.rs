@@ -2,7 +2,6 @@
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::kernel::{Channel, Computed, Refusal, Slice, There};
@@ -117,7 +116,7 @@ impl Card {
         let own = own.collect::<Result<Vec<_>, _>>()?;
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
-        let said = self.add_a_pass(pass.together, |work, said| {
+        let said = self.add_a_pass(pass.together, |work, said, how| {
             self.copy(&mut given, work);
             // The shader counts its lanes by how much it gets.
             let there: Part<'_> = (&given.there, 0, given.bytes);
@@ -128,7 +127,7 @@ impl Card {
             ];
             let own = own.iter().map(|of| of.unwrap_or(there));
             let group = self.bound(&first.into_iter().chain(own).collect::<Vec<_>>());
-            let mut pass = work.begin_compute_pass(&Default::default());
+            let mut pass = work.begin_compute_pass(how);
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);
@@ -140,13 +139,13 @@ impl Card {
                 self.answer(&[], |_| ())?;
             }
             let words = if pass.asks { of_all() } else { Vec::new() };
-            let result = Rc::new(Words {
+            let result = Arc::new(Words {
                 there: result,
                 said,
             });
             let results = results.iter().enumerate().map(|(k, &kind)| OnTheCard {
                 card: Arc::clone(self),
-                result: Rc::clone(&result),
+                result: Arc::clone(&result),
                 first: k * lanes,
                 len: lanes,
                 kind,
@@ -299,7 +298,7 @@ impl Card {
         rasters: &[(Slice<'_>, usize)],
         stages: &[Stage],
         words: usize,
-    ) -> Result<Rc<Words>, Error> {
+    ) -> Result<Arc<Words>, Error> {
         self.ask(|| self.all(given, rasters, stages, words))
     }
 
@@ -309,7 +308,7 @@ impl Card {
         rasters: &[(Slice<'_>, usize)],
         stages: &[Stage],
         words: usize,
-    ) -> Result<Rc<Words>, Error> {
+    ) -> Result<Arc<Words>, Error> {
         const SAYS: usize = 3;
         let bytes = 4 * words as u64;
         if self.is_too_large(bytes) {
@@ -338,9 +337,9 @@ impl Card {
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipelines = stages.iter().map(|stage| self.pipeline(&stage.shader));
         let pipelines: Vec<_> = pipelines.collect();
-        let said = self.add_a_pass(SAYS, |work, said| {
+        let said = self.add_a_pass(SAYS, |work, said, how| {
             self.copy(&mut given, work);
-            let mut pass = work.begin_compute_pass(&Default::default());
+            let mut pass = work.begin_compute_pass(how);
             for ((place, pipeline), &(across, down)) in places.iter().zip(&pipelines).zip(&groups) {
                 let given = match place {
                     Some((begin, bytes)) => (&*own, *begin, *bytes),
@@ -353,7 +352,7 @@ impl Card {
             }
         })?;
         self.is_filled(given.filled + own.size())?;
-        Ok(Rc::new(Words {
+        Ok(Arc::new(Words {
             there: result,
             said,
         }))
@@ -363,7 +362,7 @@ impl Card {
     pub(crate) fn brought<'r>(
         self: &Arc<Card>,
         rasters: impl Iterator<Item = Slice<'r>>,
-    ) -> Result<Vec<(usize, Rc<Computed>)>, Refusal> {
+    ) -> Result<Vec<(usize, Arc<Computed>)>, Refusal> {
         let away = rasters.enumerate().filter_map(|(place, of)| match of {
             Slice::There(there) => Some((place, memory(of), there)),
             _ => None,
@@ -380,15 +379,15 @@ impl Card {
             }
             // One that is there twice comes once.
             let texels = match (known.get(memory), channels[k]) {
-                (Some(texels), _) => Rc::clone(texels),
+                (Some(texels), _) => Arc::clone(texels),
                 (None, Some(channel)) => {
                     let others = channels[k..].iter().copied().flatten();
                     let there = self.of_a_picture(channel, others)?;
-                    Rc::new(Computed::There(Rc::new(there)))
+                    Arc::new(Computed::There(Arc::new(there)))
                 }
-                (None, None) => Rc::new(Computed::Here(of.read().map_err(Refusal::Lost)?)),
+                (None, None) => Arc::new(Computed::Here(of.read().map_err(Refusal::Lost)?)),
             };
-            known.insert(*memory, Rc::clone(&texels));
+            known.insert(*memory, Arc::clone(&texels));
             brought.push((*place, texels));
         }
         Ok(brought)
@@ -410,7 +409,7 @@ impl Card {
             };
             match made {
                 Ok(made) => {
-                    channel.keep_all(Rc::clone(&made) as Rc<dyn Any>);
+                    channel.keep_all(Arc::clone(&made) as Arc<dyn Any + Send + Sync>);
                     return Ok(self.of_a_channel(made, number * channel.len(), channel.len()));
                 }
                 // Then the CPU unpacks it.
@@ -436,11 +435,11 @@ impl Card {
         };
         made.map_err(refused)?;
         let came = came::kept(self, channel).expect("it is there now");
-        Ok(self.of_a_channel(Rc::clone(&came.words), came.first, channel.len()))
+        Ok(self.of_a_channel(Arc::clone(&came.words), came.first, channel.len()))
     }
 
     /// The channel that begins with this word and has so many texels.
-    fn of_a_channel(self: &Arc<Card>, result: Rc<Words>, first: usize, len: usize) -> OnTheCard {
+    fn of_a_channel(self: &Arc<Card>, result: Arc<Words>, first: usize, len: usize) -> OnTheCard {
         OnTheCard {
             card: Arc::clone(self),
             result,
@@ -488,7 +487,7 @@ impl Results {
             }
             Results::There(results) => {
                 let results = results.into_iter();
-                results.map(|of| Computed::There(Rc::new(of))).collect()
+                results.map(|of| Computed::There(Arc::new(of))).collect()
             }
         }
     }

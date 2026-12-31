@@ -113,6 +113,8 @@ pub(crate) struct Runs<'s, 'a> {
     around: Vec<Option<usize>>,
     /// Where the names of methods lead.
     ways: Rc<Ways>,
+    /// The places at which a call gets something that it may compute in a GPU body, only a hole says it (FIND-17).
+    undecided: Rc<HashSet<usize>>,
     /// The functions that compute on the top level, too, each with the calls that lead there ([`Ways`]).
     on_top: HashSet<Run>,
 }
@@ -133,11 +135,11 @@ impl<'s, 'a> Runs<'s, 'a> {
         ways: Rc<Ways>,
         lifted: HashSet<usize>,
         mut written: Vec<bool>,
+        undecided: Rc<HashSet<usize>>,
     ) -> Result<Runs<'s, 'a>, &'static str> {
         // An operator that is not chosen yet may make a GPU body of what it gets (FIND-17).
         for (node, role) in scoped.roles.iter().enumerate() {
-            let may_be_one = |up: usize| meant.is_not_chosen(up);
-            if matches!(role, Role::Fn { .. }) && tree.parent(node).is_some_and(may_be_one) {
+            if matches!(role, Role::Fn { .. }) && undecided.contains(&node) {
                 written[node..scoped.ends[node]].fill(true);
             }
         }
@@ -161,6 +163,7 @@ impl<'s, 'a> Runs<'s, 'a> {
             written,
             around,
             ways,
+            undecided,
             on_top: HashSet::new(),
         };
         let functions = (0..scoped.roles.len()).filter(|&node| is_a_function(node));
@@ -279,16 +282,10 @@ impl<'s, 'a> Runs<'s, 'a> {
     /// The calls of the function that this value is, and each place where it goes anywhere else, but for one of which
     /// nobody knows whether it is called there (FIND-17).
     pub(crate) fn goes_to(&mut self, node: usize) -> Vec<usize> {
-        let (mut places, others) = self.program.goes_to(node, &mut Vec::new());
-        let (tree, meant) = (self.program.tree, &self.program.meant);
-        let is_open = |&place: &usize| tree.parent(place).is_some_and(|up| meant.is_not_chosen(up));
-        places.extend(others.into_iter().filter(|place| !is_open(place)));
+        let (mut places, mut others) = self.program.goes_to(node, &mut Vec::new());
+        others.retain(|place| !self.undecided.contains(place));
+        places.extend(others);
         places
-    }
-
-    /// Of these the calls alone.
-    pub(crate) fn calls_of(&mut self, node: usize) -> Vec<usize> {
-        self.program.goes_to(node, &mut Vec::new()).0
     }
 
     pub(crate) fn is_large(&self) -> bool {
@@ -607,20 +604,58 @@ impl<'s, 'a> Program<'s, 'a> {
             return Vec::new();
         };
         let calls = calls.iter().filter(|&&c| inside.holds(c));
-        let args: Vec<usize> = calls
-            .filter_map(|&c| match &self.scoped.roles[c] {
-                Role::Operation { args, .. } => args.get(k).copied(),
-                _ => {
-                    let args = &self.tree.children(c)[1..];
-                    let mut numbers = 0..args.len();
-                    let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, form);
-                    let arg = numbers.find(|&arg| number_of(arg) == Some(k));
-                    arg.map(|arg| args[arg])
-                }
-            })
-            .collect();
+        let args: Vec<usize> = calls.filter_map(|&c| self.arg_of(c, k, form)).collect();
         self.visited += args.len();
         args
+    }
+
+    /// What the functions that this call may run give; nothing where the text does not say which they are.
+    pub(crate) fn given_by(&self, call: usize) -> Vec<usize> {
+        let runs = self.meant.by(call).iter();
+        let given = runs.filter_map(|&of| self.scoped.body_of(of).last());
+        given.copied().collect()
+    }
+
+    /// The expressions that the value of this name may come from; none where nobody knows all of them.
+    pub(crate) fn sources_of(&mut self, binding: usize) -> Option<Vec<usize>> {
+        let scoped = self.scoped;
+        let of = &scoped.bindings[binding];
+        let (form, leaf) = (of.form(), of.reads);
+        let (params, calls, defaults) = match &scoped.roles[form] {
+            Role::Body { .. } | Role::Branch { .. } => return Some(vec![leaf]),
+            Role::ForEach { .. } => return Some(vec![scoped.value_of(binding)?]),
+            Role::Fn { params, .. } => {
+                let (calls, others) = self.goes_to(form, &mut Vec::new());
+                if !others.is_empty() {
+                    return None;
+                }
+                (params, calls, Vec::new())
+            }
+            Role::Defop(defop) => {
+                let defop = &scoped.defops[*defop];
+                let defaults = defop.defaults.iter().flatten().copied().collect();
+                (&defop.params, self.meant.calls_of(form).to_vec(), defaults)
+            }
+            // What an island or a `states` binds, its cells and its ports hold.
+            _ => return None,
+        };
+        let number = params.iter().position(|&param| param == leaf)?;
+        let args = calls
+            .into_iter()
+            .filter_map(|call| self.arg_of(call, number, form));
+        let sources: Vec<usize> = args.chain(defaults).collect();
+        (!sources.is_empty()).then_some(sources)
+    }
+
+    /// The argument that this call gives to the parameter of this number.
+    fn arg_of(&self, call: usize, number: usize, function: usize) -> Option<usize> {
+        if let Role::Operation { args, .. } = &self.scoped.roles[call] {
+            return args.get(number).copied();
+        }
+        let args = &self.tree.children(call)[1..];
+        let number_of = |arg| meant::number_of(self.tree, self.scoped, args, arg, function);
+        let arg = (0..args.len()).find(|&arg| number_of(arg) == Some(number))?;
+        Some(args[arg])
     }
 
     /// Whether `(entered?)` at `node`, or a call that reads it there, reads the bit of a context

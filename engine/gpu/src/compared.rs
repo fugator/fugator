@@ -1,7 +1,7 @@
 //! A GPU whose every raster is compared with the CPU, texel by texel and to the bit.
 
 use std::any::Any;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use fugator::Texels;
 use fugator::drawing::{Drawing, Mixes};
@@ -209,7 +209,7 @@ impl OnTheCpu {
 /// A raster that lies on the GPU and has the same bits on the CPU.
 #[derive(Debug)]
 struct Both {
-    gpu: Rc<dyn There>,
+    gpu: Arc<dyn There>,
     cpu: Texels,
 }
 
@@ -315,8 +315,8 @@ impl Device for Compared {
         let both = kept.texels.iter().zip(given.texels);
         let both = both.map(|(of, cpu)| match of {
             Computed::Here(_) => Computed::Here(cpu),
-            Computed::There(gpu) => Computed::There(Rc::new(Both {
-                gpu: Rc::clone(gpu),
+            Computed::There(gpu) => Computed::There(Arc::new(Both {
+                gpu: Arc::clone(gpu),
                 cpu,
             })),
         });

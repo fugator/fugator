@@ -23,6 +23,7 @@ use crate::json::Json;
 use crate::media::Media;
 use crate::picture::Picture;
 use crate::project::{File, Project};
+use crate::sight::{By, Question, beside};
 use crate::{Size, Value};
 use performing::Performing;
 use request::{Given, Request};
@@ -57,7 +58,7 @@ struct Tool {
     takes: &'static [&'static str],
 }
 
-const TOOLS: [Tool; 6] = [
+const TOOLS: [Tool; 7] = [
     Tool {
         name: "run",
         reads_only: true,
@@ -74,7 +75,8 @@ const TOOLS: [Tool; 6] = [
     Tool {
         name: "play",
         reads_only: false,
-        says: "Lets a program run on in time, 60 ticks in a second, until stop ends it. What happens \
+        says: "Lets a program run on in time, 60 ticks in a second or as many as :rate says at the \
+               first output it writes to, until stop ends it. What happens \
                outside comes in with send. It reads its files, from the folder in which the program lies, \
                and writes none. One program plays at a time.",
         takes: &["program", "file", "others", "size", "record"],
@@ -97,7 +99,7 @@ const TOOLS: [Tool; 6] = [
                picture black and the sound silent, or brings both back. In a program of several \
                modules a value calls what one of them defines by its name, as in speed \
                (technik/half); the Control itself stands without one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
-               \"after\", the number of the tick before it as look counts them, 60 in a second; and \
+               \"after\", the number of the tick before it as look counts them; and \
                which it refused, with the reason.",
         takes: &["lines"],
     },
@@ -107,6 +109,23 @@ const TOOLS: [Tool; 6] = [
         says: "What the program that plays gives now: the number, the value, the effects and the \
                picture of its last tick, and by how many milliseconds it was late, if it was.",
         takes: &[],
+    },
+    Tool {
+        name: "nodes",
+        reads_only: true,
+        says: "What the expressions of the program that plays give and what they cost, to find out where \
+               its time goes: the program of play, or without one, or with window, the show that runs in the \
+               window of Fugator on this computer, which one can only read. Gives \"tick\" with what a tick of \
+               main takes and may take, and \"nodes\", one for each expression: \"file\" and \"line\", its value \
+               in short under \"gives\", in how many \"places\" it runs, and per tick of main how long it takes \
+               itself, with what it calls but without what stands in it, on the processor (cpu_ms), on the \
+               graphics card (gpu_ms) and waiting for that (waits_ms), \"percent\" of the time that a tick may \
+               take, whole_cpu_ms and whole_gpu_ms with all that stands in it, the \"bytes\" that it hands on, and \
+               those that go to the graphics card and back. A time is a mean over the last second or so. Where \
+               many expressions are computed at once, how the time is divided among them is an estimate, and \
+               \"estimate\" or \"whole_estimate\" says so. cpu_beside_ms of the tick is in no expression. The program \
+               measures only for some seconds after a call.",
+        takes: &["window", "by", "most", "line"],
     },
     Tool {
         name: "stop",
@@ -156,6 +175,40 @@ fn schema(name: &str) -> Json {
                     .into(),
             ),
         ]),
+        "window" => Json::object([
+            ("type", "boolean".into()),
+            ("default", Json::Bool(false)),
+            (
+                "description",
+                "Whether to look at the show in the window, also where a program of play runs.".into(),
+            ),
+        ]),
+        "by" => Json::object([
+            ("type", "string".into()),
+            ("enum", Json::list(By::NAMES, Json::from)),
+            ("default", By::default().name().into()),
+            (
+                "description",
+                "Which expressions come first: those that take longest themselves, those that take longest with \
+                 all that stands in them, those with the most bytes, or as they stand in the text."
+                    .into(),
+            ),
+        ]),
+        "most" => Json::object([
+            ("type", "integer".into()),
+            ("minimum", Json::Int(1)),
+            ("maximum", Json::Int(Question::MOST as i64)),
+            ("default", Json::Int(Question::default().most as i64)),
+            ("description", "How many expressions to give at most.".into()),
+        ]),
+        "line" => Json::object([
+            ("type", "integer".into()),
+            ("minimum", Json::Int(1)),
+            (
+                "description",
+                "Only the expressions that begin in this line of a file.".into(),
+            ),
+        ]),
         "record" => text(
             "A new file *.fuga in that folder, for the program and what came in: run computes it \
              again. In a folder that others names, a later call takes it for a module.",
@@ -179,6 +232,8 @@ pub struct Server {
     /// What reads their pictures, films, sounds and fonts.
     media: Option<Arc<dyn Media>>,
     performing: Option<Performing>,
+    /// Where the windows of this computer write down how to see what they show.
+    windows: Option<PathBuf>,
 }
 
 impl Default for Server {
@@ -190,6 +245,7 @@ impl Default for Server {
             device: None,
             media: None,
             performing: None,
+            windows: None,
         }
     }
 }
@@ -219,6 +275,11 @@ impl Server {
     /// This reads the pictures, films, sounds and fonts of its programs, and plays their sound.
     pub fn reading(self, media: Option<Arc<dyn Media>>) -> Server {
         Server { media, ..self }
+    }
+
+    /// It can see the shows of the windows that write down in this folder how to do so ([`beside`]).
+    pub fn beside(self, windows: Option<PathBuf>) -> Server {
+        Server { windows, ..self }
     }
 
     /// The answer to one line of the client, if it gets one: a notification does not.
@@ -273,6 +334,21 @@ impl Server {
                 self.playing()?.sent(lines.collect())
             }
             "look" => Ok(self.playing()?.looked_at()),
+            "nodes" => {
+                let question = Question::read(given)?;
+                let wants_the_window = given.get("window") == Some(&Json::Bool(true));
+                let performing = self.performing.as_ref().filter(|_| !wants_the_window);
+                if let Some(performing) = performing.filter(|of| of.goes_on()) {
+                    return performing.asked(&question);
+                }
+                let windows = self.windows.as_ref();
+                let windows = windows.ok_or("no program plays: begin with play")?;
+                let data = beside::asks(windows, &question)?;
+                Ok(Given {
+                    data,
+                    pictures: Vec::new(),
+                })
+            }
             _ => {
                 let performing = self.playing()?;
                 performing.stop();
@@ -427,7 +503,9 @@ impl Tool {
                         && value.items().is_some_and(|of| of.len() <= PICTURES)
                 }
                 "others" | "lines" => is_list_of(|of| of.text().is_some()),
-                "confirm" => matches!(value, Json::Bool(_)),
+                "confirm" | "window" => matches!(value, Json::Bool(_)),
+                // What they can be, the question says itself.
+                "by" | "most" | "line" => true,
                 _ => value.text().is_some(),
             };
             if !is_right {
@@ -436,7 +514,7 @@ impl Tool {
                     "pictures" => &format!("a list of at most {PICTURES} numbers of ticks"),
                     "others" => "a list of names",
                     "lines" => "a list of lines",
-                    "confirm" => "true or false",
+                    "confirm" | "window" => "true or false",
                     _ => "a text",
                 };
                 return Err(format!("\"{name}\" is {wanted}"));

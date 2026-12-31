@@ -16,6 +16,7 @@ use fugator::media::{
     Synth,
 };
 use fugator::medium::Placed;
+use fugator::named::Named;
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
@@ -37,8 +38,8 @@ struct Room {
     heard: usize,
     /// The newest picture that the camera saw and that nobody took yet.
     seen: Arc<Mutex<Option<Arc<Placed>>>>,
-    /// The names that were asked for.
-    asked: Arc<Mutex<Vec<Option<String>>>>,
+    /// The devices that were asked for.
+    asked: Arc<Mutex<Vec<Option<Named>>>>,
     /// How large the pictures were to be, and how many there were to be in a second.
     sights: Arc<Mutex<Vec<Sighted>>>,
     /// None of it is in it.
@@ -58,8 +59,8 @@ type Sent = (Instant, [u8; 3]);
 type Sighted = ([u32; 2], Option<f32>);
 
 impl Room {
-    fn opens(&self, device: Option<&str>) -> Result<Box<Room>, String> {
-        self.asked.lock().unwrap().push(device.map(str::to_string));
+    fn opens(&self, device: Option<&Named>) -> Result<Box<Room>, String> {
+        self.asked.lock().unwrap().push(device.cloned());
         match self.is_empty.load(Ordering::Relaxed) {
             true => Err("nothing is there".to_string()),
             false => Ok(Box::new(Room {
@@ -90,6 +91,7 @@ impl Room {
         let (change, changes) = channel();
         let performance = Performance {
             size: SIZE,
+            keeps_up: false,
             ticks: Some(LONG),
             lines: &lines,
             writes: false,
@@ -168,11 +170,11 @@ impl Media for Room {
         Ok(self.opens(of.device)?)
     }
 
-    fn is_played_on(&self, device: Option<&str>) -> Result<Box<dyn Instruments>, String> {
+    fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
         Ok(self.opens(device)?)
     }
 
-    fn plays_on(&self, device: &str) -> Result<Box<dyn Synth>, String> {
+    fn plays_on(&self, device: &Named) -> Result<Box<dyn Synth>, String> {
         Ok(self.opens(Some(device))?)
     }
 }
@@ -264,10 +266,13 @@ fn is_as_recorded(text: &str, told: &[Told]) {
 fn is_as_with(text: &str, told: &[Told], says: impl Fn(usize, &str) -> String) {
     let mut recording = text.to_string();
     let heard = told.iter().filter_map(|of| match of {
-        Told::Heard { at, line, .. } => Some((*at, line)),
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
         _ => None,
     });
-    for (k, (at, line)) in heard.enumerate() {
+    let mut heard: Vec<_> = heard.collect();
+    // How long a tick has computed is told when it has ended (LAG-34).
+    heard.sort_by_key(|of| of.0);
+    for (k, (at, line)) in heard.into_iter().enumerate() {
         recording += "\n";
         recording += &script_line(at, &says(k, line)).unwrap();
     }
@@ -282,21 +287,37 @@ fn is_as_with(text: &str, told: &[Told], says: impl Fn(usize, &str) -> String) {
     assert_eq!(rehearsed.collect::<Vec<_>>(), values(told), "{recording}");
 }
 
-/// DEVICE-52: what stands behind `:device` and is no text names no device, so none is opened, and the program plays on.
+/// PLUG-01, PLUG-04, DEVICE-52: behind `:device` stands a text or a number. Anything else names no device, so none is
+/// opened, and the program plays on.
 #[test]
-fn what_is_no_name_opens_nothing() {
-    for word in ["0", "tasten"] {
-        for kind in ["Camera", "MidiIn", "MidiOut", "AudioIn", "AudioOut"] {
+fn a_device_is_known_by_a_text_or_a_number() {
+    for kind in ["Camera", "MidiIn", "MidiOut", "AudioIn", "AudioOut"] {
+        let named = |word: &str| {
             let room = Room::default();
             let text = format!("({kind} geraet :device {word})\n(ok? geraet)");
             let told = room.performed(&text, |ticks, _| match ticks {
                 0..3 => Next::Plays,
                 _ => Next::Ends,
             });
-            let says =
-                matches!(states(&told, "geraet")[..], [State::Gone(why)] if why.contains(word));
-            assert!(says, "{kind} {word}: {told:?}");
-            assert!(room.asked.lock().unwrap().is_empty());
+            let asked = room.asked.lock().unwrap().clone();
+            let states = states(&told, "geraet");
+            (asked, states.into_iter().cloned().collect::<Vec<_>>())
+        };
+        for (word, means) in [
+            ("\"K3\"", Named::By("K3".to_string())),
+            ("1", Named::Number(Some(1))),
+            ("-1", Named::Number(None)),
+        ] {
+            // This room has none for sound.
+            if kind.starts_with("Audio") {
+                continue;
+            }
+            let (asked, states) = named(word);
+            assert_eq!(asked, [Some(means)], "{kind} {word}");
+            assert!(matches!(states[..], [State::Open(_)]), "{kind} {states:?}");
         }
+        let (asked, states) = named("tasten");
+        let says = matches!(&states[..], [State::Gone(why)] if why.contains("tasten"));
+        assert!(says && asked.is_empty(), "{kind} {states:?}");
     }
 }

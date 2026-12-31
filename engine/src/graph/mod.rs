@@ -14,11 +14,14 @@
 //! wire lies in one region, and a region can be laid out by itself (`layout`).
 
 mod build;
+mod chosen;
 mod command;
+mod costs;
 mod data;
 pub mod diagram;
 pub mod drawing;
 mod face;
+mod grouped;
 mod hand;
 mod known;
 mod layout;
@@ -35,9 +38,12 @@ mod same;
 pub mod score;
 mod settle;
 pub mod slide;
+pub mod snap;
 mod svg;
 pub mod timeline;
 mod touch;
+mod typed;
+mod values;
 mod ways;
 mod wrong;
 
@@ -48,8 +54,9 @@ use timeline::Timeline;
 
 pub use build::of_text;
 pub use command::draw;
+pub use costs::{cost_at, cost_in_a_word, cost_in_lines, costs, costs_in_a_line};
 pub use data::json;
-pub use hand::rename;
+pub use grouped::Grouped;
 pub use layout::{Layout, Point, Rect};
 pub use live::live;
 pub use page::page;
@@ -58,6 +65,8 @@ pub use room::Opened;
 pub use same::same;
 pub use svg::svg;
 pub use touch::Loose;
+pub use typed::Field;
+pub use values::{Said, in_a_word, in_lines, looked_at, values};
 pub use wrong::{Faults, Wrong, wrong};
 
 /// The graph of a text.
@@ -163,6 +172,8 @@ pub struct Node {
     pub line: u32,
     /// The bytes of the text it stands for.
     pub range: Range<usize>,
+    /// The bytes of the expression in it that gives the value: `0.5` where a `(let […] 0.5)` stands there.
+    pub last: Range<usize>,
     /// The bytes of the expression whose value leaves a region at its lower edge; none where it has no such.
     pub result: Option<Range<usize>>,
     /// Whether it takes one more input behind those that it has, as `+` does.

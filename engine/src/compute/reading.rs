@@ -6,7 +6,7 @@
 //! and only the value of the program shows where it lies.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::lifted::Texel;
@@ -33,7 +33,7 @@ pub(super) struct Aggregates {
 /// What holds the texels of a raster, and what each aggregate gave over them: of a raster of records also
 /// over those of a field, which lie there too.
 struct Aggregated {
-    holder: Rc<Data>,
+    holder: Arc<Data>,
     by: Vec<(Operation, *const Data, Data)>,
 }
 
@@ -44,7 +44,7 @@ const LEFT: usize = 1 << 20;
 
 impl Aggregates {
     fn of(&self, of: Operation, raster: &Raster) -> Option<&Data> {
-        let given = self.given.get(&Rc::as_ptr(raster.holder()))?;
+        let given = self.given.get(&Arc::as_ptr(raster.holder()))?;
         let texels: *const Data = raster.texels();
         let mut given = given.by.iter();
         given
@@ -56,16 +56,16 @@ impl Aggregates {
         let weight = |texels: &Data| texels.len().saturating_mul(texels.size()) + RASTER;
         // A raster that arises for a single texel is gone with that.
         if self.holds > self.held + LEFT {
-            let is_there = |of: &Aggregated| Rc::strong_count(&of.holder) > 1;
+            let is_there = |of: &Aggregated| Arc::strong_count(&of.holder) > 1;
             self.given.retain(|_, of| is_there(of));
             self.holds = self.given.values().map(|of| weight(&of.holder)).sum();
             self.held = self.holds;
         }
         let holder = raster.holder();
-        let given = self.given.entry(Rc::as_ptr(holder)).or_insert_with(|| {
+        let given = self.given.entry(Arc::as_ptr(holder)).or_insert_with(|| {
             self.holds += weight(holder);
             Aggregated {
-                holder: Rc::clone(holder),
+                holder: Arc::clone(holder),
                 by: Vec::new(),
             }
         });

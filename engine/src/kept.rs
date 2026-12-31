@@ -11,18 +11,19 @@
 //! No word in a value means something of the program, so that it can be read whatever the program defines, and a list
 //! takes no longer to read than it is long.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 use std::slice::from_ref;
 use std::sync::Arc;
 
+use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::civil::{Civil, DAY};
 use crate::device::{leaves_the_project, plain};
 use crate::finite::is_finite;
 use crate::identity::{Id, Made};
 use crate::library::{Generic, Vector};
 use crate::message::written;
-use crate::module::without_a_number;
+use crate::module::without_a_mark;
 use crate::scope::{Declared, Geometry, Parts, Scoped, Spelling};
 use crate::session::Version;
 use crate::shown::shown_value;
@@ -62,6 +63,14 @@ pub struct File {
     last: u64,
 }
 
+in_bytes!(File {
+    path,
+    entries,
+    problem,
+    is_a_folder,
+    last
+});
+
 /// The numbers behind each `:saved` in a text that is no whole file.
 fn numbers_in(text: &str) -> impl Iterator<Item = u64> {
     let behind = text.split(":saved").skip(1);
@@ -76,6 +85,39 @@ struct Entry {
     number: u64,
     of: Arc<Spelling>,
     value: Arc<Value>,
+}
+
+/// What was saved in a `Stored`, for what a run leaves to the next one: a file is written once a second at most, and what
+/// the islands do goes on from their last tick (STORE-28).
+#[derive(Clone, Debug)]
+pub(crate) struct Saved {
+    /// The path of the file in which it is to lie, and its name there.
+    path: String,
+    name: String,
+    entry: Entry,
+}
+in_bytes!(Saved { path, name, entry });
+
+impl InBytes for Entry {
+    fn puts(&self, out: &mut Out) -> Puts {
+        self.number.puts(out)?;
+        self.of.text.puts(out)?;
+        let definitions: Vec<String> = self.of.definitions.iter().cloned().collect();
+        definitions.puts(out)?;
+        self.value.as_ref().puts(out)
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Entry> {
+        let number = InBytes::takes(from)?;
+        let text = InBytes::takes(from)?;
+        let definitions: Vec<String> = InBytes::takes(from)?;
+        let definitions = definitions.into_iter().collect();
+        Some(Entry {
+            number,
+            of: Arc::new(Spelling { text, definitions }),
+            value: Arc::new(InBytes::takes(from)?),
+        })
+    }
 }
 
 impl File {
@@ -159,6 +201,10 @@ pub(crate) struct Kept {
     lies: HashMap<String, String>,
     /// How often something was saved, over all runs.
     number: u64,
+    /// The names of what [`Kept::takes`] has found saved the last time.
+    pub(crate) news: Vec<String>,
+    /// The paths of the files that lack what the run before has saved last.
+    lack: BTreeSet<String>,
 }
 
 /// A `Stored` that finds what it cannot take.
@@ -211,6 +257,13 @@ impl Kept {
         Some(own.unwrap_or(last))
     }
 
+    /// In which file it lies what this `Stored` finds under this name, or is to lie from now on.
+    pub(crate) fn file_of(&self, name: &str, of: &Stored) -> String {
+        let own = of.path();
+        self.last(name, &own)
+            .map_or(own.clone(), |last| last.0.to_string())
+    }
+
     /// The number of the run that begins now: no `Id` that lies here was made in it (ID-03).
     pub(crate) fn run(&self) -> u64 {
         match self.number {
@@ -258,14 +311,8 @@ impl Kept {
             for name in [&stored.name].into_iter().chain(&stored.was) {
                 if let Some(held) = store.held(name) {
                     let path = self.last(name, &own).map_or(own.as_str(), |last| last.0);
-                    let is_so = held.of.is(&stored.spelled).map_err(|reason| {
-                        let why = format!(
-                            "a module of the type of {name} has another place in the program or another name"
-                        );
-                        unfit(reason, path, why)
-                    })?;
-                    if !is_so {
-                        let why = of_another_type(name, held.of.by_module(), stored);
+                    if held.of != stored.spelled {
+                        let why = of_another_type(name, &held.of, &stored.spelled);
                         return Err(unfit(ANOTHER_TYPE, path, why));
                     }
                     let path = come.get(name);
@@ -276,8 +323,8 @@ impl Kept {
                 let Some((path, entry)) = self.last(name, &own) else {
                     continue;
                 };
-                if entry.of != *stored.spelled.by_module() {
-                    let why = of_another_type(name, &entry.of, stored);
+                if entry.of != stored.on_disk {
+                    let why = of_another_type(name, &entry.of, &stored.on_disk);
                     return Err(unfit(ANOTHER_TYPE, path, why));
                 }
                 // No `Save` leaves a number that is not finite (STORE-32); in a message the model finds none (#1097).
@@ -322,10 +369,25 @@ impl Kept {
     /// now on stays in the old one, too, where the later one counts: so it always lies somewhere, also where only one of the
     /// two can be written, and nothing goes that someone has laid there.
     pub(crate) fn takes(&mut self, stored: &Declarations, store: &mut Store) -> Vec<File> {
-        let mut changed = BTreeSet::new();
-        for (name, held) in store.news() {
-            let Some(of) = stored.of(name) else { continue };
-            let (path, of) = (stored.all[of].path(), held.of.by_module());
+        let mut changed = std::mem::take(&mut self.lack);
+        self.news.clear();
+        let saved: HashSet<String> = store.news().map(|(name, _)| name.to_string()).collect();
+        // After a swap the text can call the type of what lies here otherwise (SWAP-70).
+        let has_come_over = std::mem::take(&mut store.has_come_over);
+        let lies_here = |of: &&Stored| self.lies.get(&of.name) == Some(&of.path());
+        let others = stored.all.iter().filter(|_| has_come_over);
+        let others = others.filter(lies_here).map(|of| of.name.clone());
+        let others: Vec<String> = others.filter(|name| !saved.contains(name)).collect();
+        for name in saved.iter().chain(&others) {
+            let (Some(of), Some(held)) = (stored.of(name), store.held(name)) else {
+                continue;
+            };
+            let stored = &stored.all[of];
+            let path = stored.path();
+            let of = match held.of == stored.spelled {
+                true => &stored.on_disk,
+                false => &held.of,
+            };
             let lies = self.lies.get(name).filter(|lies| **lies == path);
             let last = lies.map(|path| &self.files[path].entries[name]);
             if last.is_some_and(|last| last.of == *of && carried::same(&last.value, &held.value)) {
@@ -341,16 +403,49 @@ impl Kept {
             file.path.clone_from(&path);
             file.entries.insert(name.to_string(), entry);
             self.lies.insert(name.to_string(), path.clone());
+            self.news.push(name.to_string());
             changed.insert(path);
         }
         let files = changed.iter().map(|path| self.files[path].clone());
         files.collect()
     }
+
+    /// What was saved last under these names.
+    pub(crate) fn saved<'n>(&self, names: impl Iterator<Item = &'n String>) -> Vec<Saved> {
+        let saved = names.filter_map(|name| {
+            let path = self.lies.get(name)?;
+            Some(Saved {
+                path: path.clone(),
+                name: name.clone(),
+                entry: self.files[path].entries.get(name)?.clone(),
+            })
+        });
+        saved.collect()
+    }
+
+    /// The run before has saved this and may have broken off before it lay in its file: there it is to stand from the first
+    /// tick on.
+    pub(crate) fn comes_back(&mut self, saved: Vec<Saved>) {
+        for Saved { path, name, entry } in saved {
+            let lies = self.lies.get(&name).map(|path| &self.files[path]);
+            let is_there = lies.is_some_and(|file| entry.number <= file.entries[&name].number);
+            let mut unreadable = self.unreadable.iter();
+            if is_there || unreadable.any(|file| file.is_on_the_way_to(&path)) {
+                continue;
+            }
+            self.number = self.number.max(entry.number);
+            let file = self.files.entry(path.clone()).or_default();
+            file.path.clone_from(&path);
+            file.entries.insert(name.clone(), entry);
+            self.lies.insert(name, path.clone());
+            self.lack.insert(path);
+        }
+    }
 }
 
-/// Why this `Stored` cannot take what was saved under this name.
-fn of_another_type(name: &str, was: &Spelling, stored: &Stored) -> String {
-    match was.text == stored.spelled.by_module().text {
+/// Why a `Stored` of this type cannot take what was saved under this name.
+fn of_another_type(name: &str, was: &Spelling, is: &Spelling) -> String {
+    match was.text == is.text {
         true => format!(
             "{name} was saved with another definition of its type {}",
             was.text
@@ -976,7 +1071,7 @@ impl Begun<'_> {
 
 /// The value as one of this type, whose records and cases have the names that the program knows them by; none where it
 /// is not of the type. The walk is as deep as the value.
-fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
+pub(crate) fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
     let types = &scoped.types;
     let fit = |values: &[Value], of: &Declared| -> Option<Vec<Value>> {
         let values = values.iter().map(|value| fitted(value, of, scoped));
@@ -1031,7 +1126,7 @@ fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
             let Parts::Record(held) = &of.parts else {
                 return None;
             };
-            let is_named_so = without_a_number(&of.names.name) == without_a_number(name)
+            let is_named_so = without_a_mark(&of.names.name) == without_a_mark(name)
                 && fields.iter().map(|(field, _)| field).eq(&of.names.parts);
             let values: Vec<Value> = fields.iter().map(|(_, value)| value.clone()).collect();
             let values = each(&values, held).filter(|_| is_named_so)?;
@@ -1046,7 +1141,7 @@ fn fitted(value: &Value, of: &Declared, scoped: &Scoped) -> Option<Value> {
                 return None;
             };
             let mut names = of.names.parts.iter();
-            let number = names.position(|case| without_a_number(case) == without_a_number(name))?;
+            let number = names.position(|case| without_a_mark(case) == without_a_mark(name))?;
             case(&of.names.parts[number], each(payload, &cases[number])?)
         }
         (Declared::StrokeId, Value::Id(_)) => value.clone(),

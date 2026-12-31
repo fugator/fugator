@@ -1,7 +1,6 @@
 //! A picture that came from a file or a camera on its way to the card: its channels go up as they came, in binary16, and a
 //! shader makes the words of them that a kernel reads.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::kernel::{Channel, There};
@@ -44,12 +43,12 @@ fn unpack(@builtin(global_invocation_id) at: vec3u, @builtin(num_workgroups) gro
 
 /// What a channel keeps: the words in which it lies, and the first one.
 pub(crate) struct Came {
-    pub(crate) words: Rc<Words>,
+    pub(crate) words: Arc<Words>,
     pub(crate) first: usize,
 }
 
 /// Where a channel lies on this card; none where it does not.
-pub(crate) fn kept(card: &Arc<Card>, channel: &Channel) -> Option<Rc<Came>> {
+pub(crate) fn kept(card: &Arc<Card>, channel: &Channel) -> Option<Arc<Came>> {
     let kept = channel.kept()?.downcast::<Came>().ok()?;
     kept.words.are_on(card).then_some(kept)
 }
@@ -60,10 +59,10 @@ pub(crate) fn bring(card: &Arc<Card>, channels: &[&Channel]) -> Result<(), Error
     let is_new = |of: &&&Channel| kept(card, of).is_none();
     let (new, known): (Vec<&Channel>, Vec<_>) = channels.iter().partition(is_new);
     let of_each = new[0].len().next_multiple_of(2);
-    let words = Rc::new(card.ask(|| together(card, &new, &known, of_each))?);
+    let words = Arc::new(card.ask(|| together(card, &new, &known, of_each))?);
     for (k, channel) in new.into_iter().chain(known).enumerate() {
-        channel.keep(Rc::new(Came {
-            words: Rc::clone(&words),
+        channel.keep(Arc::new(Came {
+            words: Arc::clone(&words),
             first: k * of_each,
         }));
     }
@@ -108,12 +107,12 @@ fn together(
         entries: &entries,
     });
     let known: Vec<_> = known.iter().filter_map(|of| kept(card, of)).collect();
-    let said = card.add_a_pass(0, |work, _| {
+    let said = card.add_a_pass(0, |work, _, how| {
         for (k, of) in (new.len()..).zip(&known) {
             let from = 4 * of.first as u64;
             work.copy_buffer_to_buffer(&of.words.there, from, &words, bytes(k), bytes(1));
         }
-        let mut pass = work.begin_compute_pass(&Default::default());
+        let mut pass = work.begin_compute_pass(how);
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(across, down, 1);

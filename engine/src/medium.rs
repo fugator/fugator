@@ -8,13 +8,14 @@
 use std::any::Any;
 use std::collections::VecDeque;
 use std::fmt::{self, Debug, Formatter};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::Value;
 use crate::blocks::InBlocks;
+use crate::bytes::in_bytes;
 use crate::column::{Away, Data, Extent, Raster};
+use crate::figure::{Figure, Values};
 use crate::half::{floats, from_bits, nearest};
 use crate::island::SECOND;
 use crate::kernel::Channel;
@@ -44,6 +45,8 @@ pub(crate) enum Look {
     Count,
     /// What a `File` gives (FILE-41).
     File,
+    /// What stands in a model file (MODEL-01).
+    Model,
 }
 
 impl Look {
@@ -55,6 +58,7 @@ impl Look {
             "duration" => Look::Duration,
             "count" => Look::Count,
             "file" => Look::File,
+            "model" => Look::Model,
             _ => return None,
         })
     }
@@ -66,6 +70,7 @@ impl Look {
             Look::Audio | Look::Ended | Look::Duration => matches!(kind, "Video" | "Sound"),
             Look::Count => kind == "Images",
             Look::File => kind == "File",
+            Look::Model => kind == "Model",
         }
     }
 
@@ -79,7 +84,7 @@ impl Look {
         options: impl Iterator<Item = &'a str>,
     ) -> bool {
         let (least, most) = match self {
-            Look::Duration | Look::Count | Look::File => (1, 1),
+            Look::Duration | Look::Count | Look::File | Look::Model => (1, 1),
             Look::Texture if kind == Some("Image") => (1, 1),
             Look::Texture if kind == Some("Images") => (2, 2),
             Look::Texture | Look::Audio | Look::Ended => (1, 2),
@@ -324,8 +329,8 @@ impl Placed {
     }
 
     /// Its texels; as they came for a device that reads them so.
-    fn data(self: &Arc<Placed>, as_it_came: bool) -> Data {
-        let away = |channel| Data::Away(Rc::new(Away::new(Rc::new(channel))));
+    pub(crate) fn data(self: &Arc<Placed>, as_it_came: bool) -> Data {
+        let away = |channel| Data::Away(Arc::new(Away::new(Arc::new(channel))));
         let channels = match as_it_came {
             true => Channel::all_of(self).map(away),
             false => self.channels().map(Data::Float),
@@ -551,7 +556,15 @@ pub trait Inside: Any + Debug + Send + Sync {
     fn unreadable(&self) -> Vec<(usize, String)> {
         Vec::new()
     }
+
+    /// What stands there now, where this only says where to look: another one after another file has come there.
+    fn now(&self) -> Option<Arc<dyn Inside>> {
+        None
+    }
 }
+
+/// What stands in a model file is there as a whole.
+impl Inside for Figure {}
 
 /// What has come from a camera: one picture, which lies on its raster already.
 #[derive(Debug)]
@@ -603,11 +616,11 @@ impl OnARaster {
             Some(Shown::Picture(number, inside)) => inside.placed(*number, self.onto),
             Some(Shown::Grey(number, of)) => {
                 let texels = texels(size, grey(*number, *of, size, fit).map(Data::Float));
-                return Raster::new(Extent::of(&size), Rc::new(texels));
+                return Raster::new(Extent::of(&size), Arc::new(texels));
             }
         };
         let placed = placed.unwrap_or_else(|| Arc::new(Placed::transparent(size)));
-        Raster::new(Extent::of(&size), Rc::new(placed.data(as_it_came)))
+        Raster::new(Extent::of(&size), Arc::new(placed.data(as_it_came)))
     }
 }
 
@@ -678,13 +691,81 @@ pub struct Medium {
     inside: Option<Arc<dyn Inside>>,
     /// What a font was read as.
     face: Option<Face>,
+    /// What a line says of the figure, written when it is read, as that can take longer than a tick; none for one from
+    /// another computer.
+    of_the_figure: Option<Arc<str>>,
+    /// What tells its file from another one, where several computers have to have the same.
+    sum: Option<u64>,
+}
+
+/// What a program knows of a medium that lies on another computer, without its pictures and its sound. Of a figure that
+/// are all its numbers but those of its triangles, as in a recording.
+#[derive(Clone, Debug)]
+pub(crate) struct Outline {
+    kind: String,
+    size: [u32; 2],
+    rate: [i64; 2],
+    duration: i64,
+    names: [Vec<String>; 2],
+    figure: Option<Values>,
+    sum: Option<u64>,
+}
+in_bytes!(Outline {
+    kind,
+    size,
+    rate,
+    duration,
+    names,
+    figure,
+    sum
+});
+
+impl Outline {
+    pub(crate) fn of(medium: &Medium) -> Outline {
+        Outline {
+            kind: medium.kind.to_string(),
+            size: medium.size,
+            rate: medium.rate,
+            duration: medium.duration,
+            names: medium.names.clone(),
+            figure: medium.inside_a_model().map(Values),
+            sum: medium.sum,
+        }
+    }
+
+    /// The medium, with nothing in it yet; none where it can be none.
+    pub(crate) fn medium(self) -> Option<Medium> {
+        let kinds = ["Image", "Images", "Video", "Sound", "Font", "Model"];
+        let kind = kinds.into_iter().find(|kind| *kind == self.kind)?;
+        let is_there = self.figure.is_some() == (kind == "Model");
+        if !is_there || self.rate[1] <= 0 || self.rate[0] < 0 || self.duration < 0 {
+            return None;
+        }
+        let [names, unreadable] = &self.names;
+        Some(Medium {
+            size: self.size,
+            rate: self.rate,
+            duration: self.duration,
+            pictures: match kind {
+                "Images" => in_their_order(names.clone(), unreadable),
+                _ => Vec::new(),
+            },
+            names: self.names,
+            inside: self.figure.map(|Values(figure)| figure as Arc<dyn Inside>),
+            sum: self.sum,
+            ..Medium::new(kind)
+        })
+    }
 }
 
 impl PartialEq for Medium {
     fn eq(&self, other: &Medium) -> bool {
         let whole = |of: &Medium| (of.kind, of.size, of.rate, of.duration);
         let is_one = match (&self.inside, &other.inside) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(a), Some(b)) => {
+                let figures = || Some(self.inside_a_model()? == other.inside_a_model()?);
+                Arc::ptr_eq(a, b) || figures().unwrap_or(false)
+            }
             (None, None) => true,
             _ => false,
         };
@@ -704,6 +785,8 @@ impl Medium {
             names: Default::default(),
             inside: None,
             face: None,
+            of_the_figure: None,
+            sum: None,
         }
     }
 
@@ -782,6 +865,21 @@ impl Medium {
         }
     }
 
+    /// A figure out of a model file.
+    pub fn figure(figure: Arc<Figure>) -> Medium {
+        Medium {
+            of_the_figure: Some(figure.line().into()),
+            inside: Some(figure),
+            ..Medium::new("Model")
+        }
+    }
+
+    /// The figure in it; none where nobody has read one.
+    pub fn inside_a_model(&self) -> Option<Arc<Figure>> {
+        let inside: Arc<dyn Any + Send + Sync> = self.inside.clone()?;
+        inside.downcast().ok()
+    }
+
     /// The font in which its texts are set; none where nobody has read it.
     pub fn face(&self) -> Option<&Face> {
         self.face.as_ref()
@@ -804,14 +902,14 @@ impl Medium {
 
     /// The texels of the raster for which it stands, as they came for a device that reads them so; none where nobody has
     /// delivered it.
-    pub(crate) fn texels(&self, as_it_came: bool) -> Option<Rc<Data>> {
+    pub(crate) fn texels(&self, as_it_came: bool) -> Option<Arc<Data>> {
         let inside = self.inside.as_ref().filter(|_| self.is_seen())?;
         let onto = Onto {
             size: self.size,
             fit: Fit::Cover,
         };
         let picture = inside.placed(1, onto)?;
-        Some(Rc::new(picture.data(as_it_came)))
+        Some(Arc::new(picture.data(as_it_came)))
     }
 
     /// How many numbers of 32 bits have room where the texels lie that a camera has delivered.
@@ -825,6 +923,39 @@ impl Medium {
                     .product::<usize>()
             }
             false => 0,
+        }
+    }
+
+    /// The same medium, whose pictures and whose sound come from here.
+    pub(crate) fn with_inside(self, inside: Arc<dyn Inside>, face: Option<Face>) -> Medium {
+        Medium {
+            inside: Some(inside),
+            face,
+            ..self
+        }
+    }
+
+    /// The same medium, with a number for the bytes of its file: another file has another one.
+    pub(crate) fn with_sum(self, sum: Option<u64>) -> Medium {
+        Medium { sum, ..self }
+    }
+
+    /// Whether both come from the same file, as far as that is known.
+    pub(crate) fn is_like(&self, other: &Medium) -> bool {
+        let whole = |of: &Medium| (of.kind, of.size, of.rate, of.duration, of.sum);
+        let is_the_figure = match (self.inside_a_model(), other.inside_a_model()) {
+            (Some(a), Some(b)) => a.gives_the_same(&b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        is_the_figure && whole(self) == whole(other) && self.names == other.names
+    }
+
+    /// The same medium with the figure of this one, which gives the same and has its triangles and pictures, too.
+    pub(crate) fn with_figure_of(self, here: &Medium) -> Medium {
+        Medium {
+            inside: here.inside.clone(),
+            of_the_figure: here.of_the_figure.clone(),
+            ..self
         }
     }
 
@@ -844,6 +975,12 @@ impl Medium {
 
     /// What a line of a script says of it, such as `(Image :size 4 2)`.
     pub(crate) fn line(&self) -> String {
+        if let Some(line) = &self.of_the_figure {
+            return line.to_string();
+        }
+        if let Some(figure) = self.inside_a_model() {
+            return figure.line();
+        }
         let mut line = format!("({}", self.kind);
         if self.kind == "Video" {
             line += &format!(" :fps {}", in_decimals(self.rate));
@@ -977,6 +1114,10 @@ impl Medium {
                 format!("{width} x {height}, {rate} pictures a second, {seconds:.2} s")
             }
             "Font" => "a font".to_string(),
+            "Model" => match self.inside_a_model() {
+                Some(of) => of.says(),
+                None => "a model".to_string(),
+            },
             _ => format!("{seconds:.2} s"),
         }
     }
@@ -1032,7 +1173,10 @@ impl Medium {
     /// The picture of this number, or a grey of this number where nobody has read the file.
     pub(crate) fn picture(&self, number: usize) -> Shown {
         match &self.inside {
-            Some(inside) => Shown::Picture(inside.first_number(number), Arc::clone(inside)),
+            Some(inside) => {
+                let now = inside.now().unwrap_or_else(|| Arc::clone(inside));
+                Shown::Picture(now.first_number(number), now)
+            }
             None => Shown::Grey(number, self.size),
         }
     }
@@ -1080,12 +1224,18 @@ impl Medium {
     /// The sample at this time since its beginning, for an island with so many ticks in a second: of two samples the
     /// earlier one (FILE-07). None before the beginning and after the end (FILE-13), and where nobody has unpacked it.
     pub(crate) fn sample_at(&self, time: i128, loops: bool, rate: u32) -> Option<[f32; 2]> {
-        let whole = i128::from(self.duration);
-        let place = match loops {
-            true => time.checked_rem_euclid(whole)?,
-            false => Some(time).filter(|time| (0..whole).contains(time))?,
+        let whole = self.duration;
+        // Far fewer than 128 bits hold nearly every time, and with them this is much shorter.
+        let place = match (loops, i64::try_from(time)) {
+            (true, Ok(time)) => time.checked_rem_euclid(whole)?,
+            (true, Err(_)) => time.checked_rem_euclid(whole.into())? as i64,
+            (false, time) => time.ok().filter(|time| (0..whole).contains(time))?,
         };
-        let number = place * i128::from(rate) / SECOND;
+        let sample = SECOND as i64 / i64::from(rate);
+        let number = match sample * i64::from(rate) == SECOND as i64 {
+            true => place / sample,
+            false => (i128::from(place) * i128::from(rate) / SECOND) as i64,
+        };
         let inside = self.inside.as_ref()?;
         let sample = inside.sample(number as u64, rate, loops)?;
         // A file can also hold what is no number.
@@ -1251,6 +1401,36 @@ mod tests {
         assert_eq!(numbers(2), [[5.0, 4.0, 3.0], [2.0, 1.0, 0.0]]);
         assert_eq!(numbers(3), [[2.0, 5.0], [1.0, 4.0], [0.0, 3.0]]);
         assert_eq!(numbers(4), numbers(0));
+    }
+
+    /// The sample of this number is this number.
+    #[derive(Debug)]
+    struct Numbered;
+
+    impl Inside for Numbered {
+        fn sample(&self, number: u64, _rate: u32, _loops: bool) -> Option<[f32; 2]> {
+            Some([number as f32; 2])
+        }
+    }
+
+    /// FILE-07, FILE-13: the sample of a time is the last one that has begun by then, in a loop also for a time before
+    /// the beginning and for one that 64 bits do not hold.
+    #[test]
+    fn a_sample_is_the_last_one_that_has_begun() {
+        let of = Medium::sound(3_000_000_007, Arc::new(Numbered));
+        let whole = i128::from(of.duration);
+        for rate in [1, 11, 6_000, 44_100, 48_000, 7_000_001] {
+            for time in [0, 1, 5_292_000, 5_291_999, whole - 1] {
+                let number = time * i128::from(rate) / SECOND;
+                let sample = Some([number as f32; 2]);
+                for around in [0, 1, -1, 5, i128::from(i64::MAX), -(1 << 90)] {
+                    let time = time + around * whole;
+                    assert_eq!(of.sample_at(time, true, rate), sample);
+                    let once = sample.filter(|_| around == 0);
+                    assert_eq!(of.sample_at(time, false, rate), once);
+                }
+            }
+        }
     }
 
     /// FILE-26: on a raster as large as it is, a picture is the same.

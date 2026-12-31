@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use crate::block::is_stage;
 use crate::meaning::{Meaning, Meanings};
-use crate::module::of_the_library_in;
+use crate::module::{Marks, of_the_library_in};
 use crate::read::{self, Tree};
 
 /// Where in a block a word with a prefix means one of the library, in each version for itself.
@@ -45,5 +45,5 @@ pub(super) fn without<'t>(tree: &Tree<'t>, places: &HashSet<usize>) -> Tree<'t> 
             && meanings.seen_from(node, name, false) == Meaning::Free;
         is_free.then_some(name)
     };
-    tree.of_these(tree.tops(), |node| (bare(node), None))
+    tree.of_these(tree.tops(), |node| (bare(node), Marks::default()))
 }
