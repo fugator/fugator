@@ -32,6 +32,7 @@ use super::mixing::Way;
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
+use super::samples::Fed;
 use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
@@ -217,6 +218,24 @@ pub(super) struct Branch {
 }
 
 impl Body {
+    /// That of an island, which stands in these nodes.
+    pub(super) fn of_an_island(code: Range<usize>, state: State) -> Body {
+        Body {
+            code,
+            types: Rc::default(),
+            around: Around::Outside(TOP, 0),
+            entered: Entered::Outside([None, None]),
+            slower: None,
+            call: None,
+            state: Some(state),
+            held: BTreeMap::new(),
+            owed: Vec::new(),
+            called: BTreeMap::new(),
+            branches: BTreeMap::new(),
+            round: 0,
+        }
+    }
+
     /// The branches of this `match` that a texel can take.
     pub(super) fn taken(&self, node: usize) -> &[Branch] {
         self.branches.get(&node).map_or(&[], |branches| branches)
@@ -267,6 +286,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
     pub(super) elements: Option<Elements<'w>>,
+    /// Where it is the kernel of a sample: what it reads anew in each of them ([`super::samples`]).
+    pub(super) fed: Option<Fed>,
     /// In how many methods that mix two values it stands ([`super::mixing`]).
     pub(super) within: usize,
     /// Whether a device computes the kernel.
@@ -467,6 +488,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             parts: 0,
             empty: 0,
             elements: None,
+            fed: None,
             within: 0,
             for_a_device: walk.turn.by.is_a_device(),
             is_on_the_gpu: true,
@@ -1019,7 +1041,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Name(used) => read(*used).into_iter().collect(),
             Role::Body { bound, body: last } => {
                 let mut nodes = handed_on(&self.eager(bound));
-                nodes.extend(last.last().map(|&k| (body, k)));
+                // Only a sample acts, and so it needs what stands before the last one.
+                let all = if self.fed.is_some() {
+                    0
+                } else {
+                    last.len().saturating_sub(1)
+                };
+                nodes.extend(last[all..].iter().map(|&k| (body, k)));
                 nodes
             }
             Role::ResetWhen {
@@ -1089,6 +1117,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
+            Role::Send { value, .. } if self.fed.is_some() => here(&[*value]),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
@@ -1229,7 +1258,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if walk.typed.stays.of[node] == Stay::Moves {
             walk.note_what_moves(node, self.slower(at).is_some());
         }
+        if self.fed.is_some() {
+            self.can_be_in_a_sample(at)?;
+        }
         let held = match &walk.scoped.roles[node] {
+            Role::Nothing if self.fed.is_some() => self.value(Step::Literal(Scalar::Bool(true)))?,
+            Role::Send { value, goal } if self.fed.is_some() => self.sends(at, *value, *goal)?,
             Role::Literal => {
                 let literal = literal(self.leaf(node), walk.typed.floats[node], [true].into());
                 match self.scalar(&literal.data, 0) {
@@ -1249,8 +1283,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.given((body, default))
             }
             Role::Body { bound, body: last } => {
-                let last = *last.last().expect("a body has an expression");
-                let eager = self.steps_of(body, &self.eager(bound));
+                let (&last, others) = last.split_last().expect("a body has an expression");
+                let mut eager = self.steps_of(body, &self.eager(bound));
+                if self.fed.is_some() {
+                    eager.extend(self.steps_of(body, others));
+                }
                 self.with(self.given((body, last)), eager)?
             }
             // What state it takes away, a cell in it asks.
