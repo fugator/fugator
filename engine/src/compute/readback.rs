@@ -242,9 +242,9 @@ impl Walk<'_, '_, '_> {
                 if let Some(start) = start.filter(|_| is_partly) {
                     kept.data = settled(self.filled_in(&kept.data, start));
                 }
-                self.as_the_guard_has_it(&kept)
+                self.as_the_guard_has_it(&kept)?
             }
-            None => self.as_the_guard_has_it(start.expect("computed before")),
+            None => self.as_the_guard_has_it(start.expect("computed before"))?,
         };
         // The value of the last tick is in the cell of what it reads, and those before it here.
         let places = delay - 1;

@@ -53,10 +53,22 @@ const OF_ANY_NUMBER: [&str; 14] = [
 /// the program binds only makes a picture of its value.
 pub(super) fn reads_outside(tree: &Tree, meanings: &Meanings, call: usize, head: &str) -> bool {
     match head {
-        "texture" => named_by(tree, call)
-            .is_some_and(|(of, _)| !matches!(meanings.means(of), Meaning::Bound(_))),
+        // The name of an operator hides no source (MOD-15).
+        "texture" => named_by(tree, call).is_some_and(|(of, _)| match meanings.means(of) {
+            Meaning::Bound(binder) => names_an_operator(tree, binder),
+            _ => true,
+        }),
         head => BY_NAME.contains(&head) || READERS.contains(&head),
     }
+}
+
+/// Whether this node is the name of an operator that a form on the top level defines.
+fn names_an_operator(tree: &Tree, binder: usize) -> bool {
+    let is_defined = |&form: &usize| {
+        let defines = tree.head(form).is_some_and(defines_an_operator);
+        defines && tree.around(form).is_none() && tree.children(form).get(1) == Some(&binder)
+    };
+    tree.around(binder).filter(is_defined).is_some()
 }
 
 /// What stands behind the head of a call, where it is a name, or one of a part of a `Timeline`, and its text.

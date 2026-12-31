@@ -6,7 +6,6 @@
 //! (FAIL-16), and nothing is left to the expression that is still to come.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ops::Range;
 
 use super::matching::MOST_LOOKED_AT;
 use super::types::{Name, Type, Types};
@@ -40,8 +39,6 @@ pub(super) struct Listed {
     /// Of those among them whose type stays open in the first round what the program says of it. In the next one a cell
     /// brings the type that the checker has taken for its start value.
     open: HashMap<usize, Expected>,
-    /// What gets its type alone: the start value of a `prev`, a Control and a track (PREV-07, SRC-25, LINE-07).
-    pub(super) alone: Vec<usize>,
 }
 
 impl Listed {
@@ -163,13 +160,8 @@ pub(crate) fn types_at(tree: &Tree<'_>, scoped: &Scoped, nodes: &[usize]) -> Vec
 
 /// With how many arguments the `fn` in the place of the bare name of each operator of the library calls it: with as many
 /// as its place wants, or the uses of the names that a `let` binds to it, and with the fewest that the operator may have
-/// where that is a number it does not take (LIB-63). A name whose uses want different numbers is not among them. In a
-/// start value, a Control and a track the model does not ask the uses, but what type they gave its place (#1097): where
-/// that says something else, this gives the reason to stop.
-pub(crate) fn numbers_of_names(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-) -> Result<HashMap<usize, usize>, &'static str> {
+/// where that is a number it does not take (LIB-63). A name whose uses want different numbers is not among them.
+pub(crate) fn numbers_of_names(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, usize> {
     let has_several = scoped.bare.iter().any(|(_, of)| of.are_several);
     let looked = has_several.then(|| {
         let checker = Checker::new(tree, scoped, None, Types::new(), HashMap::new());
@@ -179,33 +171,19 @@ pub(crate) fn numbers_of_names(
         }
         .rounds()
     });
-    let alone = looked
-        .as_ref()
-        .map(Checker::typed_alone)
-        .unwrap_or_default();
-    let is_typed_alone = |node: usize| {
-        let behind = alone.partition_point(|part| part.start <= node);
-        behind > 0 && alone[behind - 1].contains(&node)
-    };
     let mut numbers = HashMap::new();
     for &(node, may_have) in &scoped.bare {
         let Some(checker) = looked.as_ref().filter(|_| may_have.are_several) else {
             numbers.insert(node, may_have.least);
             continue;
         };
-        let number = |wanted: Vec<Type>| {
-            let mut wanted = checker.numbers_of(wanted).into_iter();
-            let first = wanted.next().filter(|&count| may_have.hold(count));
-            let is_one = wanted.next().is_none();
-            is_one.then(|| first.unwrap_or(may_have.least))
-        };
-        let said = number(checker.wanted_of(node));
-        if is_typed_alone(node) && number(checker.of[node].into_iter().collect()) != said {
-            return Err(FAULT);
+        let mut wanted = checker.numbers_of(checker.wanted_of(node)).into_iter();
+        let first = wanted.next().filter(|&count| may_have.hold(count));
+        if wanted.next().is_none() {
+            numbers.insert(node, first.unwrap_or(may_have.least));
         }
-        numbers.extend(said.map(|count| (node, count)));
     }
-    Ok(numbers)
+    numbers
 }
 
 impl Checker<'_, '_> {
@@ -220,20 +198,6 @@ impl Checker<'_, '_> {
             self.raised.push(of);
         }
         of
-    }
-
-    /// The nodes of what gets its type alone, in the order of the text.
-    fn typed_alone(&self) -> Vec<Range<usize>> {
-        let alone = self.listed.iter().flat_map(|listed| &listed.alone);
-        let mut places = Vec::from_iter(alone.copied());
-        places.sort_unstable();
-        let mut parts: Vec<Range<usize>> = Vec::new();
-        for place in places {
-            if parts.last().is_none_or(|part| part.end <= place) {
-                parts.push(place..self.tree.end(place));
-            }
-        }
-        parts
     }
 
     /// What the place of this name wants there, and each use of a name that a `let` binds to it.

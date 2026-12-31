@@ -32,7 +32,7 @@ use crate::play::OnCue;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::reading::mixed;
-use crate::scope::{Declared, Scoped, declared_name};
+use crate::scope::{Declared, OfAValue, Scoped, declared_name};
 use crate::session::Version;
 use crate::stored::{Declarations, Held, SHAPES, Store, Stored};
 use crate::time::LONG;
@@ -252,7 +252,7 @@ impl<'r> Script<'r> {
         &'c self,
         version: &Version<'_>,
         mut clock: Option<&'c Setting>,
-        value: impl Fn(&Written<'_>, Option<&Setting>) -> Result<Value, &'static str>,
+        value: impl Fn(&Written<'_>, Option<OfAValue>, Option<&Setting>) -> Result<Value, &'static str>,
     ) -> Result<Vec<Happens>, Halt> {
         let happens = self.lines.iter().map(|of| {
             let number = of.number;
@@ -270,16 +270,31 @@ impl<'r> Script<'r> {
                 Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
                 None => of.value.as_ref().map_or(Ok(Value::Unit), |written| {
                     let outside = &version.scoped.outside;
-                    let float = match &of.moves {
+                    let elements = &version.checked.elements;
+                    let place = match &of.moves {
                         Moves::Fader(control) => {
-                            let output = outside.sources.controls[*control].output;
-                            version.checked.elements[output] == Some(Declared::Float)
+                            elements[outside.sources.controls[*control].output].as_ref()
                         }
-                        Moves::Lies(stored, _) => outside.stored.all[*stored].of == Declared::Float,
-                        _ => false,
+                        Moves::Send(output)
+                        | Moves::Device(_, Says::Delivers(output) | Says::Holds(output)) => {
+                            elements[*output].as_ref()
+                        }
+                        Moves::Lies(stored, _) => Some(&outside.stored.all[*stored].of),
+                        _ => None,
                     };
+                    let stands_on_it = matches!(&of.moves, Moves::Fader(_) | Moves::Lies(..));
+                    let float = stands_on_it && place == Some(&Declared::Float);
                     let number = float.then(|| as_a_float(&written.text)).flatten();
-                    let value = number.map_or_else(|| value(written, clock), Ok)?;
+                    let value = number.map_or_else(
+                        || match value(written, None, clock) {
+                            // Its place may say what it leaves open of its type (PORT-17).
+                            Err(NO_LINE) if place.is_some() => {
+                                value(written, place.cloned().map(OfAValue::Says), clock)
+                            }
+                            of => of,
+                        },
+                        Ok,
+                    )?;
                     // SRC-33.
                     match finite::is_finite(&value) {
                         true => Ok(value),
@@ -772,7 +787,7 @@ impl Show {
                     Some(Before::NoPicture(_)) => unreachable!("the last picture stands"),
                     None => {
                         let start = computed(of.init.ok_or(FAULT)?)?.map_err(|_| FAULT)?;
-                        Ok((output, finite::as_a_start(start, &scoped.types)))
+                        Ok((output, finite::as_a_start(start, &scoped.types)?))
                     }
                 }
             });
@@ -791,8 +806,10 @@ impl Show {
         for control in &scoped.outside.sources.controls {
             // FINITE-18.
             let start = control.default.map(&mut computed).transpose()?;
-            let start =
-                start.map(|start| start.map(|start| finite::as_a_start(start, &scoped.types)));
+            let start = match start {
+                Some(Ok(start)) => Some(Ok(finite::as_a_start(start, &scoped.types)?)),
+                start => start,
+            };
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some([computed(lo)?.ok(), computed(hi)?.ok()]),
                 None => None,
@@ -1489,12 +1506,7 @@ fn arrives(
         None => None,
     };
     let last = post.went(output);
-    Ok(compute::sent_by_show(
-        value,
-        last,
-        start.as_ref(),
-        &scoped.types,
-    ))
+    compute::sent_by_show(value, last, start.as_ref(), &scoped.types)
 }
 
 /// What a tick of `show` does beside its Controls.
@@ -1651,11 +1663,16 @@ fn is_delivered(
     checked: &Checked,
 ) -> Result<(), &'static str> {
     let is_a_sound = scoped.outside.sources.is_a_microphone(output);
-    match value {
-        // Against PORT-17 the model takes this for silence, too.
-        Value::Int(0) if is_a_sound => Err(FAULT),
-        Value::Float(sample) if is_a_sound && *sample != 0.0 => Err(SIGNATURES),
-        _ => fits(output, value, scoped, checked),
+    let is_silent = match value {
+        Value::Float(sample) => *sample == 0.0,
+        Value::Stereo(samples) => samples
+            .iter()
+            .all(|sample| matches!(sample, Value::Float(x) if *x == 0.0)),
+        _ => false,
+    };
+    match is_a_sound && !is_silent {
+        true => Err(SIGNATURES),
+        false => fits(output, value, scoped, checked),
     }
 }
 

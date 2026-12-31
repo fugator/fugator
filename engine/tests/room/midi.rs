@@ -7,6 +7,7 @@ use fugator::command::{State, Told};
 use fugator::media::Midi;
 use fugator::named::Named;
 
+use super::again::again_if_late;
 use super::{Next, Room, heard, is_as_recorded, states, values};
 
 const NOTE_ON: u8 = 0x90;
@@ -490,10 +491,19 @@ fn one_that_is_not_there_gets_nothing() {
     assert!(room.sent()[0][2] > 30, "{:?}", room.sent());
 }
 
+/// The number of the last tick, which this program gives.
+fn tick(told: &[Told]) -> usize {
+    values(told).last().unwrap().parse().unwrap()
+}
+
 /// PLUG-19: once an instrument is back, first each note ends there whose end was lost, once. One that the program still holds
 /// sounds on, and one that began meanwhile has none to end.
 #[test]
 fn a_note_ends_late_whose_end_was_lost() {
+    again_if_late(ends_late);
+}
+
+fn ends_late() {
     let text = "(MidiOut synth :device \"K3\")\n\
         (let [n (+ (prev n 0) 1)]\n\
           (when (= n 1) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOn 64 1.0) -> synth) (send (NoteOn 67 1.0) -> synth)))\n\
@@ -502,24 +512,24 @@ fn a_note_ends_late_whose_end_was_lost() {
           (when (= n 28) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOff 72) -> synth)))\n\
           n)";
     let room = Room::default();
-    let mut back = None;
-    room.performed(text, |ticks, told| {
-        match ticks {
-            10 => {
-                room.is_empty.store(true, Ordering::Relaxed);
-                *room.problem.lock().unwrap() = Some("pulled out".to_string());
-            }
-            // Until then nothing has ended there.
-            35 => {
-                assert_eq!(room.sent().len(), 3);
-                room.is_empty.store(false, Ordering::Relaxed);
-            }
-            _ => {}
+    let ([mut is_away, mut is_there], mut back) = ([false; 2], None);
+    room.performed(text, |_, told| {
+        let n = tick(told);
+        if n >= 10 && !is_away {
+            is_away = true;
+            room.is_empty.store(true, Ordering::Relaxed);
+            *room.problem.lock().unwrap() = Some("pulled out".to_string());
+        }
+        // Until then nothing has ended there.
+        if n >= 35 && !is_there {
+            is_there = true;
+            assert_eq!(room.sent().len(), 3);
+            room.is_empty.store(false, Ordering::Relaxed);
         }
         let states = states(told, "synth");
-        if ticks > 35 && matches!(states.last(), Some(State::Open(_))) {
-            let since = *back.get_or_insert(ticks);
-            if ticks > since + 10 {
+        if n > 35 && matches!(states.last(), Some(State::Open(_))) {
+            let since = *back.get_or_insert(n);
+            if n > since + 10 {
                 return Next::Ends;
             }
         }
@@ -535,6 +545,10 @@ fn a_note_ends_late_whose_end_was_lost() {
 /// ended long before gets nothing more, nor does one that began anew.
 #[test]
 fn a_note_ends_again_whose_end_may_be_lost() {
+    again_if_late(ends_again);
+}
+
+fn ends_again() {
     let text = "(MidiOut synth :device \"K3\")\n\
         (let [n (+ (prev n 0) 1)]\n\
           (when (= n 1) (do (send (NoteOn 60 1.0) -> synth) (send (NoteOn 62 1.0) -> synth) (send (NoteOn 64 1.0) -> synth)))\n\
@@ -543,16 +557,18 @@ fn a_note_ends_again_whose_end_may_be_lost() {
           (when (= n 59) (do (send (NoteOn 62 1.0) -> synth) (send (NoteOff 64) -> synth)))\n\
           n)";
     let room = Room::default();
-    let mut back = None;
+    let (mut is_away, mut back) = (false, None);
     room.performed(text, |ticks, told| {
-        if ticks == 60 {
+        // Soon after the last end has gone out, which it does once its tick is told.
+        if tick(told) >= 60 && !is_away {
+            is_away = true;
             room.is_empty.store(true, Ordering::Relaxed);
             *room.problem.lock().unwrap() = Some("pulled out".to_string());
         }
         let states = states(told, "synth");
         if matches!(states.last(), Some(State::Gone(_))) {
             room.is_empty.store(false, Ordering::Relaxed);
-        } else if ticks > 60 && states.len() > 1 {
+        } else if is_away && states.len() > 1 {
             let since = *back.get_or_insert(ticks);
             if ticks > since + 10 {
                 return Next::Ends;

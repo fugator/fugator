@@ -1116,7 +1116,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         self.on_the_device
             .set(self.on_the_device.get().saturating_add(steps.made.get()));
-        let parts = parts.into_iter().map(Data::computed).collect();
+        let parts = parts.into_iter().map(Data::computed_as_finite).collect();
         current.target.is_drawn(parts);
         Ok(OnADevice::IsDrawn)
     }

@@ -817,6 +817,32 @@ fn what_one_holds_goes_alone() {
     });
 }
 
+/// What the places say of a region hangs on nothing outside it: where someone first puts a node in it somewhere, they say
+/// the same wherever the region lies on the sheet.
+#[test]
+fn the_places_in_a_region_say_nothing_of_where_it_lies() {
+    let text =
+        "(let [a (f now) c (for-each [x a] (let [d (g x) e (h (k d) x)] e))] (output main c))";
+    let graph = of_text(text).expect("a text");
+    let [outside, inside] = ["a", "d"].map(|name| named(&graph, name));
+    let region = graph.nodes[inside].parent.expect("a region");
+    let after = |(x, y)| {
+        let (places, layout) = put(&graph, &Places::default(), outside, Point { x, y });
+        let (places, _) = put(&graph, &places, inside, Point { x: 40.0, y: 60.0 });
+        let lines = places.text();
+        let lines = lines.lines().filter(|line| line.contains(" > "));
+        let of_it: Vec<String> = lines.map(String::from).collect();
+        (layout.boxes[region], of_it)
+    };
+    let (first, places) = after((10.0, 10.0));
+    assert!(places.len() > 2, "{places:?}");
+    for by in [(-400.0, 0.0), (0.0, -300.0)] {
+        let (lies, others) = after(by);
+        assert!((lies.x - first.x).abs().max((lies.y - first.y).abs()) > 100.0);
+        assert_eq!(others, places, "{by:?}");
+    }
+}
+
 /// The text changes around nodes that someone has put somewhere: they stay, and so does everything of their region
 /// that lies on nothing new (ADR-0158 sentence 3).
 #[test]
@@ -1134,7 +1160,35 @@ fn the_same_text_gives_the_same() {
     });
 }
 
-/// What the picture holds stands in marks that close, and the page holds the text, character for character.
+/// Holds a page of the text against the graph: its script finds each node where it stands in the text, counted as a
+/// browser counts, in units of UTF-16, with its wires and what is said of it.
+fn finds_each_node(shown: &str, text: &str, graph: &Graph) {
+    let (_, places) = shown.split_once("id=\"places\">").expect("the places");
+    let (places, _) = places.split_once("</script>").expect("their end");
+    let places = Json::read(places).expect("JSON");
+    let places = places.items().expect("a list");
+    assert_eq!(places.len(), graph.nodes.len());
+    let units = |until: usize| text[..until].encode_utf16().count();
+    for (k, (place, node)) in places.iter().zip(&graph.nodes).enumerate() {
+        let at = |name| usize::try_from(place.get(name)?.int()?).ok();
+        let stands = [node.range.start, node.range.end].map(|byte| Some(units(byte)));
+        assert_eq!([at("from"), at("to")], stands, "{node:?} in\n{text}");
+        let wires = place.get("wires").and_then(Json::items).expect("a list");
+        let wires: Vec<i64> = wires.iter().filter_map(Json::int).collect();
+        for (number, wire) in graph.wires.iter().enumerate() {
+            let is_at_it =
+                matches!(wire.to, End::Input(node, _) if node == k) || wire.from == End::Output(k);
+            assert!(!is_at_it || wires.contains(&(number as i64)), "{text}");
+        }
+        let says = place.get("says").and_then(Json::text).expect("a text");
+        for line in graph.says(k) {
+            assert!(says.contains(&line), "{says} lacks {line} in\n{text}");
+        }
+    }
+}
+
+/// What the picture holds stands in marks that close, and the page holds the text, character for character, and where
+/// each node stands in it.
 #[test]
 fn the_page_holds_the_text_and_the_picture() {
     let plain = |text: &str| {
@@ -1166,7 +1220,14 @@ fn the_page_holds_the_text_and_the_picture() {
             .expect("the text");
         let (held, _) = held.split_once("</pre>").expect("its end");
         assert_eq!(plain(held), *text);
+        finds_each_node(&shown, text, graph);
     });
+    // The first of these characters is two units in a browser and four bytes here.
+    let text = "(f \"\u{1F3B5}\" (g \"\u{E4}\" 1))";
+    let graph = of_text(text).expect("a text");
+    assert!(graph.nodes.len() > 1);
+    let shown = page("a.fuga", text, &graph, &Layout::of(&graph));
+    finds_each_node(&shown, text, &graph);
     let graph = of_text("(f \"\u{FFFE}\u{FFFF}\u{1}\")").expect("a text");
     let picture = svg(&graph, &Layout::of(&graph));
     assert!(

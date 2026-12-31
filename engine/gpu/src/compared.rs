@@ -230,6 +230,10 @@ impl There for Both {
         self.gpu.beyond()
     }
 
+    fn are_known_as_finite(&self) -> bool {
+        self.gpu.are_known_as_finite()
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

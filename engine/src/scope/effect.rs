@@ -263,9 +263,17 @@ impl Walk<'_, '_> {
             return Goal::Told(sink);
         }
         match self.out.outside.of_main(name) {
-            Some(output) if island.is_none() && !is_in_an_operator => Goal::Main(output),
+            Some(output) if self.is_of_main(top) => Goal::Main(output),
             _ => Goal::None,
         }
+    }
+
+    /// Whether this form on the top level is an expression of `main`: what is written in another one `main` does not send
+    /// (PORT-34, LINE-41).
+    fn is_of_main(&self, top: usize) -> bool {
+        let hides_derive = self.definitions.hides_derive;
+        !module::is_a_definition(self.tree, top, hides_derive)
+            && !module::is_a_declaration(self.tree, top)
     }
 
     /// Whether a declaration of a kind that the language has is all that this name means, and that takes no message, such as

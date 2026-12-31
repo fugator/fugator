@@ -44,6 +44,12 @@ Ebenso, wo das Feld in einem Record steht, der selbst Feld des Elements ist:
 (count (pool Teilchen :capacity 4))
 ```
 
+Auch in einem Clip, den ein anderer trägt ([[SCORE-02]]); eine `Duration` ist zudem kein Texel-Typ:
+
+```fuga finding=E-GPU-08@1,E-TYP-09@1
+(count (pool (Clip (Clip Id)) :capacity 2))
+```
+
 Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Typ ([[COLL-15]], [[RASTER-90]]); das ist `E-TYP-09` ([[GPU-84]]):
 
 ```fuga finding=E-TYP-09@1
@@ -93,8 +99,8 @@ def id_on_the_gpu(facts):
 
 def field_typed(typ, wanted, t, met):
     """Has the record a field of this type, also in a record in a field?"""
-    if not isinstance(typ, Con) or typ.name in met or not any(record(typ, t) for record in RECORDS):
+    if not isinstance(typ, Con) or typ in met or not any(record(typ, t) for record in RECORDS):
         return False
     fields = [resolved(f) for parts in PARTS for f in parts(typ, t) or ()]
-    return wanted in fields or any(field_typed(f, wanted, t, (*met, typ.name)) for f in fields)
+    return wanted in fields or any(field_typed(f, wanted, t, (*met, typ)) for f in fields)
 ```

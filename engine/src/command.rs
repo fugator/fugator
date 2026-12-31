@@ -1504,6 +1504,11 @@ impl Host for Stage<'_, '_, '_, '_> {
         true
     }
 
+    fn waits_for_no_tick(&self) -> bool {
+        // While all others go on beside one, ticks can be left out.
+        self.performance.keeps_up
+    }
+
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
         self.hears_of_it();
         let Some((project, confirm, mut sources)) = self.coming.take() else {

@@ -385,8 +385,6 @@ pub(super) struct Types {
     /// The names of the fields that a record of rasters has.
     layers: Vec<Vec<String>>,
     places: Vec<Place>,
-    /// Those of them that a number got from what it met. With the model one that a trial left there comes first (#1097).
-    handed_to_a_number: HashSet<u32>,
     trail: Vec<Step>,
     /// The number of the last time that a `(GpuValue T)` met a `T`, among those that no step took back
     /// (GPU-79); and how often it happened.
@@ -423,7 +421,6 @@ impl Types {
             atoms: (0..).zip(FIRST).map(|(k, name)| (name, k)).collect(),
             layers: Vec::new(),
             places: Vec::new(),
-            handed_to_a_number: HashSet::new(),
             trail: Vec::new(),
             met: 0,
             times: 0,
@@ -719,12 +716,6 @@ impl Types {
 
     pub(super) fn fixed_by(&self, t: Type) -> Option<Place> {
         self.fixed_at(t).map(|by| self.places[by as usize])
-    }
-
-    /// Whether a number got the place that fixed this type from what it met.
-    pub(super) fn is_handed_to_a_number(&self, t: Type) -> bool {
-        self.fixed_at(t)
-            .is_some_and(|by| self.handed_to_a_number.contains(&by))
     }
 
     /// The same of a type that turns out to be another one, where what it knew from the start is only that it may be a
@@ -1403,12 +1394,7 @@ impl Types {
             return false;
         }
         self.bind(v, to);
-        if self.vars[v as usize].by.is_none()
-            && let Some(place) = by
-        {
-            if self.vars[v as usize].number {
-                self.handed_to_a_number.insert(place);
-            }
+        if self.vars[v as usize].by.is_none() && by.is_some() {
             self.vars[v as usize].by = by;
             self.step(Step::By(v, None));
         }

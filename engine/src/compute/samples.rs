@@ -309,8 +309,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// `now`, which is another time in each sample.
     pub(super) fn now_of_a_sample(&mut self) -> Result<Held, &'static str> {
-        let clock = self.walk.turn.clock;
-        let now = Data::ShowTime(vec![clock.time(self.walk.turn.k)]);
+        let clock = self.walk.now().turn.clock;
+        let now = Data::ShowTime(vec![clock.time(self.walk.now().turn.k)]);
         let (_, words) = words_of(&now).expect("it is a time");
         self.words_fed_by(&words, Feed::Now)
     }
@@ -352,13 +352,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
-        let cells = &self.walk.cells;
+        let cells = &self.walk.now().cells;
         let cell = state
             .instance
             .and_then(|of| cells.values.get(&(of, node)))
             .filter(|cell| cell.active.get(state.lane) == Some(&true));
         let instance = state.instance.unwrap_or_default();
-        if cell.is_some_and(|cell| self.walk.waits_for_parts((instance, node), &cell.data)) {
+        if cell.is_some_and(|cell| {
+            self.walk
+                .now()
+                .waits_for_parts((instance, node), &cell.data)
+        }) {
             return Err(NO_KERNEL);
         }
         let holds = Data::Bool(vec![cell.is_some()].into());
@@ -375,12 +379,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether a swap does not know yet that this read of events runs.
     pub(super) fn is_the_first_run(&self, read: usize) -> bool {
         let read = &self.walk.scoped.outside.reads[read];
-        !self.walk.turn.is_known_to_run(self.walk.scoped, read)
+        !self.walk.now().turn.is_known_to_run(self.walk.scoped, read)
     }
 
     /// Whether a sample that reads this source asks someone to open its file ([`Walk::content_of`]).
     pub(super) fn asks_for(&self, of: usize) -> bool {
-        self.walk.turn.content(self.walk.scoped, of).is_none()
+        self.walk.now().turn.content(self.walk.scoped, of).is_none()
     }
 
     /// What a port gives, if that is made of numbers alone: another message does not ask for another kernel then.
@@ -399,7 +403,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let round = std::mem::take(&mut self.round);
         let of = &self.walk.scoped.outside.reads[read];
-        let is_heard = self.walk.turn.is_heard(self.walk.scoped, of);
+        let is_heard = self.walk.now().turn.is_heard(self.walk.scoped, of);
         let mut part = 0;
         let held = self.fed_by_a_port(there, &mut || {
             part += 1;
@@ -458,7 +462,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     ) -> Result<Held, &'static str> {
         let (body, _) = at;
         let of = reads.of.expect("the checker saw the source");
-        let content = self.walk.turn.content(self.walk.scoped, of);
+        let content = self.walk.now().turn.content(self.walk.scoped, of);
         let fed = self.fed.as_mut().expect("it is one of a sample");
         fed.sources.insert(of);
         let args: Vec<Held> = reads.args.iter().map(|&k| self.given((body, k))).collect();
@@ -470,7 +474,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     // The walk computes a sample that reads one.
                     let is_quiet = match &events.what {
                         What::Same(data) => {
-                            matches!(&**data, Data::Events(of) if of[0].values.is_empty())
+                            matches!(&**data.read(), Data::Events(of) if of[0].values.is_empty())
                         }
                         _ => false,
                     };
@@ -511,10 +515,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.with(held, args[0].step)
             }
             Look::Ended if self.hang_on_a_sample(&args) => {
-                let held = match content.filter(|_| !self.walk.loops(of)) {
+                let held = match content.filter(|_| !self.walk.now().loops(of)) {
                     // It never is, or always (FILE-14, FILE-16).
                     None => {
-                        let is_over = self.walk.turn.content(self.walk.scoped, of).is_none();
+                        let is_over = self.walk.now().turn.content(self.walk.scoped, of).is_none();
                         Held::of_step(self.push(Step::Literal(Scalar::Bool(is_over)))?)
                     }
                     Some(content) => {
@@ -526,7 +530,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.with(held, args[0].step)
             }
             Look::Ended => {
-                let loops = self.walk.loops(of);
+                let loops = self.walk.now().loops(of);
                 self.computed_before(&args, &mut |_, args| {
                     let time = time_of(args[0], 0);
                     let is_over = |of: &Arc<Medium>| of.is_over(time, loops);
@@ -578,7 +582,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let of = &scoped.outside.outputs[output];
                 let fed = self.fed.as_mut().expect("it is one of a sample");
                 fed.reads.insert(*read);
-                of.owner != self.walk.turn.owner && self.walk.reads_now(*read).is_ok()
+                of.owner != self.walk.now().turn.owner && self.walk.now().reads_now(*read).is_ok()
             }
             Role::Moment(Moment::Now) => self.has_times_in_words(),
             Role::Moment(of) => *of != Moment::WallClock,
@@ -646,7 +650,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Err(NO_KERNEL);
         }
-        self.walk.turn.carries(goal)?;
         let held = self.given((body, value));
         let held = self.with_times_in_words(&held)?;
         if !held.can_be_given() {
@@ -2692,6 +2695,25 @@ mod tests {
             let with = at_once(&swapped, ticks);
             assert!(with + 3 * 256 > steady, "{list}: {with} of {steady}");
         }
+    }
+
+    /// A sample may need far more steps than one kernel on a device has.
+    #[test]
+    fn many_voices_are_computed_at_once() {
+        let voices = (0..120).map(|k| format!(" (voice {}.0)", 100 + k));
+        let voices: String = voices.collect();
+        let text = format!(
+            "(AudioOut boxen)
+             (defop saw [(hz Float)] -> Float
+               (let [phase (fract (+ (prev phase 0.0) (/ hz 48000.0)))] (- (* 2.0 phase) 1.0)))
+             (defop low [(x Float) (k Float)] -> Float (let [y (+ (prev y 0.0) (* k (- x (prev y 0.0))))] y))
+             (defop voice [(hz Float)] -> Float (low (low (+ (saw hz) (saw (* hz 1.01))) 0.1) 0.1))
+             (defisland klang :tick 48000 :block 256 (output boxen (* 0.01 (+{voices}))))
+             1.0"
+        );
+        let ticks = 4;
+        let many = at_once(&text, ticks);
+        assert!(many > ticks * 700, "{many}");
     }
 
     /// TIME-02: a sample computes with times, and reads a file at one that it computes (FILE-07).

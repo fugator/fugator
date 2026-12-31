@@ -58,7 +58,8 @@ def call_parts(node):
     rest = list(node.items[1:])
     if node.items[0].text in OPERATIONS and OPERATIONS[node.items[0].text][0] is None:
         return rest, {}
-    args = []
+    n = OPERATIONS[node.items[0].text][0] if node.items[0].text in OPERATIONS else 0      # there a keyword is a value (DEFOP-25)
+    args, rest = rest[:n], rest[n:]
     while rest and not is_keyword(rest[0]):
         args.append(rest.pop(0))
     words = rest[0::2]
@@ -963,6 +964,14 @@ Aus einer Liste kommt der Pool, den der Körper in sie bringt:
 (let [qs _
       y (if true qs (pool Int :capacity 2))]
   (for-each [p (for-each [i [1]] qs)] (range (count p))))
+```
+
+Bringt er einen Pool des Programms in sie, ist der Fehler sicher, auch neben einem Loch ([[FIND-18]]):
+
+```fuga finding=E-GPU-02@3 unfinished=1
+(let [qs _
+      y (pool Int :capacity 2)]
+  (for-each [p (for-each [i [1]] y)] (range (count p))))
 ```
 
 Ruft das Programm etwas auf, das erst in ein Loch kommt, weiß niemand, was der Aufruf gibt. Er bringt nicht den Pool, den er bekommt:

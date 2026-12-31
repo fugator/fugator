@@ -256,6 +256,17 @@ impl<'s, 'a> Program<'s, 'a> {
         way
     }
 
+    /// Where the names stand that a `let` binds to what this node gives, also through further names.
+    pub(crate) fn names_behind(&self, node: usize) -> Vec<usize> {
+        let mut names: Vec<usize> = (self.way_of(&[node]).into_iter())
+            .map(|(used, _)| used)
+            .filter(|&used| used != node)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     /// The calls of the function whose value stands at the first of these places.
     fn calls_on(&self, way: &[(usize, usize)]) -> impl Iterator<Item = usize> {
         way.iter().filter_map(|&(_, place)| {

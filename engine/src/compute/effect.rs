@@ -120,7 +120,7 @@ impl Walk<'_, '_, '_> {
             None => None,
         };
         let last = before.or_else(|| self.turn.post.went(output));
-        Ok(sent(value, last, start.as_ref(), &self.scoped.types))
+        sent(value, last, start.as_ref(), &self.scoped.types)
     }
 
     /// The place of the effect of this node in each lane.
@@ -286,7 +286,6 @@ impl Walk<'_, '_, '_> {
         active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        self.turn.carries(goal)?;
         let given = self.computed((instance, value));
         // A picture that stays where it is given is no message, and all who hold it share its texels.
         if !matches!((goal, &given.data), (Goal::Shown(_), Data::Raster(_))) {

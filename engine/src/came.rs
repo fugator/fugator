@@ -91,6 +91,10 @@ impl There for Channel {
         Beyond::Nothing
     }
 
+    fn are_known_as_finite(&self) -> bool {
+        true
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

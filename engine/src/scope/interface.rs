@@ -401,24 +401,22 @@ impl<'t, 'a> Walk<'t, 'a> {
             let mut reading = Reading::signature([parameter]);
             let types = params.iter().map(|&(_, of)| of).chain([result]);
             let types: Vec<usize> = types.collect();
-            // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has
-            // such a name, the model takes it for the parameter instead.
             let is_named_as = |node: usize| {
                 let is_a_head =
                     |call| self.tree.head(call).is_some() && self.tree.children(call)[0] == node;
                 self.leaf(node) == Some(parameter) && !self.tree.parent(node).is_some_and(is_a_head)
             };
-            if leaf::begins_with_a_capital(parameter)
-                && types
-                    .iter()
-                    .any(|&of| (of..self.tree.end(of)).any(is_named_as))
-            {
-                self.unstated(part::FAULT);
-            }
+            let mut nodes = types.iter().flat_map(|&of| of..self.tree.end(of));
+            let is_named = leaf::begins_with_a_capital(parameter) && nodes.any(is_named_as);
             let types = types
                 .into_iter()
                 .map(|of| self.declared(of, 0, &mut reading));
             let mut types: Vec<Declared> = types.collect();
+            // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has the
+            // name of one, the model takes it for the parameter instead.
+            if is_named && !reading.names_an_unknown() {
+                self.unstated(part::FAULT);
+            }
             self.read_types(&reading);
             // IFACE-18.
             let mut before = HashSet::new();

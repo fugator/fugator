@@ -129,7 +129,7 @@ fn has_a_merge(scoped: &Scoped) -> bool {
 
 /// Checks a program of which the engine lacks no part.
 pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
-    with_the_zone(tree, modules, scoped, |scoped| look(tree, modules, scoped))
+    with_the_zone(tree, modules, scoped, |scoped| look(tree, scoped))
 }
 
 /// Which nodes read the time zone of the computer, only their types say (TIME-23, TIME-43, TIME-44), and what may not
@@ -150,14 +150,14 @@ fn with_the_zone(
     (again, checked)
 }
 
-fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
+fn look(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let First {
         checked: mut first,
         counts,
         outputs,
         open,
     } = first(tree, scoped);
-    sources::add_findings(tree, modules, scoped, &mut first);
+    sources::add_findings(tree, scoped, &mut first);
     let merged = has_a_merge(scoped);
     let is_open = |k: &usize| open.as_ref().is_some_and(|open| open.contains(k));
     let is_untyped = |&k: &usize| {
@@ -332,7 +332,6 @@ impl Checker<'_, '_> {
         self.native_operators();
         self.over_rasters();
         self.what_may_fail();
-        self.without_a_binder();
         self.what_is_drawn();
         if cost {
             self.what_stands();
@@ -523,13 +522,12 @@ impl Checker<'_, '_> {
             _ => None,
         });
         let args: Vec<usize> = args.collect();
-        let filled = self.filled();
         let mut compared = HashMap::new();
         for id in args {
             let of = self.typ(id);
             if self.can_hold_one(of) {
                 let of = self.types.written_so_far(of).unwrap_or(Declared::Untyped);
-                let made_there = self.is_made_there(id, &filled);
+                let made_there = self.is_made_there(id);
                 compared.insert(id, Compared { of, made_there });
             }
         }
@@ -545,10 +543,8 @@ impl Checker<'_, '_> {
 
     /// Whether the text shows that this and all that lies in it is made in the same body on the GPU, if it
     /// computes there ([`Compared::made_there`]).
-    fn is_made_there(&mut self, compared: usize, filled: &HashSet<usize>) -> bool {
-        let is_there =
-            |checker: &Self, node| checker.places.is_there(node) || filled.contains(&node);
-        let is_in_a_body = is_there(self, compared);
+    fn is_made_there(&mut self, compared: usize) -> bool {
+        let is_in_a_body = self.places.is_there(compared);
         let (mut todo, mut met) = (vec![compared], BTreeSet::new());
         while let Some(node) = todo.pop() {
             if !met.insert(node) {
@@ -572,7 +568,7 @@ impl Checker<'_, '_> {
                         self.scoped.roles[expression],
                         Role::Param | Role::Arg | Role::Element | Role::Caught
                     );
-                    if is_given || is_in_a_body && !is_there(self, expression) {
+                    if is_given || is_in_a_body && !self.places.is_there(expression) {
                         return false;
                     }
                     todo.push(expression);
@@ -602,18 +598,6 @@ impl Checker<'_, '_> {
             }
         }
         true
-    }
-
-    /// What stands in a `fill` ([`Typed::filled`]).
-    fn filled(&self) -> HashSet<usize> {
-        let parts = self.scoped.roles.iter().filter_map(|role| match *role {
-            Role::Fill { size, value } => Some([size, value]),
-            _ => None,
-        });
-        let parts = parts.flatten();
-        parts
-            .flat_map(|part| part..self.scoped.ends[part])
-            .collect()
     }
 
     /// The types of what kernels can get from outside ([`Typed::outside`]).
@@ -715,9 +699,9 @@ impl Checker<'_, '_> {
             true => (self.held_types(), self.what_lies_there()),
             false => Default::default(),
         };
-        let variables = match self.scoped.versions {
-            true => self.variables_written(),
-            false => HashMap::new(),
+        let (variables, functions) = match self.scoped.versions {
+            true => (self.variables_written(), self.gives_functions()),
+            false => Default::default(),
         };
         let findings = self.findings();
         let types = &self.scoped.types;
@@ -759,7 +743,6 @@ impl Checker<'_, '_> {
                 on_the_gpu: self.values_on_the_gpu(),
                 gpu_values: self.gpu_values(),
                 compared: self.all_compared(),
-                filled: self.filled(),
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
                 stays,
@@ -768,6 +751,7 @@ impl Checker<'_, '_> {
             },
             elements: outputs.iter().map(element).collect(),
             held,
+            functions,
             lies_there,
             variables,
             zone_reads: std::mem::take(&mut self.zone_reads),

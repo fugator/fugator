@@ -302,10 +302,16 @@ impl Checker<'_, '_> {
             }
             None => ANY,
         };
-        match read.seen {
+        match read.seen || self.is_all_of_a_control(read) {
             true => self.events_of(value),
             false => value,
         }
+    }
+
+    /// Whether it is a `(control c :read :all)`. It gives events of what it gives else (PORT-41), as `(port show c :read
+    /// :all)` gives those of any type.
+    fn is_all_of_a_control(&self, read: &Read) -> bool {
+        read.events && read.output.is_some() && self.tree.head(read.node) == Some("control")
     }
 
     /// Whether a word stands behind `:read` that no reader knows (DATA-47).
@@ -320,8 +326,10 @@ impl Checker<'_, '_> {
         let read = &self.scoped.outside.reads[read];
         let is_to_come = read.no_word.is_some_and(|word| self.tree.is_blank(word));
         let output = read.output.map(|k| &self.scoped.outside.outputs[k]);
+        let is_all_of_a_control = self.is_all_of_a_control(read);
         let of = match output.map(|output| (output.owner, &output.declared)) {
-            Some((Owner::Show, _)) if !read.events => {
+            // `control` with `:read :all` gives events of what it gives else (PORT-41), `port` those of any type.
+            Some((Owner::Show, _)) if !read.events || is_all_of_a_control => {
                 match self.type_of_the_control(read.output.expect("it is there")) {
                     Some(of) => of,
                     None if is_to_come => return self.hole(read.node),

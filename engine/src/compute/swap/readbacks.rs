@@ -163,7 +163,7 @@ impl Swap<'_, '_> {
                 _ => unreachable!("a readback"),
             }
         });
-        match self.same_type(looked_at, pair.varied) {
+        match self.same_type(looked_at, pair.calls) {
             Ok(()) => Ok(true),
             Err(SHAPES) => Ok(false),
             Err(reason) => Err(reason),

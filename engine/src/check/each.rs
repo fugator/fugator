@@ -14,7 +14,9 @@ use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{self, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates};
+use crate::scope::{
+    self, Elsewhere, Given, Kinds, OfTypes, Role, Scoped, Shown, Small, Target, rates,
+};
 use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
@@ -621,25 +623,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// What gives a `for-each` its elements is a collection (COLL-61). At a `_`, which binds nothing, the model
-    /// does not look and fails in the tick.
-    pub(super) fn without_a_binder(&mut self) {
-        let all = self.scoped.roles.iter().filter_map(|role| match role {
-            Role::ForEach { pairs, .. } => Some(pairs),
-            _ => None,
-        });
-        let unbound = all
-            .flatten()
-            .filter(|(name, _)| !self.bound.contains_key(name));
-        let kinds: Vec<Option<Name>> = unbound
-            .map(|&(_, k)| self.types.name(self.typ(k)))
-            .collect();
-        let is_one = |of: &Name| matches!(of, Name::Any | Name::List | Name::Pool | Name::Events);
-        if !kinds.iter().flatten().all(is_one) {
-            self.leave_open(FAULT);
-        }
-    }
-
     /// The hints on what stands from tick to tick and what does not: a `:key` where the elements have no state and
     /// nothing stands for them (COLL-56), what is not small and runs in every tick (INCR-28), and what is not small where native
     /// code calls it for each element (INCR-31).
@@ -647,6 +630,7 @@ impl Checker<'_, '_> {
         let (tree, scoped) = (self.tree, self.scoped);
         let side_of_all_pools = self.side_of_all_pools();
         let playing = self.playing();
+        let (sides, given) = (self.sides_of_functions(), self.bodies_given());
         let lasts = |id: usize| scoped.state_of_elements[id] || playing.contains(&id);
         let is_on_the_gpu = |collection: usize| {
             let of = self.typ(collection);
@@ -670,15 +654,17 @@ impl Checker<'_, '_> {
             };
             self.of[node].is_some() && self.types.is_any(self.typ(node)) && !is_wrong
         };
-        let small = Small::new(
-            tree,
-            scoped,
-            &self.ways,
-            &self.meant,
-            &self.places.bodies,
-            &is_on_the_gpu,
-            &is_from_a_hole,
-        );
+        let is_a_list = |node: usize| {
+            self.of[node].is_some() && self.types.name(self.typ(node)) == Some(Name::List)
+        };
+        let types = OfTypes {
+            is_on_the_gpu: &is_on_the_gpu,
+            is_from_a_hole: &is_from_a_hole,
+            is_a_list: &is_a_list,
+            is_a_function: &|node| self.is_a_function(node),
+            given: &given,
+        };
+        let small = Small::new(tree, scoped, &self.ways, &self.meant, &sides, types);
         let (mut without, mut open) = (Vec::new(), Vec::new());
         let mut is_unstated = false;
         for (each, role) in scoped.roles.iter().enumerate() {

@@ -642,9 +642,10 @@ pub(crate) enum Generic {
 pub(crate) const SOME: usize = 0;
 pub(crate) const NONE: usize = 1;
 
-/// The number of the case `Ok` of a `Result`, and that of `Err`.
-pub(crate) const OK: usize = 0;
-pub(crate) const ERR: usize = 1;
+/// The number of the case `Ok` of a `Result`, and that of `Err`. They are those of an `Option`: who asks whether something is
+/// held, and what, need not ask which of the two it is.
+pub(crate) const OK: usize = SOME;
+pub(crate) const ERR: usize = NONE;
 
 /// An enum that is built in, of which only the cases are the same for every type in it (LIB-44, FAIL-27).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -782,21 +783,6 @@ impl Generic {
             | Generic::Contains => 2,
             Generic::UpdateWhere | Generic::Put | Generic::SetAt => 3,
         }
-    }
-
-    /// Whether it gives an `Option`: a case that it builds, or an element that may not be there.
-    pub(crate) fn gives_an_option(self) -> bool {
-        matches!(
-            self,
-            Generic::Some
-                | Generic::None
-                | Generic::First
-                | Generic::Last
-                | Generic::Find
-                | Generic::FindLast
-                | Generic::Get
-                | Generic::At(_)
-        )
     }
 
     /// Whether it is one over pairs or maps (`85-data`).

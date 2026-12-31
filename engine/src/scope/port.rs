@@ -313,14 +313,6 @@ impl<'a> Walk<'_, 'a> {
         (!is_lacking).then_some(declared)
     }
 
-    /// The type of a port that nobody reads: the checker does not look at it. None where it is none that the
-    /// engine knows.
-    pub(super) fn type_of_an_unread_port(&self, entry: &Entry) -> Option<Declared> {
-        let mut reading = Reading::default();
-        let declared = self.type_in(entry, &mut reading);
-        reading.is_understood().then_some(declared)
-    }
-
     fn type_in(&self, entry: &Entry, reading: &mut Reading<'a>) -> Declared {
         let of = match entry.events && self.definitions.types.contains_key("Events") {
             true => self.tree.children(entry.node)[1],

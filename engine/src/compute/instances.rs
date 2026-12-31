@@ -30,7 +30,6 @@ use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
 use crate::island::Lapse;
-use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
 
@@ -631,7 +630,7 @@ impl std::ops::Index<&usize> for Frames {
 }
 
 /// The types that the type variables of an operator stand for in a call of it (TYPE-18).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct Types {
     /// The first of the variables, which stand in a row.
     pub(super) first: usize,
@@ -781,8 +780,8 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Whether this computes on the GPU (GPU-05).
-    pub(super) fn is_on_the_gpu(&self, (instance, id): Key) -> bool {
-        self.frames[&instance].on_the_gpu || self.typed.filled.contains(&id)
+    pub(super) fn is_on_the_gpu(&self, (instance, _): Key) -> bool {
+        self.frames[&instance].on_the_gpu
     }
 
     /// What this calls computes on the GPU, and so does what that calls (GPU-05).
@@ -834,7 +833,7 @@ impl<'t> Walk<'t, '_, '_> {
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = cell {
-                column = self.shows((callee, param), column);
+                column = self.shows((callee, param), column)?;
                 self.write((callee, name), Arc::clone(&column));
             }
             let frame = self.frames.get_mut(&callee).expect("it computes");
@@ -1018,12 +1017,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Err(INSTANCES);
         }
         self.places += weight(nodes, lanes);
-        if deep > MOST_DEEP {
-            if self.typed.counted.is_unsaid() {
-                return Err(FAULT);
-            }
-            self.reaches_the_limit = true;
-        }
+        self.reaches_the_limit |= deep > MOST_DEEP;
         let is_called = of.name.is_none() && matches!(scoped.roles[base], Role::Defop(_));
         let is_function = of.name.is_some() || matches!(scoped.roles[base], Role::Fn { .. });
         let callee = if stateless {

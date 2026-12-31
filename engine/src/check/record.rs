@@ -92,7 +92,8 @@ impl<'t> Checker<'t, '_> {
     /// `(with r :field value …)` has the type of `r` (REC-09, REC-10).
     pub(super) fn with(&mut self, id: usize, record: usize) -> Type {
         let of = self.typ(record);
-        if self.types.is_open(of) && !self.types.is_number(of) {
+        let one = self.types.off_the_gpu(of);
+        if self.types.is_open(one) && !self.types.is_number(one) {
             self.soon(super::Later::With { of, node: id });
             return of;
         }

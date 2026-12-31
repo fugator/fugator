@@ -6,7 +6,7 @@
 mod device;
 
 use std::collections::BTreeSet;
-use std::ops::{ControlFlow, Range};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -1551,8 +1551,10 @@ struct Now {
     at: Vec<(u64, usize)>,
     /// How many came while a tick of an island was computing.
     beside: Vec<usize>,
-    /// Which islands have computed beside the others, one after another, and from which tick of `show` to which.
-    took: Vec<(String, Range<u64>)>,
+    /// Which islands have computed beside the others, one after another.
+    took: Vec<String>,
+    /// The last two numbers of what each tick has given that ends with two.
+    gave: Vec<[f64; 2]>,
     /// How often someone has stood still.
     stood: usize,
 }
@@ -1567,23 +1569,14 @@ impl Now {
             at: Vec::new(),
             beside: Vec::new(),
             took: Vec::new(),
+            gave: Vec::new(),
             stood: 0,
         }
     }
 
     /// How many ticks of this island have computed for long.
     fn long_ones(&self, island: &str) -> usize {
-        self.took.iter().filter(|of| of.0 == island).count()
-    }
-
-    /// In how many ticks of `show` ticks of this island have ended while this one of `main` computed.
-    fn ended_beside(&self, island: &str, picture: &Range<u64>) -> usize {
-        let ends = self.took.iter().filter(|of| of.0 == island);
-        let ends = ends.map(|of| of.1.end);
-        let ends: BTreeSet<u64> = ends
-            .filter(|end| (picture.start + 1..picture.end).contains(end))
-            .collect();
-        ends.len()
+        self.took.iter().filter(|of| *of == island).count()
     }
 }
 
@@ -1616,14 +1609,18 @@ impl Host for Now {
 
     fn took(&mut self, k: u64, line: &str) {
         let (who, _) = line.split_once(" :takes ").expect("it says how long");
-        let (now, _) = *self.at.last().expect("a tick of `show` has begun");
-        self.took.push((who.to_string(), k..now));
+        self.took.push(who.to_string());
         let begun = self.at.iter().rfind(|of| of.0 <= k).unwrap();
         self.beside.push(self.ticks - begun.1);
     }
 
-    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+    fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         self.ticks += 1;
+        if let Some(Value::List(of)) = &tick.value
+            && let [.., Value::Float(first), Value::Float(second)] = of[..]
+        {
+            self.gave.push([first, second].map(f64::from));
+        }
         ControlFlow::Continue(())
     }
 }
@@ -1642,22 +1639,22 @@ fn a_slow_island_holds_up_nobody() {
 /// LAG-10: also with two processors an island whose ticks go on beside the others does not wait for the picture.
 #[test]
 fn an_island_does_not_wait_for_a_picture_with_two_processors() {
-    let long = |count: usize| {
-        format!("(fold 0.0 (range {count}) (fn [a k] (+ (* a (random)) (sin (float k)))))")
-    };
-    let slow = format!(
-        "(defisland slow :tick 120 :out [(x Float :init 0.0)] (send {} -> x))",
-        long(2_000)
-    );
+    let long = something_for(Duration::from_millis(200));
     let text = format!(
-        "{slow}\n[{} (port slow x)]",
-        [long(240_000).as_str(); 4].join(" ")
+        "(defisland slow :tick 120 :out [(x Float :init 0.0) (at Float :init 0.0)]
+  (send (fold 0.0 (range 2000) (fn [a k] (+ (* a (random)) (sin (float k))))) -> x)
+  (send (seconds now) -> at))
+[{long} (port slow x) (seconds now) (port slow at)]"
     );
-    // Were its ticks to wait for a picture, they would all end after it.
+    // How long an island computes shows only where someone has noticed it, so each picture says when it begins and what it
+    // sees of the island. Were that to wait for the one before, it would be about as far behind as that takes.
     let mut now = Now::new(|now| {
-        let pictures = now.took.iter().filter(|of| of.0 == "main");
-        let beside = pictures.map(|of| now.ended_beside("slow", &of.1));
-        beside.filter(|&ends| ends > 2).count() > 1
+        let pictures = now.gave.windows(2).filter(|of| {
+            let [before, [begins, sees]] = [of[0], of[1]];
+            let took = begins - before[0];
+            took > 0.04 && begins - sees < took / 2.0
+        });
+        pictures.count() > 2
     });
     // However fast the computer is, all go on beside each other.
     let blocks = Blocks {
@@ -1667,7 +1664,7 @@ fn an_island_does_not_wait_for_a_picture_with_two_processors() {
     };
     let played = play_in_blocks(&Program::new(&text), blocks, &mut now);
     assert!(matches!(played, Outcome::Values { .. }), "{played:?}");
-    assert!(now.holds, "{} {:?}", now.ticks, now.took);
+    assert!(now.holds, "{} {:?}", now.ticks, now.gave);
 }
 
 /// A sum whose steps are computed one after the other.

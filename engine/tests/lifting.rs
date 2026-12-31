@@ -4,7 +4,11 @@
 
 use std::process::Command;
 
-use fugator::{Outcome, Program, Recording, Size, Tick, run};
+use fugator::{Outcome, Program, Recording, Size, Tick, run, run_on};
+
+#[path = "shared/device.rs"]
+mod device;
+use device::StepByStep;
 
 const TICKS: usize = 3;
 
@@ -17,6 +21,19 @@ fn answer(text: &str) -> Outcome {
         size: REFERENCE,
     };
     run(&program, &Recording::ticks(TICKS))
+}
+
+/// The same where a device computes the rasters.
+fn on_a_device(text: &str) -> Outcome {
+    let program = Program {
+        text,
+        size: REFERENCE,
+    };
+    run_on(
+        &program,
+        &Recording::ticks(TICKS),
+        &mut StepByStep::default(),
+    )
 }
 
 /// The value of each tick, as it is shown: 0.0 and -0.0 are two.
@@ -141,6 +158,56 @@ fn what_is_lifted_computes_texel_by_texel() {
                 "{over_rasters}"
             );
         }
+    }
+}
+
+/// RASTER-29 to RASTER-31: the elements of a `for-each` do not all come to a call of a `defop` over a
+/// raster at once, such as one that is new in this tick or one whose branch asks for it later. Each of
+/// them gets what a `generate` with that call gives it, and one of which an argument has no value has
+/// none.
+#[test]
+fn what_is_lifted_comes_to_some_elements_later() {
+    let elements = [
+        "[i (range t)] (+ s (bright s (float t)))",
+        "[i (range (mod t 3))] (+ s (bright m (float i)))",
+        "[i (range 3)] (let [x (bright s (float i))] (if (= i 0) x (+ 1.0 x)))",
+        "[i (range 3)] (let [x (bright s (float i))] (+ (if (= i 0) x s) x))",
+        "[i (range 3)] (let [n (float i) x (bright s n)] (+ (if (= i 1) x s) (if (= i 2) x m)))",
+        "[i (range 3)] (let [x (bright (bright s (float i)) 0.5)] (if (= i 0) x (+ m x)))",
+        "[i (range t)] (+ s (smooth (bright s (float t)) 0.02))",
+        "[i (range 2)] (for-each [j (range t)] (+ s (bright s (float (+ i (* j t))))))",
+        "[i (range 3)] (let [x (bright (if (= i 0) (+ s wide) s) (float i))] (if (= i 0) x (+ 1.0 x)))",
+        "[i (range 3)] (let [x (bright (if (= i 1) (+ s wide) s) (float i))] (if (= i 0) x (+ 1.0 x)))",
+        "[i (range t)] (+ s (bright (if (= i 1) (+ s wide) s) (float t)))",
+        "[i (range 3)] (let [x (both s (if (= i 1) wide s))] (if (= i 0) x (+ 1.0 x)))",
+        "[i (range 3)] (let [x (both wide (if (= i 1) s wide))] (if (= i 0) x (+ 1.0 x)))",
+        "[i (range t)] (both s (if (= i 1) wide m))",
+        "[i (range t)] (+ s (more (bright s (float i))))",
+        "[i (range 3)] (let [x (more large :by (float i))] (mean (if (= i 0) x (more x)) :else 0.0))",
+    ];
+    for of in elements {
+        let over = |bright: &str| {
+            format!(
+                "{bright}
+(let [t (+ (prev t 0) 1) s (generate (pixels 3 2) (fn [p] p.uv.x)) m (generate (pixels 3 2) (fn [p] (float t)))
+      wide (generate (pixels (if (> t 0) 4 3) 2) (fn [p] p.uv.y)) large (generate (pixels 40 30) (fn [p] (* 0.25 (float t))))]
+  (for-each {of}))"
+            )
+        };
+        let lifted = over(
+            "(defop bright [(x Float) (k Float)] -> Float (+ x k))
+(defop both [(x Float) (y Float)] -> Float (+ x (* 2.0 y)))
+(defop more [(x Float) :by (by Float :default 2.0)] -> Float (+ x by))",
+        );
+        let one_by_one = over(
+            "(defop bright [(x (Texture Float)) (k Float)] -> (Texture Float)
+  (generate (size-of x) (fn [p] (+ (texel x p.px) k))))
+(defop both [(x (Texture Float)) (y (Texture Float))] -> (Texture Float) (+ x (* 2.0 y)))
+(defop more [(x (Texture Float)) :by (by Float :default 2.0)] -> (Texture Float)
+  (generate (size-of x) (fn [p] (+ (texel x p.px) by))))",
+        );
+        assert_eq!(values(&lifted), values(&one_by_one), "{lifted}");
+        assert_eq!(on_a_device(&lifted), answer(&lifted), "{lifted}");
     }
 }
 

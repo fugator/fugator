@@ -141,7 +141,7 @@ pub use module::links;
 pub use op::Op;
 pub use zone::Clocks;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::iter;
 use std::ops::{ControlFlow, Range};
@@ -150,14 +150,13 @@ use std::sync::Arc;
 use block::Versions;
 use check::TypeAt;
 use civil::Setting;
-use column::Names;
 use healed::Said;
 use kernel::{Blocks, By};
 use lettering::Layout;
 use medium::Medium;
 use port::{Position, Post};
 use read::{Item, Tree, apart};
-use scope::Declared;
+use scope::OfAValue;
 use session::{Anew, Block, Version};
 use shelf::Shelf;
 use source::{Halt, Script};
@@ -709,8 +708,8 @@ fn run_by(
     // Beside other versions a line stands for what lay there before the first one.
     let happens = |version: &Version<'_>, script: &Script<'_>| {
         let last = block::last_module(version.text);
-        let happens = script.happens(version, None, |value, clock| {
-            value_beside(version, program.size, &value.up_to(last), None, clock)
+        let happens = script.happens(version, None, |value, of, clock| {
+            value_beside(version, program.size, &value.up_to(last), of, clock)
         });
         happens.map(|happens| (happens, script.computer.clone()))
     };
@@ -787,13 +786,12 @@ fn of_versions(
     let mut versions: Vec<Version<'_>> = Vec::new();
     // Why its script cannot be read, which matters only beside no error.
     let mut unread = None;
-    let mut names = Vec::new();
+    let are_many = texts.len() > 1;
     for ((k, read), program) in trees.iter().zip(&mut programs) {
         if let Some(before) = versions.last() {
             before.calls(read, program);
         }
-        let names = (texts.len() > 1).then_some(&mut names);
-        let version = version(given.with(texts[*k]), read, program, names);
+        let version = version(given.with(texts[*k]), read, program, are_many);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
         if *k == 0 {
             // Beside other versions a script stands only for what it says of the computer and of what was stored.
@@ -817,7 +815,7 @@ fn of_versions(
         let mut program = module::read(texts[*at], read, None)?;
         before.calls(read, &mut program);
         let program = read_again.keep(program);
-        let version = version(given.with(texts[*at]), read, program, Some(&mut names));
+        let version = version(given.with(texts[*at]), read, program, true);
         version.map_err(|of| of.reason)
     };
     for (pair, places) in versions.windows(2).zip(trees.windows(2)) {
@@ -935,7 +933,7 @@ fn errors_of(text: &str) -> Result<Option<HashSet<String>>, &'static str> {
         text,
         size: Size::Without,
     };
-    let version = version(Given::new(program), &tree, &written, None).map_err(|of| of.reason)?;
+    let version = version(Given::new(program), &tree, &written, false).map_err(|of| of.reason)?;
     let errors = version
         .checked
         .findings
@@ -1000,7 +998,7 @@ fn named_or_stops(program: &Program<'_>) -> Result<Named, Stopped> {
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
     let written = module::read(program.text, &tree, None)?;
-    let version = version(Given::new(*program), &tree, &written, None)?;
+    let version = version(Given::new(*program), &tree, &written, false)?;
     let places = scope::identity::of_random(&version.tree, &version.scoped);
     let lamp = version.scoped.leaves_a_lamp_open.then_some(part::HOLES);
     let nodes = version.tree.nodes();
@@ -1034,7 +1032,7 @@ fn findings_and_types<'o>(
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
     let written = module::read(text, &tree, None).ok()?;
-    let version = version(Given::new(Program { text, size }), &tree, &written, None).ok()?;
+    let version = version(Given::new(Program { text, size }), &tree, &written, false).ok()?;
     let (at, types) = wants(version.checked.findings);
     if !at.is_empty() {
         let (tree, scoped) = (&version.tree, &version.scoped);
@@ -1064,21 +1062,94 @@ fn checked<'a>(
     Ok((tree, scoped, checked))
 }
 
-/// A program resolved and checked, or the reason to stop. Where it is a version among others, `names`
-/// holds the names of the types of those before it, as values go from one to the next.
+/// The names of a program that can be repaired, by where they stand in what is written.
+fn names_to_repair(
+    written: &read::Tree<'_>,
+    tree: &read::Tree<'_>,
+    scoped: &scope::Scoped,
+    modules: &module::Modules,
+) -> healed::Names {
+    let names = module::declarations(written).into_iter();
+    let names = names.filter_map(|of| written.children(of).get(1).copied());
+    let unnamed: Vec<usize> = names
+        .filter(|&name| written.leaf(name) == Some("_"))
+        .collect();
+    if scoped.doubled.is_empty() && scoped.brought_twice.is_empty() && unnamed.is_empty() {
+        return healed::Names::default();
+    }
+    // What the rewrites wrote out stands no more where a name was given.
+    let places = written.nodes().iter().enumerate();
+    let places: HashMap<Range<usize>, usize> =
+        places.map(|(node, of)| (of.range(), node)).collect();
+    let there = |node: usize| places.get(&tree.nodes()[node].range()).copied();
+    let doubled = scoped.doubled.iter().map(|places_of| {
+        let of = places_of.iter().filter_map(|of| {
+            Some(healed::Named {
+                name: there(of.name)?,
+                form: of.form.and_then(there),
+            })
+        });
+        of.collect()
+    });
+    let mut brought: BTreeMap<(usize, String), Vec<HashMap<usize, String>>> = BTreeMap::new();
+    for &node in &scoped.brought_twice {
+        let (first, fields) = module::before_its_fields(tree.leaf(node).expect("a word"));
+        let of = (modules.in_the_block(tree, node), first.to_string());
+        let Some((others, node)) = modules.brought_twice.get(&of).zip(there(node)) else {
+            continue;
+        };
+        let names = brought.entry(of);
+        let names = names.or_insert_with(|| vec![HashMap::new(); others.len()]);
+        for (names, other) in names.iter_mut().zip(others) {
+            names.insert(node, format!("{other}{fields}"));
+        }
+    }
+    healed::Names {
+        doubled: doubled.collect(),
+        brought: brought.into_values().flatten().collect(),
+        words: match unnamed.is_empty() {
+            true => Vec::new(),
+            false => words_for_a_declaration(tree, scoped),
+        },
+        unnamed,
+    }
+}
+
+/// The words of the program that a declaration can have for a name so that a form means it by them, and one of the others.
+fn words_for_a_declaration(tree: &read::Tree<'_>, scoped: &scope::Scoped) -> Vec<String> {
+    let used = scoped.uses.iter().map(|of| of.node);
+    let of_values: HashSet<usize> = used
+        .chain(scoped.bindings.iter().map(|of| of.name))
+        .collect();
+    let (mut words, mut others) = (BTreeSet::new(), BTreeSet::new());
+    for node in 0..tree.size() {
+        let Some(word) = tree.leaf(node) else {
+            continue;
+        };
+        if matches!(leaf::kind(word), leaf::Kind::Name | leaf::Kind::FieldPath) {
+            let is_no_name = tree.headed_by(node).is_some() || of_values.contains(&node);
+            let of = if is_no_name { &mut others } else { &mut words };
+            of.insert(module::before_its_fields(word).0.to_string());
+        }
+    }
+    let other = others.into_iter().rfind(|word| !words.contains(word));
+    words.into_iter().chain(other).collect()
+}
+
+/// A program resolved and checked, or the reason to stop. It may be a version among others.
 fn version<'b>(
     given: Given<'b>,
     read: &read::Tree<'b>,
     program: &'b module::Written,
-    names: Option<&mut Vec<Arc<Names>>>,
+    are_many: bool,
 ) -> Result<Version<'b>, Stopped> {
     let text = given.program.text;
     let written = program.tree(read);
-    let are_many = names.is_some();
-    let (tree, mut scoped, mut found) =
+    let (tree, scoped, mut found) =
         looked_at(program.tree(read), &program.modules, given, are_many)?;
     let mut sure = Vec::new();
-    if found.unstated.is_none() && !scoped.doubled.is_empty() {
+    let repairs = names_to_repair(&written, &tree, &scoped, &program.modules);
+    if found.unstated.is_none() && !repairs.are_none() {
         let said = |tree: &read::Tree<'_>, found: &check::Checked| {
             let at = |&(reason, node): &(&'static str, usize)| {
                 let mut text = tree
@@ -1107,22 +1178,8 @@ fn version<'b>(
                 unstated: found.unstated,
             }
         };
-        // What the rewrites wrote out stands no more where a name was given.
-        let places = written.nodes().iter().enumerate();
-        let places: HashMap<Range<usize>, usize> =
-            places.map(|(node, of)| (of.range(), node)).collect();
-        let doubled = scoped.doubled.iter().map(|places_of| {
-            let of = places_of.iter().filter_map(|of| {
-                let there = |node: usize| places.get(&tree.nodes()[node].range()).copied();
-                Some(healed::Named {
-                    name: there(of.name)?,
-                    form: of.form.and_then(there),
-                })
-            });
-            of.collect()
-        });
-        let doubled: Vec<Vec<healed::Named>> = doubled.collect();
-        let healed = healed::healed(&written, &doubled, &said(&tree, &found), &mut |repaired| {
+        let told = said(&tree, &found);
+        let healed = repairs.healed(&written, &told, &mut |repaired| {
             let (tree, _, found) = looked_at(repaired, &program.modules, given, are_many)?;
             Ok(said(&tree, &found))
         });
@@ -1143,9 +1200,6 @@ fn version<'b>(
         }
     }
     let checked = found;
-    if let Some(names) = names {
-        scoped.name_as(names);
-    }
     match checked.unstated {
         Some(reason) => Err(Stopped {
             sure,
@@ -1388,7 +1442,7 @@ fn resolved<'a>(
         }
         // Once: a name whose uses want different numbers of arguments stays as it is (LIB-63).
         if !scoped.bare.is_empty() && !are_called {
-            let names = check::numbers_of_names(&tree, &scoped)?;
+            let names = check::numbers_of_names(&tree, &scoped);
             if names.values().any(|&count| count > read::MOST_PARAMETERS) {
                 return Err(LARGE_REWRITES);
             }
@@ -1414,13 +1468,16 @@ fn value_beside(
     version: &Version<'_>,
     size: Size,
     value: &source::Written<'_>,
-    of: Option<&Declared>,
+    of: Option<OfAValue>,
     clock: Option<&Setting>,
 ) -> Result<Value, &'static str> {
     let (value, by) = (value.text.as_ref(), value.by);
     // To read a large program again can take longer than a tick.
     let hides = (by.line == block::last_module(version.text)).then_some(&version.modules.hides);
-    let needs_a_definition = of.is_some_and(Declared::names_a_definition);
+    let needs_a_definition = match &of {
+        Some(OfAValue::Is(of) | OfAValue::Says(of)) => of.names_a_definition(),
+        None => false,
+    };
     let (text, forms, by) = match !needs_a_definition && is_the_same_anywhere(value, hides) {
         true => ("", 0, module::Readers::alone(0)),
         false => (version.text, version.tree.tops().len(), by),
@@ -1437,7 +1494,7 @@ fn value_beside(
     let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
     scoped.faces = version.scoped.faces.clone();
     // The same definitions have the same numbers beside the value.
-    scoped.of_a_value = of.cloned();
+    scoped.of_a_value = of;
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script. That nothing fixes the type of a `Result`
@@ -1452,7 +1509,9 @@ fn value_beside(
     if let Some(reason) = checked.unstated.or(checked.open) {
         return Err(reason);
     }
-    if scoped.binds_values {
+    // A name of a module that does not belong to the program is left as it is written.
+    let mut names = (node..tree.end(node)).filter_map(|part| tree.name(part));
+    if scoped.binds_values || names.any(module::is_prefixed) {
         return Err(source::NO_LINE);
     }
     let mut post = Post::new(&tree, &scoped, 0)?;

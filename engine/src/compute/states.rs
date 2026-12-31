@@ -18,7 +18,7 @@ use super::collections::{EXPRESSION, Loop};
 use super::instances::{Callee, Types};
 use super::lacking::Lacks;
 use super::lifted::like_lanes;
-use super::taken::{is_finite, settled};
+use super::taken::settled;
 use super::{Task, Walk, both};
 use crate::Value;
 use crate::column::{Column, Counts, Data, Mask, Piece};
@@ -367,11 +367,8 @@ impl<'t> Walk<'t, '_, '_> {
             self.cells.begin_anew(instance, inside, &both(&new, anew));
             for (leaf, data) in caught {
                 let column = Arc::new(Column::new(data, new.clone()));
+                let column = self.shows((instance, leaf), column)?;
                 if let Some(name) = self.scoped.cell_of(leaf) {
-                    // The cell of this name takes everything in the model, against FINITE-05.
-                    if self.is_guarded && !is_finite(&column.data, &column.active) {
-                        return Err(FAULT);
-                    }
                     self.write((instance, name), Arc::clone(&column));
                 }
                 let frame = self.frames.get_mut(&instance).expect("it computes");
@@ -650,11 +647,6 @@ impl<'t> Walk<'t, '_, '_> {
             data.bring_in(lanes)?;
         }
         let same = self.compare(|left| like_lanes(a, b, lanes, Counts::Value, left))?;
-        // To the model two pools are two states also where only what was in them before came in another order, against
-        // INCR-41.
-        if self.compare(|left| like_lanes(a, b, lanes, Counts::ValueAndPast, left))? != same {
-            return Err(FAULT);
-        }
         Ok(same.into())
     }
 
@@ -800,7 +792,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let mut holds = state.clone();
         if self.is_guarded
-            && let Some(data) = super::taken::taken(&state, || held.as_ref())
+            && let Some(data) = super::taken::taken(&state, || held.as_ref())?
         {
             // Its start value is computed only once, so nothing but the neutral value is left for a part that was never
             // finite (FINITE-28).

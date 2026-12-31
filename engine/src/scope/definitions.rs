@@ -153,7 +153,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     let mut types = parameters.iter().flatten().map(|parameter| parameter.of);
                     !types.any(is_unread)
                 });
-                // The model takes a `/` in the name of a type for a prefix of the sign, which is no name (#1097).
+                // The model takes a `/` in the name of a type for a prefix of the sign, which is no name (#1332).
                 let mut types = written.iter().flat_map(|sign| &sign.types);
                 if types.any(|of| of.contains('/')) {
                     self.unstated_at(node, part::FAULT);
@@ -204,30 +204,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 firsts.entry(name).or_insert(of.node);
             }
         }
-        firsts.retain(|name, _| self.definitions.holes.contains_key(name));
         let firsts = firsts.into_iter().map(|(name, of)| (name.to_string(), of));
         self.out.first_operators = firsts.collect();
-        if let Some(node) = self.shown_again() {
-            self.unstated_at(node, part::FAULT);
-        }
-    }
-
-    /// An interface with the name of one of the library, which it hides (MOD-30); but not for the model where an operator
-    /// with that name stands behind it.
-    fn shown_again(&self) -> Option<usize> {
-        let all = self.definitions.all.iter();
-        let tops = all.filter(|of| of.node == of.top);
-        let mut last: HashMap<&str, (&Definition, bool)> = HashMap::new();
-        for of in tops {
-            let name = module::written(self.leaf(of.name)?);
-            let is_one = matches!(of.sort, Sort::Interface);
-            let is_there = last.get(name).is_some_and(|(_, is_there)| *is_there);
-            last.insert(name, (of, is_one || is_there));
-        }
-        let shown = last.into_iter().filter(|(name, (of, is_there))| {
-            *is_there && matches!(of.sort, Sort::Operator) && module::is_of_the_library(name)
-        });
-        shown.map(|(_, (of, _))| of.node).min()
     }
 
     /// Whether a definition gives this name to a value or a call.
@@ -450,16 +428,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             && (self.names_one(Sort::Enum, name) || self.names_one(Sort::Interface, name))
     }
 
-    /// Whether a form that defines a record, or would, has this name.
-    pub(super) fn names_a_record(&self, name: &str) -> bool {
-        self.names_one(Sort::Record, name)
-    }
-
-    /// The same for an operator.
-    pub(super) fn names_an_operator(&self, name: &str) -> bool {
-        self.names_one(Sort::Operator, name)
-    }
-
     fn names_one(&self, sort: Sort, name: &str) -> bool {
         let mut all = self.definitions.all.iter();
         all.any(|of| of.sort == sort && self.leaf(of.name) == Some(name))
@@ -540,11 +508,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let unread = unread.into_iter().filter(|of| of.1);
         unread.map(|(name, _)| name).collect()
-    }
-
-    /// Whether the same names are like holes where these definitions are not met.
-    pub(super) fn has_the_holes_without(&self, unmet: &HashSet<usize>) -> bool {
-        self.names_like_holes(unmet).0 == self.definitions.holes
     }
 
     /// The findings on the names of definitions: each begins as its rule says (DEFOP-12, REC-13, IFACE-10),
@@ -668,16 +631,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn names_of_types(&mut self, types: &[TypeName<'a>]) {
         // For each name whether a type had it before, and the enums with a case that had it.
         let mut before: HashMap<&str, (bool, HashSet<&str>)> = HashMap::new();
-        let mut small: HashMap<&str, &str> = HashMap::new();
         for of in types {
             if !leaf::begins_with_a_capital(of.text) {
                 self.found("E-NAME-04", of.line);
-                // To the model such a case belongs to no module, and so those of two modules are one (#1097).
-                let is_one = of.case_of.is_some();
-                let other = is_one.then(|| small.insert(module::written(of.text), of.text));
-                if other.flatten().is_some_and(|other| other != of.text) {
-                    self.unstated_at(of.node, part::FAULT);
-                }
             }
             let (has_type, cases) = before.entry(of.text).or_default();
             let (of_one_sort, of_another) = match of.case_of {

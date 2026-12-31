@@ -2172,6 +2172,7 @@ def element_of(collection, node, t, out):
 
 KEYS = []                 # functions(type, typing) -> True where the type is a key, False where not, None where they do not know it (chapter 56)
 KEY_PARTS = []            # functions(type, typing) -> the types in a type of the library, for which a key waits, None for a type not theirs (chapter 73: Option)
+POOL_PARTS = []           # the same for a type that is no key: only a pool on the CPU waits for them (COLL-73; chapter 95: Clip)
 
 
 @typer('for-each')
@@ -2239,10 +2240,10 @@ def key(got, node, t):
     t.soon(check, lambda: known_within(got, t))
 
 
-def known_within(typ, t):
+def known_within(typ, t, within=KEY_PARTS):
     """Is the type known, and in an Option or a Result also what stands in it?"""
     whole = seen(typ, t)
-    return not isinstance(whole, Var) and all(known_within(part, t) for parts in KEY_PARTS for part in parts(whole, t) or ())
+    return not isinstance(whole, Var) and all(known_within(part, t, within) for parts in within for part in parts(whole, t) or ())
 
 
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
@@ -2268,7 +2269,7 @@ def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve
         return None
     if typ.name in kinds:
         return typ
-    for parts in PARTS + HOLDERS + KEY_PARTS:
+    for parts in PARTS + HOLDERS + KEY_PARTS + POOL_PARTS:
         for part in parts(typ, t) or ():
             found = unfixed(part, t, (*met, typ), kinds)
             if found is not None:
@@ -2288,7 +2289,7 @@ def no_texel(typ, t, also=(), met=()):
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met or typ == ANY or typ in TEXEL_TYPES or typ in also:
         return None
-    kinds = [parts(typ, t) for parts in PARTS + KEY_PARTS]
+    kinds = [parts(typ, t) for parts in PARTS + KEY_PARTS + POOL_PARTS]
     if not (any(record(typ, t) for record in RECORDS) or also is POOLED_TYPES and any(k is not None for k in kinds)):
         return typ
     return next((found for k in kinds for part in k or () for found in [no_texel(part, t, also, (*met, typ))] if found is not None), None)
@@ -2336,7 +2337,7 @@ def fixed_size(typ, node, on_gpu, t):
         part = unfit(whole, on_gpu)
         if part is not None and (on_gpu is not None or unfit(texel_view(whole, t), on_gpu) is not None):
             t.report('E-TYP-09', t.origin(node).line, f'dieser Pool trägt nur Werte fester Größe, nicht {show_type(part)}')
-    t.soon(check, lambda: known_within(typ, t))
+    t.soon(check, lambda: known_within(typ, t, KEY_PARTS if on_gpu else KEY_PARTS + POOL_PARTS))
 ```
 
 An der Stelle eines Typs steht ein Typ, den entschiedener Text nennt, ein Typ, den das Programm definiert, oder in der Signatur eines `defop` oder Interfaces eine Typvariable ([[TYPE-08]], [[TYPE-09]]); bei jedem anderen großgeschriebenen Namen hält das Modell an `library` an. Ein `defop` ist generisch: Jeder Gebrauch bekommt frische Typen für seine Typvariablen ([[ADR-0063]], Z4). Für den Lauf gibt das Kapitel jedem Ausdruck seinen Typ mit (`TYPED` in [[20-expressions]]): Ein Zahlliteral ohne Punkt, dessen Typ `Float` ist, ist dann ein `Float`.

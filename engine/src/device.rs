@@ -329,7 +329,7 @@ static KINDS: [Kind; 23] = [
         options: &[":device", ":size", ":fps", ":timeout"],
         needed: &[],
         known_by: &[":device"],
-        left_out: &[],
+        left_out: &[(":size", "[1920 1080]")],
         ports: Ports::Brings(&[values(PICTURE, Carries::Picture)]),
     },
     Kind {

@@ -193,6 +193,22 @@ const BODIES: &[(&str, u64)] = &[
            (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
         2,
     ),
+    // So do other states over it, and one behind another form.
+    (
+        "(let [d (delay c 0.05)]
+           (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
+        2,
+    ),
+    (
+        "(let [d (or-else (at (history c :depth 2) 1) c)]
+           (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
+        2,
+    ),
+    (
+        "(let [n (+ (prev n 0) 1) d (if (= (mod n 2) 0) (prev d c) c)]
+           (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel c.a p.px) (texel d.a p.px)))))",
+        2,
+    ),
     // It goes up while a kernel waits whose buffer the card fills with as many bytes as a channel of it has.
     (
         "(let [a (generate (pixels 200 160) (fn [p] p.uv.x)) all [a]

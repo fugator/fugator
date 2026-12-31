@@ -144,6 +144,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 ..
             } => 0,
             Role::Prev { .. } | Role::EveryWhen { .. } => 1,
+            // The bare name of a `pulse-every` ([`Walk::pulse_call`]).
+            Role::Apart(_) if self.tree.head(node) == Some("pulse-every") => 1,
             role => role.cells(),
         }
     }

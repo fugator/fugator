@@ -278,7 +278,7 @@ impl<'v> Origins<'v> {
     /// The arguments and the options of a call of a built-in form, if they are written so.
     fn parts(&self, node: usize) -> Option<Parts<'v>> {
         let tree: &'v Tree<'v> = self.side.tree;
-        let (args, options) = tree.options_apart(&tree.children(node)[1..])?;
+        let (args, options) = tree.parts_of_a_call(node)?;
         let option = |(word, value)| (tree.leaf(word).unwrap_or(""), value);
         Some((args, options.into_iter().map(option).collect()))
     }

@@ -21,14 +21,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::slice;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
-use crate::kernel::{Channel, Computed, Kind, Slice, There};
+use crate::kernel::{Beyond, Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
 pub(crate) use crate::mask::Mask;
@@ -107,6 +107,8 @@ pub(crate) struct Away {
     here: OnceLock<Data>,
     /// How often the CPU has asked the device for some of them alone, in all ticks.
     asked: AtomicUsize,
+    /// Whether it is known that every number is finite.
+    are_finite: AtomicBool,
 }
 
 /// So often the CPU asks a device for some texels of a raster alone, as each time costs a pass and often it waits; then it
@@ -120,11 +122,31 @@ impl Away {
             cases: None,
             here: OnceLock::new(),
             asked: AtomicUsize::new(0),
+            are_finite: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn there(&self) -> &Arc<dyn There> {
         &self.there
+    }
+
+    /// Whether every number is finite. The CPU waits for the device, unless that is known.
+    pub(crate) fn are_finite(&self) -> bool {
+        if self.are_known_as_finite() {
+            return true;
+        }
+        let are_finite = self.there.beyond() == Beyond::Nothing;
+        if are_finite {
+            self.are_finite.store(true, Relaxed);
+        }
+        are_finite
+    }
+
+    /// Whether that is known, or no other number is possible.
+    pub(crate) fn are_known_as_finite(&self) -> bool {
+        self.there.kind() != Kind::Float
+            || self.are_finite.load(Relaxed)
+            || self.there.are_known_as_finite()
     }
 
     /// The same as the numbers of the cases of this enum.
@@ -333,14 +355,10 @@ pub(crate) struct Pools {
 pub(crate) enum Counts {
     /// Every bit: the two zeros of a `Float` are two values.
     Bits,
-    /// The same, and how often the places were filled that the pools have lost with a swap.
-    BitsAndLost,
     /// The same as for the bits, and in which order the places were filled each time.
     BitsAndPast,
     /// What an equality compares: the two zeros are one.
     Value,
-    /// The same, and in which order the places were filled each time.
-    ValueAndPast,
 }
 
 /// A place of a pool.
@@ -1318,6 +1336,15 @@ impl Data {
         }
     }
 
+    /// The same where it is known that every number is finite.
+    pub(crate) fn computed_as_finite(texels: Computed) -> Data {
+        let texels = Data::computed(texels);
+        if let Data::Away(of) = &texels {
+            of.are_finite.store(true, Relaxed);
+        }
+        texels
+    }
+
     /// One value in each of so many lanes. The walk is as deep as the value goes, so what needs more room stands in a
     /// function of its own, and a loop takes the place of an iterator that collects, as in `value`.
     pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
@@ -1989,20 +2016,6 @@ impl Data {
         }
     }
 
-    /// Whether a pool in it, in whichever lane, has lost places with a swap that were filled.
-    pub(crate) fn has_lost_places(&self) -> bool {
-        match self.here() {
-            Data::Pool(of) => of.pasts.iter().any(|past| past.lost.is_some()),
-            Data::List(of) => of.of.has_lost_places(),
-            Data::Record(of) => of.fields.iter().any(Data::has_lost_places),
-            Data::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, parts)| parts);
-                parts.any(Data::has_lost_places)
-            }
-            _ => false,
-        }
-    }
-
     /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
     /// (INCR-10, STATE-06), or as [`Counts`] says otherwise. Two pools are the same where their places show the same and
     /// were filled as often, their elements came in the same order, and both have one `:overflow` (INCR-41). Two rasters
@@ -2122,7 +2135,7 @@ impl Data {
         match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
-                let is_a_value = matches!(what, Counts::Value | Counts::ValueAndPast);
+                let is_a_value = what == Counts::Value;
                 let is_same =
                     |&[k, l]: &[usize; 2]| bits(a[k]) == bits(b[l]) || is_a_value && a[k] == b[l];
                 return lanes.iter().map(is_same).collect();
@@ -2166,8 +2179,7 @@ impl Data {
                 let kinds = |[i, j]: [usize; 2]| a.kinds[i] == b.kinds[j];
                 let pasts = |[i, j]: [usize; 2]| match what {
                     Counts::Bits | Counts::Value => true,
-                    Counts::BitsAndLost => a.pasts[i].lost == b.pasts[j].lost,
-                    Counts::BitsAndPast | Counts::ValueAndPast => a.pasts[i] == b.pasts[j],
+                    Counts::BitsAndPast => a.pasts[i] == b.pasts[j],
                 };
                 let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
                 same = once(lanes, spans, |[i, j]| {
@@ -2751,6 +2763,35 @@ pub(crate) struct Known {
     pub(crate) has_never: OnceLock<bool>,
     /// The raster that stands for it as a start value (FINITE-15).
     pub(crate) start: OnceLock<Raster>,
+    /// What cells have taken of it without a question to the device that has it.
+    gave: Mutex<Given>,
+}
+
+/// Rasters by the place of their texels.
+#[derive(Debug, Default)]
+struct Given {
+    of: HashMap<usize, Identity>,
+    /// Once there are so many, those go that nobody holds any more.
+    room: usize,
+}
+
+impl Known {
+    /// Whether a cell that holds this one has taken it of the raster of which this is known.
+    pub(crate) fn gave(&self, held: &Raster) -> bool {
+        let gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        let given = gave.of.get(&held.place());
+        given.is_some_and(|of| of.has_the_texels_of(held))
+    }
+
+    /// A cell takes this one.
+    pub(crate) fn gives(&self, taken: &Raster) {
+        let mut gave = self.gave.lock().unwrap_or_else(PoisonError::into_inner);
+        if gave.of.len() >= gave.room {
+            gave.of.retain(|_, of| !of.is_gone());
+            gave.room = (2 * gave.of.len()).max(8);
+        }
+        gave.of.insert(taken.place(), taken.identity());
+    }
 }
 
 /// Which raster it is, whatever texels it has. It does not hold on to them.
@@ -2820,6 +2861,20 @@ impl Raster {
             fields: self.fields.clone(),
             other: self.other.as_ref().map(Arc::downgrade),
             laid: self.laid,
+        }
+    }
+
+    /// Where its texels lie, as long as someone holds them.
+    fn place(&self) -> usize {
+        Arc::as_ptr(&self.whole).addr()
+    }
+
+    /// One that has just been computed and has the same texels.
+    pub(crate) fn computed_again(&self) -> Raster {
+        Raster {
+            other: None,
+            laid: None,
+            ..self.clone()
         }
     }
 

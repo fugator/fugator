@@ -889,7 +889,8 @@ impl<'a> Walk<'_, 'a> {
                 let declared = match (is_used, fits[k]) {
                     (true, _) => Some(self.type_of_a_port(entry)),
                     (false, true) => self.type_of_an_idle_port(entry),
-                    (false, false) => self.type_of_an_unread_port(entry),
+                    // It has a finding, or is a lamp that nobody lights.
+                    (false, false) => None,
                 };
                 let Some(declared) = declared else {
                     continue;
@@ -966,8 +967,15 @@ impl<'a> Walk<'_, 'a> {
             let has_samples = has_blocks || island.is_some_and(|island| island.samples);
             if !(outputs.is_empty() && microphones.is_empty() && voices.is_empty()) {
                 let reached = paths.reached(body);
+                // An `:init` in its head belongs to the island, too, and not to whoever reads the port (FILE-21).
+                let heads = island.into_iter();
+                let heads = heads.flat_map(|of| of.inputs.iter().chain(&of.outputs));
+                let starts: Vec<usize> = heads.filter_map(|entry| entry.init).collect();
+                let in_a_start = (!starts.is_empty()).then(|| paths.reached(&starts));
+                let comes_to =
+                    |node: usize| reached[node] || in_a_start.as_ref().is_some_and(|of| of[node]);
                 let here = |&&node: &&usize| {
-                    reached[node]
+                    comes_to(node)
                         || island.is_some_and(|of| of.inputs.iter().any(|entry| entry.node == node))
                 };
                 for &node in microphones.iter().filter(here) {
@@ -980,7 +988,7 @@ impl<'a> Walk<'_, 'a> {
                 for &(node, sink) in outputs.iter().filter(|output| reached[output.0]) {
                     writers.entry(sink).or_default().push((unit, node));
                 }
-                for &voice in voices.iter().filter(|&&node| reached[node]) {
+                for &voice in voices.iter().filter(|&&node| comes_to(node)) {
                     let of = clocks.entry(voice).or_default();
                     of.whole |= !has_samples;
                     of.samples |= has_samples && !has_blocks;

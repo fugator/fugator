@@ -46,7 +46,7 @@ use crate::module::{Called, Readers};
 use crate::osc::Message;
 use crate::port::Load;
 use crate::read::apart;
-use crate::scope::Declared;
+use crate::scope::{Declared, OfAValue};
 use crate::session::{After, Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
@@ -591,7 +591,6 @@ pub fn play_in_blocks(program: &Program<'_>, blocks: Blocks, host: &mut dyn Host
 fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
     let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
-    let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
     let mut load = |text: String, after: After<'_, '_>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
@@ -624,7 +623,7 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
             program: Program { text, size },
             faces: Some(&faces),
         };
-        let version = crate::version(given, &read, program, Some(&mut names));
+        let version = crate::version(given, &read, program, true);
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
@@ -659,8 +658,8 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
             // How the computer keeps up nobody types (LAG-27).
             return Err(NO_LINE);
         }
-        let happens = script.happens(version, show.clock(), |value, clock| {
-            crate::value_beside(version, size, value, None, clock)
+        let happens = script.happens(version, show.clock(), |value, of, clock| {
+            crate::value_beside(version, size, value, of, clock)
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
@@ -819,7 +818,7 @@ impl Comes<'_> {
         let version = program
             .as_ref()
             .ok()
-            .and_then(|program| crate::version(given, &read, program, None).ok());
+            .and_then(|program| crate::version(given, &read, program, false).ok());
         if let Some(version) = &version {
             self.sources_of(version, hears);
         }
@@ -853,6 +852,7 @@ fn value_of(
             text: tree.nodes()[node].written().into(),
             by: Readers::alone(version.modules.in_the_block(tree, node)),
         };
+        let of = OfAValue::Is(of.clone());
         match crate::value_beside(version, size, &value, Some(of), clock) {
             Ok(value) if !finite::is_finite(&value) => Err(NO_ELSE),
             Err(NO_LINE) => Err(NO_ELSE),

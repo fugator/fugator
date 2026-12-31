@@ -637,8 +637,8 @@ fn the_last_module_reads_what_comes_in() {
             "\n;; ---\n(module entwurf)\n(defop vec2 [(x Float)] -> Float x)",
             5,
         ),
-        // What a module sees that no other uses is not known beside a `use` of one that is not there.
-        ("\n;; ---\n(module entwurf)\n(use haupt fehlt)", 2),
+        // Beside a module that is not there it sees the same (MOD-01, MOD-46).
+        ("\n;; ---\n(module entwurf)\n(use haupt fehlt)", 5),
     ] {
         let text = of(behind);
         let host = played(&text, 3, come.clone());
