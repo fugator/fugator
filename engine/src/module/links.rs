@@ -251,15 +251,28 @@ impl<'t, 'a> Links<'_, 't, 'a> {
     fn asked(&self, m: &Module<'a>, meanings: &Meanings<'_, 'a>, named: Vec<usize>) -> Vec<usize> {
         let tree = self.tree();
         let (mut chained, mut instead) = (Vec::new(), HashSet::<usize>::new());
+        let mut counted = Vec::new();
         for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
-            if let Some(&[head, first, stage, ..]) = tree.call_of(node)
-                && tree.leaf(head) == Some("|>")
-                && tree.head(stage).or(tree.leaf(stage)).is_some_and(is_asking)
+            let Some(&[head, first, ref rest @ ..]) = tree.call_of(node) else {
+                continue;
+            };
+            let head = tree.leaf(head);
+            if head.map(without_a_prefix) == Some("count") {
+                counted.push(first);
+            }
+            if let Some(&stage) = rest.first().filter(|_| head == Some("|>"))
+                && let Some(asks) = tree.head(stage).or(tree.leaf(stage))
             {
-                chained.push(first);
-                instead.extend(tree.children(stage).get(1));
+                if is_asking(asks) {
+                    chained.push(first);
+                    instead.extend(tree.children(stage).get(1));
+                } else if without_a_prefix(asks) == "count" {
+                    counted.push(first);
+                }
             }
         }
+        // It takes any list, and the pictures of a folder by its name (FILE-30).
+        counted.retain(|&node| meanings.means(node) == Meaning::Free);
         // `texture` and `audio` read what a form binds there (LINE-38).
         let is_bound = |node: &usize| {
             let head = tree.parent(*node).and_then(|form| tree.head(form));
@@ -271,6 +284,7 @@ impl<'t, 'a> Links<'_, 't, 'a> {
         named
             .chain(chained)
             .filter(|node| !is_bound(node))
+            .chain(counted)
             .collect()
     }
 

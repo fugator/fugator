@@ -45,11 +45,14 @@ fn becomes_beside(marked: &str, was: &str, to: &str, beside: &[Beside]) {
     let new = marked.replace(&format!("»{was}"), to);
     assert!(!new.contains('»') && !asked.is_empty(), "{marked}");
     // Nobody asks from the line of a script, which is a comment.
-    let is_code = |at: &&usize| {
-        let line = text[..**at].rsplit('\n').next();
+    let is_code = |text: &str, at: usize| {
+        let line = text[..at].rsplit('\n').next();
         !line.unwrap_or_default().starts_with(";;")
     };
-    for &at in asked.iter().filter(is_code) {
+    let (_, afterwards) = unmarked(&marked.replace(&format!("»{was}"), &format!("»{to}")));
+    let back = afterwards.into_iter().find(|&at| is_code(&new, at));
+    let back = back.expect("a place that is no comment");
+    for &at in asked.iter().filter(|&&at| is_code(&text, at)) {
         assert_eq!(
             places(&text, at).map(|of| of.len()),
             Some(asked.len()),
@@ -58,7 +61,7 @@ fn becomes_beside(marked: &str, was: &str, to: &str, beside: &[Beside]) {
         let there = everywhere(&text, at, to).unwrap_or_else(|why| panic!("{why}: {text}"));
         assert_eq!(written(&text, &there.splices), new);
         assert_eq!(there.beside, beside, "{marked}");
-        let back = everywhere(&new, there.splices[0].range.start, was).expect("the way back");
+        let back = everywhere(&new, back, was).expect("the way back");
         assert_eq!(written(&new, &back.splices), text);
         assert_eq!(back.beside, beside, "{marked}");
     }
@@ -423,6 +426,76 @@ fn the_lines_of_a_script_go_along() {
                 ;; @ 1 (Go M :cue »1)\n;; @ 1 h 1";
     becomes(cues, "1", "begin");
     becomes(&cues.replace('»', "").replace("M ", "»M "), "M", "Evening");
+}
+
+/// An output that a `Venue` holds is one of the declarations that a line names (LAG-28).
+#[test]
+fn a_line_names_an_output_of_a_venue() {
+    let wall = "(Venue Foyer (Output »wall :display 1) (Output other :display 2))\n(output »wall 1.0)\n;; @ 0 »wall :shows 144\n\
+                ;; @ 1 other :shows 60";
+    becomes(wall, "wall", "ceiling");
+    // A definition can have the same name. A line begins with the output, and a value calls the definition.
+    let definition = "(Venue Foyer (Output wall :display 1))\n(defop »wall [(x Float)] -> Float x)\n(Control h :default 0.0)\n\
+                      (output wall (»wall (control h)))\n;; @ 0 wall :shows 144\n;; @ 1 h (»wall 0.7)";
+    becomes(definition, "wall", "ceiling");
+    let output = definition
+        .replace("»", "")
+        .replace("Output wall", "Output »wall");
+    let output = output
+        .replace("(output wall", "(output »wall")
+        .replace("0 wall", "0 »wall");
+    becomes(&output, "wall", "ceiling");
+}
+
+/// A name with a prefix in a line is the one of the module that a `use` names with that (MOD-21, ADR-0186).
+#[test]
+fn a_line_names_what_another_module_gives() {
+    let program = "(use one :as o)\n(use two :as t)\n(Control h :default 0.0)\n(control h)\n;; @ 1 h (o/»three 1.0)\n\
+                   ;; @ 2 h (+ (t/four 1.0) (o/»three 2.0))\n;; ---\n(module one)\n\
+                   (defop »three [(x Float)] -> Float (* 3.0 x))\n;; ---\n(module two)\n\
+                   (defop four [(x Float)] -> Float (* 4.0 x))";
+    becomes(program, "three", "triple");
+    // Of two operators with one name the prefix says which.
+    let both = program.replace("four", "three");
+    becomes(&both, "three", "triple");
+    let of_two = both.replace('»', "");
+    let of_two = of_two.replace("t/three", "t/»three").replace(
+        "three [(x Float)] -> Float (* 4",
+        "»three [(x Float)] -> Float (* 4",
+    );
+    becomes(&of_two, "three", "triple");
+    let case = "(use kinds :as k)\n(Control c :default (k/Off))\n(control c)\n;; @ 1 c (k/»On)\n;; ---\n(module kinds)\n\
+                (defenum Lamp (Off) (»On))";
+    becomes(case, "On", "Bright");
+    // The library has the prefix, so the word is its own.
+    let of_the_library = "(use core :as c)\n(defop »half [(x Float)] -> Float (* 0.5 x))\n(Control h :default 0.0)\n\
+                          (+ (control h) (»half 1.0))\n;; @ 1 h (c/half 1.0)";
+    becomes(of_the_library, "half", "third");
+    // Each line is read in its own module, which nobody asks here.
+    let two = "(use one :as o)\n(use other)\n(Control h :default 0.0)\n(+ (control h) (g))\n;; @ 1 h (o/three 1.0)\n;; ---\n\
+               (module other)\n(use two :as o)\n(defop g [] -> Float (o/four 1.0))\n;; ---\n(module one)\n\
+               (defop »three [(x Float)] -> Float (* 3.0 x))\n;; ---\n(module two)\n\
+               (defop four [(x Float)] -> Float (* 4.0 x))";
+    refuses(two, "triple", Refusal::Read("three".into()));
+}
+
+/// FILE-30: `count` names a folder of pictures, and else a value.
+#[test]
+fn what_counts_the_pictures_of_a_folder_goes_along() {
+    for read in [
+        "(count »shots)",
+        "(|> »shots (count))",
+        "(|> »shots count (+ 1))",
+        "(let [n (count »shots)] (+ n (count (map (fn [shots] (* shots 2)) [1 2]))))",
+    ] {
+        let text = format!("(Images »shots :folder \"shots/\" :watch true)\n{read}");
+        becomes(&text, "shots", "views");
+    }
+    let bound = "(Images shots :folder \"shots/\" :watch true)\n(let [»own [1 2]] (+ (count »own) (count shots)))";
+    becomes(bound, "own", "list");
+    let there = "(use files2 :as f)\n(+ (count f/»shots) 1)\n;; ---\n(module files2)\n\
+                 (Images »shots :folder \"shots/\" :watch true)";
+    becomes(there, "shots", "views");
 }
 
 /// SWAP-39: what a `Moved` names it finds by its name.

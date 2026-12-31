@@ -235,7 +235,9 @@ stands in a declaration.
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
 already one takes that off, and lets go of it at another end, or where it goes in nowhere, so that a hole `_` stays;
-only the wire to the function that a call calls stays where it is.
+only the wire to the function that a call calls stays where it is. None comes from a step of a `sequence`, such as a
+`stay`: what it gives is read only in that `sequence`, under a name in a `let`. Nor does one go in where only a step can
+stand; a `wait-for` whose value a `match` takes makes room for one, and what it read stays as a node.
 Under the hand the wire is bright where it would go in. With Escape, and where one lets go outside of the graph, all
 stays as it was. Each such gesture changes the text at once and writes it into its file (`../README.md`, "A gesture in
 the text"), and the program goes on as when a file is saved. The graph shows it before that, also where the version

@@ -764,7 +764,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         checker.round();
         loop {
             for _ in 0..checker.cells.len() {
-                if checker.is_as_before() || checker.types.is_large() {
+                if checker.unsettled().is_none() || checker.types.is_large() {
                     break;
                 }
                 checker = checker.next_round(None);
@@ -773,6 +773,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 break;
             };
             checker = checker.next_round(Some(Rc::new(open)));
+        }
+        // Where two outputs read each other through two cells, a type can change with every round, and no number of them
+        // settles it.
+        if let Some(cell) = checker.unsettled().filter(|_| !checker.types.is_large()) {
+            checker.leave_open_at(cell, FAULT);
         }
         checker.look_for_missed_loops();
         if checker.listed.is_some() {
@@ -832,14 +837,15 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// Whether this round found the start values to be of the types it began with.
-    fn is_as_before(&mut self) -> bool {
-        let next: Vec<(usize, Type)> = self.next.iter().map(|(&k, &t)| (k, t)).collect();
-        next.len() == self.starts.len()
-            && next.into_iter().all(|(k, t)| {
-                let before = self.starts.get(&k).copied();
-                before.is_some_and(|before| self.types.are_same(before, t))
-            })
+    /// The first `prev` whose start value this round found to be of another type than it began with, if one is.
+    fn unsettled(&mut self) -> Option<usize> {
+        let mut next: Vec<(usize, Type)> = self.next.iter().map(|(&k, &t)| (k, t)).collect();
+        next.sort_unstable_by_key(|&(k, _)| k);
+        let mut found = next.into_iter().filter(|&(k, t)| {
+            let before = self.starts.get(&k).copied();
+            !before.is_some_and(|before| self.types.are_same(before, t))
+        });
+        found.next().map(|(k, _)| k)
     }
 
     fn round(&mut self) {

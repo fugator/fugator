@@ -228,6 +228,49 @@ impl<'t, 'a> Draft<'t, 'a> {
         node
     }
 
+    /// What gives the value of an expression to a reader that may stand in it. The name of a `let` is not seen within it
+    /// (LET-06), but there its last expression, which gives the value (LET-05), can have one.
+    pub(super) fn value_for(&self, mut node: usize, reader: Option<usize>) -> usize {
+        let stands_in = |form: usize| {
+            reader.is_some_and(|reader| form < reader && reader < self.tree.end(form))
+        };
+        let mut met = Vec::new();
+        loop {
+            node = match self.tree.children(node) {
+                [] => {
+                    let mut value = node;
+                    // One that stands for itself has no value.
+                    while let Some(next) = self.bound_to(value).filter(|of| !met.contains(of)) {
+                        met.push(next);
+                        value = next;
+                    }
+                    if !stands_in(value) {
+                        return node;
+                    }
+                    value
+                }
+                &[_, .., last]
+                    if stands_in(node)
+                        && matches!(self.meanings.form(node), Some("let" | "do"))
+                        && self.meanings.is_an_expression(last) =>
+                {
+                    last
+                }
+                _ => return node,
+            };
+        }
+    }
+
+    /// What a `let` binds to the name that stands there, if it is one.
+    fn bound_to(&self, node: usize) -> Option<usize> {
+        let is_a_name = self.tree.leaf(node).map(leaf::kind) == Some(Kind::Name);
+        let Meaning::Bound(binder) = self.meanings.means(node) else {
+            return None;
+        };
+        let (form, number) = self.binding_of(binder).filter(|_| is_a_name)?;
+        Some(self.pairs(form)[number].1)
+    }
+
     /// Whether a node is a stage of a chain that goes on behind it.
     pub(super) fn is_a_stage(&self, node: usize) -> bool {
         self.chain_of(node).is_some_and(|(_, number)| number > 1)
@@ -639,9 +682,14 @@ impl<'t, 'a> Draft<'t, 'a> {
     /// Whether an expression is a step of a `sequence`, which can stand nowhere else.
     pub(super) fn is_a_step(&self, node: usize) -> bool {
         let waits = self.meanings.form(node);
-        if let Some("wait" | "wait-for" | "stay" | "repeat" | "together") = waits {
-            return true;
-        }
+        matches!(
+            waits,
+            Some("wait" | "wait-for" | "stay" | "repeat" | "together")
+        ) || self.stands_among_steps(node)
+    }
+
+    /// Whether it is one of the steps of a form that has some.
+    pub(super) fn stands_among_steps(&self, node: usize) -> bool {
         let Some(around) = self.tree.around(node).filter(|&k| self.holds_steps(k)) else {
             return false;
         };

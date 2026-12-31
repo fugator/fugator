@@ -233,8 +233,10 @@ impl Draft<'_, '_> {
                 let (node, reader) = (self.expression(at).ok(), self.reader(to)?);
                 let wire = match node.filter(|&node| self.is_a_name(node)) {
                     // Also where it is all that another name stands for, which has a hole then.
-                    Some(name) => self.name_as_a_wire(name, reader)?,
-                    None => self.source(at, reader)?,
+                    Some(name) if self.value_for(name, reader) == name => {
+                        self.name_as_a_wire(name, reader)?
+                    }
+                    _ => self.source(at, reader)?,
                 };
                 self.put(&Input::At(at.clone()), vec![Piece::new("_")])?;
                 self.put(to, wire)
@@ -352,7 +354,7 @@ impl Draft<'_, '_> {
         let place = self.node(from)?;
         let node = match self.meanings.slot(place) {
             Slot::Binder => match self.binding_of(place) {
-                Some((form, number)) => self.pairs(form)[number].1,
+                Some((form, number)) => self.value_for(self.pairs(form)[number].1, to),
                 // A parameter, an element, a name in a pattern or one that takes a pair apart.
                 None => {
                     if let Some(to) = to
@@ -365,7 +367,7 @@ impl Draft<'_, '_> {
             },
             // What a `prev` looks back at is read here in this tick.
             Slot::Back if self.tree.leaf(place).map(leaf::kind) == Some(Kind::Name) => place,
-            _ => self.whole(self.expression(from)?),
+            _ => self.whole(self.value_for(self.expression(from)?, to)),
         };
         let bound = self.meanings.slot(node) == Slot::Bound;
         if !bound && self.is_a_name(node) {
@@ -373,6 +375,10 @@ impl Draft<'_, '_> {
         }
         if !bound && self.is_faded(node) && self.reads_weights(node) {
             return Err(Refusal::Fades);
+        }
+        // STEP-03: as a value it stands only where the `sequence` takes it, such as in a binding.
+        if self.gives_a_step(node) {
+            return Err(Refusal::Step);
         }
         let (name, key) = self.name(node, None, None)?;
         if let Some(to) = to
@@ -452,7 +458,7 @@ impl Draft<'_, '_> {
         None
     }
 
-    /// Writes pieces at an input. What was nested there stays as a node that nobody reads.
+    /// Writes pieces at an input. What was nested there stays as a node that nobody reads, but for a step.
     fn put(&mut self, input: &Input, pieces: Vec<Piece>) -> Result<(), Refusal> {
         let Some(node) = self.there(input)? else {
             return self.append(input, pieces);
@@ -474,7 +480,17 @@ impl Draft<'_, '_> {
                 return Err(Refusal::Name(text.to_string()));
             }
         }
-        if self.holds_a_node(node) || self.got_a_name(node) {
+        if self.stands_as_a_step(node) {
+            // What a wire brings is none.
+            return Err(Refusal::Step);
+        }
+        if self.gives_a_step(node) {
+            // That waits for what a `match` or a condition asks, and has a place only in the `sequence` (STEP-05): only what
+            // it reads stays.
+            let nested = self.tree.call_of(node).map(<[usize]>::to_vec);
+            self.leave(&nested.unwrap_or_default(), self.meanings.home(node))?;
+            self.cut(self.wire(node), pieces);
+        } else if self.holds_a_node(node) || self.got_a_name(node) {
             self.name(node, None, Some(pieces))?;
         } else {
             self.cut(self.wire(node), pieces);
@@ -794,7 +810,8 @@ impl Draft<'_, '_> {
         for &child in inputs {
             let is_its_own = self.meanings.form(child) == Some("fn")
                 || self.is_an_effect(self.whole(child))
-                || self.is_a_step(child);
+                || self.is_a_step(child)
+                || self.gives_a_step(child);
             let around = self.tree.around(child).and_then(|k| self.meanings.form(k));
             // A step that waits has a context of its own (STEP-37), and still one input.
             let is_an_input = self.meanings.slot(child) == Slot::Value
@@ -812,12 +829,22 @@ impl Draft<'_, '_> {
     }
 
     /// Whether a step of a `sequence` stands there, also in a branch or a body with steps (STEP-05).
-    pub(super) fn gives_a_step(&self, mut node: usize) -> bool {
+    pub(super) fn gives_a_step(&self, node: usize) -> bool {
+        self.is_where(node, |of| self.is_a_step(of))
+    }
+
+    /// Whether only a step can stand there: a value waits elsewhere, too, such as in a `match` (STEP-14).
+    fn stands_as_a_step(&self, node: usize) -> bool {
+        self.is_where(node, |of| self.stands_among_steps(of))
+    }
+
+    /// Whether such a step stands there, also in a branch or a body with steps (STEP-05).
+    fn is_where(&self, mut node: usize, such: impl Fn(usize) -> bool) -> bool {
         loop {
             if self.binding_of(node).is_some() {
                 return false;
             }
-            if self.is_a_step(node) {
+            if such(node) {
                 return true;
             }
             let Some(mut around) = self.tree.around(node) else {
