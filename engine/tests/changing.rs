@@ -790,12 +790,16 @@ fn a_version_that_comes_too_late_is_told_of() {
 /// SWAP-42: where the engine does not follow a hint yet, the version before plays on, and the line of that hint is told.
 #[test]
 fn a_version_stays_out_at_the_line_of_its_hint() {
-    let elements = |name: &str| {
-        format!("(for-each [x [1 2] :key x]\n  (let [{name} (+ (prev {name} 0) x)] {name}))")
+    let program = |island: &str| {
+        format!(
+            "(defisland {island} :tick 60 :out [(p Int :init 0)]\n  \
+             (let [n (+ (prev n 0) 1)] (send n -> p)))\n(port {island} p)"
+        )
     };
-    let hints = "(Moved [main zz] [main yy])\n(Moved [main for-each (key 1) n] [main for-each (key 1) m])\n";
-    let next = format!("{hints}{}", elements("m"));
-    let told = performed(&elements("n"), vec![version(&next, true)], Vec::new());
+    // What a hint for a whole island says, no rule tells.
+    let hints = "(Moved [main zz] [main yy])\n(Moved [uhr] [takt])\n";
+    let next = format!("{hints}{}", program("takt"));
+    let told = performed(&program("uhr"), vec![version(&next, true)], Vec::new());
     let [(_, Told::Kept { reason, .. })] = &told[..] else {
         panic!("{told:?}");
     };

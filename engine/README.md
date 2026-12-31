@@ -315,9 +315,10 @@ that is computed later is another, also where it has the same texels, but one th
 Where a pool in a cell changes from the CPU to the GPU or back without a swap, the engine stops as the model does
 (NR-247; `src/compute/sides.rs`). A `(Moved [old] [new])` in the new version tells a swap what a place of the old one is
 now (SWAP-35 to SWAP-52). That goes before all of this: what it names goes there with all that stands in it, also into
-an operator and out of it, in each element and in each instance, and what an input of such an operator held goes to the
-wire that it reads (SWAP-56); of several values the one that was computed last (SWAP-67). Two texts are the same where
-they differ only in names that a hint gives (SWAP-46), so an `every-when` does not run again for a new name. A hint that
+an operator and out of it, in each element or in the one with a key (SWAP-42), and in each instance, and what an input of
+such an operator held goes to the wire that it reads (SWAP-56); of several values the one that was computed last (SWAP-67). Two texts are the same where
+they differ only in names that a hint gives (SWAP-46), so an `every-when` does not run again for a new name; the body of
+an operator in which a hint names something for one of its calls only has another text in each of them. A hint that
 has no effect says so (`W-SWAP-01`), and one that the version before had already can go (`W-HINWEIS-28`). A `hold-when`
 and a `try` with `:hold` find their value again whatever others stand around them (SWAP-53).
 
@@ -710,10 +711,11 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   outside is one of the GPU still, which it does not compare (STATE-41);
 - `side of a pool beside a hole` (#1053): a number that is counted over a pool on the GPU, where a hole behind the `:domain`
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
-- `hint for a swap` (#1057): a swap with a `Moved` that names one element of a `for-each` by its key (SWAP-42), one that
-  names something for some calls of an operator only where an `every-when` calls this operator and nothing but the code of
-  the operator differs in its body (SWAP-46), or two that bring different values to one name which the same tick computed:
-  the one counts whose hint names this place itself, else the last one in the text (SWAP-72, #1122);
+- `hint for a swap` (#1122): two `Moved` that bring different values to one name which the same tick computed (SWAP-51,
+  SWAP-67); which of them counts SWAP-72 says, as the engine does not yet;
+- `hint out of an element` (#1244): a `Moved` that names something in one element of a `for-each` and leads out of it, as
+  from `[main for-each (key 2) m]` to `[main w]`, where in the new version a name in every element holds that value, too
+  (SWAP-36, SWAP-51);
 - `a line of a script on how long an island computes` (#1177): `;; @ 3 main :takes 0.02` (LAG-34);
 - `a line of a script on what was stored` (#1122): `;; @ 0 x :stored 0.5`, which says what a `Stored` read at the start
   (STORE-34);
@@ -730,7 +732,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
     content where the rules do not; where a name in the body of an operator is that of the operator, which the model takes
     for bound there, too (SWAP-08, SWAP-10, #1097); where the model loses the function on which it hangs whether the body of
     an `every-when` runs again, as behind a `Some`, or counts one that the body only holds (EVERY-20, EVERY-25; all #837;
-    `src/compute/swap/called.rs` follows them as the rules say); where, without `confirm`, fewer calls stand in a `fn`
+    `src/compute/swap/called.rs` follows them as the rules say); where such a body calls an operator more than once and a hint
+    names something in it for one of these calls only: the model compares the first call alone, so the engine stops where
+    only another one differs (SWAP-46, #1097); where, without `confirm`, fewer calls stand in a `fn`
     of an operator with a branch and an `(entered?)` (FN-02, SWAP-34, #940); and where, of two definitions alike that
     wander to other modules, one calls something else from then on, since the model lets the alphabet decide which of the
     two keeps its state, or where an operator now has the name that a method had before its interface wandered (SWAP-70,
@@ -821,7 +825,8 @@ cluster at Hangul in parts, at scripts such as those of India and at a joiner be
 ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its
 Rust and from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
-Three reasons have a name of their own here: `a program of several versions is only rehearsed`, where such a one is to
+Four reasons have a name of their own here: `hint for a swap`, at a `Keep`, a `Moved` for a whole island or one for a step
+of a sequence, where the model stops for `hints`; `a program of several versions is only rehearsed`, where such a one is to
 play; `type at a port`, where a value comes to a reader that expects another type, or where nobody knows which
 one the reader expects, and the model stops for `signatures` or `shapes`; and `a restart while the computer stands
 still`, which a script cannot say (LAG-27) and the model refuses as well.

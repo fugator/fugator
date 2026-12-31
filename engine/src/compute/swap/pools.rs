@@ -42,6 +42,9 @@ pub(super) struct Calls {
     /// The number of the calls around each, and its node.
     all: Vec<(usize, usize)>,
     numbers: HashMap<(usize, usize), usize>,
+    /// How many nodes the version has: an element of a `for-each` that a hint names by its key is among these calls, too,
+    /// and has the node of that and as many more as in [`super::super::keyed`].
+    pub(super) nodes: usize,
 }
 
 impl Default for Calls {
@@ -49,6 +52,7 @@ impl Default for Calls {
         Calls {
             all: vec![(NO_CALL, usize::MAX)],
             numbers: HashMap::new(),
+            nodes: usize::MAX,
         }
     }
 }
@@ -56,11 +60,32 @@ impl Default for Calls {
 impl Calls {
     /// The number of this call within these.
     pub(super) fn within(&mut self, around: usize, call: usize) -> usize {
-        let Calls { all, numbers } = self;
+        let Calls { all, numbers, .. } = self;
         *numbers.entry((around, call)).or_insert_with(|| {
             all.push((around, call));
             all.len() - 1
         })
+    }
+
+    /// The number of the element with this key of this `for-each` within these calls.
+    pub(super) fn within_an_element(&mut self, around: usize, node: usize, k: usize) -> usize {
+        self.within(around, node + (k + 1) * self.nodes)
+    }
+
+    /// The last step into these calls: its node, the number of the key where it is one into an element, and the number of
+    /// those around it.
+    pub(super) fn last(&self, calls: usize) -> Option<(usize, Option<usize>, usize)> {
+        let (around, place) = self.all[calls];
+        let k = (place / self.nodes).checked_sub(1);
+        (calls != NO_CALL).then_some((place % self.nodes, k, around))
+    }
+
+    /// The same calls without any elements among them.
+    pub(super) fn without_elements(&mut self, calls: usize) -> usize {
+        let calls = self.seen_from_outside(calls);
+        calls
+            .iter()
+            .fold(NO_CALL, |all, &call| self.within(all, call))
     }
 
     /// The nodes of these calls, the outermost first.
@@ -75,9 +100,13 @@ impl Calls {
     }
 
     /// The innermost of these calls, and the number of those around it.
-    pub(super) fn innermost(&self, calls: usize) -> Option<(usize, usize)> {
-        let (around, call) = self.all[calls];
-        (calls != NO_CALL).then_some((call, around))
+    pub(super) fn innermost(&self, mut calls: usize) -> Option<(usize, usize)> {
+        loop {
+            match self.last(calls)? {
+                (_, Some(_), around) => calls = around,
+                (call, None, around) => return Some((call, around)),
+            }
+        }
     }
 }
 

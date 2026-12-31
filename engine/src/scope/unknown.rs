@@ -244,7 +244,7 @@ impl Walk<'_, '_> {
         let part = part::of_head(name);
         // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
         // of one that nobody knows.
-        if !matches!(part, part::UNKNOWN | part::LIBRARY) {
+        if !matches!(part, part::UNKNOWN | part::LIBRARY | part::HINTS) {
             return self.is_lacking(node, part);
         }
         let is_a_form = KERN_FORMS.contains(&name)

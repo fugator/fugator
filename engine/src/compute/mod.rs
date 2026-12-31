@@ -96,6 +96,7 @@ mod identity;
 mod in_words;
 mod instances;
 mod kernel;
+mod keyed;
 mod lacking;
 mod lettering;
 mod library;

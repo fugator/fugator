@@ -19,6 +19,7 @@ use super::ahead::Open;
 use super::each::Arranged;
 use super::habit::Habit;
 use super::instances::{Frames, Lanes, TOP};
+use super::keyed::Alone;
 use super::meshes::Meshes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
@@ -29,6 +30,7 @@ use crate::Value;
 use crate::column::{Column, Data, Names};
 use crate::identity::Id;
 use crate::island::Lapse;
+use crate::moved::Key as Named;
 use crate::scope::{Reader, Role, Scoped};
 
 /// The number of an instance and a written place in the program.
@@ -131,6 +133,17 @@ pub(super) enum ElementKey {
 }
 
 impl ElementKey {
+    /// The key that a hint names; none where no element has such a one (SWAP-42).
+    pub(super) fn named(key: &Named) -> Option<ElementKey> {
+        match key {
+            Named::Text(text) => Some(ElementKey::String(text.as_str().into())),
+            Named::Number(number) => {
+                let whole = *number as i32;
+                (f64::from(whole) == *number).then_some(ElementKey::Int(whole))
+            }
+        }
+    }
+
     /// The key for someone outside of the engine; that of a place is its number and its generation.
     pub(super) fn value(&self) -> Value {
         let number = |n: usize| Value::Int(n as i32);
@@ -322,10 +335,8 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The cells in which a part may lie that was never finite there ([`super::taken`]).
     pub(super) partly: BTreeSet<Key>,
-    /// For a cell of whose lanes a tick has left out some that hold something: the tick that computed each last, counted
-    /// as [`Cells::ticks`] does (SWAP-67). It is 0 for one that computed all of them, before the first of these ticks,
-    /// and none where nothing is known of it. Of any other cell the same tick computed all lanes last.
-    pub(super) computed: BTreeMap<Key, Vec<Option<u64>>>,
+    /// Which tick computed each cell last (SWAP-67); only where another version may ask.
+    pub(super) computed: BTreeMap<Key, Computed>,
     /// The rasters in the cells whose size the last swap changed, as long as they are anywhere (SWAP-64).
     pub(super) unread: BTreeMap<Key, Vec<Unread>>,
     /// All cells in which it changed the size of one.
@@ -348,6 +359,38 @@ pub(crate) struct Cells {
     pub(super) literals: Vec<Option<Rc<Column>>>,
     /// The memory of the instances of the tick before.
     pub(super) frames: Frames,
+    /// Which elements have an instance of their own: only while a swap looks at them.
+    pub(super) alone: Option<Alone>,
+}
+
+/// Which tick computed the lanes of a cell last, counted as [`Cells::ticks`] does.
+#[derive(Clone, Debug)]
+pub(super) enum Computed {
+    /// One tick all that hold something.
+    All(u64),
+    /// Each lane its own; none where nothing is known of it.
+    Each(Vec<Option<u64>>),
+}
+
+impl Computed {
+    pub(super) fn of(&self, lane: usize) -> Option<u64> {
+        match self {
+            Computed::All(tick) => Some(*tick),
+            Computed::Each(ticks) => *ticks.get(lane)?,
+        }
+    }
+
+    /// The same as a list of so many lanes at least.
+    pub(super) fn each(&mut self, lanes: usize) -> &mut Vec<Option<u64>> {
+        if let &mut Computed::All(tick) = self {
+            *self = Computed::Each(vec![Some(tick); lanes]);
+        }
+        let Computed::Each(ticks) = self else {
+            unreachable!("it was made one")
+        };
+        ticks.resize(ticks.len().max(lanes), None);
+        ticks
+    }
 }
 
 /// Whether a context was entered since the body of an `every-when` ran in it, if it did (ENTER-08).
@@ -420,14 +463,14 @@ impl Cells {
     /// The calls and the `for-each` that have an instance in this one, each with its number.
     pub(super) fn calls(&self, instance: usize) -> impl Iterator<Item = (usize, usize)> {
         let calls = self.ways.range((instance, 0)..=(instance, usize::MAX));
-        calls.map(|(&(_, call), &callee)| (call, callee))
+        calls.map(|(&(_, call), &callee)| (self.node_of(call), callee))
     }
 
     /// Of each instance the one around it, and the call or the `for-each` there that leads to it.
     pub(super) fn around(&self) -> HashMap<usize, Way> {
         self.ways
             .iter()
-            .map(|(&way, &callee)| (callee, way))
+            .map(|(&(instance, call), &callee)| (callee, (instance, self.node_of(call))))
             .collect()
     }
 
@@ -473,11 +516,12 @@ impl Cells {
         let is_one = active.len() >= held.len() && !active.contains(&false);
         let mut lanes = held.iter().enumerate();
         if is_one || lanes.all(|(lane, &held)| !held || active.get(lane) == Some(&true)) {
-            self.computed.remove(&at);
+            self.computed.insert(at, Computed::All(now));
             return;
         }
-        let last = self.computed.entry(at).or_default();
-        last.resize(last.len().max(active.len()), Some(0));
+        let last = self.computed.entry(at);
+        let last = last.or_insert_with(|| Computed::Each(Vec::new()));
+        let last = last.each(active.len().max(held.len()));
         for (last, _) in last.iter_mut().zip(active).filter(|(_, active)| **active) {
             *last = Some(now);
         }
@@ -641,26 +685,20 @@ impl Cells {
             }
             return;
         }
-        // What is no tick of its own says nothing beside a lane of another cell.
-        let known = |of: Option<&Vec<Option<u64>>>, lane: usize| {
-            let tick = of.and_then(|of| *of.get(lane)?);
-            tick.filter(|&tick| tick > 0)
-        };
         let mine = self.computed.get(&at);
         let many = lanes.len().max(self.values[&at].active.len());
         let joined = (0..many).map(|lane| match lanes.get(lane) {
-            Some(true) => known(theirs, lane),
-            _ => known(mine, lane),
+            Some(true) => theirs?.of(lane),
+            _ => mine?.of(lane),
         });
-        let joined = joined.collect();
+        let joined = Computed::Each(joined.collect());
         self.computed.insert(at, joined);
     }
 
     /// The node of this instance in which the place lies: that of the place, or the call that leads there.
     pub(super) fn node_in(&self, instance: usize, mut place: Key) -> Option<usize> {
         while place.0 != instance {
-            let (&way, _) = self.ways.iter().find(|&(_, &callee)| callee == place.0)?;
-            place = way;
+            place = self.way_to(place.0)?;
         }
         Some(place.1)
     }
@@ -674,7 +712,8 @@ impl Cells {
     /// The way that leads to this instance; none to the top level.
     pub(super) fn way_to(&self, instance: usize) -> Option<Way> {
         let mut ways = self.ways.iter();
-        ways.find_map(|(&way, &callee)| (callee == instance).then_some(way))
+        let way = ways.find_map(|(&way, &callee)| (callee == instance).then_some(way));
+        way.map(|(around, call)| (around, self.node_of(call)))
     }
 
     /// The number of the instance at the end of this way, if it has one.
@@ -755,12 +794,17 @@ impl Cells {
         }
         let mut inside = vec![(instance, range, lanes.to_vec(), end)];
         while let Some((instance, range, lanes, end)) = inside.pop() {
-            let calls = self
-                .ways
-                .range((instance, range.start)..(instance, range.end));
+            let places = self.places_in(range.clone()).into_iter();
+            let calls =
+                places.flat_map(|of| self.ways.range((instance, of.start)..(instance, of.end)));
             for (_, &callee) in calls {
+                let alone = self.alone.as_mut();
+                let alone = alone.and_then(|of| of.end_in(callee, &lanes));
                 let (there, end) = match self.elements.get_mut(&callee) {
-                    None => (lanes.clone(), end),
+                    None => match alone {
+                        Some(alone) => (alone, true),
+                        None => (lanes.clone(), end),
+                    },
                     // All the elements that these lanes have (EACH-15).
                     Some(elements) => {
                         self.arranged.remove(&callee);
@@ -1047,11 +1091,17 @@ impl Cells {
             let range = (instance, 0)..=(instance, usize::MAX);
             let calls = self.ways.range(range.clone()).map(|(_, &callee)| callee);
             inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
+            if let Some(there) = self.lanes_alone(instance) {
+                take(there, from);
+                take(self.came.entry(instance).or_default(), from);
+            }
             for (_, column) in self.values.range_mut(range.clone()) {
                 *column = column.over(from).into();
             }
             for (_, computed) in self.computed.range_mut(range.clone()) {
-                take(computed, from);
+                if let Computed::Each(computed) = computed {
+                    take(computed, from);
+                }
             }
             for (_, held) in self.readbacks.range_mut(range.clone()) {
                 held.take_lanes(from);
@@ -1149,7 +1199,7 @@ impl Cells {
 
     /// Gives this instance of a `for-each` and all that is called from there this many lanes; the
     /// new ones have no state.
-    fn grow(&mut self, instance: usize, lanes: usize) {
+    pub(super) fn grow(&mut self, instance: usize, lanes: usize) {
         let mut inside = vec![instance];
         while let Some(instance) = inside.pop() {
             let range = (instance, 0)..=(instance, usize::MAX);

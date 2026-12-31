@@ -1,6 +1,7 @@
 fault of the model #796
 what a compared value holds #694
-hint for a swap #1057
+hint for a swap #1122
+hint out of an element #1244
 side of a pool beside a hole #1053
 a line of a script on how long an island computes #1177
 a line of a script on what was stored #1122
