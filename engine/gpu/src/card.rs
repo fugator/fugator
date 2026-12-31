@@ -2,7 +2,7 @@
 //! CPU needs them.
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -13,6 +13,7 @@ use fugator::Texels;
 use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed, narrowed, widened_in};
 use wgpu::BufferUsages;
 
+use crate::bound::{Bound, For, Wish};
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
 use crate::lately::Lately;
@@ -34,6 +35,7 @@ pub(crate) struct Card {
     made: Mutex<Made>,
     waiting: Mutex<Waiting>,
     standing: Mutex<Standing>,
+    bound: Mutex<Bound>,
     stamps: Mutex<Stamps>,
     /// Shaders that would save a pass, had someone compiled them ([`Card::is_ready`]).
     asked: Mutex<Vec<Shader>>,
@@ -171,11 +173,25 @@ pub struct Travelled {
 /// The buffers that nobody has now, the one that is free the longest first.
 #[derive(Default)]
 struct Free {
-    /// Each with how many times work had gone to the device when it became free.
-    buffers: VecDeque<(u64, wgpu::Buffer)>,
+    /// Each with how many were free before it, and these numbers of those that each user had.
+    buffers: BTreeMap<u64, Idle>,
+    of: HashMap<For, VecDeque<u64>>,
+    before: u64,
+    /// How many were made so far.
+    made: u64,
     /// How many bytes these have, and how many those that someone has.
     bytes: u64,
     lent: u64,
+}
+
+/// A buffer that nobody has now.
+struct Idle {
+    buffer: wgpu::Buffer,
+    number: u64,
+    /// Who had it.
+    user: For,
+    /// How many times work had gone to the device when it became free.
+    since: u64,
 }
 
 /// A buffer that is free again once nobody has this any more.
@@ -184,6 +200,10 @@ pub(crate) struct Lent {
     /// The card has some itself, for work that waits.
     card: Weak<Card>,
     buffer: wgpu::Buffer,
+    /// How many of its card were made before it.
+    pub(crate) number: u64,
+    /// Who has it.
+    user: For,
 }
 
 impl Drop for Lent {
@@ -195,8 +215,12 @@ impl Drop for Lent {
         let since = counts.handed_over;
         let free = &mut counts.free;
         free.lent -= self.buffer.size();
-        free.bytes += self.buffer.size();
-        free.buffers.push_back((since, self.buffer.clone()));
+        free.puts(Idle {
+            buffer: self.buffer.clone(),
+            number: self.number,
+            user: self.user,
+            since,
+        });
     }
 }
 
@@ -262,6 +286,7 @@ impl Card {
             standing: Mutex::default(),
             stamps: Mutex::default(),
             asked: Mutex::default(),
+            bound: Mutex::default(),
             light: Mutex::default(),
             waits: AtomicBool::new(false),
         })
@@ -455,6 +480,7 @@ impl Card {
     pub(crate) fn end_a_tick(self: &Arc<Card>) -> Result<(), String> {
         self.begins_with_what_stays();
         self.made().pipelines.end_a_tick();
+        self.bound().end_a_tick();
         self.catch_up()?;
         let old = {
             let mut standing = self.standing();
@@ -466,7 +492,7 @@ impl Card {
         let kept = self.standing().kept();
         if is_less {
             let gone = self.counts().free.too_many(0, kept);
-            drop(gone);
+            self.is_gone(gone);
         }
         if kept == 0 || !self.has_grown(0) {
             return Ok(());
@@ -641,22 +667,34 @@ impl Card {
     /// A buffer of at least so many bytes, with whatever its last user left there; or why there is none. Only work of the
     /// device may write into it: that comes behind all that waits, which may still use it.
     pub(crate) fn lend(self: &Arc<Card>, usage: BufferUsages, bytes: u64) -> Result<Lent, Error> {
-        self.lend_one(usage, bytes, |_, _| true)
+        self.lend_for(Wish::default(), usage, bytes)
+    }
+
+    /// The same for this user, which gets one again that it had.
+    pub(crate) fn lend_for(
+        self: &Arc<Card>,
+        wish: Wish,
+        usage: BufferUsages,
+        bytes: u64,
+    ) -> Result<Lent, Error> {
+        self.lend_one(wish, usage, bytes, |_, _| true)
     }
 
     /// The same for one that the queue fills. It does so before the work that waits begins, so that must not use it.
     pub(crate) fn lend_to_fill(
         self: &Arc<Card>,
+        wish: Wish,
         usage: BufferUsages,
         bytes: u64,
     ) -> Result<Lent, Error> {
         let none_waits = self.waiting().work.is_none();
-        self.lend_one(usage, bytes, |since, now| none_waits || since < now)
+        self.lend_one(wish, usage, bytes, |since, now| none_waits || since < now)
     }
 
     /// One that has become free at a time that will do: given how many times work had gone there then, and now.
     fn lend_one(
         self: &Arc<Card>,
+        wish: Wish,
         usage: BufferUsages,
         bytes: u64,
         will_do: impl Fn(u64, u64) -> bool,
@@ -669,31 +707,43 @@ impl Card {
         let (known, gone) = {
             let mut counts = self.counts();
             let now = counts.handed_over;
-            let fits = |(since, of): &(u64, wgpu::Buffer)| {
-                of.usage() == usage && of.size() == size && will_do(*since, now)
+            let fits = |of: &Idle| {
+                let Idle { buffer, since, .. } = of;
+                buffer.usage() == usage && buffer.size() == size && will_do(*since, now)
             };
             let free = &mut counts.free;
-            // The last one that was used is the first one again.
-            let place = free.buffers.iter().rposition(fits);
-            let known = place.and_then(|place| free.buffers.remove(place));
-            let known = known.map(|(_, buffer)| buffer);
-            free.bytes -= known.as_ref().map_or(0, wgpu::Buffer::size);
+            let known = free.takes(wish, fits);
             let gone = match known {
-                Some(_) => VecDeque::new(),
+                Some(_) => Vec::new(),
                 None => free.too_many(size, kept),
             };
             (known, gone)
         };
-        drop(gone);
-        let buffer = match known {
-            Some(buffer) => buffer,
-            None => self.new_buffer(usage, size)?,
+        self.is_gone(gone);
+        let (buffer, number) = match known {
+            Some(known) => (known.buffer, Some(known.number)),
+            None => (self.new_buffer(usage, size)?, None),
         };
-        self.counts().free.lent += size;
+        let free = &mut self.counts().free;
+        free.lent += size;
+        let number = number.unwrap_or(free.made);
+        free.made = free.made.max(number + 1);
         Ok(Lent {
             card: Arc::downgrade(self),
             buffer,
+            number,
+            user: wish.user,
         })
+    }
+
+    /// Lets go of these buffers.
+    fn is_gone(&self, gone: Vec<Idle>) {
+        self.bound().forgets(gone.into_iter().map(|of| of.buffer));
+    }
+
+    /// What passes were bound to lately. Who has this asks for nothing else.
+    pub(crate) fn bound(&self) -> MutexGuard<'_, Bound> {
+        self.bound.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A new buffer. Where memory runs out, all that nobody uses goes first.
@@ -757,7 +807,7 @@ impl Card {
             counts.had_room = None;
             counts.free.all()
         };
-        drop(gone);
+        self.is_gone(gone);
         // Their memory is free once wgpu has seen that no work uses them.
         let seen = self.device.poll(wgpu::PollType::wait_indefinitely());
         seen.map(|_| ()).map_err(|e| Error::Lost(e.to_string()))
@@ -854,10 +904,11 @@ impl Card {
     pub(crate) fn add_a_pass(
         self: &Arc<Card>,
         count: usize,
-        work: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::Buffer, &wgpu::ComputePassDescriptor<'_>),
+        wish: Wish,
+        work: impl FnOnce(&mut wgpu::CommandEncoder, &Lent, &wgpu::ComputePassDescriptor<'_>),
     ) -> Result<Arc<Said>, Error> {
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
-        let there = self.lend(usage, 4 * count as u64)?;
+        let there = self.lend_for(wish, usage, 4 * count as u64)?;
         let stamp = self.stamp();
         let stamp = stamp
             .as_ref()
@@ -936,7 +987,11 @@ impl Card {
             *answers = answers.wrapping_add(1);
             *answers
         };
-        let own = self.lend_to_fill(BufferUsages::COPY_SRC | BufferUsages::COPY_DST, 4)?;
+        let own = self.lend_to_fill(
+            Wish::default(),
+            BufferUsages::COPY_SRC | BufferUsages::COPY_DST,
+            4,
+        )?;
         self.queue.write_buffer(&own, 0, &number.to_le_bytes());
         let told = std::mem::take(&mut self.waiting().said);
         // What passes say comes back beside the words, so that these may be as many as a buffer holds.
@@ -1105,6 +1160,7 @@ impl Card {
         if !matches!(done, Ok(Ok(_))) || no_memory.is_some() {
             // One that is not whole, or that is still mapped, is used no more.
             drop(self.counts().free.all());
+            self.bound().forgets_all();
         }
         match (self.lost.get(), no_memory, done) {
             (Some(why), ..) => Err(Error::Lost(why.clone())),
@@ -1112,6 +1168,55 @@ impl Card {
             (None, None, Ok(done)) => done,
             (None, None, Err(fault)) => resume_unwind(fault),
         }
+    }
+}
+
+/// What passes were bound to lately keeps no buffer of which the card has let go, also where each tick needs others. And where
+/// memory runs out, nothing of it stays.
+#[test]
+fn what_passes_are_bound_to_keeps_no_memory() {
+    use std::sync::atomic::AtomicUsize;
+
+    use fugator::kernel::Kept;
+
+    use crate::gpu::{Gpu, Then, finds_no_memory, ticks};
+    let body = "(let [t (+ (prev t 0) 1) h (float t) size (pixels (+ 60 (* 40 (mod t 7))) (+ 60 t))
+                      r (generate size (fn [p] (fold h (range 2) (fn [s i] (* 0.5 (+ s p.uv.x))))))
+                      s (generate size (fn [p] (fold (texel r p.px) (range 2) (fn [s i] (* 0.5 (+ s p.uv.y))))))]
+                  (size-of s))";
+    // After each pass of the program, which has two in a tick; and whether what it gives is there then.
+    let looks: [fn(&Gpu, usize) -> bool; 3] = [
+        |gpu, _| {
+            let bound = gpu.card.bound().buffers();
+            let bytes: u64 = bound.iter().map(wgpu::Buffer::size).sum();
+            assert!(bytes > 0 && bytes <= gpu.card.holds());
+            true
+        },
+        |gpu, _| {
+            assert!(!gpu.card.bound().buffers().is_empty());
+            // What each pass is given is free by now.
+            gpu.card.let_go().unwrap();
+            assert!(gpu.card.bound().buffers().is_empty());
+            true
+        },
+        |gpu, passes| {
+            // The second one reads what the first one gives.
+            let is_second = passes % 2 == 1;
+            if !is_second {
+                finds_no_memory(gpu);
+                assert!(gpu.card.bound().buffers().is_empty());
+            }
+            is_second
+        },
+    ];
+    for (k, look) in (0..Gpu::all().len()).flat_map(|k| looks.map(|look| (k, look))) {
+        let gpu = Gpu::all().remove(k).unwrap().that_waits();
+        let passes = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&passes);
+        let looks =
+            move |gpu: &mut Gpu, kept: Kept| look(gpu, seen.fetch_add(1, Relaxed)).then_some(kept);
+        let [given, expected] = ticks(20, body, &mut Then(gpu, looks));
+        assert_eq!((given, passes.load(Relaxed)), (expected, 40));
     }
 }
 
@@ -1136,22 +1241,58 @@ fn why(error: Error) -> String {
 impl Free {
     /// Those that have to go where one more of this size is made: then no more bytes are free than are used. So many of these are
     /// only kept and do not count.
-    fn too_many(&mut self, more: u64, kept: u64) -> VecDeque<(u64, wgpu::Buffer)> {
-        let mut gone = VecDeque::new();
+    fn too_many(&mut self, more: u64, kept: u64) -> Vec<Idle> {
+        let mut gone = Vec::new();
         while self.bytes + kept > self.lent + more {
-            let Some(oldest) = self.buffers.pop_front() else {
+            let Some(oldest) = self.buffers.keys().next().copied() else {
                 break;
             };
-            self.bytes -= oldest.1.size();
-            gone.push_back(oldest);
+            gone.extend(self.leaves(oldest));
         }
         gone
     }
 
     /// All of them.
-    fn all(&mut self) -> VecDeque<(u64, wgpu::Buffer)> {
+    fn all(&mut self) -> Vec<Idle> {
         self.bytes = 0;
-        std::mem::take(&mut self.buffers)
+        self.of.clear();
+        std::mem::take(&mut self.buffers).into_values().collect()
+    }
+
+    /// One more, which nobody has any more.
+    fn puts(&mut self, one: Idle) {
+        self.bytes += one.buffer.size();
+        self.of.entry(one.user).or_default().push_back(self.before);
+        self.buffers.insert(self.before, one);
+        self.before += 1;
+    }
+
+    /// The one that is wished for, if it will do, or else the last one of this user that will. Where there is none, it is the
+    /// one that is free the longest, as somebody else may wish for the others.
+    fn takes(&mut self, wish: Wish, will_do: impl Fn(&Idle) -> bool) -> Option<Idle> {
+        let had = self.of.get(&wish.user).into_iter().flatten().rev().copied();
+        let had: Vec<u64> = had.filter(|place| will_do(&self.buffers[place])).collect();
+        let is_it = |place: &&u64| wish.had == Some(self.buffers[place].number);
+        let one = had.iter().find(is_it).or(had.first()).copied();
+        let any = || {
+            let mut all = self.buffers.iter();
+            all.find(|(_, of)| will_do(of)).map(|(&place, _)| place)
+        };
+        let place = one.or_else(any)?;
+        self.leaves(place)
+    }
+
+    /// The one with this number.
+    fn leaves(&mut self, place: u64) -> Option<Idle> {
+        let one = self.buffers.remove(&place)?;
+        if let Some(of) = self.of.get_mut(&one.user) {
+            of.retain(|&other| other != place);
+            if of.is_empty() {
+                self.of.remove(&one.user);
+            }
+        }
+        self.bytes -= one.buffer.size();
+        Some(one)
     }
 }
 
