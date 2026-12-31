@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use wgpu::BufferUsages;
 
-use crate::card::{Card, Lent};
+use crate::card::{Card, Words};
 use crate::gpu::Error;
 use crate::pass::groups;
 use crate::wgsl::WORKGROUP;
@@ -41,13 +41,13 @@ fn unpack(@builtin(global_invocation_id) at: vec3u, @builtin(num_workgroups) gro
 ";
 
 /// The words of these numbers, on the card.
-pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Lent, Error> {
+pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Words, Error> {
     let device = &card.device;
     // They come two by two.
     let pairs = numbers.len().div_ceil(2);
     let bytes = 8 * pairs as u64;
     let (across, down) = groups(device, pairs.div_ceil(WORKGROUP)).ok_or(Error::TooLarge)?;
-    let halves = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_DST, bytes / 2)?;
+    let halves = card.lend_to_fill(BufferUsages::STORAGE | BufferUsages::COPY_DST, bytes / 2)?;
     card.write_halves(&halves, numbers);
     let words = card.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
     let pipeline = card.unpacks(compiled);
@@ -65,16 +65,14 @@ pub(crate) fn unpacked(card: &Arc<Card>, numbers: &[u16]) -> Result<Lent, Error>
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
     });
-    let mut work = device.create_command_encoder(&Default::default());
-    {
+    let said = card.add_a_pass(0, |work, _| {
         let mut pass = work.begin_compute_pass(&Default::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(across, down, 1);
-    }
-    // Whoever reads it there asks the card whether it has come.
-    card.queue.submit([work.finish()]);
-    Ok(words)
+    })?;
+    card.is_filled(halves.size())?;
+    Ok(Words { there: words, said })
 }
 
 fn compiled(device: &wgpu::Device) -> wgpu::ComputePipeline {

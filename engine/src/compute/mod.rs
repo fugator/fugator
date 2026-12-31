@@ -142,6 +142,7 @@ mod triangles;
 mod unrolled;
 mod vertex;
 
+use crate::column::LOST;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -449,6 +450,9 @@ pub(crate) fn tick(
     walk.ends_the_look();
     let unsent = std::mem::take(&mut walk.unsent);
     walk.end()?;
+    if let By::Device(device) = &mut turn.by {
+        device.end_a_tick().map_err(|_| LOST)?;
+    }
     Ok((value, effects, unsent))
 }
 
@@ -1414,18 +1418,20 @@ impl<'t> Walk<'t, '_, '_> {
         for Written {
             place,
             mut column,
-            is_taken,
+            mut is_taken,
         } in self.written
         {
-            let mut is_partly = is_taken && has_never(&column.data, &column.active);
             if self.is_guarded && !is_taken {
                 let held = || self.cells.values.get(&place).map(|cell| &**cell);
                 if let Some(data) = taken(&column, held) {
                     let active = Rc::clone(&column.active);
-                    is_partly = has_never(&data, &active);
                     column = Rc::new(Column { data, active });
+                    is_taken = true;
                 }
             }
+            let Column { data, active } = &*column;
+            // What the device has taken it says only once it has done it. Whoever reads the cell looks again.
+            let is_partly = is_taken && (data.has_away(active) || has_never(data, active));
             if is_partly {
                 self.cells.partly.insert(place);
             }
