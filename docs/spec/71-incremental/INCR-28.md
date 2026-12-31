@@ -274,6 +274,28 @@ Welche Rate ein Name hat, den zwei Definitionen definieren, zeigt erst die Repar
 (count [(port a n)])
 ```
 
+Ein Name mit zwei Definitionen ist wie ein Loch ([[TYPE-33]]): Welche gilt, sagt nichts, also auch nicht, ob ein Aufruf liest. Er gibt keine Rate, gleich welche der beiden vorn steht:
+
+```fuga finding=E-NAME-02@2
+(defop takt [] -> Int (floor-int (seconds now)))
+(defop takt [(x Float)] -> Float x)
+(count [(takt)])
+```
+
+```fuga finding=E-NAME-02@2
+(defop takt [(x Float)] -> Float x)
+(defop takt [] -> Int (floor-int (seconds now)))
+(count [(takt)])
+```
+
+Was sonst dort steht, hat seine:
+
+```fuga finding=E-NAME-02@2,W-KOSTEN-02@3,W-KOSTEN-02@3
+(defop takt [] -> Int (floor-int (seconds now)))
+(defop takt [(x Float)] -> Float x)
+(count [(takt) (floor-int (seconds now))])
+```
+
 ## Modell
 
 ```python
@@ -497,6 +519,8 @@ def name_parts(b, facts, joined):
         return [([c for i, (n, c) in enumerate(pairs) if b.index in (i, len(pairs))], None)]
     if is_call(around) and around.items[0].text in ('match', 'xfade'):
         return [([around.items[1]], None)]
+    if says_nothing(b, facts):                           # like a hole (TYPE-33)
+        return []
     if head == 'defop' and b.index is None:
         return [([form], None)]
     if head in ('defrecord', 'defenum', 'definterface'):

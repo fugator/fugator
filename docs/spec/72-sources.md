@@ -366,11 +366,12 @@ READ_THERE = []           # functions(places, facts) -> the places in such decla
 
 def by_itself(nodes, facts, computed=True):
     """These declarations beside the definitions and what is FIXED alone, each part of them all on a line of its own: what
-    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). Where
-    nothing in them is computed, they stand alone."""
+    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). They
+    stand first, so that a name of theirs that one of the others has too is a finding there (PORT-02). Where nothing in
+    them is computed, they stand alone."""
     lines, given = itertools.count(), [t for t in facts.top if computed and (is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED)]
-    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
-    return trees[len(given):], gather(trees)
+    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(nodes + given))
+    return trees[:len(nodes)], gather(trees)
 
 
 def on_own_lines(node, lines):
@@ -498,7 +499,7 @@ Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus d
 ```python
 def of_type(islands, place, value):
     """Has the value the type the checker found at this place? None where the model does not know its values (PORT-17)."""
-    return holds(value, read(types_of(islands.trees)[place])[0], program_types(islands.trees))
+    return has_type(value, types_of(islands.trees)[place], islands.trees)
 
 
 def of_control(islands, default, value, start):
@@ -1294,6 +1295,42 @@ NotModelled: library: c/glow in Zeile 6
 Traceback (most recent call last):
     ...
 ValueError: Zeile 6: (count x/pi) hat den Befund E-TYP-07 und ist kein Wert des Drehbuchs
+```
+
+Was ein Modul sieht, hängt nicht daran, ob das Programm es und seine Module erreicht ([[MOD-33]]). `zuletzt` benutzt `fern`, und `fern` hat kein `halb`; also liest das Modul des Controls den Namen, und nicht die Wurzel, in der auch eines steht:
+
+```fuga clean value=0.0,0.25
+(use technik)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+(control hell)
+;; ---
+(module technik :private [halb])
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+;; ---
+(module zuletzt)
+(use fern :as f)
+;; @ 1 hell (halb 1.0)
+```
+
+Hat `fern` eines, meint die Zeile dieses. Es gehört nicht zum Programm, und das Modell hält an:
+
+```fuga clean open=library
+(use technik)
+(control hell)
+;; ---
+(module technik)
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+;; ---
+(module zuletzt)
+(use fern)
+;; @ 1 hell (halb 1.0)
 ```
 
 ```pycon

@@ -101,6 +101,32 @@ Fällt mit dem `defop` auch sein Aufruf weg, ist es wie bei zwei Aufrufen eines 
 (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
 ```
 
+Fallen zwei weg, die derselbe dort enthält, gilt es für beide, und der dort verliert dabei nichts, auch wenn nur er gerufen wird:
+
+```fuga clean value=100,200,300,300,300
+(module haupt)
+(use a :as x)
+(use b :as y)
+(use c :as z)
+(z/zaehler 100)
+;; ---
+(module a)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module b)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+;; === swap 3
+(module haupt)
+(use c :as z)
+(z/zaehler 0)
+;; ---
+(module c)
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+```
+
 Enthalten ihn zwei andere, sagt nichts, welcher er ist. Seine Zelle ist verloren, und ohne `confirm` lehnt der Swap ab:
 
 ```fuga clean value=1,2,3,4,5

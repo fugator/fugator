@@ -328,7 +328,26 @@ Hält eine Funktion sich selbst, folgt der Prüfer jeder genau so, wie sie steht
   (zwei (fn [q] (generate (rel 1.0) q))))
 ```
 
-Das kommt immer zu einem Ende, wo die Typen passen und kein Name im Kreis steht. Sonst kann ein `fn` sich selbst ohne Ende bekommen, und der Prüfer hört auf, sobald eine Funktion sich selbst hält:
+Daran ändert ein Fehler an einer anderen Stelle nichts:
+
+```fuga finding=E-TYP-09@4 size=2x1
+(let [um   (fn [f] (fn [q] (f (fn [p] 1.0))))
+      ruf  (fn [h] (h (fn [p] (if (= "a" "b") 1.0 2.0))))
+      zwei (fn [d] (ruf (um (um d))))]
+  (+ 1 true)
+  (zwei (fn [q] (generate (rel 1.0) q))))
+```
+
+Und ein Loch auch nicht, neben dem der Prüfer nicht jeden Typ kennt:
+
+```fuga clean value=_ size=2x1 unfinished=1
+(let [um   (fn [f] (fn [q] (f (fn [p] (+ _ 1.0)))))
+      ruf  (fn [h] (h (fn [p] (if (= "a" "b") 1.0 2.0))))
+      zwei (fn [d] (ruf (um (um d))))]
+  (zwei (fn [q] (generate (rel 1.0) q))))
+```
+
+Das kommt immer zu einem Ende, wo die Typen passen und kein Name im Kreis steht. Sonst kann ein `fn` sich selbst ohne Ende bekommen, und der Prüfer hört auf, sobald ein Aufruf, der nicht zu seiner Funktion passt, eine übergibt, die sich selbst hält:
 
 ```fuga finding=E-TYP-09@1
 (let [x (fn [y] (y (fn [z] (y z))))] (x x))
@@ -579,11 +598,17 @@ def unwound(functions, worth):
                                    [(place, frozenset(), line) for place, there, line in (function, *within)]))
 
 
-def holds_itself(functions, facts):
-    """Does one of them hold itself, in a program whose types do not fit or with a name in a circle (CYCLE-01)? Only there a
-    fn can come to itself for ever; elsewhere what holds itself comes to an end."""
-    again = any(f[0] == function[0] for function in functions for f in functions_within(function[1]))
-    return again and bool(typing(facts).found or circles(facts))
+def known_to_fit(form, call, given, facts):
+    """Is it known that this call has the types of what it calls: each expression given that of its parameter, the call that of the body?"""
+    t = typing(facts)
+    pairs = [(e, t.own.get(b)) for b, e in given] + [(call, t.types.get(form.items[-1].path))]
+    return all(e.path in t.types and typ is not None and show_type(t.types[e.path]) == show_type(typ) and '?' not in show_type(typ) for e, typ in pairs)
+
+
+def without_end(functions, facts):
+    """May a fn come to itself for ever where a call hands on these functions and is not known to fit? Only where one of them holds
+    itself, in a program whose types do not fit or with a name in a circle (CYCLE-01): calls that fit come to an end."""
+    return any(f[0] == function[0] for function in functions for f in functions_within(function[1])) and bool(typing(facts).found or circles(facts))
 
 
 def ways_led(use, worth, facts, texels=None):
@@ -608,7 +633,8 @@ def bodies_of(function, facts, call=None, worth=None, called=True):
         given = {b.name: e for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
     come = {b: functions_from(defaults[b.name].path, types_in(there), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
             for b in params if b.name in defaults or b.name in given and worth is not None}
-    come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) or holds_itself(functions, facts) else functions
+    fits_it = call is not None and known_to_fit(form, call, [(b, given[b.name]) for b in params if b.name in given], facts)
+    come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) or not fits_it and without_end(functions, facts) else functions
             for b, functions in come.items() if functions}
     known = frozenset({**dict(there), **come}.items())
     return [(e.path, known) for e in reversed(form.items[begins:])] + [(e.path, types_in(there)) for e in defaults.values()]
