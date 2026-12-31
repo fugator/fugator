@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use crate::column::Names;
 use crate::identity::bits;
-use crate::library::{ERR, Generic, OK, Vector};
+use crate::library::{BuiltIn, ERR, Generic, OK, Vector};
 use crate::part::FAULT;
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, Defined, Dimensions, Geometry, Parts};
+use crate::score;
 use crate::sound;
 use crate::{Events, Step, Texels, Value};
 
@@ -164,8 +165,32 @@ impl Declared {
                         _ => Declared::Option(Arc::new(held)),
                     }
                 }
+                Some(of) if of.case().is_some() => {
+                    // The number of a clip is none of what the edit is made of.
+                    let clip = payload.last().filter(|_| of != Generic::RemoveClip);
+                    let Some(clip) = clip else {
+                        return Ok(Some(Declared::edit(Declared::Untyped)));
+                    };
+                    let clip = Declared::of_value(clip, types)?;
+                    return Ok(clip.map(|clip| Declared::edit(clip.carried().clone())));
+                }
                 _ => return Ok(named(name)),
             },
+            Value::Record { name, fields }
+                if *name == score::names_of_a_clip().name && named(name).is_none() =>
+            {
+                let what = Declared::of_value(&fields[score::WHAT].1, types)?;
+                return Ok(what.map(Declared::clip));
+            }
+            Value::Score { clips, .. } => {
+                let Some(clip) = of_all(clips.iter(), types)? else {
+                    return Ok(None);
+                };
+                Declared::Score(Arc::new(match clip {
+                    Declared::Clip(_) => clip.carried().clone(),
+                    _ => Declared::Untyped,
+                }))
+            }
             Value::Record { name, .. } => return Ok(named(name)),
             Value::Audio(_) => Declared::Audio,
             Value::Layout(_) => Declared::Layout,
@@ -205,6 +230,15 @@ impl Declared {
             (Declared::Result(a), Declared::Result(b)) => Declared::Result(two(a, b)?),
             (Declared::Pair(a), Declared::Pair(b)) => Declared::Pair(two(a, b)?),
             (Declared::Map(a), Declared::Map(b)) => Declared::Map(two(a, b)?),
+            (Declared::Score(a), Declared::Score(b)) => {
+                Declared::Score(Arc::new(a.together_with(b)?))
+            }
+            (Declared::Clip(_), Declared::Clip(_)) => {
+                Declared::clip(self.carried().together_with(other.carried())?)
+            }
+            (Declared::Edit(_), Declared::Edit(_)) => {
+                Declared::edit(self.carried().together_with(other.carried())?)
+            }
             (a, b) => (a == b).then(|| a.clone())?,
         })
     }
@@ -314,10 +348,13 @@ impl Declared {
             (Declared::Map(of), Value::Map(entries)) => entries.iter().all(|(key, value)| {
                 of[0].has_the_value(key, types, look) && of[1].has_the_value(value, types, look)
             }),
-            (Declared::Named(k), Value::Record { name, fields }) => {
-                let Defined { names, parts, .. } = &types[*k];
-                let Parts::Record(of) = parts else {
-                    return false;
+            (Declared::Named(_) | Declared::Clip(_), Value::Record { name, fields }) => {
+                let (names, of) = match self {
+                    Declared::Named(k) => match &types[*k].parts {
+                        Parts::Record(of) => (&types[*k].names, &of[..]),
+                        Parts::Enum(_) => return false,
+                    },
+                    _ => (score::names_of_a_clip(), self.args()),
                 };
                 let mut each = of.iter().zip(&names.parts).zip(fields);
                 names.name == *name
@@ -325,6 +362,22 @@ impl Declared {
                     && each.all(|((of, part), (field, value))| {
                         part == field && of.has_the_value(value, types, look)
                     })
+            }
+            (Declared::Edit(_), Value::Case { name, payload }) => {
+                let case = Generic::of(name).and_then(Generic::case);
+                let held = case.filter(|&(of, _)| of == BuiltIn::Edit);
+                let held = held.and_then(|(_, case)| self.held_in(case));
+                held.is_some_and(|held| {
+                    let mut each = held.iter().zip(payload);
+                    held.len() == payload.len()
+                        && each.all(|(of, value)| of.has_the_value(value, types, look))
+                })
+            }
+            (Declared::Score(of), Value::Score { clips, .. }) => {
+                let clip = Declared::clip(Declared::clone(of));
+                clips
+                    .iter()
+                    .all(|value| clip.has_the_value(value, types, look))
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -412,6 +465,14 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             },
         ) => address == other && all(arguments, others, same),
         (
+            Value::Score { clips, free, reach },
+            Value::Score {
+                clips: others,
+                free: other_free,
+                reach: other_reach,
+            },
+        ) => (free, reach) == (other_free, other_reach) && all(clips, others, same),
+        (
             Value::Int(_)
             | Value::Bool(_)
             | Value::String(_)
@@ -444,7 +505,8 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Audio(_)
             | Value::Layout(_)
             | Value::ToWrite { .. }
-            | Value::OscMessage { .. },
+            | Value::OscMessage { .. }
+            | Value::Score { .. },
             _,
         ) => false,
     }
@@ -504,7 +566,8 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         }
         | Value::Case {
             payload: values, ..
-        } => values.iter().for_each(see),
+        }
+        | Value::Score { clips: values, .. } => values.iter().for_each(see),
         Value::Record { fields, .. } | Value::Layers(fields) => {
             fields.iter().for_each(|(_, value)| see(value));
         }
@@ -566,6 +629,7 @@ pub(crate) fn size(value: &Value) -> usize {
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)
+        | Value::Score { clips: values, .. }
         | Value::Case {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),

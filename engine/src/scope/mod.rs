@@ -80,6 +80,7 @@ mod raster;
 pub(crate) mod rates;
 mod record;
 mod renew;
+mod score;
 mod sequence;
 mod sign;
 mod small;
@@ -105,7 +106,7 @@ use crate::effect::Goal;
 use crate::healed::Named;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
-use crate::library::{Generic, Input, Noise, Vector, case_of_an_input};
+use crate::library::{Generic, Input, Noise, OverScores, Vector, case_of_an_input};
 use crate::medium::Look;
 use crate::module::{self, Modules};
 use crate::native::{CODE, DEFNATIVE, Native};
@@ -138,6 +139,7 @@ pub(crate) use names::circles;
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, Parts, Spelling};
+pub(crate) use score::ScoreCall;
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::{OfTypes, Small};
 pub(crate) use source::declared_name;
@@ -554,6 +556,10 @@ pub(crate) enum Role {
     },
     /// `(anim-at a x)`: the key of an animation at a time (ANIM-07).
     AnimAt { anim: usize, time: usize },
+    /// `clip`, `score`, `clips`, `score-at`, `play`, `record` or `edit` (SCORE-04 to SCORE-36).
+    OverScores(ScoreCall),
+    /// `(score A)`: the empty score whose clips carry this (SCORE-07).
+    NoClips(Declared),
     /// `draw`, `draw-strokes`, `draw-text` or `text` (DRAW-21, DRAW-54, LETTER-30, LETTER-41), also one that does not
     /// take what it is called with.
     Draw(Drawing),
@@ -631,6 +637,8 @@ pub(crate) enum Given {
     },
     /// What this name of the library gives, and nobody knows of what.
     Generic(Generic),
+    /// The same of a function over scores.
+    OverScores(OverScores),
     /// A camera (CAM-04).
     Camera,
     /// A picture in colour (MATH-49, LETTER-43).
@@ -733,6 +741,8 @@ impl Role {
             | Role::Geometry { .. }
             | Role::Fit { .. }
             | Role::Draw(_) => true,
+            Role::NoClips(_) => true,
+            Role::OverScores(call) => call.of.goes_over_all(),
             Role::Generic { of, .. } => of.goes_over_a_collection(),
             _ => false,
         }
@@ -1654,6 +1664,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.library_record(node, of, children, context);
             }
             "Error" => self.library_record(node, self.out.error, children, context),
+            "Clip" => self.library_record(node, self.out.clip(), children, context),
             "catch" => self.catch_form(node, &children[1..], context),
             "try" => self.try_form(node, &children[1..], context),
             "paper-grain" => self.grain_call(node, children, context),
@@ -1664,6 +1675,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             _ if let Some(of) = Generic::of(head) => {
                 self.generic(node, of, &children[1..], context)
+            }
+            _ if let Some(of) = OverScores::named(head) => {
+                self.over_scores(node, of, &children[1..], context);
             }
             "send" | "emit" | "nothing" | "when" | "output" => {
                 self.effect(node, head, children, context);

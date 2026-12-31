@@ -64,6 +64,10 @@ pub(super) enum Name {
     Pair,
     /// From keys of a type to values of one (DATA-08).
     Map,
+    /// Made of what the clips carry: a score, one of its clips, and a change of it (SCORE-02, SCORE-03, SCORE-28).
+    Score,
+    Clip,
+    Edit,
     /// The events of a port (PORT-05).
     Events,
     /// An element of what `retain` gives (FADE-42): the type of its value.
@@ -128,6 +132,9 @@ impl Name {
             Name::Result => "Result",
             Name::Pair => "Pair",
             Name::Map => "Map",
+            Name::Score => "Score",
+            Name::Clip => "Clip",
+            Name::Edit => "Edit",
             Name::Events => "Events",
             Name::Retained => "Retained",
             Name::Defined(_) => "a type of the program",
@@ -759,12 +766,22 @@ impl Types {
 
     /// What an `Option` or a `Result` holds in the end, of another type itself.
     pub(super) fn behind_the_built_in(&self, t: Type) -> Vec<Type> {
+        self.behind(t, false)
+    }
+
+    /// The same for a value in a pool on the CPU, of a `Clip` or an `Edit` what it carries (COLL-73).
+    pub(super) fn behind_what_is_pooled(&self, t: Type) -> Vec<Type> {
+        self.behind(t, true)
+    }
+
+    fn behind(&self, t: Type, into_clips: bool) -> Vec<Type> {
         let (mut behind, mut todo, mut met) = (Vec::new(), vec![t], HashSet::new());
         while let Some(t) = todo.pop() {
             let t = self.now(t);
             match self.name(t) {
                 _ if !met.insert(t) => {}
                 Some(Name::Option | Name::Result) => todo.extend(self.args(t)),
+                Some(Name::Clip | Name::Edit) if into_clips => todo.extend(self.args(t)),
                 _ => behind.push(t),
             }
         }
@@ -1104,6 +1121,9 @@ impl Types {
             Name::Result => Declared::Result(Arc::new([part(0)?, part(1)?])),
             Name::Pair => Declared::Pair(Arc::new([part(0)?, part(1)?])),
             Name::Map => Declared::Map(Arc::new([part(0)?, part(1)?])),
+            Name::Score => Declared::Score(Arc::new(part(0)?)),
+            Name::Clip => Declared::clip(part(0)?),
+            Name::Edit => Declared::edit(part(0)?),
             Name::Raster(of) => Declared::Raster(of, Arc::new(part(0)?)),
             Name::Geometry(of) => Declared::Geometry(of, Arc::new(part(0)?)),
             Name::Camera => Declared::Camera,

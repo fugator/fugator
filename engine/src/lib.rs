@@ -114,6 +114,7 @@ pub mod refresh;
 mod row;
 mod sampled;
 mod scope;
+mod score;
 mod serial;
 mod session;
 mod shelf;
@@ -386,6 +387,15 @@ pub enum Value {
         address: String,
         /// What stands behind it.
         arguments: Vec<Value>,
+    },
+    /// A score (SCORE-01).
+    Score {
+        /// Its clips in their order, each a record `Clip` (SCORE-03, SCORE-08).
+        clips: Vec<Value>,
+        /// The number that no clip of it has ever had (SCORE-34).
+        free: i32,
+        /// How far `record` has written, in the units of a `Duration`; none where it never has (SCORE-17).
+        reach: Option<i64>,
     },
     /// What stands in the file of a source. No expression of a program gives it.
     Medium(Arc<Medium>),

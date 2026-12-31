@@ -636,6 +636,10 @@ pub(crate) enum Generic {
     Distinct,
     /// `(is-none o)` (DATA-33).
     IsNone,
+    /// `(Insert c)`, `(Remove n)` and `(Replace n c)`, the cases of `(Edit A)` (SCORE-28).
+    InsertClip,
+    RemoveClip,
+    ReplaceClip,
 }
 
 /// The number of the case `Some` of an `Option`, and that of `None`.
@@ -647,13 +651,20 @@ pub(crate) const NONE: usize = 1;
 pub(crate) const OK: usize = SOME;
 pub(crate) const ERR: usize = NONE;
 
-/// An enum that is built in, of which only the cases are the same for every type in it (LIB-44, FAIL-27).
+/// The numbers of the cases of an `Edit`.
+pub(crate) const INSERT: usize = 0;
+pub(crate) const REMOVE: usize = 1;
+pub(crate) const REPLACE: usize = 2;
+
+/// An enum that is built in, of which only the cases are the same for every type in it (LIB-44, FAIL-27, SCORE-28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum BuiltIn {
     /// `(Option T)`
     Option,
     /// `(Result T E)`
     Result,
+    /// `(Edit A)`
+    Edit,
 }
 
 impl Generic {
@@ -702,6 +713,9 @@ impl Generic {
             "contains?" => Generic::Contains,
             "distinct" => Generic::Distinct,
             "is-none" => Generic::IsNone,
+            "Insert" => Generic::InsertClip,
+            "Remove" => Generic::RemoveClip,
+            "Replace" => Generic::ReplaceClip,
             _ => return None,
         })
     }
@@ -713,6 +727,9 @@ impl Generic {
             Generic::None => (BuiltIn::Option, NONE),
             Generic::Ok => (BuiltIn::Result, OK),
             Generic::Err => (BuiltIn::Result, ERR),
+            Generic::InsertClip => (BuiltIn::Edit, INSERT),
+            Generic::RemoveClip => (BuiltIn::Edit, REMOVE),
+            Generic::ReplaceClip => (BuiltIn::Edit, REPLACE),
             _ => return None,
         })
     }
@@ -763,6 +780,8 @@ impl Generic {
             | Generic::Sort
             | Generic::Reverse
             | Generic::Distinct
+            | Generic::InsertClip
+            | Generic::RemoveClip
             | Generic::IsNone => 1,
             Generic::OrElse
             | Generic::AndThen
@@ -780,6 +799,7 @@ impl Generic {
             | Generic::Drop
             | Generic::At(_)
             | Generic::AtOrFail
+            | Generic::ReplaceClip
             | Generic::Contains => 2,
             Generic::UpdateWhere | Generic::Put | Generic::SetAt => 3,
         }
@@ -883,6 +903,68 @@ impl Generic {
                 | Generic::FindLast
                 | Generic::GroupBy
                 | Generic::SortBy
+        )
+    }
+}
+
+/// A function of the library over clips and scores (SCORE-04 to SCORE-36).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum OverScores {
+    /// `(clip x at …)`: a clip that no score holds yet.
+    Clip,
+    /// `(score cs)`: the score of the clips in a list.
+    Score,
+    /// `(clips s)`: the list of its clips.
+    Clips,
+    /// `(score-at s k)`: the clip that holds at a time.
+    At,
+    /// `(play s k f :else x)`: what the function gives for the clips that hold.
+    Play,
+    /// `(record s k x …)`: the score with this value from a time on.
+    Record,
+    /// `(edit s es)`: the score after these edits.
+    Edit,
+}
+
+impl OverScores {
+    /// What this name calls, where nothing of the program hides it.
+    pub(crate) fn named(name: &str) -> Option<OverScores> {
+        Some(match name {
+            "clip" => OverScores::Clip,
+            "score" => OverScores::Score,
+            "clips" => OverScores::Clips,
+            "score-at" => OverScores::At,
+            "play" => OverScores::Play,
+            "record" => OverScores::Record,
+            "edit" => OverScores::Edit,
+            _ => return None,
+        })
+    }
+
+    /// How many arguments it takes by their place.
+    pub(crate) fn takes(self) -> usize {
+        match self {
+            OverScores::Score | OverScores::Clips => 1,
+            OverScores::Clip | OverScores::At | OverScores::Edit => 2,
+            OverScores::Play | OverScores::Record => 3,
+        }
+    }
+
+    /// The keywords behind which others may stand; a `play` needs its own.
+    pub(crate) fn words(self) -> &'static [&'static str] {
+        match self {
+            OverScores::Clip => &[":until", ":from", ":fade-in", ":fade-out"],
+            OverScores::Play => &[":else"],
+            OverScores::Record => &[":from"],
+            _ => &[],
+        }
+    }
+
+    /// Whether it goes over all the clips (SCORE-39).
+    pub(crate) fn goes_over_all(self) -> bool {
+        matches!(
+            self,
+            OverScores::Score | OverScores::Clips | OverScores::Edit
         )
     }
 }
@@ -1047,6 +1129,20 @@ pub(crate) fn names_of_an_option() -> Names {
 /// The same of a `Result`.
 pub(crate) fn names_of_a_result() -> Names {
     names_of("Result", &["Ok", "Err"])
+}
+
+/// The same of an `Edit`.
+pub(crate) fn names_of_an_edit() -> Names {
+    names_of("Edit", &["Insert", "Remove", "Replace"])
+}
+
+/// The fields of a `Clip` in their order (SCORE-03).
+pub(crate) const FIELDS_OF_A_CLIP: [&str; 7] =
+    ["nr", "what", "at", "until", "from", "fade-in", "fade-out"];
+
+/// The names that a `Clip` is held with.
+pub(crate) fn names_of_a_clip() -> Names {
+    names_of("Clip", &FIELDS_OF_A_CLIP)
 }
 
 /// The names that an `Error` is held with (FAIL-17).

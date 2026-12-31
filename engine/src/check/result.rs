@@ -442,7 +442,11 @@ impl Checker<'_, '_> {
         let mixes = |node: usize| {
             matches!(
                 self.scoped.roles[node],
-                Role::Operator(_) | Role::Fade { .. } | Role::Stateful { .. } | Role::Reads(_)
+                Role::Operator(_)
+                    | Role::Fade { .. }
+                    | Role::Stateful { .. }
+                    | Role::Reads(_)
+                    | Role::OverScores(_)
             )
         };
         let mixed = self.mixed.iter().filter(|&(&node, _)| mixes(node));

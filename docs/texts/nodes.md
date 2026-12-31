@@ -554,6 +554,68 @@ Liest Datum und Uhrzeit aus einem Text.
 
 `(parse-wall-time "2027-01-06 18:30:00")`
 
+## Partitur
+
+### `clip`
+
+Ein Clip für eine Partitur: Der Wert gilt ab dieser Zeit. Mit `:until` hört er auf, mit `:fade-in` und `:fade-out` blendet er ein und aus.
+
+`(let [start (prev start now)] (play (score [(clip 0.8 (seconds 0) :fade-in (seconds 2))]) (- now start) (fn [x t] x) :else 0.0))`
+
+### `score`
+
+Eine Partitur aus Clips: eine Timeline, die ein Programm selbst aufnehmen und bearbeiten kann. Jeder Clip bekommt darin seine Nummer. Mit einem Typ statt der Liste ist sie leer.
+
+`(count (clips (score [(clip "rot" (seconds 0)) (clip "blau" (seconds 5))])))`
+
+### `clips`
+
+Alle Clips einer Partitur als Liste, der früheste zuerst.
+
+`(for-each [c (clips (score [(clip "blau" (seconds 5)) (clip "rot" (seconds 0))]))] c.what)`
+
+### `score-at`
+
+Der Clip, der zu dieser Zeit gilt, wenn da einer ist. Liegen zwei übereinander, gilt der spätere.
+
+`(let [start (prev start now)] (match (score-at (score [(clip "rot" (seconds 3))]) (- now start)) ((Some c) c.what) ((None) "noch nichts")))`
+
+### `play`
+
+Spielt eine Partitur ab: Der `fn` bekommt den Wert des Clips und die Zeit seit seinem Anfang. Wo ein Clip ein- oder ausblendet, mischt `play`, und wo keiner liegt, gilt `:else`.
+
+`(let [start (prev start now)] (play (score [(clip 2.0 (seconds 0)) (clip 0.5 (seconds 4))]) (- now start) (fn [speed t] (* speed (seconds t))) :else 0.0))`
+
+### `record`
+
+Nimmt einen Wert auf: Wo er sich ändert, beginnt ein neuer Clip. Mit `prev` wächst die Partitur von Tick zu Tick weiter.
+
+`(let [start (prev start now) log (record (prev log (score Int)) (- now start) (int (seconds now)))] (match (score-at log (- now start)) ((Some c) c.what) ((None) 0)))`
+
+### `edit`
+
+Bearbeitet eine Partitur mit einer Liste von Griffen, einer nach dem anderen: `Insert`, `Remove` und `Replace`.
+
+`(count (clips (edit (score [(clip 1.0 (seconds 0))]) [(Insert (clip 0.5 (seconds 2))) (Remove 0)])))`
+
+### `Insert`
+
+Ein Griff für `edit`: legt einen neuen Clip in die Partitur.
+
+`(count (clips (edit (score Float) [(Insert (clip 0.5 (seconds 2)))])))`
+
+### `Remove`
+
+Ein Griff für `edit`: nimmt den Clip mit dieser Nummer heraus. Gibt es ihn nicht, ändert sich nichts.
+
+`(count (clips (edit (score [(clip 0.5 (seconds 2))]) [(Remove 0)])))`
+
+### `Replace`
+
+Ein Griff für `edit`: setzt einen anderen Clip an die Stelle des Clips mit dieser Nummer, etwa denselben mit einem neuen Anfang.
+
+`(for-each [c (clips (edit (score [(clip 0.5 (seconds 2))]) [(Replace 0 (clip 0.5 (seconds 3)))]))] c.at)`
+
 ## Gedächtnis
 
 ### `prev`

@@ -286,7 +286,8 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Layers(_)
         | Value::Curve(_)
         | Value::Mesh(_)
-        | Value::Anim(_) => {
+        | Value::Anim(_)
+        | Value::Score { .. } => {
             unreachable!("the checker passes only types that hash mixes")
         }
     }

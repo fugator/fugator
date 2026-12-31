@@ -21,11 +21,11 @@ impl Walk<'_, '_, '_> {
                 self.no_events((instance, arg))?;
             }
         }
+        if let Some((of, case)) = of.case() {
+            let case = (self.scoped.built_in(of), case);
+            return Ok(self.compute_case(instance, case, args, active));
+        }
         match (of, args) {
-            (Generic::Some | Generic::None | Generic::Ok | Generic::Err, _) => {
-                let (of, case) = of.case().expect("it builds one");
-                Ok(self.compute_case(instance, (self.scoped.built_in(of), case), args, active))
-            }
             (Generic::OrElse, &[option, otherwise]) => {
                 let column = self.compute_or_else(instance, [option, otherwise], &active);
                 self.more_elements(column.data.entries(false))?;

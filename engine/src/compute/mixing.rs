@@ -64,6 +64,7 @@ pub(super) struct Mixer {
 
 /// A value that comes into a mean in the lanes in which it is active, with this share beside what came before it
 /// there.
+#[derive(Clone)]
 pub(super) struct Portion {
     pub(super) value: Column,
     /// A `Float`, or a raster of them.
@@ -620,7 +621,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Begins to mix these values. Over the texels of rasters it does not where a device computes them.
-    fn begin_a_mean(
+    pub(super) fn begin_a_mean(
         &mut self,
         at: Key,
         mixer: Mixer,

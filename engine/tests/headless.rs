@@ -618,8 +618,12 @@ const PLACES: &[(&str, &str, u32)] = &[
         "hel",
         3,
     ),
-    // A score as a value.
-    ("(+ 1\n  (count\n    (clips (score []))))", "clips", 3),
+    // A Control read message by message (PORT-41).
+    (
+        "(Control h :default 0.5)\n(+ 1\n  (count\n    (control h :read :all)))",
+        "control",
+        4,
+    ),
     // A call with state in a branch, beside another one, and events of which the text does not show whether they
     // are read.
     (

@@ -19,6 +19,7 @@ use crate::kernel::{Beyond, Computed, Goes, Gone, Kind, NEVER, Parts, Slice};
 use crate::library::Vector;
 use crate::row::Row;
 use crate::scope::{Declared, Defined, Dimensions, Role, Scoped};
+use crate::score::{self, Score};
 use crate::stateful::Stateful;
 use crate::{Value, carried};
 
@@ -36,6 +37,10 @@ fn may_hold_a_message(data: &Data) -> bool {
         }
         Data::List(of) => may_hold_a_message(&of.of),
         Data::Pool(of) => may_hold_a_message(&of.values.of),
+        Data::Score(of) => {
+            let mut clips = of.iter().flat_map(|score| score.pieces());
+            clips.any(may_hold_a_message)
+        }
         _ => false,
     }
 }
@@ -214,6 +219,13 @@ fn parted(how: How, data: &Data, other: Option<&Data>, pairs: &Pairs<'_>) -> Dat
                 _ => unreachable!("both are of one type"),
             });
             Data::Raster(of_the_rasters(how, of, other, pairs))
+        }
+        Data::Score(of) => {
+            let other = other.map(|of| match of {
+                Data::Score(of) => &of[..],
+                _ => unreachable!("both are of one type"),
+            });
+            Data::Score(of_the_scores(how, of, other, pairs))
         }
         _ => pairs.first_of(data),
     }
@@ -502,6 +514,46 @@ fn of_the_pools(how: How, pools: &Pools, other: Option<&Pools>, pairs: &Pairs<'_
     }
 }
 
+/// A clip stands at the place of the one with its number (SCORE-41).
+fn of_the_scores(
+    how: How,
+    scores: &[Arc<Score>],
+    other: Option<&[Arc<Score>]>,
+    pairs: &Pairs<'_>,
+) -> Vec<Arc<Score>> {
+    let mut met: HashMap<[*const Score; 2], Arc<Score>> = HashMap::new();
+    let each = pairs.all().map(|(k, there)| {
+        let score = &scores[k];
+        let other = other.zip(there).map(|(of, there)| &of[there]);
+        let key = [
+            Arc::as_ptr(score),
+            other.map_or(std::ptr::null(), Arc::as_ptr),
+        ];
+        let anew = met.entry(key).or_insert_with(|| {
+            let mut others = None;
+            let anew = score.each(|clips| {
+                if !has_one(how, clips, None) {
+                    return None;
+                }
+                let (row, places) = others.get_or_insert_with(|| {
+                    let row = other.map(|of| of.clips()).filter(|of| of.len() > 0);
+                    let numbers = row.iter().flat_map(score::numbers);
+                    let places = numbers.enumerate().map(|(k, &number)| (number, k));
+                    let places: HashMap<i32, usize> = places.collect();
+                    (row, places)
+                });
+                let pairs = score::numbers(clips).iter().enumerate();
+                let pairs = pairs.map(|(k, number)| (k, places.get(number).copied()));
+                let pairs: Vec<_> = pairs.collect();
+                Some(parted(how, clips, row.as_ref(), &Pairs::Of(&pairs)))
+            });
+            anew.map_or_else(|| Arc::clone(score), Arc::new)
+        });
+        Arc::clone(anew)
+    });
+    each.collect()
+}
+
 /// A texel stands at the place of the one that a `prev` would read there (FINITE-11, RASTER-58).
 fn of_the_rasters(
     how: How,
@@ -635,6 +687,10 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
                 None => of.iter().any(is_one),
             }
         }
+        Data::Score(of) => match lanes {
+            Some(lanes) => lanes.iter().any(|&lane| lies_in_a_score(how, &of[lane])),
+            None => of.iter().any(|score| lies_in_a_score(how, score)),
+        },
         Data::Away(of) => {
             !of.are_known_as_finite()
                 && match how {
@@ -758,6 +814,20 @@ fn lies_in(how: How, raster: &Raster) -> bool {
         How::Taken | How::Unasked | How::Begun => true,
         How::Filled | How::Settled => *known.has_never.get_or_init(|| has(how)),
     }
+}
+
+/// Whether one lies in the clips of a score. Its leaves are the same ones from tick to tick, so that each is looked at once.
+fn lies_in_a_score(how: How, score: &Score) -> bool {
+    score.known().any(|(clips, known)| {
+        let has = |how: How| has_one(how, clips, None);
+        if *known.is_finite.get_or_init(|| !has(How::Taken)) {
+            return false;
+        }
+        match how {
+            How::Taken | How::Unasked | How::Begun => true,
+            How::Filled | How::Settled => *known.has_never.get_or_init(|| has(how)),
+        }
+    })
 }
 
 /// So many numbers are looked at in one go.

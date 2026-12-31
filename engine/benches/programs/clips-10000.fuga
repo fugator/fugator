@@ -1,0 +1,8 @@
+;; A score of 10000 clips in which each tick records one more (`record`), and which plays at two places.
+(let [n (+ (prev n 0) 1)
+      k (seconds (float n))
+      full (score (for-each [i (range 10000)]
+                    (clip i (seconds (float (- i 10001))) :until (Some (seconds (float (- i 10000)))))))
+      log (record (prev log full) k n)
+      at (fn [k] (play log k (fn [x t] (+ (float x) (seconds t))) :else 0.0))]
+  [(at (- k (seconds 0.5))) (at (seconds -5000.5))])

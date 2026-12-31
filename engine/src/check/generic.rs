@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::library::{BuiltIn, Generic};
+use crate::library::{BuiltIn, Generic, INSERT, REMOVE};
 use crate::scope::{Common, Geometry};
 
 impl Checker<'_, '_> {
@@ -15,6 +15,9 @@ impl Checker<'_, '_> {
         match of {
             Generic::Some | Generic::None => self.case_of_an_option(id, of, args),
             Generic::Ok | Generic::Err => self.case_of_a_result(id, of, args),
+            Generic::InsertClip | Generic::RemoveClip | Generic::ReplaceClip => {
+                self.case_of_an_edit(id, of, args)
+            }
             Generic::Raise => self.raised(id, args[0]),
             // Its first argument says over what it goes (LIB-45, FAIL-31, FAIL-32).
             Generic::OrElse | Generic::AndThen => {
@@ -67,8 +70,8 @@ impl Checker<'_, '_> {
     /// The one of these two enums over these types; an `Option` has no use for the second.
     fn either(&mut self, over: BuiltIn, value: Type, error: Type) -> Type {
         match over {
-            BuiltIn::Option => self.option(value),
             BuiltIn::Result => self.a_result(value, error),
+            _ => self.option(value),
         }
     }
 
@@ -167,6 +170,35 @@ impl Checker<'_, '_> {
         match of {
             Generic::Err => self.a_result(other, held),
             _ => self.a_result(held, other),
+        }
+    }
+
+    /// `(Insert c)`, `(Remove n)` and `(Replace n c)`, each part of the payload with its type: what the clips of the score
+    /// carry, something else may say (SCORE-28).
+    fn case_of_an_edit(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
+        let line = self.line(id);
+        let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        if args.len() != of.takes() {
+            self.report("E-AUFRUF-02", line);
+            self.give_up(&given);
+            return self.types.made(Name::Edit, &[ANY]);
+        }
+        let what = self.types.left(line, Left::Empty);
+        let (_, case) = of.case().expect("it is one");
+        let wants = self.payload_of_an_edit(case, what);
+        for ((want, got), &arg) in wants.into_iter().zip(given).zip(args) {
+            self.expect(want, got, arg, MISFIT);
+        }
+        self.types.made(Name::Edit, &[what])
+    }
+
+    /// The types of the payload of this case of an `Edit` of scores whose clips carry this.
+    pub(super) fn payload_of_an_edit(&mut self, case: usize, what: Type) -> Vec<Type> {
+        let clip = self.types.made(Name::Clip, &[what]);
+        match case {
+            INSERT => vec![clip],
+            REMOVE => vec![INT],
+            _ => vec![INT, clip],
         }
     }
 
@@ -273,7 +305,14 @@ impl Checker<'_, '_> {
     fn wanted_by(&mut self, (of, over): (Generic, BuiltIn), [a, b, e]: [Type; 3]) -> Vec<Type> {
         let types = &mut self.types;
         match of {
-            Generic::Some | Generic::None | Generic::Ok | Generic::Err | Generic::Raise => {
+            Generic::Some
+            | Generic::None
+            | Generic::Ok
+            | Generic::Err
+            | Generic::InsertClip
+            | Generic::RemoveClip
+            | Generic::ReplaceClip
+            | Generic::Raise => {
                 unreachable!("a case and a raise stand for themselves")
             }
             Generic::OrElse => vec![self.either(over, a, e), a],
@@ -340,6 +379,9 @@ impl Checker<'_, '_> {
             Generic::AndThen => self.either(over, b, e),
             Generic::Contains | Generic::IsNone => BOOL,
             Generic::Ok | Generic::Err => types.made(Name::Result, &[a, b]),
+            Generic::InsertClip | Generic::RemoveClip | Generic::ReplaceClip => {
+                types.made(Name::Edit, &[a])
+            }
             Generic::Some
             | Generic::None
             | Generic::First

@@ -8,9 +8,9 @@ use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
-const TYPE_HEADS: [&str; 15] = [
+const TYPE_HEADS: [&str; 18] = [
     "List", "Fn", "Events", "Pool", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
-    "Mesh", "Anim", "Pair", "Map", "Result",
+    "Mesh", "Anim", "Pair", "Map", "Result", "Score", "Clip", "Edit",
 ];
 
 /// The words that name an option of a pool (COLL-14).
@@ -447,7 +447,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether the argument of a `list` or a `pool` is written as a type: a name with a capital letter first
     /// that nothing binds but the definition of a record, or a type with others in brackets.
-    fn is_a_type(&self, node: usize) -> bool {
+    pub(super) fn is_a_type(&self, node: usize) -> bool {
         match &self.tree.nodes()[node].item {
             Item::Leaf(text) => {
                 leaf::begins_with_a_capital(text)
@@ -470,7 +470,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    fn type_written(&mut self, node: usize) -> Declared {
+    pub(super) fn type_written(&mut self, node: usize) -> Declared {
         let mut reading = Reading::default();
         let of = self.declared(node, 0, &mut reading);
         self.read_types(&reading);

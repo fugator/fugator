@@ -128,10 +128,6 @@ const INTERFACES: &str = "Eq Ord Hash Lerp";
 /// The types that decided text gives the library without saying in which module they lie (REC-14).
 const TYPES: &str = "GpuValue Texture Volume Pool Retained Curve Mesh Camera OscMessage";
 
-/// The names of the score of a `Timeline` as a value (SCORE-40), all of them in `time`.
-pub(crate) const OF_A_SCORE: &str =
-    "Clip Edit Insert Remove Replace Score clip clips edit play record score score-at";
-
 /// In which of the lists above a name stands: a bit for each module of the library, and behind them one for each of the
 /// others. Every word of a program is looked up here, some more than once.
 static LISTED: LazyLock<HashMap<&str, u32>> = LazyLock::new(|| {
@@ -296,6 +292,7 @@ pub(crate) fn as_written(value: &mut Value) {
                 todo.extend(entries.iter_mut().flat_map(|(key, value)| [key, value]));
             }
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
+            Value::Score { clips, .. } => todo.extend(clips),
             Value::Raster { texels, .. } => match texels {
                 Texels::Others(values) => todo.extend(values),
                 Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) | Texels::Vector(_) => {}

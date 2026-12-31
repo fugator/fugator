@@ -320,6 +320,13 @@ program reads the track or what stands behind `:else` is one of each texel; then
 begins, blends or ends. What is checked grows with the clips and the forms that read them, for each form has each `fn`
 beside it: many places that read a track of many clips are better off with one operator that they call.
 
+**A score as a value.** `record`, `edit`, `score` and `clip` give a value like any other: it goes through a `prev`, a
+port, a script and a `Stored` (SCORE-01). Its clips lie in leaves of at most 128, each with the time at which its last one
+ends (`src/score.rs`). What a program changes copies one or two of them and shares the others with the score before, and a
+`play` looks only into those that reach its place. So with ten thousand clips a tick that records one and plays two places
+takes a quarter longer than with ten (SCORE-39). A `play` calls its function once for all the clips whose values it needs,
+a lane for each, and lays them over each other as a `track` does (`src/compute/score.rs`).
+
 **Modules and versions.** A block of several modules (`;; ---`) the engine writes as one program: the root and every
 module that `use` reaches (MOD-33), each name that a module defines with the name of its module, so it is the same one
 in two versions. A block of several versions (`;; ===`) is read and checked version by version (ADR-0076), and computed
@@ -839,8 +846,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
 - `hint for a swap` (#1281): one or two `Moved` that bring different values to one name which one expression had in the same
   tick, in two elements of a `for-each` or two calls of an operator. Neither stands further back than the other (SWAP-72);
-- `a score as a value` (#1328): the score of a `Timeline` that a program records, plans and edits, with everything that is
-  named after it (SCORE-01 to SCORE-41);
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with the
   issue that says at which programs, and the comments in the code name each place; the largest groups are in
   `src/compute/swap/mod.rs` and `src/check/`. So it is
@@ -1101,6 +1106,7 @@ src/timecode.rs       where a show is that follows a timecode; src/timecode/ rea
 src/level.rs          how loud it is at a microphone in each tick of `show`
 src/heard.rs          the samples of a microphone for the islands in the clock of samples
 src/timeline.rs       a `Timeline` as its text writes it: tracks, loops, markers, and the times in it
+src/score.rs          a score as a value: its clips in leaves, and what recording and editing change of them
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/cost.rs           what the expressions of a program cost while it runs, below; `compute/costs.rs` measures it
 src/sight.rs          what all see who look into a program that performs, also from another process
@@ -1164,6 +1170,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `match` and its patterns | `matching.rs` | `matching.rs` | `matching.rs` |
 | `states` and `state-time` | `states.rs` | `states.rs` | `states.rs` |
 | `Timeline`, `track`, `playhead`, `passed?`, and `texture` and `audio` of a track | `timeline.rs` | `timeline.rs` | `timeline.rs`, `clips.rs` |
+| `clip`, `score`, `clips`, `score-at`, `record`, `edit`, `play` | `score.rs` | `score.rs` | `score.rs` |
 | `xfade`, `retain` | `matching.rs`, `collections.rs` | `matching.rs`, `collections.rs` | `fade.rs`, `retain.rs` |
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |

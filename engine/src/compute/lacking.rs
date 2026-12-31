@@ -586,7 +586,9 @@ impl<'t> Walk<'t, '_, '_> {
             // LETTER-45.
             Role::Hud { text, .. } => needed.1 != *text,
             Role::Hole { .. } => false,
-            Role::Call { .. } | Role::Apply(_) | Role::Generic { .. } if needed.0 != instance => {
+            Role::Call { .. } | Role::Apply(_) | Role::Generic { .. } | Role::OverScores(_)
+                if needed.0 != instance =>
+            {
                 self.gives_the_value(needed)
             }
             Role::Reads(reading) if !reading.clips.is_empty() && needed.0 != instance => {

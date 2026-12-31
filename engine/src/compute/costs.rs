@@ -745,6 +745,10 @@ fn bytes(of: &Data) -> u64 {
                 todo.push(&of.values.of);
                 0
             }
+            Data::Score(of) => {
+                todo.extend(of.iter().flat_map(|score| score.pieces()));
+                0
+            }
             Data::Raster(of) => {
                 // Lanes can share the texels.
                 let texels = of.iter().map(|of| of.texels());
