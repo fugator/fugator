@@ -424,7 +424,10 @@ mod tests {
     #[test]
     fn who_is_not_asked_stops_looking() {
         /// A file in which nothing ever changes.
-        struct Still(#[expect(dead_code, reason = "it goes with the thread that looks")] Arc<()>);
+        struct Still {
+            /// It goes with the thread that looks.
+            _one: Arc<()>,
+        }
 
         impl Reads for Still {
             type Of = ();
@@ -451,13 +454,12 @@ mod tests {
         }
 
         let one = Arc::new(());
-        let watch = Watch::begins(Still(Arc::clone(&one)), None);
+        let still = Still {
+            _one: Arc::clone(&one),
+        };
+        let watch = Watch::begins(still, None);
         std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(
-            Arc::strong_count(&one),
-            2,
-            "it looks as long as someone asks"
-        );
+        assert_eq!(Arc::strong_count(&one), 2, "it goes on until then");
         drop(watch);
         let begun = Instant::now();
         while Arc::strong_count(&one) > 1 {

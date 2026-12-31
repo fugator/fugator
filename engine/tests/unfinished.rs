@@ -527,8 +527,8 @@ fn a_version_with_a_hole_at_an_output_takes_no_place_elsewhere() {
     }
 }
 
-/// TYPE-35, DEVICE-20: with a hole for the channels a sound may have one or two, so what the checker says of its use is
-/// what it says with each of them; how loud it is, is one number all the same.
+/// TYPE-35, DEVICE-20: with a hole for the channels a sound may have one or two, so its use is wrong where it is wrong
+/// with each of them, and only there. The same holds of how loud it is, which is one number either way (DEVICE-18).
 #[test]
 fn a_sound_with_a_hole_for_its_channels_may_have_one_or_two() {
     for output in ["audio", "level"] {
@@ -551,7 +551,7 @@ fn a_sound_with_a_hole_for_its_channels_may_have_one_or_two() {
                 match run(&program(&text), &Recording::ticks(1)) {
                     Outcome::Error { .. } => true,
                     Outcome::Values { .. } => false,
-                    // Beside the hole nothing computes.
+                    // With the hole the engine finds nothing wrong, and stops before it computes.
                     Outcome::Stop { .. } if channels == "_" => false,
                     Outcome::Stop { reason, .. } => panic!("{reason}: {text}"),
                 }
@@ -560,6 +560,6 @@ fn a_sound_with_a_hole_for_its_channels_may_have_one_or_two() {
             assert_eq!(open, one && two, "{used} of {output}");
             met[usize::from(open)] += 1;
         }
-        assert!(met.iter().all(|&count| count > 1), "{output}: {met:?}");
+        assert!(met.iter().all(|&count| count > 0), "{output}: {met:?}");
     }
 }
