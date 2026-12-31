@@ -326,6 +326,9 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) rasters: Vec<Raster>,
     /// Those that are the parts of one image each.
     pub(super) wholes: Vec<Range<usize>>,
+    /// See [`Kernel::colors`] and [`Kernel::gives_colors`].
+    pub(super) colors: Vec<[usize; 4]>,
+    gives_colors: Vec<usize>,
     pub(super) images: Vec<Image>,
     /// What it reads in the place of rasters, as some of their texels were not finite.
     pub(super) in_place: Vec<InPlace>,
@@ -562,6 +565,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             outside: Vec::new(),
             rasters: Vec::new(),
             wholes: Vec::new(),
+            colors: Vec::new(),
+            gives_colors: Vec::new(),
             images: Vec::new(),
             in_place: Vec::new(),
             names: BTreeMap::new(),
@@ -648,16 +653,24 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         self.round = 0;
         let value = self.in_format(&value)?;
-        self.that_gives(value)
+        self.gives(value, true)
     }
 
     /// The kernel that gives this value for each texel, part by part.
-    pub(super) fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
+    pub(super) fn that_gives(self, value: Held) -> Result<OfATexel, &'static str> {
+        self.gives(value, false)
+    }
+
+    /// The same, and whether it is in the format of a raster ([`Builder::in_format`]).
+    fn gives(mut self, value: Held, in_format: bool) -> Result<OfATexel, &'static str> {
         if !value.can_be_given() {
             return Err(NO_KERNEL);
         }
         self.round = 0;
         let (leaves, more) = self.leaves_that_count(&value)?.ok_or(NO_KERNEL)?;
+        if in_format {
+            self.gives_colors = value.colors_among(&leaves);
+        }
         let leaves = self.with_the_first(leaves, more)?;
         Ok(OfATexel {
             ready: self.ready(leaves, Vec::new())?,
@@ -694,6 +707,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let mut kernel = Kernel {
             steps,
             wholes: self.wholes,
+            colors: self.colors,
+            gives_colors: self.gives_colors,
         };
         let (mut readers, mut missing) = (self.readers, self.missing);
         if !readers.is_empty() || !missing.is_empty() || !self.seen.is_empty() {

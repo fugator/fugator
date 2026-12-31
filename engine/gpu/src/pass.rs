@@ -1,18 +1,15 @@
 //! One pass of the card: a shader that computes something for every lane, what it is given, and where its results go.
 
-use std::any::Any;
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use fugator::kernel::{Channel, Computed, Refusal, Slice, There};
+use fugator::Texels;
+use fugator::kernel::{Computed, Refusal, Slice};
 use wgpu::BufferUsages;
 
-use crate::blocks;
-use crate::came;
-use crate::card::{Card, Lent, OnTheCard, ROOM, Words, lanes_of, texels_of};
+use crate::card::{Card, Lay, Lent, OnTheCard, ROOM, Words};
 use crate::gpu::{Error, slice};
-use crate::lanes::{Kind, Lanes};
-use crate::own::{Lying, memory};
+use crate::lanes::Kind;
+use crate::own::{Lying, Put};
 use crate::standing::{Filling, Lies};
 use crate::wgsl::Shader;
 
@@ -22,14 +19,14 @@ pub(crate) struct Pass<'a> {
     /// The first words that the shader is given, of which the first two are 0.
     pub(crate) given: &'a [u32],
     /// The rasters among the words behind them, each with the first word where it goes.
-    pub(crate) rasters: &'a [(Slice<'a>, usize)],
+    pub(crate) rasters: &'a [(Put<'a>, usize)],
     /// What each buffer that the shader has of its own for rasters stands for: these words, or else what it is given.
     pub(crate) own: &'a [Option<Lying>],
     /// How many workgroups compute it.
     pub(crate) groups: usize,
     pub(crate) lanes: usize,
-    /// The types of the words that it gives for each lane: the first of all lanes come first.
-    pub(crate) results: &'a [Kind],
+    /// The words that it gives for each lane: the first of all lanes come first.
+    pub(crate) results: &'a [Plane],
     /// How many words it says for all lanes together, which it finds as 0: the first one, of numbers that stay there, what
     /// of them is not finite, as [`There::beyond`] reads it.
     pub(crate) together: usize,
@@ -37,6 +34,25 @@ pub(crate) struct Pass<'a> {
     pub(crate) asks: bool,
     /// Whether the results stay on the device.
     pub(crate) stay: bool,
+}
+
+/// A word for each lane that a shader gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Plane {
+    /// One value of this type.
+    Of(Kind),
+    /// Two numbers of binary16, two results of the pass.
+    Halves,
+}
+
+impl Plane {
+    /// The type and the place of each value in the word.
+    fn values(self) -> Vec<(Kind, Lay)> {
+        match self {
+            Plane::Of(kind) => vec![(kind, Lay::Whole)],
+            Plane::Halves => Lay::HALVES.map(|lay| (Kind::Float, lay)).to_vec(),
+        }
+    }
 }
 
 /// One of several shaders that work on the same words.
@@ -143,18 +159,21 @@ impl Card {
                 there: result,
                 said,
             });
-            let results = results.iter().enumerate().map(|(k, &kind)| OnTheCard {
-                card: Arc::clone(self),
-                result: Arc::clone(&result),
-                first: k * lanes,
-                len: lanes,
-                kind,
+            let results = results.iter().enumerate().flat_map(|(k, plane)| {
+                let values = plane.values().into_iter();
+                values.map(move |value| (k * lanes, value))
             });
-            return Ok((Results::There(results.collect()), words));
+            let results =
+                results.map(|(first, value)| OnTheCard::new(self, &result, first, lanes, value));
+            let results = results.collect();
+            return Ok((Results::There(results), words));
         }
         let results = self.answer(&[(&result, 0, lanes * results.len())], |words| {
             let results = results.iter().zip(words.chunks(lanes));
-            let results = results.map(|(&kind, words)| lanes_of(kind, words));
+            let results = results.flat_map(|(plane, words)| {
+                let values = plane.values().into_iter();
+                values.map(|(kind, lay)| lay.texels(kind, words))
+            });
             Results::Here(results.collect())
         })?;
         Ok((results, of_all()))
@@ -164,7 +183,7 @@ impl Card {
     fn filled<'a>(
         self: &Arc<Card>,
         given: &[u32],
-        rasters: &[(Slice<'a>, usize)],
+        rasters: &[(Put<'a>, usize)],
     ) -> Result<Filled<'a>, Error> {
         let ends = rasters.iter().map(|(of, first)| first + of.len());
         let bytes = 4 * ends.fold(given.len(), usize::max) as u64;
@@ -189,7 +208,7 @@ impl Card {
         let of_some = rasters.iter().filter(|(of, _)| !of.is_empty());
         let (mut sent, mut lies, mut from) = (Vec::new(), Vec::new(), Vec::new());
         for &(of, first) in of_some {
-            let Slice::There(of) = of else {
+            let Put::One(Slice::There(of)) = of else {
                 sent.push((of, first));
                 continue;
             };
@@ -295,7 +314,7 @@ impl Card {
     pub(crate) fn run_all(
         self: &Arc<Card>,
         given: &[u32],
-        rasters: &[(Slice<'_>, usize)],
+        rasters: &[(Put<'_>, usize)],
         stages: &[Stage],
         words: usize,
     ) -> Result<Arc<Words>, Error> {
@@ -305,7 +324,7 @@ impl Card {
     fn all(
         self: &Arc<Card>,
         given: &[u32],
-        rasters: &[(Slice<'_>, usize)],
+        rasters: &[(Put<'_>, usize)],
         stages: &[Stage],
         words: usize,
     ) -> Result<Arc<Words>, Error> {
@@ -357,97 +376,6 @@ impl Card {
             said,
         }))
     }
-
-    /// Those of these texels that lie on another device or have come from outside, each with its place among them.
-    pub(crate) fn brought<'r>(
-        self: &Arc<Card>,
-        rasters: impl Iterator<Item = Slice<'r>>,
-    ) -> Result<Vec<(usize, Arc<Computed>)>, Refusal> {
-        let away = rasters.enumerate().filter_map(|(place, of)| match of {
-            Slice::There(there) => Some((place, memory(of), there)),
-            _ => None,
-        });
-        let away: Vec<_> = away.collect();
-        let channels = away.iter().map(|(.., of)| of.as_any().downcast_ref());
-        let channels: Vec<Option<&Channel>> = channels.collect();
-        let mut brought = Vec::new();
-        let mut known = HashMap::new();
-        for (k, (place, memory, of)) in away.iter().enumerate() {
-            let lies = of.as_any().downcast_ref::<OnTheCard>();
-            if lies.is_some_and(|lies| lies.is_on(self)) {
-                continue;
-            }
-            // One that is there twice comes once.
-            let texels = match (known.get(memory), channels[k]) {
-                (Some(texels), _) => Arc::clone(texels),
-                (None, Some(channel)) => {
-                    let others = channels[k..].iter().copied().flatten();
-                    let there = self.of_a_picture(channel, others)?;
-                    Arc::new(Computed::There(Arc::new(there)))
-                }
-                (None, None) => Arc::new(Computed::Here(of.read().map_err(Refusal::Lost)?)),
-            };
-            known.insert(*memory, Arc::clone(&texels));
-            brought.push((*place, texels));
-        }
-        Ok(brought)
-    }
-
-    /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that read
-    /// it, and together with those of these others that belong to the same picture.
-    fn of_a_picture<'r>(
-        self: &Arc<Card>,
-        channel: &'r Channel,
-        others: impl Iterator<Item = &'r Channel>,
-    ) -> Result<OnTheCard, Refusal> {
-        if let Some((picture, number)) = channel.packed() {
-            let kept = channel.all_kept();
-            let kept = kept.and_then(|kept| kept.downcast::<Words>().ok());
-            let made = match kept.filter(|kept| kept.are_on(self)) {
-                Some(kept) => Ok(kept),
-                None => blocks::unpacked(self, picture),
-            };
-            match made {
-                Ok(made) => {
-                    channel.keep_all(Arc::clone(&made) as Arc<dyn Any + Send + Sync>);
-                    return Ok(self.of_a_channel(made, number * channel.len(), channel.len()));
-                }
-                // Then the CPU unpacks it.
-                Err(Error::TooLarge) => {}
-                Err(error) => return Err(refused(error)),
-            }
-        }
-        let mut these = vec![channel];
-        for other in others.filter(|other| other.is_beside(channel)) {
-            if !these.iter().any(|&one| std::ptr::eq(one, other)) {
-                these.push(other);
-            }
-        }
-        let is_there = |of: &Channel| came::kept(self, of).is_some();
-        let made = match these.iter().all(|of| is_there(of)) {
-            true => Ok(()),
-            false => match came::bring(self, &these) {
-                // Then each comes alone.
-                Err(Error::TooLarge) if is_there(channel) => Ok(()),
-                Err(Error::TooLarge) => came::bring(self, &[channel]),
-                made => made,
-            },
-        };
-        made.map_err(refused)?;
-        let came = came::kept(self, channel).expect("it is there now");
-        Ok(self.of_a_channel(Arc::clone(&came.words), came.first, channel.len()))
-    }
-
-    /// The channel that begins with this word and has so many texels.
-    fn of_a_channel(self: &Arc<Card>, result: Arc<Words>, first: usize, len: usize) -> OnTheCard {
-        OnTheCard {
-            card: Arc::clone(self),
-            result,
-            first,
-            len,
-            kind: Kind::Float,
-        }
-    }
 }
 
 /// Why a kernel is not computed.
@@ -474,21 +402,26 @@ pub(crate) fn groups(device: &wgpu::Device, groups: usize) -> Option<(u32, u32)>
 
 /// What a pass gives, for each result the values of all lanes.
 pub(crate) enum Results {
-    Here(Vec<Lanes>),
+    Here(Vec<Texels>),
     There(Vec<OnTheCard>),
 }
 
 impl Results {
     pub(crate) fn computed(self) -> Vec<Computed> {
         match self {
-            Results::Here(results) => {
-                let results = results.into_iter().map(texels_of);
-                results.map(Computed::Here).collect()
-            }
+            Results::Here(results) => results.into_iter().map(Computed::Here).collect(),
             Results::There(results) => {
                 let results = results.into_iter();
                 results.map(|of| Computed::There(Arc::new(of))).collect()
             }
+        }
+    }
+
+    /// Those of a pass whose results stay.
+    pub(crate) fn there(self) -> Vec<OnTheCard> {
+        match self {
+            Results::There(results) => results,
+            Results::Here(_) => unreachable!("they were to stay there"),
         }
     }
 }

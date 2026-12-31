@@ -36,6 +36,7 @@ src/trial.rs        the program with NaN and infinity that a device has to compu
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/standing.rs     which buffers of passes stay as they are, as what these read stands
+src/brought.rs      rasters that lie otherwise than a shader reads them, made so
 src/came.rs         a picture of a file or a camera on its way to a device
 src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
 src/blocks.wgsl     the shader that unpacks these
@@ -126,12 +127,23 @@ order in which the triangles are drawn. How many there are shows only then. So t
 tick and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
 rectangle is the whole target: of some thousand such ones there are too many places, and then the CPU draws.
 
+A colour takes 8 bytes for each texel, in a raster as in the field of a record: its channels are numbers of binary16
+(RASTER-50), and two of them share a word, first the reds and the greens of all texels and behind these the blues and the
+opacities. Which rasters of a kernel are the channels of one colour its engine says (`Kernel::colors`), so a shader finds both
+numbers with one look into its buffer, and the CPU sends and gets two in a word, too. A channel that a kernel reads as a
+raster of its own, such as `c.g`, is an ordinary raster of `Float` there: the card makes words of it once, for all kernels
+that read it so, and keeps them as long as the colour, 4 more bytes for each texel (`src/brought.rs`). A body that reads
+`(texel c p.px)` and takes `.g` of that needs none of this. Everything else has a word for each number. With a driver in
+software and four cores, at 1920 × 1080, a tick takes as long as with 16 bytes for a colour or a little less: a chain of six
+blurs 102 to 107 ms where it was 109 to 114, a film 52 to 53 where it was 54 to 59, a feedback 37 to 39 as before. Such a chain
+needs 389 MB of memory where it was 608. No card was measured.
+
 While someone asks what the expressions of a program cost (`../README.md`), each pass of a tick that is measured writes
 down when it began and ended, where the GPU can do so (`TIMESTAMP_QUERY`). What it says comes with the next answer for
 which the CPU waits anyway. In all other ticks nothing is written and nothing asked.
 
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
-its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in
+its channels that a pass reads, red with green and blue with opacity. It goes up once, however many passes read it, in
 this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the
 CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
@@ -144,10 +156,10 @@ It has up to 16 of them, or as many as the card allows; a card that allows fewer
 has is not used. What a body reads by its name, such as `a.x` and `a.y`, counts as a raster each time. The card still copies
 what has to lie behind the numbers from outside, in one buffer for all of them: what is more than that, with the fewest
 numbers first, the rasters between which each texel chooses, and one whose numbers do not lie side by side, as no single pass
-has given them all. What the CPU sends goes there, too. Of a picture of a file or a camera only the channels go up that a
+has given them all. What the CPU sends goes there, too. Of a picture of a file or a camera only the pairs of channels go up that a
 kernel reads; where a later one reads others with one of these, the card copies that one to the others, once for all kernels
-that come behind it. With a driver in software and four cores, at 1920 × 1080, a chain of six blurs takes 119 ms a tick, where
-the copies made it 145, and a feedback 41 where it was 51. No card was measured.
+that come behind it. With a driver in software and four cores, at 1920 × 1080 and with 16 bytes for a colour, a chain of six
+blurs took 119 ms a tick, where the copies made it 145, and a feedback 41 where it was 51. No card was measured.
 
 What stands of these, such as all pictures of a folder from which each texel chooses one, need not be copied in each tick. Where a
 pass reads 1 MiB or more of what lies on the card, and at least half of it was what a pass before it read at the same places,
@@ -163,7 +175,7 @@ pictures of 640 x 360 took 35 and takes 26. No card was measured.
 A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
 once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the
 raster in the same steps. It takes no compressed texture for that, as each card has its own way to round between the colours
-of a block. On the card it takes 16 bytes for each texel of the raster, also where the program reads one channel alone. The
+of a block. On the card it takes 8 bytes for each texel of the raster, also where the program reads only one of its channels. The
 CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of the raster shows
 more than 4096 of the picture, where more than two textures make a picture, and where the blocks or the four channels find no
 room in one buffer.
@@ -224,8 +236,11 @@ its two numbers. It is a trial with 18 calls and no proof for every shader; the 
 A `:fragment` in which such a number comes is drawn by the CPU, for all shapes of the drawing.
 
 A channel of a colour in a raster has the digits of binary16 (RASTER-50). The shader rounds it in the bits
-of the number: WGSL has a conversion for that, but leaves open to which side it rounds. It lies in the
-buffer as a word all the same, like every number.
+of the number: WGSL has a conversion for that, but leaves open to which side it rounds. For the way back it has
+one as well, `unpack2x16float`, which may take the smallest numbers as zero, and of NaN and the infinities nothing is said. A
+device has to show in the trial that it gives each of the 65 536 numbers as the CPU does, and that the 18 calls
+come right with channels of a colour, too. Where it does not, its shaders widen the numbers with steps over their bits
+(`Widens` in `src/wgsl.rs`).
 
 A `sample` is written out step by step, as the CPU computes it, and does not use the filter that a
 graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no two cards alike. Where a

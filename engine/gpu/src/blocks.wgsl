@@ -117,7 +117,7 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
     }
     sum = all_stay(sum + all_stay(across * number(down)));
   }
-  for (var channel = 0u; channel < 4u; channel++) {
-    result[channel * texels + at] = bitcast<u32>(half(sum[channel]));
-  }
+  let bits = bitcast<vec4u>(sum);
+  result[at] = narrowed(bits.r) | (narrowed(bits.g) << 16u);
+  result[texels + at] = narrowed(bits.b) | (narrowed(bits.a) << 16u);
 }

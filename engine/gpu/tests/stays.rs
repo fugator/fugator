@@ -292,7 +292,7 @@ fn travelled(gpu: &mut Gpu, body: &str, sides: [u32; 2]) -> Travelled {
 fn only_what_the_cpu_needs_travels() {
     let [width, height] = [96, 64];
     let texels = u64::from(width * height * 4);
-    // How many rasters of one number for each texel come back.
+    // How many words for each texel come back: one for a number.
     let bodies = [
         ("(* 2.0 (+ (* 2.0 (+ r 1.0)) r))", 1),
         (
@@ -307,12 +307,12 @@ fn only_what_the_cpu_needs_travels() {
             "(let [v (generate (rel 1.0) (fn [p] (vec3 (texel r p.px) h h)))] v.x)",
             1,
         ),
-        // The four channels of a colour, rounded there.
+        // The four channels of a colour, rounded there to binary16: two in a word.
         (
             "(let [c (generate (rel 1.0) (fn [p] (rgb (texel r p.px) h 0.3)))
                    d (generate (rel 1.0) (fn [p] (* 0.7 (sample c p.uv))))]
                (* 0.3 (+ c d)))",
-            4,
+            2,
         ),
     ];
     for mut gpu in gpus() {
@@ -334,7 +334,8 @@ fn only_what_the_cpu_needs_travels() {
 #[test]
 fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
     let raster = "(generate (rel 1.0) (fn [p] (/ 1.0 (- h (float p.px.x)))))";
-    // How many rasters of one number for each texel come back.
+    let color = "(generate (rel 1.0) (fn [p] (rgba p.uv.x 0.25 0.5 (/ 1.0 (- h (float p.px.x))))))";
+    // How many words for each texel come back: one for a number, and one for two channels of a colour.
     let bodies = [
         (format!("(size-of {raster})"), 0),
         (format!("(let [s {raster}] (count [s s]))"), 0),
@@ -352,6 +353,11 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
             format!("(let [r {raster} s (+ (* 0.5 (prev s r)) r)] s)"),
             1,
         ),
+        (
+            format!("(let [c {color} s (+ (* 0.5 (prev s c)) c)] (size-of s))"),
+            0,
+        ),
+        (format!("(let [c {color} s (+ (* 0.5 (prev s c)) c)] s)"), 2),
     ];
     let ticks = 7;
     for (body, back) in bodies {
