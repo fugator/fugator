@@ -20,8 +20,9 @@ mod live;
 mod swap;
 
 use std::ops::ControlFlow;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use crate::behind::{Took, Watch};
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::civil::WallClock;
@@ -34,7 +35,7 @@ use crate::kernel::By;
 use crate::light::Lights;
 use crate::media::Played;
 use crate::module::Modules;
-use crate::pace::{Computer, Host};
+use crate::pace::{Computer, Host, Rate};
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
 use crate::row;
@@ -45,6 +46,7 @@ use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
 use crate::{Effect, Input, Size, Tick, Value};
 
+use again::Screen;
 use gap::Gap;
 use left::Rest;
 pub(crate) use live::{After, Judged, Loaded, play};
@@ -76,11 +78,36 @@ impl Version<'_> {
             .eq(those.map(|node| &node.item))
     }
 
+    /// How many pictures a second its text says for the display (LAG-22).
+    fn rate(&self) -> Option<Rate> {
+        self.checked.display.as_ref().and_then(|of| of.rate)
+    }
+
     /// The computer as this version begins to run on it at this time.
     fn on(&self, computer: &Computer, now: i128) -> Computer {
         let display = self.checked.display.as_ref();
         let output = display.map(|of| of.output.as_str());
-        computer.with(output, display.and_then(|of| of.rate), now)
+        computer.with(output, self.rate(), now)
+    }
+
+    /// How long ago a tick of this island may have been due and is still computed.
+    fn catches_up(&self, owner: Owner) -> i128 {
+        match owner {
+            Owner::Island(k) => self.scoped.outside.islands[k].catches_up,
+            _ => 0,
+        }
+    }
+
+    /// The clock of `main` or of an island as this computer keeps up with it.
+    fn clock_on(&self, computer: &Computer, owner: Owner) -> Clock {
+        let (name, written) = match owner {
+            Owner::Island(k) => {
+                let island = &self.scoped.outside.islands[k];
+                (&*island.name, &island.clock)
+            }
+            _ => ("main", &Clock::DISPLAY),
+        };
+        computer.clock(name, written, self.catches_up(owner))
     }
 
     /// Whether it says the same, also where one of the two writes a chain with `|>`: a swap from one to the other
@@ -111,6 +138,8 @@ struct Running {
     ticks: u64,
     /// It has gone on over a restart (STORE-23).
     resumed: bool,
+    /// It lags, and its next tick says which expression takes longest (LAG-31).
+    lags: bool,
     /// What it was before the last swap.
     before: Before,
     cells: Cells,
@@ -130,6 +159,11 @@ impl Running {
     /// When the next tick begins that it computes.
     fn moment(&self) -> Moment {
         self.pulse.moment()
+    }
+
+    /// Its clock goes on as this computer keeps up with it.
+    fn keeps_up(&mut self, version: &Version<'_>, computer: &Computer) {
+        self.pulse.goes_on(version.clock_on(computer, self.owner));
     }
 
     /// It computes no more what was due before this time.
@@ -196,6 +230,8 @@ struct Out {
     heard: Vec<(String, Played)>,
     /// And from the ticks of islands in the clock of samples.
     sampled: Vec<Sampled>,
+    /// What each tick of an island took.
+    took: Vec<(Owner, Took)>,
 }
 
 /// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
@@ -355,7 +391,7 @@ impl Session {
             let first = clock.first_from(now);
             Pulse::new(clock, first)
         };
-        let clock = computer.clock("main", &Clock::DISPLAY, 0);
+        let clock = version.clock_on(&computer, Owner::Main);
         let main = Running {
             owner: Owner::Main,
             name: "main".to_string(),
@@ -367,6 +403,7 @@ impl Session {
             last: None,
             ticks: 0,
             resumed: false,
+            lags: false,
             before: Before::Nothing,
             cells: Cells::new(keeps),
             ways: Ways::default(),
@@ -379,7 +416,7 @@ impl Session {
         let mut running = vec![main];
         for (index, island) in scoped.outside.islands.iter().enumerate() {
             let inputs = island.inputs.iter().map(|entry| entry.name);
-            let clock = computer.clock(&island.name, &island.clock, island.catches_up);
+            let clock = version.clock_on(&computer, Owner::Island(index));
             running.push(Running {
                 owner: Owner::Island(index),
                 name: island.name.clone(),
@@ -391,6 +428,7 @@ impl Session {
                 last: None,
                 ticks: 0,
                 resumed: false,
+                lags: false,
                 before: Before::Nothing,
                 cells: Cells::new(keeps),
                 ways: Ways::default(),
@@ -429,6 +467,12 @@ impl Session {
         self.main().pulse.begun()
     }
 
+    /// Whether no island has begun a tick that is due at this time or later.
+    fn has_begun_none_from(&self, time: i128) -> bool {
+        let mut islands = self.running.iter();
+        islands.all(|of| of.pulse.has_begun_none_from(time)) && self.show.has_begun_none_from(time)
+    }
+
     /// When the next tick begins of those that are due before the end, if there is one.
     fn next_before(&self, end: Option<i128>) -> Option<Moment> {
         let islands = self.running.iter().map(Running::moment);
@@ -444,6 +488,55 @@ impl Session {
             island.leaves_out(end);
         }
         self.show.leaves_out(end);
+    }
+
+    /// The computer has computed nothing from the first of these times to the second one, and does so again. Where an island
+    /// leaves out ticks for that (LAG-02, LAG-08) all go on as after a standstill, and it says so; else it was none.
+    fn stands_still(&mut self, version: &Version<'_>, times: [i128; 2]) -> bool {
+        let [_, now] = times;
+        let leaves_out =
+            |of: &Running| (of.pulse).would_leave_out(now, version.catches_up(of.owner));
+        let is_one = self.running.iter().any(leaves_out) || self.show.would_leave_out(now);
+        if is_one {
+            self.computer.stood(times);
+            self.keeps_up(version);
+        }
+        is_one
+    }
+
+    /// From this time on the screen of the output to which `main` writes first shows so many pictures a second, or there is
+    /// none.
+    fn is_shown(&mut self, version: &Version<'_>, output: &str, (now, rate): Screen) {
+        self.computer.shows(output, rate, now);
+        self.computer.turns(version.rate(), rate, now);
+        self.keeps_up(version);
+    }
+
+    /// The clocks go on as the computer keeps up with them now.
+    fn keeps_up(&mut self, version: &Version<'_>) {
+        for island in &mut self.running {
+            island.keeps_up(version, &self.computer);
+        }
+        self.show.goes_on(self.computer.clock_of_show());
+    }
+
+    /// The next tick of an island that lags says what its expressions take, where nobody knows it yet.
+    fn lag(&mut self, watch: &Watch) {
+        for island in &mut self.running {
+            island.lags = watch.measures(&island.name);
+        }
+    }
+
+    /// Tells who watches the islands what their ticks took.
+    fn took(&self, version: &Version<'_>, out: &mut Out, watch: &mut Watch) {
+        for (owner, took) in std::mem::take(&mut out.took) {
+            let island = self.running.iter().find(|of| of.owner == owner);
+            let island = island.expect("it has computed");
+            let on = (island.pulse.clock(), island.samples);
+            watch.takes(&island.name, on, took, |node| {
+                crate::place_of(&version.tree, node)
+            });
+        }
     }
 
     /// Computes the ticks that begin at this time.
@@ -584,10 +677,12 @@ fn samples<'o>(
         island.pulse.moment(),
         island.pulse.clock(),
     );
+    let since = out.is_some().then(Instant::now);
     // Behind a gap one sample counts more than the others.
     if clock.lapse(k, island.last, island.limit).gap() > 0 {
         return Ok(((post, lights, out), false));
     }
+    let own = island.lags.then(Costs::of_one_tick);
     let mut turn = Turn {
         owner: island.owner,
         name: &island.name,
@@ -603,7 +698,9 @@ fn samples<'o>(
         post,
         by,
         glances: None,
-        costs: island.costs.as_ref().filter(|of| of.is_on()),
+        costs: own
+            .as_ref()
+            .or(island.costs.as_ref().filter(|of| of.is_on())),
     };
     let program = (tree, scoped, &checked.typed);
     let body = (outside.islands[index].node, &island.roots[..]);
@@ -625,6 +722,18 @@ fn samples<'o>(
         let of = (&*island.name, clock.sends(k), leaves);
         tells(version, of, (post, lights, &mut out), sent)?;
     }
+    if let Some(((_, out), since)) = out.as_mut().zip(since) {
+        let of_a_sample = |time: Duration| time / u32::try_from(many).unwrap_or(u32::MAX);
+        let dearest = own.as_ref().and_then(Costs::dearest);
+        let took = Took {
+            left_out: 0,
+            begins_a_block: k.is_multiple_of(clock.block()),
+            time: since.elapsed(),
+            dearest: dearest.map(|(node, time)| (node, of_a_sample(time))),
+        };
+        out.took.push((island.owner, took));
+    }
+    island.lags &= own.is_none();
     island.last = Some(clock.time(k + many - 1));
     island.pulse.goes_to(k + many);
     island.ticks += many;
@@ -646,13 +755,21 @@ fn turn(
         checked,
         ..
     } = version;
+    let since = out.is_some().then(Instant::now);
     let (k, leaves) = (island.pulse.next(), island.pulse.moment());
-    island.counts(k - island.pulse.begun());
+    let left_out = k - island.pulse.begun();
+    island.counts(left_out);
     island.pulse.goes_to(k + 1);
     let last = island.last.replace(island.pulse.clock().time(k));
     post.book.begins(island.owner);
     // A tick is looked at or measured. Of an island whose ticks are all due for a look they take turns.
-    let is_measured = island.costs.as_ref().is_some_and(Costs::is_on)
+    // For whoever watches over an island that lags one is measured apart from that (LAG-31): of samples none right behind a
+    // gap, which costs more than those that follow.
+    let is_due = island.lags && (left_out == 0 || !island.samples);
+    let own = is_due.then(Costs::of_one_tick);
+    island.lags &= !is_due;
+    let is_measured = own.is_none()
+        && island.costs.as_ref().is_some_and(Costs::is_on)
         && (!island.is_looked_at || island.was_looked_at);
     island.was_looked_at = island.is_looked_at && !is_measured;
     if let Some(glances) = &mut island.glances {
@@ -673,7 +790,10 @@ fn turn(
         post,
         by,
         glances: island.glances.as_mut(),
-        costs: island.costs.as_ref().filter(|_| is_measured),
+        costs: match &own {
+            Some(own) => Some(own),
+            None => island.costs.as_ref().filter(|_| is_measured),
+        },
     };
     island.ticks += 1;
     let cells = &mut island.cells;
@@ -693,6 +813,7 @@ fn turn(
             false => out.heard.extend(sounds.hear((tree, scoped), &turn, &sent)),
         }
     }
+    let dearest = own.as_ref().and_then(Costs::dearest);
     let outside = &scoped.outside;
     if let Some((_, out)) = &mut out
         && outside.has_instruments()
@@ -710,6 +831,15 @@ fn turn(
     let of = (&*island.name, island.pulse.clock().sends(k), leaves);
     tells(version, of, (&mut *post, &mut *lights, &mut out), &sent)?;
     let effects = sent.into_iter().map(|(_, effect)| effect).collect();
+    if let Some(((_, out), since)) = out.zip(since) {
+        let took = Took {
+            left_out,
+            begins_a_block: k.is_multiple_of(island.pulse.clock().block()),
+            time: since.elapsed(),
+            dearest,
+        };
+        out.took.push((island.owner, took));
+    }
     let (value, lack) = match value {
         Some(Err(lack)) => (None, Some(lack)),
         value => (value.and_then(Result::ok), None),

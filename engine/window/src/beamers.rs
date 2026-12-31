@@ -150,6 +150,18 @@ impl Beamers {
         }
     }
 
+    /// Which output each of them throws, and how many pictures in a thousand seconds its screen shows: first those that throw
+    /// the first part of one.
+    pub fn refreshes(&self) -> Vec<(String, Option<u32>)> {
+        let thrown = self.all.iter();
+        let mut thrown: Vec<_> = thrown
+            .filter_map(|of| Some((of.beam.as_ref()?, of.projector.refreshes())))
+            .collect();
+        thrown.sort_by_key(|(beam, _)| *beam);
+        let of = |(beam, shows): (&Beam, _)| (beam.output.clone(), shows);
+        thrown.into_iter().map(of).collect()
+    }
+
     /// When one of them is to be looked after though nothing happens.
     pub fn next(&self) -> Option<Instant> {
         self.all.iter().filter_map(|of| of.projector.next()).min()

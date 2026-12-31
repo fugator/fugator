@@ -203,6 +203,7 @@ macro_rules! is_told_the_stage {
             leaves_out(device: &str, line: &str);
             sees(seen: Seen);
             lies(at: Duration, next: Duration);
+            waits(until: Duration);
             gives(tick: Tick) -> ControlFlow<()>;
             looks_at_it() -> Option<Looks>;
         }

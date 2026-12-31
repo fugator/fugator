@@ -481,7 +481,10 @@ fn files_lie_in_the_folder_of_the_server() {
     let ticks = again.get("ticks").and_then(Json::items).unwrap();
     assert_eq!(ticks.last().unwrap().get("value"), last.get("value"));
     let written = std::fs::read_to_string(show.join("lib/new.fuga")).unwrap();
-    assert_eq!(Recording::of_block(&written, 0).inputs().len(), 1);
+    // On a busy computer it also has a line for each time in which that has stood still.
+    let lines = written.lines().filter(|line| line.starts_with(";; @ "));
+    let of_the_client = lines.filter(|line| !line.contains(" :stands "));
+    assert_eq!(of_the_client.count(), 1, "{written}");
     assert!(!folder.join("new.fuga").exists());
 
     // Without a folder there are no files.

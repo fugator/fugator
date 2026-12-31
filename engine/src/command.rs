@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use crate::asleep::Sleeps;
 use crate::audio::{Microphones, Speakers};
+use crate::behind::{Behind, in_ms};
 use crate::camera::Cameras;
 use crate::disk::Disk;
 use crate::dmx::Levels;
@@ -105,15 +107,19 @@ impl From<&str> for Reason {
 impl Reason {
     /// A reason that the engine gives, with its place in a file of the project.
     fn of(project: &Project, says: &str, at: Option<&Place>) -> Reason {
-        let at = at.map(|Place { word, line }| {
-            let (file, line) = project.place(*line);
-            At {
-                word: word.clone(),
-                file: file.name.clone(),
-                line,
-            }
-        });
+        let at = at.map(|at| At::of(project, at));
         Reason { at, ..says.into() }
+    }
+}
+
+impl At {
+    fn of(project: &Project, at: &Place) -> At {
+        let (file, line) = project.place(at.line);
+        At {
+            word: at.word.clone(),
+            file: file.name.clone(),
+            line,
+        }
     }
 }
 
@@ -458,6 +464,10 @@ fn placed(project: &Project, findings: &[Finding]) -> Vec<Placed> {
 pub struct Performance<'r> {
     /// How large the picture of the program is.
     pub size: Size,
+    /// Whether it keeps up with the time where the computer does not: then its islands leave out ticks that have been due for
+    /// too long (LAG-02, LAG-08), as a show must. Else it computes each of them, however late: what it gives then depends on
+    /// no computer.
+    pub keeps_up: bool,
     /// After how many ticks it ends; without them it goes on until someone ends it.
     pub ticks: Option<usize>,
     /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
@@ -513,6 +523,11 @@ pub enum Told {
     /// What a device delivered in this tick of `show`, that it went or came back, how the clock of the computer stood, or
     /// that a picture was not there yet when a tick read it, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
+    /// In each of the last three seconds this island has left out ticks, as the computer does not keep up with it; once
+    /// more after a minute in which that goes on (LAG-32).
+    Behind(Behind<At>),
+    /// For a minute the island of this name, which was behind, has left out none.
+    KeepsUp { island: String },
     /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
     Missed {
         device: String,
@@ -579,8 +594,8 @@ pub type Hear<'h> = &'h mut dyn FnMut(Told) -> Result<(), String>;
 /// Performs a program, and computes its rasters and pools, shows its values and keeps its pictures as
 /// [`rehearse`] does. Where a picture cannot be kept, the tick says why it has none, and the performance goes on.
 ///
-/// Every tick is computed, in its order. One that the engine cannot compute in its time is late, and
-/// those after it follow without a pause until they are on time again.
+/// The ticks are computed in their order. One that the engine cannot compute in its time is late, and those after it follow
+/// without a pause until they are on time again, or some are left out, as [`Performance::keeps_up`] says.
 pub fn perform(
     project: &Project,
     performance: &Performance<'_>,
@@ -670,6 +685,7 @@ pub fn perform_and_look(
         begun: None,
         before: Duration::ZERO,
         ahead: 0,
+        sleeps: performance.keeps_up.then(Sleeps::begins).flatten(),
         ticks: 0,
         lies: [Duration::ZERO; 2],
         performs: project.clone(),
@@ -852,6 +868,8 @@ struct Stage<'s, 'k, 'l, 'h> {
     before: Duration,
     /// So many ticks of `show` later the program takes what comes in: those that follow need the time.
     ahead: u64,
+    /// Who says for how long the computer has slept, where its clock does not.
+    sleeps: Option<Sleeps>,
     ticks: usize,
     /// When the last one of them begins, counted from the begin of the run, and when the next one does.
     lies: [Duration; 2],
@@ -885,10 +903,22 @@ pub(crate) fn in_part(mut message: String) -> String {
 }
 
 impl Stage<'_, '_, '_, '_> {
-    /// How long this time of the run is ago.
-    fn since(&self, at: Duration) -> Duration {
+    /// How long this time of the run is ago, without the time that the computer has slept since then.
+    fn since(&mut self, at: Duration) -> Duration {
+        let slept = self.sleeps.as_ref().map(Sleeps::since);
+        if let Some(slept) = slept.filter(|slept| *slept > Duration::ZERO) {
+            self.begins_later(slept);
+        }
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
         (self.before + begun).saturating_sub(at)
+    }
+
+    /// The run has begun so much later than it did, as nothing of it went on meanwhile.
+    fn begins_later(&mut self, by: Duration) {
+        if let Some(begun) = &mut self.begun {
+            *begun += by;
+            self.disk.show.begins(*begun);
+        }
     }
 
     /// Tells it; after a problem nothing more.
@@ -1067,10 +1097,8 @@ impl Host for Stage<'_, '_, '_, '_> {
     fn stands(&mut self, is_the_first_time: bool) {
         let since = Instant::now();
         self.disk.stands(is_the_first_time);
-        if let Some(begun) = self.begun.filter(|_| is_the_first_time) {
-            let begun = begun + since.elapsed();
-            self.begun = Some(begun);
-            self.disk.show.begins(begun);
+        if is_the_first_time {
+            self.begins_later(since.elapsed());
         }
     }
 
@@ -1127,6 +1155,39 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn uses(&mut self, sources: Vec<&str>) {
         self.disk.uses(&sources);
+    }
+
+    fn is_late(&mut self, k: u64) -> Duration {
+        match self.performance.keeps_up {
+            true => self.since(begins_at(k)),
+            false => Duration::ZERO,
+        }
+    }
+
+    fn shows(&mut self, output: &str) -> Option<String> {
+        self.project.refresh()?.says(output)
+    }
+
+    fn waits(&mut self, until: Duration) {
+        if let Some(begun) = self.begun {
+            let begins = begun + until.saturating_sub(self.before);
+            std::thread::sleep(begins.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    fn runs_like(&mut self, k: u64, line: &str) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(Told::Heard { at, after, line });
+    }
+
+    fn is_behind(&mut self, of: Behind) {
+        let of = of.placed(|at| At::of(self.project, &at));
+        let _ = self.tell(Told::Behind(of));
+    }
+
+    fn is_behind_no_more(&mut self, island: &str) {
+        let island = island.to_string();
+        let _ = self.tell(Told::KeepsUp { island });
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -1553,7 +1614,10 @@ impl Told {
     /// which it was, `found` with the name of a `Stored` and the `file` in which a run before has left it something,
     /// `resumed` with the name of an island that goes on where it was, `left` with the same where no `Stored` of the program has the name,
     /// `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
-    /// is `gone`, or `closed`, what was `heard` of one, as `took`, and `missed` with the message that nothing was taken of and the
+    /// is `gone`, or `closed`, what was `heard` of one, as `took`, `behind` with the name of an island that leaves out ticks, how
+    /// many it `computes` `of` how many `a_second`, how many milliseconds one `takes` and `has`, `where` the program takes the
+    /// `longest` and for how many of them, `waits_for` with the island that computes longest and how much of each second it
+    /// takes, and `since_swap`, `keeps_up` with the name of one that leaves out none any more, `missed` with the message that nothing was taken of and the
     /// `reason`, `lost` with the name of what can no longer be written, the number of the last tick in it and the
     /// `reason`, the number of a `tick` with what it gives, `swapped` with the number of the first tick of another
     /// version, or `kept` with the reason why the old one goes on, each beside the `findings` of the new one, and `stops`. How `late` a tick was stands
@@ -1602,6 +1666,30 @@ impl Told {
                 ("at", number((*at).into())),
                 ("after", number(*after as u128)),
             ],
+            Told::Behind(of) => {
+                let ms = |time| Json::Number(in_ms(time));
+                let mut entries = vec![
+                    ("behind", of.island.as_str().into()),
+                    ("computes", Json::Int(of.computes.into())),
+                    ("of", Json::Int(of.of.into())),
+                    ("a_second", of.beat.called().into()),
+                    ("takes", ms(of.takes)),
+                    ("has", ms(of.has)),
+                ];
+                if let Some((at, time)) = &of.dearest {
+                    entries.extend([("where", at.json()), ("longest", ms(*time))]);
+                }
+                if let Some((island, time)) = &of.waits_for {
+                    entries.push(("waits_for", island.as_str().into()));
+                    entries.push(("which_takes", ms(*time)));
+                }
+                let swap = of
+                    .since_swap
+                    .map(|swap| ("since_swap", number(swap.into())));
+                entries.extend(swap);
+                entries
+            }
+            Told::KeepsUp { island } => vec![("keeps_up", island.as_str().into())],
             Told::Missed {
                 device,
                 message,

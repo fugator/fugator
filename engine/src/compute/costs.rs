@@ -336,6 +336,27 @@ impl Costs {
         }
     }
 
+    /// For the next tick alone.
+    pub(crate) fn of_one_tick() -> Costs {
+        let costs = Costs::new();
+        costs.measures(true);
+        costs
+    }
+
+    /// The expression that has taken most of the time so far, without what it consists of, and how long. What a device
+    /// computes says itself only some ticks later, and counts as far as the CPU has waited for it.
+    pub(crate) fn dearest(&self) -> Option<(usize, Duration)> {
+        let sums = self.sums.borrow();
+        let mut of_each: HashMap<u32, f64, Quick> = HashMap::default();
+        for (&(_, node), of) in &sums.of {
+            *of_each.entry(node).or_default() += of.cpu + of.waits;
+        }
+        let most = of_each
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+        most.map(|(node, took)| (node as usize, Duration::from_nanos(took as u64)))
+    }
+
     /// Whether the next tick is measured.
     pub(crate) fn is_on(&self) -> bool {
         self.is_on.get()

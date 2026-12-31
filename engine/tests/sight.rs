@@ -156,6 +156,7 @@ impl Window {
                 writes: false,
                 confirm: false,
                 changes: None,
+                keeps_up: false,
             };
             let mut look = |of: Seen| seen.sees(&of);
             let watches = Watches {

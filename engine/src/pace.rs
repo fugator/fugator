@@ -34,9 +34,13 @@ pub(crate) enum Host {
 /// every clock.
 const LONGEST: i128 = i64::MAX as i128;
 
+/// For so long at least a standstill makes a difference to which tick reads what has been sent: longer than the slowest
+/// clock takes from one tick to the next for which a run keeps what a version to come could read.
+const RECENT: i128 = 2 * SECOND;
+
 /// The words by which a line of a script says something of the computer.
 const STANDS: &str = ":stands";
-const SHOWS: &str = ":shows";
+pub(crate) const SHOWS: &str = ":shows";
 
 /// Whether a line of a script with this word says something of the computer, and not of the program.
 pub(crate) fn is_of_the_computer(word: &str) -> bool {
@@ -105,7 +109,7 @@ impl Host {
         }
         let rate = match is_nothing(number) {
             true => None,
-            false => Some(exactly(number).and_then(counted).ok_or(beyond(number))?),
+            false => Some(rate_of_a_screen(number).ok_or(beyond(number))?),
         };
         Ok(Host::Shows(now, name, rate))
     }
@@ -209,6 +213,36 @@ impl Computer {
         self.clock("show", &Clock::SHOW, CATCHUP)
     }
 
+    /// From the first of these times to the second one it has computed nothing, as someone has measured who plays.
+    pub(crate) fn stood(&mut self, [from, to]: [i128; 2]) {
+        Rc::make_mut(&mut self.says).push(Host::Stands(None, from, to));
+    }
+
+    /// The screen of this output shows so many pictures a second from this time on, or there is none.
+    pub(crate) fn shows(&mut self, output: &str, rate: Option<Rate>, now: i128) {
+        Rc::make_mut(&mut self.says).push(Host::Shows(now, output.to_string(), rate));
+    }
+
+    /// The display goes on with the rate of that screen, where the text says this one (LAG-26).
+    pub(crate) fn turns(&mut self, written: Option<Rate>, screen: Option<Rate>, now: i128) {
+        let rate = (rate_of_the_display(written, screen), now, now);
+        self.display = self.display.clone().turned(std::iter::once(rate));
+    }
+
+    /// Lets go of the times in which it stood still so long ago that no tick to come is compared with them, and says whether
+    /// there were any. An island can still need them for its next one.
+    pub(crate) fn forgets(&mut self, now: i128, needs: impl Fn([i128; 2]) -> bool) -> bool {
+        let is_old = |of: &Host| match *of {
+            Host::Stands(_, from, to) => to < now - RECENT && !needs([from, to]),
+            Host::Shows(..) => false,
+        };
+        let is_any = self.says.iter().any(is_old);
+        if is_any {
+            Rc::make_mut(&mut self.says).retain(|of| !is_old(of));
+        }
+        is_any
+    }
+
     /// Whether this time lies within a standstill, neither at its begin nor at its end.
     pub(crate) fn stands_at(&self, now: i128) -> bool {
         let holds = |of: &Host| matches!(of, Host::Stands(_, from, to) if *from < now && now < *to);
@@ -247,6 +281,11 @@ pub(crate) fn beyond(number: &str) -> &'static str {
         true => SLOW,
         false => FAST,
     }
+}
+
+/// The rate of a screen that a line of a script says with this number; none where a clock does not count so.
+pub(crate) fn rate_of_a_screen(number: &str) -> Option<Rate> {
+    exactly(number).and_then(counted)
 }
 
 /// The rate that this number says, exactly as a program reads it (NUM-08 to NUM-10); none where it is too large or too small
