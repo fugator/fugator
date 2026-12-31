@@ -423,9 +423,9 @@ fn what_the_cpu_needs_of_many_texels_is_computed_there() {
         );
         let texels = device.counts.texels.load(Ordering::Relaxed);
         assert!(texels <= most * ticks, "{of}: {texels} texels come back");
-        if let Some(after) = device.counts.read.get().checked_sub(1) {
+        if let Some(after) = device.counts.read.load(Ordering::Relaxed).checked_sub(1) {
             let mut device = Keeps::default();
-            device.counts.goes_after.set(Some(after));
+            *device.counts.goes_after.lock().unwrap() = Some(after);
             match run_on(&program, &recording, &mut device) {
                 Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU", "{text}"),
                 other => panic!("{text}: {other:?}"),
@@ -455,7 +455,7 @@ fn what_the_cpu_has_does_not_go_there_to_be_added() {
         let with = run_on(&program, &recording, &mut device);
         assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
         assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
-        assert_eq!(device.counts.kept.get(), 0, "{text}");
+        assert_eq!(device.counts.kept.load(Ordering::Relaxed), 0, "{text}");
     }
 }
 
