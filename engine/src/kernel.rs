@@ -376,6 +376,10 @@ pub struct Inner<'k> {
     pub gives: &'k [(usize, usize)],
 }
 
+/// Values that a kernel gives for a texel and that count as one, such as the channels of a colour, each with the number of a
+/// raster from outside.
+pub(crate) type Part = Vec<(usize, usize)>;
+
 /// Who needs the value of a step, and under which condition: a step, in the texels in which it is
 /// needed itself and, where a condition stands here, the step of that number is as named. In a loop
 /// that holds for each round.
@@ -514,6 +518,51 @@ impl Kernel {
             whole.steps.push(step);
         }
         whole
+    }
+
+    /// The same kernel, but where a value of one of these parts is not finite, each of that part is the texel at the same place in the
+    /// raster that is named beside it. These rasters come behind the others from outside, are numbers of `Float` and as large as the
+    /// one that it computes, and in their format as what it gives is ([`Kernel::gives_colors`]).
+    pub(crate) fn or_else(&self, parts: &[Part]) -> Kernel {
+        let mut kernel = self.clone();
+        let Some(Step::Give(mut gives, notes, asked)) = kernel.steps.pop() else {
+            unreachable!("a kernel ends with what it gives")
+        };
+        let mut push = |step| {
+            kernel.steps.push(step);
+            kernel.steps.len() - 1
+        };
+        for part in parts {
+            // What is taken from itself leaves zero, and NaN where it is not finite (NUM-22), which stays in every sum.
+            let left = part
+                .iter()
+                .map(|&(k, _)| Step::Call(Op::Subtract, vec![gives[k]; 2]));
+            let left: Vec<usize> = left.map(&mut push).collect();
+            let sum = left
+                .into_iter()
+                .reduce(|sum, x| push(Step::Call(Op::Add, vec![sum, x])));
+            let Some(sum) = sum else { continue };
+            let are_finite = push(Step::Call(Op::Equal, vec![sum, sum]));
+            for &(k, raster) in part {
+                let there = push(Step::Texel(raster));
+                gives[k] = push(Step::If(are_finite, gives[k], there));
+            }
+        }
+        kernel.steps.push(Step::Give(gives, notes, asked));
+        let mut rasters = parts.iter().flatten().map(|&(_, raster)| raster);
+        if let Some(first) = rasters.next() {
+            kernel
+                .wholes
+                .push(first..rasters.last().unwrap_or(first) + 1);
+        }
+        for part in parts {
+            if let [(r, red), (_, green), (_, blue), (_, alpha)] = part[..]
+                && kernel.gives_colors.contains(&r)
+            {
+                kernel.colors.push([red, green, blue, alpha]);
+            }
+        }
+        kernel
     }
 
     /// How many values it gives for a texel, with all that its notes give.

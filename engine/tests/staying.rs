@@ -39,8 +39,12 @@ struct Counts {
     asked: AtomicUsize,
     /// How many texels that were.
     texels: AtomicUsize,
+    /// How often someone has asked whether a number is not finite.
+    wondered: AtomicUsize,
     /// Whether it computes nothing in a single row.
     refuses_rows: AtomicBool,
+    /// From how many rasters on it computes nothing, where it does not.
+    refuses_from: Mutex<Option<usize>>,
     /// How many it can give before it is gone, where it goes.
     goes_after: Mutex<Option<usize>>,
 }
@@ -90,6 +94,7 @@ impl There for Mine {
     }
 
     fn beyond(&self) -> Beyond {
+        self.counts.wondered.fetch_add(1, Ordering::Relaxed);
         Beyond::of(&self.texels)
     }
 
@@ -106,6 +111,10 @@ impl Keeps {
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
         if self.counts.refuses_rows.load(Ordering::Relaxed) && matches!(sides, [_, 1]) {
+            return Err(Refusal::TooLarge);
+        }
+        let from = *self.counts.refuses_from.lock().unwrap();
+        if from.is_some_and(|from| outside.rasters.len() >= from) {
             return Err(Refusal::TooLarge);
         }
         let rasters = outside.rasters.iter();
@@ -203,6 +212,74 @@ fn a_number_that_is_not_finite_is_the_same_on_a_device() {
         assert_eq!(shown(&with), shown(&without), "it stays, {text}");
     }
     assert!(others > 50, "{others} programs show such a number");
+}
+
+/// Feedbacks over `r` whose names someone reads, `b` over which begin.
+const FEEDBACKS: [&str; 7] = [
+    "(let [s (+ (* 0.5 (prev s b)) r)] s)",
+    "(let [s (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev s b) p.px)) (/ (texel r p.px) (float (- t p.px.x 5))))))] (* 2.0 s))",
+    "(let [c (generate (rel 1.0) (fn [q] (rgba 0.5 0.25 q.uv.x 1.0)))
+           s (+ (* 0.5 (prev s c)) (generate (rel 1.0) (fn [p] (rgba (texel r p.px) 0.5 (/ 1.0 (float (- t p.px.x 5))) 1.0))))]
+       (generate (rel 1.0) (fn [p] (let [c (texel s p.px)] (+ c.r c.b)))))",
+    "(let [v (generate (rel 1.0) (fn [q] (vec2 q.uv.x 2.0)))
+           s (mix (prev s v) (generate (rel 1.0) (fn [p] (vec2 (texel r p.px) (/ 1.0 (float (- t p.px.y 5)))))) 0.25)]
+       (generate (rel 1.0) (fn [p] (length (texel s p.px)))))",
+    "(let [m (generate (rel 1.0) (fn [q] (P :a q.uv.x :v (vec2 1.0 2.0) :n 1)))
+           s (generate (rel 1.0) (fn [p] (let [o (texel (prev s m) p.px)]
+               (P :a (/ o.a (float (- t p.px.x 6))) :v (* (texel r p.px) o.v) :n (+ o.n 1)))))]
+       (generate (rel 1.0) (fn [p] (let [o (texel s p.px)] (+ (+ o.a o.v.x) (float o.n))))))",
+    "(let [xs (for-each [k (range 3)] (let [s (+ (* 0.5 (prev s b)) (* (float k) r))] (+ s 1.0)))] (at xs 1))",
+    "(let [s (select (generate (rel 1.0) (fn [p] (= (mod (+ t p.px.x) 3) 0))) (prev s b) r)] s)",
+];
+
+fn feedback(of: &str) -> String {
+    format!(
+        "(defrecord P (a Float) (v Vec2) (n Int))
+         (let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ (float t) p.uv.x))) b (generate (rel 1.0) (fn [p] p.uv.y))]
+           {of})"
+    )
+}
+
+/// FINITE-08, FINITE-16: whether a cell keeps something of what it holds only the device can say, and the CPU would have to wait
+/// for that. Once all that the cell holds is finite the kernel keeps it itself, and nobody asks.
+#[test]
+fn nobody_asks_whether_a_cell_keeps_something() {
+    for of in FEEDBACKS {
+        let text = feedback(of);
+        let program = not_finite::program(&text);
+        let asked_in = |ticks| {
+            let mut device = Keeps::default();
+            let recording = Recording::ticks(ticks);
+            let with = run_on(&program, &recording, &mut device);
+            assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+            device.counts.wondered.load(Ordering::Relaxed)
+        };
+        assert_eq!(asked_in(2), asked_in(9), "{text}");
+    }
+}
+
+/// So it does where the device does not take what the cell holds beside all that the kernel reads: then it asks, as before.
+#[test]
+fn a_cell_keeps_the_same_where_its_raster_is_too_much_for_the_device() {
+    for of in FEEDBACKS {
+        let text = feedback(of);
+        let program = not_finite::program(&text);
+        let recording = Recording::ticks(9);
+        let without = shown(&run(&program, &recording));
+        let values_from = |from: usize| {
+            let mut device = Keeps::default();
+            *device.counts.refuses_from.lock().unwrap() = Some(from);
+            let with = run_on(&program, &recording, &mut device);
+            let has_values = matches!(with, Outcome::Values { .. });
+            assert!(!has_values || shown(&with) == without, "{from}, {text}");
+            (has_values, device.counts.wondered.load(Ordering::Relaxed))
+        };
+        let of_all: Vec<_> = (1..40).map(values_from).collect();
+        let with_all = of_all.last().expect("there is one").1;
+        let asks_more = |&(has_values, asked): &(bool, usize)| has_values && asked > with_all;
+        assert!(of_all.iter().any(asks_more), "{text}: {of_all:?}");
+    }
 }
 
 /// STATE-24, STATE-27: a `smooth` that has arrived gives its value as it is, so it compares the texels, also where
@@ -763,6 +840,11 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
         (
             "(generate (vox 3 2 1) (fn [p] (+ (seconds tick-dt) (seconds (seconds 0.5)))))",
             1,
+        ),
+        // A `prev` reads its name, so what it gives hangs also on what the cell held.
+        (
+            "(let [s (generate (vox 3 2 1) (fn [p] (* late p.uvw.x)))] [s (prev s r)])",
+            3,
         ),
         ("(generate (vox 3 2 1) (fn [p] (random p.px)))", ticks),
         ("(generate (vox 3 2 1) (fn [p] (hash-float p.px)))", 1),

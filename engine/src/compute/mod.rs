@@ -133,6 +133,7 @@ mod retain;
 mod same;
 mod samples;
 mod sequence;
+mod settling;
 mod sides;
 mod slots;
 mod small;
@@ -311,6 +312,8 @@ struct Walk<'t, 'a, 'r> {
     /// The expressions whose names have not shown what these gave alone, but also what their cells hold (FINITE-16):
     /// they do not stand.
     strays: BTreeSet<Key>,
+    /// Those whose kernels took something from these cells, if it was needed.
+    settles: BTreeSet<Key>,
     /// The `prev`s that gave a start value with a pool in it.
     begun: Vec<sides::Begun>,
     /// What each `readback` holds then.
@@ -597,6 +600,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             is_guarded,
             written: Vec::new(),
             strays: BTreeSet::new(),
+            settles: BTreeSet::new(),
             begun: Vec::new(),
             read_back: Vec::new(),
             stateless: 0,
@@ -1503,7 +1507,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Format(parts) => {
                 self.compute_format(instance, parts, self.arguments(id), active)?
             }
-            Role::Select(args) => self.compute_select(instance, args, active)?,
+            Role::Select(args) => self.compute_select(at, args, active)?,
             Role::Grain {
                 picture,
                 strength,
@@ -1518,7 +1522,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let how = Reading::of(*edge, *filter).ok_or(RASTER_SIGNATURES)?;
                 self.compute_texel(instance, [*raster, *place], how, active)?
             }
-            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
+            Role::Vector { of, parts } => self.compute_vector(at, *of, parts, active)?,
             Role::Hole { .. } => self.fails(&active, &Lack::hole()),
             _ => unreachable!("the checker passes no other expression"),
         })

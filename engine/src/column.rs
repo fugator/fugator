@@ -21,14 +21,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash;
 use std::ops::Range;
 use std::slice;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id, bits};
-use crate::kernel::{Channel, Computed, Kind, Slice, There};
+use crate::kernel::{Beyond, Channel, Computed, Kind, Slice, There};
 use crate::lettering::Layout;
 use crate::library::Vector;
 pub(crate) use crate::mask::Mask;
@@ -107,6 +107,8 @@ pub(crate) struct Away {
     here: OnceLock<Data>,
     /// How often the CPU has asked the device for some of them alone, in all ticks.
     asked: AtomicUsize,
+    /// Whether it is known that every number is finite.
+    are_finite: AtomicBool,
 }
 
 /// So often the CPU asks a device for some texels of a raster alone, as each time costs a pass and often it waits; then it
@@ -120,11 +122,29 @@ impl Away {
             cases: None,
             here: OnceLock::new(),
             asked: AtomicUsize::new(0),
+            are_finite: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn there(&self) -> &Arc<dyn There> {
         &self.there
+    }
+
+    /// Whether every number is finite. The CPU waits for the device, unless that is known.
+    pub(crate) fn are_finite(&self) -> bool {
+        if self.are_known_as_finite() {
+            return true;
+        }
+        let are_finite = self.there.beyond() == Beyond::Nothing;
+        if are_finite {
+            self.are_finite.store(true, Relaxed);
+        }
+        are_finite
+    }
+
+    /// Whether that is known, or no other number is possible.
+    pub(crate) fn are_known_as_finite(&self) -> bool {
+        self.there.kind() != Kind::Float || self.are_finite.load(Relaxed)
     }
 
     /// The same as the numbers of the cases of this enum.
@@ -1316,6 +1336,15 @@ impl Data {
             Computed::Here(texels) => Data::of_a_kernel(texels),
             Computed::There(there) => Data::Away(Arc::new(Away::new(there))),
         }
+    }
+
+    /// The same where it is known that every number is finite.
+    pub(crate) fn computed_as_finite(texels: Computed) -> Data {
+        let texels = Data::computed(texels);
+        if let Data::Away(of) = &texels {
+            of.are_finite.store(true, Relaxed);
+        }
+        texels
     }
 
     /// One value in each of so many lanes. The walk is as deep as the value goes, so what needs more room stands in a

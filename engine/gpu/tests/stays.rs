@@ -423,7 +423,7 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
 
 /// The passes of a tick go to the GPU together, when the CPU reads the value or the tick ends. What the CPU needs before goes
 /// there with all that has come together until then: the texels of a raster, and whether a number is not finite of a cell
-/// whose name the tick reads.
+/// whose name the tick reads, as long as that holds something that is not (FINITE-16).
 #[test]
 fn the_passes_of_a_tick_go_to_the_gpu_together() {
     // How many times each tick goes there.
@@ -437,6 +437,10 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         ("(let [a (+ r 1.0)] (+ (* 2.0 a) (sum a)))", 2),
         (
             "(let [s (+ (prev s r) r)] (* 2.0 (- (* 2.0 (+ s r)) s)))",
+            1,
+        ),
+        (
+            "(let [s (+ (prev s r) (/ r (- r r)))] (* 2.0 (- (* 2.0 (+ s r)) s)))",
             2,
         ),
         // Two cells take what light passes give that nobody else reads.
@@ -450,7 +454,7 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         ),
         (
             "(let [s (+ (prev s r) r) u (* 0.5 (+ s (prev u r)))] (- u s))",
-            3,
+            1,
         ),
     ];
     for mut gpu in gpus() {

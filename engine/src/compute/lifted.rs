@@ -50,25 +50,25 @@ impl Walk<'_, '_, '_> {
     /// one of them.
     pub(super) fn compute_select(
         &mut self,
-        instance: usize,
+        at: Key,
         args: &[usize; 3],
         active: Mask,
     ) -> Result<Column, &'static str> {
-        if let Some(rasters) = self.over_rasters(&Texel::Select, (instance, args), &active)? {
+        if let Some(rasters) = self.over_rasters(&Texel::Select, (at, args), &active)? {
             return Ok(rasters);
         }
-        let args = args.map(|k| self.computed((instance, k)));
+        let args = args.map(|k| self.computed((at.0, k)));
         Ok(selected(&args, &active))
     }
 
-    /// The rasters that this gives over these expressions of an instance; none where none of them has one.
+    /// The rasters that this node gives, which has these arguments; none where none of them has one.
     pub(super) fn over_rasters(
         &mut self,
         of: &Texel,
-        (instance, args): (usize, &[usize]),
+        (at, args): (Key, &[usize]),
         active: &[bool],
     ) -> Result<Option<Column>, &'static str> {
-        let columns = args.iter().map(|&k| self.computed((instance, k)));
+        let columns = args.iter().map(|&k| self.computed((at.0, k)));
         let mut data = columns.clone().map(|column| &column.data);
         if !data.any(|data| matches!(data, Data::Raster(_))) {
             return Ok(None);
@@ -78,7 +78,15 @@ impl Walk<'_, '_, '_> {
         let mut rasters = vec![Raster::none(); active.len()];
         let fits = self.of_one_size(&args, active);
         for lane in (0..active.len()).filter(|&lane| fits[lane]) {
-            rasters[lane] = self.raster_over(of, &args, lane)?;
+            rasters[lane] = match self.turn.by.is_a_device() {
+                true => {
+                    let size = common_size(&args, lane);
+                    self.count(size)?;
+                    let kernel = self.kernel_over(of, &args, lane)?;
+                    self.raster_of_the_device((at, lane), kernel, size)?
+                }
+                false => self.raster_over(of, &args, lane)?,
+            };
         }
         let rasters = Data::Raster(rasters);
         Ok(Some(Column::new(rasters, active.to_vec())))

@@ -273,7 +273,13 @@ fn on_a_device(
         }
     };
     let given = given.into_iter().map(Computed::There);
-    given.map(Data::computed).collect()
+    // In place of what is not finite stands what is.
+    let are_finite = matches!(how, How::Taken)
+        && other.is_some_and(|of| of.iter().all(|part| is_known_as_finite(part)));
+    match are_finite {
+        true => given.map(Data::computed_as_finite).collect(),
+        false => given.map(Data::computed).collect(),
+    }
 }
 
 /// What stands for texels that went with their device: whoever reads them hears of it.
@@ -565,14 +571,35 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
             }
         }
         Data::Away(of) => {
-            let least = match how {
-                How::Taken | How::Begun => Beyond::Some,
-                How::Filled | How::Settled => Beyond::Never,
-            };
-            of.there().kind() == Kind::Float && of.there().beyond() >= least
+            !of.are_known_as_finite()
+                && match how {
+                    How::Taken | How::Begun => !of.are_finite(),
+                    How::Filled | How::Settled => of.there().beyond() >= Beyond::Never,
+                }
         }
         _ => false,
     }
+}
+
+/// Whether it is known that each of these texels is finite, so that nobody has to wait for a device to tell.
+fn is_known_as_finite(texels: &Data) -> bool {
+    match texels {
+        Data::Away(of) => of.are_known_as_finite(),
+        Data::Record(of) => of.fields().iter().all(is_known_as_finite),
+        texels => !has_one(How::Taken, texels, None),
+    }
+}
+
+/// The same for a raster.
+pub(super) fn is_a_finite_raster(raster: &Raster) -> bool {
+    fn is_to_tell(texels: &Data) -> bool {
+        match texels {
+            Data::Away(of) => !of.are_known_as_finite(),
+            Data::Record(of) => of.fields().iter().any(is_to_tell),
+            _ => false,
+        }
+    }
+    !is_to_tell(raster.texels()) && !lies_in(How::Taken, raster)
 }
 
 /// Whether one lies in a raster. A body asks this of the same raster for each part of its texels, so that they are looked
