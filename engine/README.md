@@ -346,8 +346,18 @@ texts (ADR-0184). The CPU still computes where they are, with all slots but `:fr
 it says for each tile of 8 × 8 texels which triangles and which pieces can cover something there, by the bounds above,
 and which cover all of it (`src/draw/sheet.rs`). Where there are many, all threads share this. The device asks only for
 probes near an edge, and mixes, into each field of the target. Of a text it gets the probes that this covers in a tile, as a sign can have hundreds of edges,
-and the CPU goes along them. `:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers
-is a lane of it (`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device
+and the CPU goes along them. Where the instances of a mesh are the texels of a raster that lies on the device, it does this work,
+too: `:vertex` is a kernel over the vertices of all instances (`src/compute/corners.rs`), and the device cuts the triangles
+and makes the lists of the tiles, with the steps of the CPU, so that each corner has the same bits. Then neither the
+instances nor the corners come to the CPU, and they count as no elements. The CPU computes the corners as before without a
+`:vertex` and with an `:order`; where `:vertex` gives something else than numbers and Bools, or could lack a value; and where a
+step of it may be off by a last digit on a card, such as a quotient, a root or a sine. It also takes over where the shaders are not
+ready yet, where the device has no room, where the triangles have more than four million tiles in the rectangles around
+them, and where a corner of one that is seen lies more than 512 times the side of the target beside it, or has numbers with
+too few digits. What it has to bring for that counts, except while the shaders are not ready: so with very many triangles a
+program can stop for `more elements than the engine counts` only at a later tick, when a corner comes to lie that far away.
+`:fragment` is a kernel there like the body of a `generate`, and each texel that a shape covers is a lane of it
+(`src/compute/fragment.rs`): what it learns of the vertex or of the point of the stroke, the device
 computes. There a probe may lie on the other side of an edge than on the CPU (GPU-90), but two triangles at one edge
 never leave a gap (GPU-94). How far away a shape is under `:depth true`, which probes a stroke covers and to which
 point of its curve a texel belongs, the device computes with the steps that the CPU takes; one that rounds each to the
@@ -1026,7 +1036,8 @@ Beside them:
   `guide.rs` which pairs of bodies that makes, `kept.rs` which cells get which values, and `reads.rs` what is the same
   text. `ahead.rs` gathers beforehand what the texts of two versions alone say, so that the tick of the swap need not.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs`, `compute/strokes.rs` and `compute/texts.rs`
-  what `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
+  what `src/draw/` covers of them, `compute/corners.rs` lets a device compute the vertices of many instances, and
+  `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
   order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in

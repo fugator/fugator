@@ -6,23 +6,36 @@ use super::cells::Key;
 use super::{Walk, animation};
 use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece};
 use crate::draw::{self, Cuts, V3};
+use crate::kernel::Kind;
 use crate::library::Vector;
 use crate::row::Row;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 
-/// The numbers of a `Float`, a vector of them or a colour, for each component those of all lanes; none for
-/// values of any other type, such as a `Stereo`, which mixes with no other (LINE-12).
-pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
-    fn component(of: &Data) -> Option<&[f32]> {
-        match of.here() {
-            Data::Float(numbers) => Some(numbers),
-            _ => None,
-        }
-    }
+/// Whether values of this type mix: a `Float`, a vector of them or a colour, and no other type, such as a `Stereo`
+/// (LINE-12). They may lie on a device.
+pub(super) fn mixes(of: &Data) -> bool {
+    let is_a_float = |of: &Data| of.kind() == Some(Kind::Float);
     match of.vector() {
-        Some(names) if Vector::named(&names.name) == Some(Vector::STEREO) => None,
-        Some(_) => of.fields().iter().map(component).collect(),
-        None => Some(vec![component(of)?]),
+        Some(names) if Vector::named(&names.name) == Some(Vector::STEREO) => false,
+        Some(_) => of.fields().iter().all(is_a_float),
+        None => is_a_float(of),
+    }
+}
+
+/// The numbers of these if they mix, for each component those of all lanes.
+pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
+    let component = |of| match Data::here(of) {
+        Data::Float(numbers) => &numbers[..],
+        _ => unreachable!("only a Float mixes"),
+    };
+    mixes(of).then(|| components_of(of).iter().map(component).collect())
+}
+
+/// The numbers that a value is made of which mixes, each with those of all lanes.
+pub(super) fn components_of(of: &Data) -> &[Data] {
+    match of.vector() {
+        Some(_) => of.fields(),
+        None => std::slice::from_ref(of),
     }
 }
 

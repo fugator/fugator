@@ -309,6 +309,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         is_not_too_deep(data)?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
+            Data::Away(of) => {
+                let texels = self.row(data.clone())?;
+                match &of.cases {
+                    Some(names) => every_case(names, texels),
+                    None => Shape::Value(texels),
+                }
+            }
             Data::Keyword(_) => {
                 // Each is looked up.
                 self.more_parts(data.len())?;
@@ -779,7 +786,7 @@ impl Builder<'_, '_, '_, '_> {
 }
 
 /// The numbers of these cases, as a kernel holds them.
-fn numbers_of(cases: &[usize]) -> Data {
+pub(super) fn numbers_of(cases: &[usize]) -> Data {
     let numbers = cases.iter().map(|&case| match number_of(case) {
         Scalar::Int(case) => case,
         _ => unreachable!("the number of a case is an Int"),
