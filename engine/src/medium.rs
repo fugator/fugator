@@ -16,7 +16,7 @@ use crate::blocks::InBlocks;
 use crate::bytes::in_bytes;
 use crate::column::{Away, Data, Extent, Raster};
 use crate::figure::{Figure, Values};
-use crate::half::{floats, from_bits, nearest};
+use crate::half::{floats, from_bits, is_half, nearest};
 use crate::island::SECOND;
 use crate::kernel::Channel;
 use crate::late::Named;
@@ -285,7 +285,7 @@ impl Placed {
     }
 
     /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite.
-    pub(crate) fn halves(&self, number: usize) -> &[u16] {
+    pub fn halves(&self, number: usize) -> &[u16] {
         &self.read()[number]
     }
 
@@ -616,7 +616,11 @@ impl OnARaster {
             Some(Shown::Picture(number, inside)) => inside.placed(*number, self.onto),
             Some(Shown::Grey(number, of)) => {
                 let texels = texels(size, grey(*number, *of, size, fit).map(Data::Float));
-                return Raster::new(Extent::of(&size), Arc::new(texels));
+                let raster = Raster::new(Extent::of(&size), Arc::new(texels));
+                if !is_half(*number as f32) {
+                    let _ = raster.known().is_finer.set(());
+                }
+                return raster;
             }
         };
         let placed = placed.unwrap_or_else(|| Arc::new(Placed::transparent(size)));

@@ -2,6 +2,7 @@
 //! it is chosen between two, one after the other ([`What::Either`]); a step that reads one of its texels reads that raster
 //! alone ([`Chosen`]).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::held::{Held, What};
@@ -83,11 +84,11 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(None);
         }
         self.more_parts(images.len() * first.len())?;
-        // Those of a colour among the parts are that in the copies, too.
-        let is_a_color = |of: &[usize]| self.colors.iter().any(|color| color[..] == *of);
+        // Those of a colour among the parts of each are that in the copies, too.
+        let of_colors: BTreeSet<&[usize]> = self.colors.iter().map(|color| &color[..]).collect();
         let colors = (0..first.len()).filter(|&part| {
-            let four = parts[0].get(part..part + 4);
-            four.is_some_and(is_a_color)
+            let mut fours = parts.iter().map(|of| of.get(part..part + 4));
+            fours.all(|four| four.is_some_and(|four| of_colors.contains(four)))
         });
         let colors: Vec<usize> = colors.collect();
         let mut begins = Vec::new();

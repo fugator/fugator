@@ -38,6 +38,11 @@ impl Channel {
         self.number
     }
 
+    /// The picture, without what a device has made of it.
+    pub fn placed(&self) -> &Arc<Placed> {
+        &self.placed
+    }
+
     /// The blocks in which the picture came, where a device can unpack it itself.
     pub fn packed(&self) -> Option<&Packed> {
         self.placed.packed()

@@ -298,7 +298,9 @@ What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the ti
 all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
 (LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the
 pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18, LINE-36). A blend is new in
-each tick, so it is computed on several threads, a channel after the other for a part of the texels at a time. A
+each tick, so the GPU computes it, by a kernel that the shares of the clips come into from outside. Where there is none,
+where it cannot, or where more than 32 lie over each other, the CPU does on several threads, a channel after the other for a part of the texels at a time. Where no
+clip of a track shows, its transparent picture is the one of the tick before, and lies on the GPU already. A
 `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop` (LINE-24), a
 `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
 `Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
@@ -604,16 +606,24 @@ it: a tick by the walk, a swap, what is kept for a restart. What stands ("What s
 where computing it anew takes at most two thousand steps, for all of them together sixteen thousand; the others the
 walk looks at. The row holds for as long as the lists have the same lengths and the ports give values of the same
 kind. Where something is different, the walk computes the tick, and after a few such ticks a new list is made, a long
-one later than a short one. A longer list takes longer to make, all of it in one tick: about ten times as long as a
-tick of the walk. So bodies of elements, which the walk goes through once for all of them, are part of it only as far
-as all that is written out for them, with the operators that they call, stays in bounds of the size of the program, and
-as little is written out in vain; the elements of a list in the elements of another are mostly the walk's. Where a body
-has none, or a number that is not finite would go to a cell, the engine
-tries again later, after more and more ticks. These steps do not count for the limits of a tick; the list has limits
-of its own, also for the rounds of its loops, and what goes beyond them the walk computes. Both ways give the same
-bits, and `Blocks::ahead` in `src/kernel.rs` turns it off, so that the two can be compared. The ticks that a start
-computes once more ("What goes on after a restart") go by the walk alone: to make such a list asks for more than they
-asked for then.
+one later than a short one. How long a tick is it reads again wherever that is another length than before: on a screen
+with 59.94 pictures a second no two need to have the same length, and one behind a gap has a longer one. So `tick-dt` is
+two words there, as in a sample, the numbers that come of the time alone are computed before the steps, and so is how
+far a `smooth` goes. What an `every-when` adds up for its next run the list counts in ticks, also for one in the body of
+another; the sums are noted beside the row wherever the length changes. Where more than eight lie in one another, the walk
+computes that expression, and of an island in the clock of samples all of it. A longer list takes longer to make, all of it in one tick: about ten times as long as a tick of the
+walk. A program that is larger than one list has one all the same: it holds as many expressions as it has room for, or
+parts of a large one, and the walk computes the others. To find out which takes a few tries that together look at a
+bounded number of parts: some tenths of a second, and about one second where every bound is reached.
+
+As a longer list takes longer to make, bodies of elements, which the walk goes through once for all of them, are part of
+it only as far as all that is written out for them, with the operators that they call, stays in bounds of the size of
+the program, and as little is written out in vain; the elements of a list in the elements of another are mostly the
+walk's. Where a body has none, or a number that is not finite would go to a cell, the engine tries again later, after
+more and more ticks. These steps do not count for the limits of a tick; the list has limits of its own, also for the
+rounds of its loops, and what goes beyond them the walk computes. Both ways give the same bits, and `Blocks::ahead` in
+`src/kernel.rs` turns it off, so that the two can be compared. The ticks that a start computes once more ("What goes on
+after a restart") go by the walk alone: to make such a list asks for more than they asked for then.
 
 **Little beside the arithmetic.** Under few lanes most of the time of the walk goes into what lies around a value, not into
 the value. A literal it reads from the text once. A name, a cell and an argument give their column on without a copy, and
@@ -2189,8 +2199,8 @@ wires and places as data. Without it the page goes to standard output.
   21 instead of 16 µs in a tick here, and 1600 calls 98 instead of 71 µs; of programs whose time goes into rasters or
   long lists nothing was to be seen. `src/graph/costs.rs` makes the words at the nodes of it.
 - A word of the library is the same one behind the prefix of its module, `m/Timeline` behind `(use media :as m)`
-  (`src/graph/prefixes.rs`): what it is and which wires it has is the same, and only its node is called as the text
-  writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to
+  (`src/graph/prefixes.rs`): what it is, which wires it has and what a gesture does with it is the same, and only its node is
+  called as the text writes it. Where a module of the program has the name of that of the library, or the text gives the name alone to
   something else, a call with the prefix is a call like any other.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
