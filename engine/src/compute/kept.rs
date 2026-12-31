@@ -2,10 +2,11 @@
 //!
 //! A kernel hangs on the text of the program, which a new version replaces together with all that stays here, and on
 //! what the builder asks the walk. What it asks in every tick it asks as a [`Question`]: what a name or a cell outside
-//! the delegate gives, a port, a film or the clock. The next tick asks the same questions, and where the answers are of
-//! the same kind as before, so is the kernel; only the numbers and the rasters from outside are others. Where the builder
-//! looks at more than the kind of an answer, such as at the number that says how many rounds a loop makes or at a time
-//! ([`Fixed::read`]), that must be the same one, too. For whatever else it asks ([`Seen::now`]) the kernel does not stay.
+//! the delegate gives, an argument of an operator over whole rasters, a port, a film or the clock. The next tick asks the
+//! same questions, and where the answers are of the same kind as before, so is the kernel; only the numbers and the
+//! rasters from outside are others. Where the builder looks at more than the kind of an answer, such as at the number
+//! that says how many rounds a loop makes or at a time ([`Fixed::read`]), that must be the same one, too. For whatever
+//! else it asks ([`Seen::now`]) the kernel does not stay.
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -28,7 +29,8 @@ use crate::kernel::{Kernel, Kind, Scalar, Step};
 use crate::read::Tree;
 use crate::scope::{Declared, Scoped};
 
-/// How many kernels stay for one delegate, such as for elements of a `for-each` that each make other rounds.
+/// How many kernels stay for one delegate or one operator over whole rasters, such as for elements of a `for-each` that each
+/// make other rounds.
 const MOST: usize = 8;
 /// For how many ticks they are looked at while none of them is the one.
 const IN_VAIN: u64 = 8;
@@ -569,7 +571,7 @@ impl Builder<'_, '_, '_, '_> {
         })
     }
 
-    /// Asks these questions again, one after the other, for a delegate that stands there. None where one is not there yet,
+    /// Asks these questions again, one after the other, for what stands there. None where one is not there yet,
     /// or where this says so of the answers up to one of them.
     fn asks_again(
         &mut self,
@@ -609,6 +611,7 @@ impl Builder<'_, '_, '_, '_> {
             wholes: self.wholes.clone(),
             colors: self.colors.clone(),
             functions: self.functions.iter().map(around).collect(),
+            values: self.outside.iter().map(|of| of.kind()).collect(),
         }
     }
 
@@ -620,6 +623,7 @@ impl Builder<'_, '_, '_, '_> {
             self.wholes.len(),
             self.colors.len(),
             self.functions.len(),
+            self.outside.len(),
         ]
     }
 
@@ -628,17 +632,20 @@ impl Builder<'_, '_, '_, '_> {
         let part = |k: usize| after[k]..now[k];
         let mut shapes = self.images[part(1)].iter().zip(&all.shapes[part(1)]);
         let mut functions = self.functions[part(5)].iter().zip(&all.functions[part(5)]);
+        // No step says of which kind a value from outside is, and an operator takes more than one.
+        let mut values = self.outside[part(6)].iter().zip(&all.values[part(6)]);
         self.steps[part(0)] == all.steps[part(0)]
             && part(2).all(|k| self.look_of(k) == all.kinds[k])
             && self.wholes[part(3)] == all.wholes[part(3)]
             && self.colors[part(4)] == all.colors[part(4)]
             && shapes.all(|(image, shape)| image.shape.is_like(shape))
             && functions.all(|(of, types)| self.walk.walk.types_around(of.0) == *types)
+            && values.all(|(of, kind)| of.kind() == *kind)
     }
 }
 
 /// How many there are of each part of [`Looks`], in their order.
-type Lengths = [usize; 6];
+type Lengths = [usize; 7];
 
 /// See [`Builder::looks`].
 struct Looks {
@@ -649,6 +656,8 @@ struct Looks {
     colors: Vec<[usize; 4]>,
     /// For each function what the type variables around it stand for.
     functions: Vec<Vec<Types>>,
+    /// Of the values from outside.
+    values: Vec<Kind>,
 }
 
 fn are_all_like<T>(these: &[T], others: &[T], are_like: impl Fn(&T, &T) -> bool) -> bool {
@@ -1312,7 +1321,14 @@ pub(super) mod tests {
         ("(bent (bent r :by h))", 2),
         ("[(least r s) (green (least c d)) (least s r)]", 3),
         // The argument of a parameter `_` has a value in some ticks only.
-        ("(first r (float (mod 1 (mod t 3))))", 1),
+        (
+            "(first r (match (if (= (mod t 2) 0) (Some h) (None)) ((Some x) x)))",
+            2,
+        ),
+        // One left out has the default, also where the call stands in a lane.
+        ("(for-each [x (range 2)] (bent (+ r (float x))))", 2),
+        // One operator for whole numbers and for others has a kernel for each.
+        ("(select (< (choose m t 7) 5) (choose m h 0.5) 0.0)", 6),
         ("(every-when (= (mod t 2) 0) (bent r :by h))", 1),
         ("(for-each [x (range 2)] (timed r (float x)))", 1),
         // Where a `random` stands in it, it does not know the call.
@@ -1320,7 +1336,7 @@ pub(super) mod tests {
         ("(let [w (+ r (prev w (/ s (- s s))))] (* 2.0 w))", 4),
         // An argument of another form makes another kernel.
         ("[(pick m r s) (green (pick m c d)) (pick m s r)]", 3),
-        // What `random` mixes into it is another number in each tick, which its kernel holds: so none of them can stay.
+        // Those of a `random` over a whole raster do not stay, and do not count here.
         ("(random s)", 0),
     ];
 
@@ -1333,7 +1349,8 @@ pub(super) mod tests {
                 "(defop both [(a (Texture Float)) (b (Texture Float))] -> (Texture Float) (- a b)) \
                  (defop pick [(m (Texture Bool)) (a (Texture x)) (b (Texture x))] -> (Texture x) (select m a b)) \
                  (defop first [(x Float) (_ Float)] -> Float (+ x 1.0)) \
-(defop halved [(x Float)] -> Float (* 0.5 x)) (defop least [(a x) (b x)] -> x :where [(Lerp x)] (mix a b 0.25)) \
+                 (defop choose [(m (Texture Bool)) (a x) (b x)] -> (Texture x) (let [w (select m a b)] (select m w (prev w w)))) \
+                 (defop halved [(x Float)] -> Float (* 0.5 x)) (defop least [(a x) (b x)] -> x :where [(Lerp x)] (mix a b 0.25)) \
                  (defop bent [(x Float) :by (by Float :default 2.0)] -> Float (if (> x by) (pow x by) (* x by))) \
                  (defop timed [(x Float) (k Float)] -> Float (+ x (* k (seconds now)))) \
                  (defop shaken [(x Float)] -> Float (+ x (random x))) \
