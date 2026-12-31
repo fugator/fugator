@@ -23,7 +23,7 @@ use crate::wgsl::{self, IN_THE_TABLE, LARGEST_SIDE, WORKGROUP};
 
 /// A GPU that is ready to compute.
 pub struct Gpu {
-    card: Arc<Card>,
+    pub(crate) card: Arc<Card>,
     info: wgpu::AdapterInfo,
     /// The one that a thread compiles for a drawing, beside the work.
     begun: Option<Begun>,
@@ -122,6 +122,11 @@ impl Gpu {
     /// How many bytes went there and came back so far.
     pub fn travelled(&self) -> Travelled {
         self.card.travelled()
+    }
+
+    /// How many bytes the device copied so far, so that a kernel can read several rasters in one buffer.
+    pub fn copied(&self) -> u64 {
+        self.card.copied()
     }
 
     /// How many times it was given work so far.
@@ -534,7 +539,7 @@ impl Device for Gpu {
     }
 
     fn end_a_tick(&mut self) -> Result<(), String> {
-        self.card.catch_up()
+        self.card.end_a_tick()
     }
 
     fn times(&mut self, number: Option<u64>) {

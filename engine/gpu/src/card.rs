@@ -15,6 +15,7 @@ use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
+use crate::standing::Standing;
 
 /// Who asks the device for work, and every raster that lies there, share this.
 pub(crate) struct Card {
@@ -27,6 +28,7 @@ pub(crate) struct Card {
     pub(crate) layout: wgpu::BindGroupLayout,
     made: Mutex<Made>,
     waiting: Mutex<Waiting>,
+    standing: Mutex<Standing>,
     stamps: Mutex<Stamps>,
 }
 
@@ -92,6 +94,9 @@ pub(crate) const TELLS_TIME: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY;
 const MOST_PASSES: usize = 1 << 8;
 const MOST_FILLED: u64 = 1 << 26;
 
+/// How much memory is left for wgpu itself where buffers stay only so that less is copied.
+pub(crate) const ROOM: u64 = 2 * MOST_FILLED;
+
 /// Where more passes have said something that nobody has heard yet, the CPU waits, as each holds a buffer until then.
 const MOST_SAID: usize = 1 << 12;
 
@@ -119,9 +124,13 @@ struct Counts {
     /// How many times work went there.
     handed_over: u64,
     travelled: Travelled,
+    /// How many bytes the device copied so that a pass can read them beside others.
+    copied: u64,
     /// How long the CPU has waited for it.
     waited: Duration,
     free: Free,
+    /// How many bytes its buffers had when enough memory was left beside them the last time.
+    had_room: Option<u64>,
 }
 
 /// How many bytes went to a device and came back from it.
@@ -214,6 +223,7 @@ impl Card {
             layout,
             made: Mutex::default(),
             waiting: Mutex::default(),
+            standing: Mutex::default(),
             stamps: Mutex::default(),
         })
     }
@@ -297,14 +307,59 @@ impl Card {
             true => Ok(()),
             false => self.answer(&[], |_| ()),
         });
-        done.map_err(|error| match error {
-            Error::Lost(why) => why,
-            error => unreachable!("{error:?}, where nothing is asked for"),
-        })
+        done.map_err(why)
+    }
+
+    /// A tick ends, and all its work is done. What stood for the passes of others before it goes, and with it as much of what
+    /// is free as too much is.
+    pub(crate) fn end_a_tick(self: &Arc<Card>) -> Result<(), String> {
+        self.catch_up()?;
+        let old = {
+            let mut standing = self.standing();
+            let others = self.lent_beside(&standing);
+            standing.end_a_tick(others)
+        };
+        let is_less = old.iter().any(|of| of.there.is_some());
+        drop(old);
+        let kept = self.standing().kept();
+        if is_less {
+            let gone = self.counts().free.too_many(0, kept);
+            drop(gone);
+        }
+        if kept == 0 || !self.has_grown(0) {
+            return Ok(());
+        }
+        self.ask(|| self.leave_room(0)).map_err(why)
+    }
+
+    /// How many bytes those of its buffers have that someone has, without those that only stand.
+    fn lent_beside(&self, standing: &Standing) -> u64 {
+        self.counts().free.lent - standing.kept()
+    }
+
+    /// Whether its buffers have more bytes by more than these than they had when there was room beside them the last time.
+    fn has_grown(&self, by: u64) -> bool {
+        let counts = self.counts();
+        let holds = counts.free.bytes + counts.free.lent;
+        counts.had_room.is_none_or(|had| holds > had + by)
     }
 
     pub(crate) fn travelled(&self) -> Travelled {
         self.counts().travelled
+    }
+
+    pub(crate) fn copied(&self) -> u64 {
+        self.counts().copied
+    }
+
+    pub(crate) fn has_copied(&self, bytes: u64) {
+        self.counts().copied += bytes;
+    }
+
+    /// The buffers of passes that stand. Who has this may ask for the counts, but not the other way round.
+    pub(crate) fn standing(&self) -> MutexGuard<'_, Standing> {
+        // Where a panic comes in between, all of it is forgotten.
+        self.standing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How long the CPU has waited for the device, and what went to and fro.
@@ -437,6 +492,7 @@ impl Card {
         let part = (bytes.next_power_of_two() / 8).max(256);
         let size = bytes.next_multiple_of(part);
         let size = size.min(self.device.limits().max_buffer_size).max(bytes);
+        let kept = self.standing().kept();
         let (known, gone) = {
             let mut counts = self.counts();
             let now = counts.handed_over;
@@ -451,7 +507,7 @@ impl Card {
             free.bytes -= known.as_ref().map_or(0, wgpu::Buffer::size);
             let gone = match known {
                 Some(_) => VecDeque::new(),
-                None => free.too_many(size),
+                None => free.too_many(size, kept),
             };
             (known, gone)
         };
@@ -482,16 +538,52 @@ impl Card {
                 Some(error) => Err(Error::Lost(error.to_string())),
             }
         };
-        make().or_else(|_| {
+        let made = make().or_else(|_| {
             self.let_go()?;
             make()
-        })
+        })?;
+        if self.standing().kept() > 0 {
+            self.leave_room(ROOM / 2)?;
+        }
+        Ok(made)
+    }
+
+    /// Lets go of every buffer that nobody has where these leave too little memory for wgpu itself: where that finds none for
+    /// what the queue writes, it gives the device up. It takes a while to look, so it does only where the buffers have grown by
+    /// more bytes than these since the last time.
+    pub(crate) fn leave_room(self: &Arc<Card>, more: u64) -> Result<(), Error> {
+        if !self.has_grown(more) {
+            return Ok(());
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        drop(self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("room"),
+            size: ROOM,
+            usage: BufferUsages::MAP_WRITE | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        }));
+        if wait(scope.pop()).is_some() {
+            return self.let_go();
+        }
+        let counts = &mut *self.counts();
+        counts.had_room = Some(counts.free.bytes + counts.free.lent);
+        Ok(())
     }
 
     /// Lets go of every buffer that nobody has.
-    fn let_go(self: &Arc<Card>) -> Result<(), Error> {
+    pub(crate) fn let_go(self: &Arc<Card>) -> Result<(), Error> {
         self.hand_over();
-        let gone = self.counts().free.all();
+        let gone = {
+            let mut standing = self.standing();
+            let others = self.lent_beside(&standing);
+            standing.give_up(others)
+        };
+        drop(gone);
+        let gone = {
+            let mut counts = self.counts();
+            counts.had_room = None;
+            counts.free.all()
+        };
         drop(gone);
         // Their memory is free once wgpu has seen that no work uses them.
         let seen = self.device.poll(wgpu::PollType::wait_indefinitely());
@@ -708,6 +800,13 @@ impl Card {
         Ok(taken)
     }
 
+    /// How many bytes all of its buffers have.
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> u64 {
+        let free = &self.counts().free;
+        free.bytes + free.lent
+    }
+
     /// How long the passes of work that is done took.
     fn reads_the_stamps(&self, stamped: &[(Lent, Vec<u64>)]) {
         let one = f64::from(self.queue.get_timestamp_period());
@@ -738,6 +837,10 @@ impl Card {
 
     /// Forgets the work that waits. Whoever asks what one of its passes says hears that it is gone.
     fn forget(&self) {
+        // Some of it was to fill these.
+        let gone = self.standing().all();
+        self.standing.clear_poison();
+        drop(gone);
         let gone = std::mem::take(&mut *self.waiting());
         self.waiting.clear_poison();
         drop(gone);
@@ -807,11 +910,20 @@ impl Card {
     }
 }
 
+/// Why a card gave nothing back that was asked for nothing.
+fn why(error: Error) -> String {
+    match error {
+        Error::Lost(why) => why,
+        error => unreachable!("{error:?}, where nothing is asked for"),
+    }
+}
+
 impl Free {
-    /// Those that have to go where one more of this size is made: then no more bytes are free than are used.
-    fn too_many(&mut self, more: u64) -> VecDeque<(u64, wgpu::Buffer)> {
+    /// Those that have to go where one more of this size is made: then no more bytes are free than are used. So many of these are
+    /// only kept and do not count.
+    fn too_many(&mut self, more: u64, kept: u64) -> VecDeque<(u64, wgpu::Buffer)> {
         let mut gone = VecDeque::new();
-        while self.bytes > self.lent + more {
+        while self.bytes + kept > self.lent + more {
             let Some(oldest) = self.buffers.pop_front() else {
                 break;
             };
