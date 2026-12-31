@@ -30,6 +30,16 @@ impl Mode {
         })
     }
 
+    /// The word that names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Mode::Develop => "develop",
+            Mode::Rehearsal => "rehearsal",
+            Mode::Show => "show",
+            Mode::Installation => "installation",
+        }
+    }
+
     /// Whether a file or a folder is read anew when it changes, with this word behind `:watch` or none.
     pub(crate) fn reads_anew(self, watch: Option<&str>) -> bool {
         match watch {
