@@ -49,6 +49,14 @@ Ob etwas je Element stehen bleibt, sieht der Prüfer auch im Körper eines Opera
 (for-each [x [1 2] :key x] (summe x))
 ```
 
+Auch dann, wenn daneben ein Bild den Operator aufruft, in dem dieselbe Schleife klein ist ([[INCR-15]]):
+
+```fuga clean size=2x1 value=2x1[3.0;4.0]
+(defop summe [(k Int)] -> Int (iterate k 3 (fn [a i] (+ a i))))
+(let [ys (for-each [x [1 2] :key x] (summe x))]
+  (generate (rel 1.0) (fn [p] (float (summe p.px.x)))))
+```
+
 Mit Zustand im Körper gibt es keinen Hinweis:
 
 ```fuga clean value=[0|0],[1|2]
