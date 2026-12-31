@@ -14,7 +14,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::ahead::{Ahead, Beside};
+use super::ahead::{Ahead, Beside, MOST_OPEN};
 use super::alone::{self, List};
 use super::cells::{Branch, Cells, ElementKey, Key, off};
 use super::collections::empty_lists;
@@ -24,7 +24,7 @@ use super::held::{Held, What};
 use super::identity::before_the_salts;
 use super::in_words::{are_of_a_time, of_parts, units_of, words_of};
 use super::instances::TOP;
-use super::kernel::{At, Body, Builder, MOST_IN_A_SAMPLE, NO_KERNEL, Ready};
+use super::kernel::{At, Body, Builder, MOST_IN_A_SAMPLE, NO_KERNEL, Ready, Slower};
 use super::medium::{Reads, duration, time_of};
 use super::pooled::{After, Elements, Notes, OUTSIDE_ALL, State, Wrote};
 use super::renew::OUTERMOST;
@@ -123,69 +123,86 @@ impl Feed {
 }
 
 /// How long the ticks were that a row has seen, as far as what an `every-when` adds up asks for it.
+///
+/// The row counts ticks of one length (`OfAnEvery::since`). Wherever another one begins, what each `every-when` has added up by
+/// then is noted here, and in place of its count the row has a bit that stands for that sum. It goes where the count goes: it
+/// is gone once the body has run or its state begins anew, and an `every-when` in that body, which adds up what the one around
+/// it had, takes the bit over with the count.
 #[derive(Clone, Default)]
 pub(super) struct Lasted {
-    /// So long was each one since the last change of that.
+    /// So long was each one since then.
     length: Lapse,
-    /// What each `every-when` of the way had added up before that; none where there was no change yet.
-    so_far: Vec<AddedUp>,
+    /// What each `every-when` of the way had added up before.
+    so_far: Vec<Lapse>,
+    /// Whether a gap is among these that may count for one in the body of another or not ([`OfAnEvery::hands_to_a_branch`]).
+    has_a_gap: bool,
 }
 
-/// How long the ticks were together in which an `every-when` was active since its last run, since its state began or, without
-/// these, since the row did; and how many there were and which were those two ticks, as the row said it then.
-#[derive(Clone, Copy, Default)]
-struct AddedUp {
-    all: Lapse,
-    since: u32,
-    behind: [u32; 2],
-}
+/// A count of ticks has so many bits, and those above stand for the sums before, that of an outermost `every-when` first.
+const OF_A_COUNT: u32 = 23;
+/// So deep lie `every-when` in one another at most.
+pub(super) const DEEPEST: usize = 31 - OF_A_COUNT as usize;
+/// So many samples or ticks a row counts at most before the cells take over what it has added up.
+const MOST_COUNTED: u32 = 1 << OF_A_COUNT;
+const _: () = assert!(MOST_OPEN < MOST_COUNTED);
 
 impl Lasted {
-    pub(super) fn of(length: Lapse) -> Lasted {
-        Lasted {
-            length,
-            so_far: Vec::new(),
-        }
-    }
-
     /// Whether the last tick was as long.
     pub(super) fn is_as_long(&self, length: Lapse) -> bool {
         self.length == length
     }
 
     /// Behind the ticks that this row has seen comes one of this length.
-    pub(super) fn goes_on(&mut self, way: &Way, row: &[u32], length: Lapse) {
-        // What begins to compute behind a gap only the row of that tick says.
-        if self.length != length || self.length.gap() > 0 {
-            self.so_far = self.added_up(way, row).collect();
-            self.length = length;
+    pub(super) fn goes_on(&mut self, way: &Way, row: &mut [u32], length: Lapse) {
+        // Of what begins to compute behind a gap only the row of that tick says it, and of what takes one over the row of the
+        // tick in which it does.
+        let is_alone = self.length.gap() > 0 || self.has_a_gap;
+        if is_alone || self.length != length {
+            *self = Lasted::behind(self.added_up(way, row).collect(), way, length);
+            way.begins_to_count(row);
         }
     }
 
+    /// The same before the first of the ticks of this length.
+    fn behind(so_far: Vec<Lapse>, way: &Way, length: Lapse) -> Lasted {
+        let mut lasted = Lasted {
+            length,
+            so_far,
+            has_a_gap: false,
+        };
+        let has_a_gap = lasted.with_a_gap(way).next().is_some();
+        lasted.has_a_gap = has_a_gap;
+        lasted
+    }
+
+    /// Those of which one in their body may take over a gap or not, as that hangs on the sample or the tick in which they run.
+    fn with_a_gap<'w>(&'w self, way: &'w Way) -> impl Iterator<Item = &'w OfAnEvery> {
+        let sums = way.everies.iter().zip(&self.so_far);
+        let sums = sums.filter(|(of, so_far)| of.hands_to_a_branch && so_far.gap() > 0);
+        sums.map(|(of, _)| of)
+    }
+
     /// What each `every-when` has added up by now.
-    fn added_up(&self, way: &Way, row: &[u32]) -> impl Iterator<Item = AddedUp> {
+    fn added_up(&self, way: &Way, row: &[u32]) -> impl Iterator<Item = Lapse> {
         let now = row[way.number as usize];
-        let so_far = self.so_far.iter().copied();
-        let so_far = so_far.chain(std::iter::repeat(AddedUp::default()));
-        way.everies.iter().zip(so_far).map(move |(of, so_far)| {
+        let begins = move |of: &OfAnEvery| {
+            let mut inside = of.inside.iter();
+            inside.any(|&branch| row[way.branches[branch].entered as usize] == now)
+        };
+        way.everies.iter().map(move |of| {
             let since = row[of.since as usize];
-            let behind = [of.ran, of.began].map(|place| row[place as usize]);
-            let before = match behind == so_far.behind {
-                true => so_far,
-                false => AddedUp::default(),
-            };
-            let many = since - before.since;
-            let mut length = self.length.times(many.into());
-            // A branch that is entered only in the last tick has seen no gap before that (LAG-15).
-            let begins = |&branch: &usize| row[way.branches[branch].entered as usize] == now;
-            if many > 0 && self.length.gap() > 0 && of.inside.iter().any(begins) {
-                length.whole -= self.length.gap();
+            let mut sum = self.length.times((since % (1 << OF_A_COUNT)).into());
+            for &k in &of.around {
+                let of = &way.everies[k];
+                // A branch that is entered only in the last tick has seen no gap before that (LAG-15).
+                if sum.gap() > 0 && begins(of) {
+                    sum = sum.of_what_begins();
+                }
+                if since & of.before() != 0 {
+                    sum = sum + self.so_far.get(k).copied().unwrap_or_default();
+                }
             }
-            AddedUp {
-                all: before.all + length,
-                since,
-                behind,
-            }
+            sum
         })
     }
 }
@@ -921,16 +938,28 @@ struct OfASince {
 struct OfAnEvery {
     at: At,
     context: At,
-    /// Whether it was active since its state began, how many samples since its last run, and whether it ran.
+    /// The one in whose body it stands.
+    slower: Option<At>,
+    /// The numbers of those in whose bodies it stands, the outermost first, and its own.
+    around: Vec<usize>,
+    /// Whether another one stands in its body behind a branch: if that is entered only as this one runs, it has seen no gap that
+    /// was before (LAG-15).
+    hands_to_a_branch: bool,
+    /// Whether it was active since its state began, and how many samples count since its last run ([`Lasted`]).
     known: u32,
     since: u32,
-    fell: u32,
-    /// The number of the last sample that ran it, counted from 1.
+    /// Whether this sample computes it, and whether it runs then; and the number of the last one that ran it, counted from 1.
+    runs: (When, u32),
     ran: u32,
-    /// The number of the last sample in which its state began anew, counted from 1; 0 for none of these.
-    began: u32,
-    /// The branches in which it stands, by their numbers in the way.
+    /// The branches in which it stands in the body of the one around it, by their numbers in the way.
     inside: Vec<usize>,
+}
+
+impl OfAnEvery {
+    /// The bit of `since` that stands for what it had added up before.
+    fn before(&self) -> u32 {
+        1 << (OF_A_COUNT as usize + self.around.len() - 1)
+    }
 }
 
 struct OfASend {
@@ -1198,6 +1227,8 @@ struct Anew<'w> {
     /// What microphones hear.
     heard: Vec<Hearing<'w>>,
     sounds: Vec<Sound<'w>>,
+    /// Whether an `every-when` runs whose gap one in its body may take over.
+    gaps: Vec<(When, u32)>,
     places: Vec<Sampled<'w>>,
     now: Now,
 }
@@ -1758,35 +1789,32 @@ impl Way {
                     });
                 }
                 Wrote::Every(context, slower) => {
-                    // What lies in the body of another one adds up its lengths.
-                    if slower.is_some() {
-                        return Err(NO_KERNEL);
-                    }
-                    let [known, since, fell, ran, began] = [0; 5].map(|of| writer.lasting(of));
-                    let [zero, one] = [0, 1].map(|of| writer.place(of));
+                    let slower = match slower {
+                        None => None,
+                        Some(Slower::Inside(at)) => Some(at),
+                        Some(Slower::Outside(..)) => return Err(NO_KERNEL),
+                    };
+                    let [known, since, ran] = [0; 3].map(|of| writer.lasting(of));
                     let (due, number) = (parts[0].0, self.number);
                     updates.push(Box::new(move |writer| {
-                        let next = writer.place(0);
-                        writer.behind(Code::AddInt, [since, one, 0], next);
-                        writer.behind(Code::If, [due, zero, next], next);
-                        writer.leaves(when, next, since);
                         writer.sets(when, known);
                         let runs = writer.place(0);
                         writer.behind(Code::Copy, [due, 0, 0], runs);
                         if let When::If(of) = when {
                             writer.behind(Code::And, [due, of, 0], runs);
                         }
-                        writer.behind(Code::Or, [fell, runs, 0], fell);
                         writer.behind(Code::If, [runs, number, ran], ran);
                     }));
                     self.everies.push(OfAnEvery {
                         at,
                         context,
+                        slower,
+                        around: Vec::new(),
+                        hands_to_a_branch: false,
                         known,
                         since,
-                        fell,
+                        runs: (when, due),
                         ran,
-                        began,
                         inside: Vec::new(),
                     });
                 }
@@ -1859,8 +1887,7 @@ impl Way {
             }
             for of in &self.everies {
                 if self.lies_in(inside, of.at) {
-                    all.extend([(zero, of.known), (zero, of.since), (one, of.fell)]);
-                    all.push((self.number, of.began));
+                    all.extend([(zero, of.known), (zero, of.since)]);
                 }
                 if self.lies_in(inside, of.context) {
                     all.push((zero, of.ran));
@@ -1873,7 +1900,57 @@ impl Way {
         for update in updates {
             update(writer);
         }
+        self.lie_in_one_another()?;
+        self.count(writer);
         Ok(())
+    }
+
+    /// Finds for each `every-when` those in whose bodies it stands.
+    fn lie_in_one_another(&mut self) -> Result<(), &'static str> {
+        let numbers = self.everies.iter().enumerate();
+        let numbers: BTreeMap<At, usize> = numbers.map(|(k, of)| (of.at, k)).collect();
+        for k in 0..self.everies.len() {
+            let mut around = vec![k];
+            while let Some(at) = self.everies[around[around.len() - 1]].slower {
+                around.push(*numbers.get(&at).ok_or(NO_KERNEL)?);
+            }
+            around.reverse();
+            self.everies[k].around = around;
+        }
+        Ok(())
+    }
+
+    /// Counts for each `every-when`, which is active then and due there, the samples since its last run: one more, or for one
+    /// in the body of another as many as that has counted when it runs.
+    fn count(&self, writer: &mut Writer<'_>) {
+        let [zero, one] = [0, 1].map(|of| writer.place(of));
+        let mut all: Vec<usize> = (0..self.everies.len()).collect();
+        all.sort_by_key(|&k| self.everies[k].around.len());
+        let mut next = vec![0; all.len()];
+        for k in all {
+            let OfAnEvery {
+                around,
+                since,
+                runs: (when, due),
+                ..
+            } = &self.everies[k];
+            let more = match around[..] {
+                [.., slower, _] => next[slower],
+                _ => one,
+            };
+            next[k] = writer.place(0);
+            writer.behind(Code::AddInt, [*since, more, 0], next[k]);
+            let left = writer.place(0);
+            writer.behind(Code::If, [*due, zero, next[k]], left);
+            writer.leaves(*when, left, *since);
+        }
+    }
+
+    /// From here on ticks of another length count, and what each `every-when` has added up before lies elsewhere ([`Lasted`]).
+    fn begins_to_count(&self, row: &mut [u32]) {
+        for of in &self.everies {
+            row[of.since as usize] = of.before();
+        }
     }
 }
 
@@ -2019,6 +2096,7 @@ impl Walk<'_, '_, '_> {
         most: u64,
     ) -> Result<Option<Sent>, &'static str> {
         let k = self.turn.k;
+        let most = most.min((MOST_COUNTED - 1).into());
         // Up to the sample that reads something else.
         let end = |walk: &Self, way: &Way| {
             let reads = way.reads.iter().map(|&read| {
@@ -2066,6 +2144,10 @@ impl Walk<'_, '_, '_> {
         if !is_long(end) {
             return Ok(None);
         }
+        // No gap lies before this sample, but one may among what an `every-when` has added up: which of those in its body take that
+        // over the walk says.
+        let lasted = self.cells.lasted(way, self.turn.lapse());
+        let gaps = lasted.with_a_gap(way).map(|of| of.runs);
         let sounds = way.sounds(self);
         let heard = way.feeds.iter().filter_map(|&(feed, to, _)| match feed {
             Feed::Hears(read, side) => {
@@ -2078,6 +2160,7 @@ impl Walk<'_, '_, '_> {
         let anew = Anew {
             heard: heard.collect(),
             sounds,
+            gaps: gaps.collect(),
             places: way.places(self),
             now: way.now(self),
         };
@@ -2090,7 +2173,7 @@ impl Walk<'_, '_, '_> {
         });
         let many = sent.ends.len() as u64;
         if many > 0 {
-            self.bring_back(way, &row, many);
+            self.bring_back(way, &row, many, &lasted);
         }
         if is_over {
             ways.ends(self.turn.since, many);
@@ -2194,6 +2277,7 @@ impl Walk<'_, '_, '_> {
             row[of.phase as usize] = phase as u32;
             row[of.beats as usize] = (phase == of.first).into();
         }
+        way.begins_to_count(&mut row);
         Some(row)
     }
 
@@ -2315,9 +2399,8 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Brings to the cells what so many samples have left.
-    fn bring_back(&mut self, way: &Way, row: &[u32], many: u64) {
-        let lasted = Lasted::of(self.turn.lapse());
-        let begins = (self.cells.ticks, &lasted);
+    fn bring_back(&mut self, way: &Way, row: &[u32], many: u64, lasted: &Lasted) {
+        let begins = (self.cells.ticks, lasted);
         let adds_up = !self.scoped.slower.is_empty();
         self.cells.take_over(way, row, begins, adds_up);
         self.tells_others(way, row);
@@ -2387,6 +2470,21 @@ impl Cells {
             places.push(place);
         }
         places
+    }
+
+    /// What each `every-when` of the way has added up before a row of its own that begins now with ticks of this length.
+    pub(super) fn lasted(&self, way: &Way, length: Lapse) -> Lasted {
+        let mut so_far = Vec::new();
+        if !self.sums.is_empty() {
+            let places = self.bodies_now(way);
+            let sum = |of: &OfAnEvery| {
+                let body = places[of.at.0]?;
+                let sums = self.sums.get(&(body.instance?, of.at.1))?;
+                *sums.get(body.lane)?
+            };
+            so_far.extend(way.everies.iter().map(|of| sum(of).unwrap_or_default()));
+        }
+        Lasted::behind(so_far, way, length)
     }
 
     /// What the samples have left in this row that lasted so long, before the first of which there were so many ticks.
@@ -2475,8 +2573,7 @@ impl Cells {
             if adds_up {
                 let sums = self.sums.entry(at).or_default();
                 sums.resize(sums.len().max(lanes.len()), None);
-                let so_far = sums[lane].filter(|_| !holds(of.fell));
-                sums[lane] = Some(so_far.unwrap_or_default() + added_up.all);
+                sums[lane] = Some(added_up);
             }
         }
     }
@@ -2596,18 +2693,27 @@ impl Way {
         })
     }
 
-    /// Notes for each `every-when` the branches around it, also around the calls of the bodies in which it stands.
+    /// Notes for each `every-when` the branches around it, also around the calls of the bodies in which it stands, up to the
+    /// one in whose body it stands.
     fn stands_in_branches(&mut self, tree: &Tree<'_>) {
         let branches = self.branches.iter().enumerate();
         let branches: BTreeMap<At, usize> = branches.map(|(k, of)| (of.at, k)).collect();
         for of in &mut self.everies {
             let mut at = Some(of.at);
-            while let Some((body, node)) = at {
-                let around = std::iter::successors(Some(node), |&node| tree.around(node));
-                let inside = around.filter_map(|node| branches.get(&(body, node)));
-                of.inside.extend(inside);
+            'bodies: while let Some((body, node)) = at {
+                for node in std::iter::successors(Some(node), |&node| tree.around(node)) {
+                    if of.slower == Some((body, node)) {
+                        break 'bodies;
+                    }
+                    of.inside.extend(branches.get(&(body, node)));
+                }
                 at = self.calls[body];
             }
+        }
+        let behind_a_branch = self.everies.iter().filter(|of| !of.inside.is_empty());
+        let around = behind_a_branch.flat_map(|of| &of.around[..of.around.len() - 1]);
+        for of in around.copied().collect::<BTreeSet<usize>>() {
+            self.everies[of].hands_to_a_branch = true;
         }
     }
 
@@ -2719,7 +2825,7 @@ impl Way {
         }
     }
 
-    /// Computes at most so many samples from this row on, up to one that brings a number which the walk has to look
+    /// Computes at most so many samples from this row on, up to one that brings a number or a gap which the walk has to look
     /// at, or in which a list is another one than when this was made. The row is then as behind them. What they have sent, and
     /// whether no kernel but a new one can go on. The first one is of this number since the start of the island.
     fn go(&self, row: &mut Row, anew: &Anew<'_>, since: u64, many: usize) -> (Sent, bool) {
@@ -2755,8 +2861,9 @@ impl Way {
             };
             let is_other =
                 |&(when, place, was): &(When, u32, u32)| row[place as usize] != was && is_so(when);
+            let runs = |&(when, due): &(When, u32)| row[due as usize] != 0 && is_so(when);
             is_over = self.expects.iter().any(is_other);
-            if is_over || !self.finite.iter().all(is_finite) {
+            if is_over || !self.finite.iter().all(is_finite) || anew.gaps.iter().any(runs) {
                 break;
             }
             for of in self.sends.iter().filter(|of| is_so(of.when)) {
@@ -2843,6 +2950,54 @@ mod tests {
         let ticks = 4;
         let many = at_once(&text, ticks);
         assert!(many > ticks * 700, "{many}");
+    }
+
+    /// EVERY-07: what an `every-when` in the body of another one adds up keeps no sample from that, whoever asks for it later.
+    #[test]
+    fn every_whens_in_one_another_are_computed_at_once() {
+        let ticks = 16;
+        let two = |body: &str| {
+            format!("(every-when (= (mod n 2) 0) (every-when (= (mod n 6) 0) {body}))")
+        };
+        for (defops, gives) in [
+            (String::new(), two("(sin (* 0.1 (float n)))")),
+            (
+                format!(
+                    "(defop blip [(n Int) (f Float)] -> Float {})",
+                    two("(* f (float n))")
+                ),
+                "(sum (for-each [k (range 4)] (blip n (* 0.01 (float k)))))".to_string(),
+            ),
+        ] {
+            let text = format!(
+                "(AudioOut boxen)\n{defops}\n(defisland klang :tick 48000 :block 256
+                   (let [n (+ (prev n 0) 1)] (output boxen {gives})))\n1.0"
+            );
+            let steady = at_once(&text, ticks);
+            assert!(steady > ticks * 700, "{gives}: {steady}");
+        }
+    }
+
+    /// LAG-15: nor does a gap while the outer one does not run, also where it hangs on a branch whether the inner one sees it.
+    #[test]
+    fn every_whens_behind_a_gap_are_computed_at_once() {
+        let ticks = 16;
+        for inner in [
+            "(every-when (= (mod n 6) 0) n)",
+            "(if (> (mod n 7) 2) (every-when (= (mod n 6) 0) n) 1)",
+        ] {
+            // Behind the gap it runs once more.
+            for every in [9_000, 1_000_000] {
+                let text = format!(
+                    "(AudioOut boxen)\n(defisland klang :tick 48000 :block 256
+                       (let [n (+ (prev n 0) 1)]
+                         (output boxen (sin (float (every-when (= (mod n {every}) 1) {inner}))))))
+                     1.0\n;; @ 5 klang :stands 0.01"
+                );
+                let steady = at_once(&text, ticks);
+                assert!(steady > ticks * 700, "{inner}: {steady}");
+            }
+        }
     }
 
     /// TIME-02: a sample computes with times, and reads a file at one that it computes (FILE-07).

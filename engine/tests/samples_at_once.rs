@@ -346,6 +346,16 @@ const VERSIONS: &[&[&str]] = &[
         "(reset-when R (every-when B (let [c (+ (prev c 0.0) 0.1)] c)))",
         "(reset-when R (every-when B (if (entered?) (/ tick-rate 100.0) 0.1)))",
     ],
+    // One in the body of another, which takes over how long that has rested.
+    &[
+        "(every-when A (every-when B x))",
+        "(every-when A (every-when B (/ tick-rate 100.0)))",
+        "(every-when A (every-when B (let [c (+ (prev c 0.0) (/ 1.0 tick-rate))] c)))",
+    ],
+    &[
+        "(reset-when R (every-when A (if B (every-when B x) 0.0)))",
+        "(reset-when R (every-when A (if B (every-when B (/ tick-rate 100.0)) 0.0)))",
+    ],
     &[
         "(reset-when R (if A (if (pulse-every 5) x 0.3) 0.0))",
         "(reset-when R (if A (if (pulse-every 5) 1.0 0.3) 0.0))",
@@ -551,6 +561,43 @@ fn another_version_goes_on_with_the_same() {
                     "{text}: {outcome:?}"
                 );
             }
+        }
+    }
+}
+
+/// EVERY-07, LAG-15: blocks are left out while the outer of two `every-when` has yet to run, and behind a swap the inner one says
+/// how long that was: with the gaps, or without them where its branch was entered only as the outer one ran.
+#[test]
+fn a_gap_counts_for_the_same() {
+    for (inner, outer) in [
+        ("(every-when (= (mod n 7) 1) E)", 230),
+        (
+            "(if (> (mod n 40) 20) (every-when (= (mod n 3) 1) E) 0.0)",
+            230,
+        ),
+        (
+            "(if (> (mod n 40) 3) (every-when (= (mod n 200) 9) E) 0.0)",
+            41,
+        ),
+        ("(if (> n 150) (every-when (> n 420) E) 0.0)", 110),
+        (
+            "(every-when (> (mod n 5) 2) (if (> (mod n 9) 4) (every-when (= (mod n 4) 1) E) 0.0))",
+            170,
+        ),
+    ] {
+        for (swap, clock) in [(6, SLOW[0]), (9, SLOW[1]), (11, SLOW[2])] {
+            let version = |gives: &str| {
+                let body = inner.replace('E', gives);
+                island(
+                    clock,
+                    &format!("(every-when (= (mod n {outer}) 5) {body})"),
+                    0,
+                )
+            };
+            let gaps = "\n;; @ 3 klang :stands 0.03\n;; @ 5 klang :stands 0.05\n";
+            let (first, then) = (version("x"), version("(seconds tick-dt)"));
+            let text = format!("{first}{gaps};; === swap {swap}\n{then}");
+            both_ways(&text, 16);
         }
     }
 }
