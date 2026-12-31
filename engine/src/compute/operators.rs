@@ -43,7 +43,7 @@ impl Walk<'_, '_, '_> {
             Way::Library => Texel::Operator(op),
             way => Texel::Mixed(way),
         };
-        if let Some(rasters) = self.over_rasters(&texel, (instance, nodes), &active)? {
+        if let Some(rasters) = self.over_rasters(&texel, (at, nodes), &active)? {
             return Ok(rasters);
         }
         let data = |k: usize| &self.computed((instance, k)).data;

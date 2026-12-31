@@ -231,6 +231,8 @@ fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
         },
         Role::Operation { of, .. } if *of != Operation::Retain => Stay::Stands,
         Role::List(_)
+        | Role::OverScores(_)
+        | Role::NoClips(_)
         | Role::Map(_)
         | Role::Generate { .. }
         | Role::Fill { .. }

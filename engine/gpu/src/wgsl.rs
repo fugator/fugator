@@ -2,12 +2,15 @@
 //! would give another `Int`, the text says what the CPU gives.
 
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
-use fugator::drawing::{Are, Drawing, Mixes, OF_A_TRIANGLE, TILE, Takes};
+use fugator::drawing::{Are, Mixes, OF_A_TRIANGLE, TILE, Takes};
 use fugator::kernel::{Chosen, Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
-use crate::kernel::{self, Gives, Kernel, What, Word};
+use crate::kernel::{Gives, Kernel, What, Word};
+use crate::known::Draws;
 use crate::lanes::Kind;
 use crate::near;
 use crate::own::{self, Own};
@@ -22,16 +25,41 @@ pub(crate) const WORKGROUP: usize = 256;
 pub(crate) const LARGEST_SIDE: u32 = 1 << 23;
 
 /// The text of a shader, and how many buffers it has of its own for rasters.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub(crate) struct Shader {
-    pub(crate) text: String,
+    pub(crate) text: Arc<str>,
     pub(crate) own: usize,
+    /// What they hash to: each pass asks for its shader, and its text is long.
+    hash: u64,
+}
+
+impl Shader {
+    pub(crate) fn new(text: String, own: usize) -> Shader {
+        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one((&text, own));
+        let text = text.into();
+        Shader { text, own, hash }
+    }
+}
+
+impl PartialEq for Shader {
+    fn eq(&self, other: &Shader) -> bool {
+        let is_the_text = || Arc::ptr_eq(&self.text, &other.text) || self.text == other.text;
+        (self.hash, self.own) == (other.hash, other.own) && is_the_text()
+    }
+}
+
+impl Eq for Shader {}
+
+impl Hash for Shader {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.hash.hash(state);
+    }
 }
 
 /// One that has none.
 impl From<String> for Shader {
     fn from(text: String) -> Shader {
-        Shader { text, own: 0 }
+        Shader::new(text, 0)
     }
 }
 
@@ -47,7 +75,7 @@ pub(crate) fn state(begin: usize, state: usize) -> String {
 
 /// A value written in the text of the shader, by its bits.
 pub(crate) fn literal(value: Scalar) -> (String, Kind) {
-    let bits = kernel::bits(value);
+    let bits = value.bits();
     match value {
         Scalar::Int(_) => (format!("bitcast<i32>({bits:#x}u)"), Kind::Int),
         Scalar::Float(_) => {
@@ -417,7 +445,7 @@ fn is_one_beyond(two: u32) -> bool {
 ";
 
 /// How a shader widens the two numbers of a word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Widens {
     /// With the function of WGSL, which many devices compute in one step.
     AtOnce,
@@ -479,12 +507,12 @@ fn of_int(x: i32) -> f32 { return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ not
 fn quotient(a: i32, b: i32) -> i32 { return select(a / b, 0, b == 0); }
 ";
 
-/// The shader that draws a [`fugator::drawing::Sheet`] onto the fields of this drawing. Its results are the parts of all
+/// The shader that draws a [`fugator::drawing::Sheet`] onto the fields of such a drawing. Its results are the parts of all
 /// fields, of the first part those of all texels, and so on, and then a depth where the target has some. The kernel of
 /// `:fragment` gives the value of a shape in a texel, where there is one ([`Kernel::of_a_fragment`]). It has so many buffers of
 /// its own for rasters: the first two for what the target holds before and for the last picture.
 pub(crate) fn drawing(
-    drawing: &Drawing<'_>,
+    drawing: &Draws,
     fragment: Option<(&Kernel, &[Option<Takes>])>,
     own: usize,
     widens: Widens,
@@ -493,10 +521,10 @@ pub(crate) fn drawing(
     let shader = include_str!("draw.wgsl");
     let fields = &drawing.fields[..];
     // What it does not need its compiler does not have to read, which takes some of them seconds.
-    let has_depths = drawing.has_depths();
-    let [of_triangles, of_texts] = [Are::Triangles, Are::Texts].map(|of| drawing.are() == of);
+    let has_depths = drawing.has_depths;
+    let [of_triangles, of_texts] = [Are::Triangles, Are::Texts].map(|of| drawing.are == of);
     let in_planes = of_triangles || of_texts;
-    let needs_places = drawing.needs_the_place();
+    let needs_places = drawing.needs_the_place;
     let places = places(fields);
     let value = match fragment {
         Some((kernel, takes)) => of_a_fragment(&places, kernel, takes),
@@ -535,7 +563,7 @@ const SOME_NUMBERS = {some_numbers}u;
 const SOME_LASTS = {some_lasts}u;
 {HALF}{HALVES}{widens}{exact}{shader}{of_the_target}{value}"
     );
-    Shader { text, own }
+    Shader::new(text, own)
 }
 
 /// One of the shaders that make the parts of triangles and the lists of the tiles from the corners of these ([`crate::corners`]):
@@ -847,7 +875,7 @@ fn compute(
 {before}{body}}}
 "
     );
-    Shader { text, own }
+    Shader::new(text, own)
 }
 
 /// The steps of a kernel in WGSL.

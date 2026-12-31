@@ -132,13 +132,19 @@ pub(crate) fn says(device: &Device, config: &SupportedStreamConfig) -> String {
     format!("{name}, {rate} samples in a second, {channels}")
 }
 
-/// How a device is to go: with this rate, if it can, and with at least so many channels.
+/// How a device is to go: with this rate, if it can, or with its own, and with at least so many channels.
 pub(crate) fn config(
     way: Way,
     device: &Device,
     channels: u16,
-    rate: u32,
+    rate: Option<u32>,
 ) -> Result<SupportedStreamConfig, String> {
+    let own = || match way {
+        Way::Out => device.default_output_config(),
+        Way::In => device.default_input_config(),
+    };
+    let own = || own().map_err(|problem| problem.to_string());
+    let rate = rate.map_or_else(|| own().map(|own| own.sample_rate()), Ok)?;
     let all: Result<Vec<SupportedStreamConfigRange>, _> = match way {
         Way::Out => device.supported_output_configs().map(Iterator::collect),
         Way::In => device.supported_input_configs().map(Iterator::collect),
@@ -162,11 +168,7 @@ pub(crate) fn config(
         return Ok(best);
     }
     // Its own rate then.
-    let own = match way {
-        Way::Out => device.default_output_config(),
-        Way::In => device.default_input_config(),
-    };
-    let own = own.map_err(|problem| problem.to_string())?;
+    let own = own()?;
     match fine(own.sample_format()) {
         Some(_) => Ok(own),
         None => Err(format!("it takes only {} samples", own.sample_format())),

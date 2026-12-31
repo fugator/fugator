@@ -345,6 +345,125 @@ fn what_fades_with_the_time_has_no_hint() {
     assert_eq!((hints, wrong.len()), (straight, 1));
 }
 
+/// STATE-54, STATE-55: a program has the same hints however much of it reads what they are about, and none stops for that.
+#[test]
+fn a_large_program_has_the_same_hints() {
+    let names = |many: usize| -> String {
+        let products = |k: usize| -> String {
+            (0..10)
+                .map(|j| format!(" (* n {k}.5) (* s 0.{j}) (* x 0.{j}5)"))
+                .collect()
+        };
+        (0..many)
+            .map(|k| format!(" a{k} (+ 0.0{})", products(k)))
+            .collect()
+    };
+    let text = |many: usize| {
+        format!(
+            "(let [n (+ (prev n 0.0) 1.0) s (seconds now)\n x (max 0.1 (* 0.9 (prev x 1.0)))
+               t (* s (control tempo)) y (+ (* 0.5 (prev y 0.0)) t){}] (+ x y))",
+            names(many)
+        )
+    };
+    for code in ["W-HINWEIS-38", "W-HINWEIS-39"] {
+        let hints = hinted(code, &text(1));
+        assert!(!hints.is_empty(), "{code}");
+        assert_eq!(hinted(code, &text(1000)), hints, "{code}");
+    }
+}
+
+/// A state on 4,096 ways through 300 operators, one in the other: the check ends before it has kept each of them, for that
+/// would take more memory than a computer has.
+#[test]
+fn a_state_on_too_many_ways_ends_the_check() {
+    let operators: String = (0..300)
+        .map(|k| {
+            let next = k + 1;
+            let body = match k < 12 {
+                true => format!("(+ (f{next} x) (f{next} (max x 0.1)))"),
+                false => format!("(f{next} x)"),
+            };
+            format!("(defop f{k} [(x Float)] -> Float {body})\n")
+        })
+        .collect();
+    let text = format!(
+        "{operators}(defop f300 [(x Float)] -> Float (* 0.9 x))\n(let [s (max 0.1 (f0 (prev s 1.0)))] s)"
+    );
+    let outcome = run(&Program::new(&text), &Recording::ticks(1));
+    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
+}
+
+/// STATE-54, STATE-55, STATE-57: each has its hint in however large a program it stands: where each state is computed of the
+/// one before, where each reads all that is there, and where many ways lead to one.
+#[test]
+fn each_has_its_hint_in_a_large_program() {
+    let circle = |many: usize| -> String {
+        let states = (1..many).map(|k| {
+            let before = k - 1;
+            format!("\n x{k} (+ (* 0.9 (prev x{k} 0.0)) (* 0.1 x{before}))")
+        });
+        let last = many - 1;
+        let first = format!("x0 (+ (* 0.9 (prev x0 0.0)) (* 0.1 (prev x{last} 1.0)))");
+        format!("(let [{first}{}] x{last})", states.collect::<String>())
+    };
+    let wide = |many: usize| -> String {
+        let names = |of: &str| -> String {
+            (0..2 * many)
+                .map(|k| of.replace('K', &k.to_string()))
+                .collect()
+        };
+        let states = (0..many).map(|k| format!("\n x{k} (+ z (* 0.9 (prev x{k} 0.0)))"));
+        let (all, sum) = (names(" aK (float K)"), names(" aK"));
+        format!(
+            "(let [{all} z (+ 0.0{sum}){}] x0)",
+            states.collect::<String>()
+        )
+    };
+    let called = |many: usize| -> String {
+        let reads = " k".repeat(500);
+        let calls: String = (0..500).map(|k| format!(" (all {k}.0)")).collect();
+        let states = (0..many).map(|k| format!("\n x{k} (+ (all 1.0) (* 0.9 (prev x{k} 0.0)))"));
+        let states: String = states.collect();
+        format!("(defop all [(k Float)] -> Float (+{reads})) (let [z (+{calls}){states}] (+ z x0))")
+    };
+    // Each product with the seconds hangs on something that changes far behind it (STATE-54).
+    let behind = |many: usize| -> String {
+        let names = (1..300).map(|k| format!(" t{k} (+ 0.5 t{})", k - 1));
+        let names: String = names.collect();
+        let products = (0..many).map(|_| "\n (* s t299)");
+        let products: String = products.collect();
+        format!("(let [s (seconds now) t0 (control tempo){names}] (+ 0.0{products}))")
+    };
+    let texts: [(&str, &dyn Fn(usize) -> String); 4] = [
+        ("W-HINWEIS-39", &circle),
+        ("W-HINWEIS-39", &wide),
+        ("W-HINWEIS-39", &called),
+        ("W-HINWEIS-38", &behind),
+    ];
+    for (code, text) in texts {
+        let few = hinted(code, &text(3)).len();
+        assert!(few >= 3, "{}", text(3));
+        assert_eq!(hinted(code, &text(300)).len(), 100 * few, "{}", text(3));
+    }
+}
+
+/// STATE-57: what goes into a method, or into a parameter that is given twice, goes on there as in any call.
+#[test]
+fn a_hint_goes_with_each_argument() {
+    let of = |definitions: &str, call: &str| {
+        let text = format!(
+            "(defop halo [(x Float) :k (k Float :default 0.0)] -> Float (let [g (max k (* 1.5 (prev g x)))] g))
+             {definitions}\n(let [w (halo 1.0)]\n {call})"
+        );
+        hinted("W-HINWEIS-39", &text)
+    };
+    let straight = of("", "(halo 1.0 :k (* 0.9 w))");
+    assert_eq!(straight.len(), 1);
+    let method = "(definterface Z [t] (z [(x t) (k Float)] -> Float)) (instance Z Int (z [x k] (halo 1.0 :k k)))";
+    assert_eq!(of(method, "(z 3 (* 0.9 w))"), straight);
+    assert_eq!(of("", "(halo 1.0 :k 0.2 :k (* 0.9 w))"), straight);
+}
+
 /// LAG-04, LAG-21: what stands behind the two words at the head of an island, and that an island on the clock of the
 /// display has neither. While no line says that the computer stands still, they change nothing.
 #[test]

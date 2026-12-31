@@ -133,6 +133,8 @@ pub(crate) struct Stands {
     /// None for what stands nowhere in the text itself.
     pub(crate) at: Vec<Option<Range<usize>>>,
     pub(crate) around: Vec<Option<u32>>,
+    /// What stands there once but runs beside several forms: each of them but the first, with the first one.
+    pub(crate) same: Vec<(u32, u32)>,
 }
 
 /// All that is known by now, as the run hands it over: to sum it up takes time that the run does not have.
@@ -239,7 +241,7 @@ fn lasts(units: f64) -> Duration {
 impl Costs {
     /// Sums up what was gathered.
     pub fn of(gathered: &Gathered) -> Costs {
-        let Stands { at, around } = &*gathered.stands;
+        let Stands { at, around, same } = &*gathered.stands;
         let mut own = vec![Spent::default(); at.len()];
         let mut whole = own.clone();
         let (mut all, mut known) = (Spent::default(), Spent::default());
@@ -330,6 +332,16 @@ impl Costs {
                     own[node as usize].adds(led, &here);
                 }
                 number += 1;
+            }
+        }
+        let once = Per {
+            here: 1.0,
+            there: 1.0,
+        };
+        for &(of, first) in same {
+            for all in [&mut own, &mut whole] {
+                let more = std::mem::take(&mut all[of as usize]);
+                all[first as usize].adds(more, &once);
             }
         }
         let seen = at.iter().zip(own.iter().zip(&whole));

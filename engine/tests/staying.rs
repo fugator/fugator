@@ -10,6 +10,10 @@ mod not_finite;
 mod pools;
 #[path = "shared/rasters.rs"]
 mod rasters;
+#[path = "shared/specs.rs"]
+mod specs;
+#[path = "shared/trusts.rs"]
+mod trusts;
 
 use std::any::Any;
 use std::ops::ControlFlow;
@@ -18,7 +22,8 @@ use std::sync::{Arc, Mutex};
 
 use fugator::glance::Looked;
 use fugator::kernel::{
-    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Raster, Refusal, Slice, There,
+    Beyond, Computed, Device, Given, Goes, Kept, Kernel, Kind, NEVER, Outside, Parts, Raster,
+    Refusal, Slice, There,
 };
 use fugator::mode::Mode;
 use fugator::play::{Host, Incoming, Seen, play};
@@ -39,8 +44,17 @@ struct Counts {
     asked: AtomicUsize,
     /// How many texels that were.
     texels: AtomicUsize,
+    /// How often someone has asked whether a number is not finite.
+    wondered: AtomicUsize,
+    /// Whether it puts others in the place of such numbers itself, and for how many rasters it has.
+    settles: AtomicBool,
+    settled: AtomicUsize,
     /// Whether it computes nothing in a single row.
     refuses_rows: AtomicBool,
+    /// From how many rasters on it computes nothing, where it does not.
+    refuses_from: Mutex<Option<usize>>,
+    /// How often that was.
+    refused: AtomicUsize,
     /// How many it can give before it is gone, where it goes.
     goes_after: Mutex<Option<usize>>,
 }
@@ -90,7 +104,43 @@ impl There for Mine {
     }
 
     fn beyond(&self) -> Beyond {
+        self.counts.wondered.fetch_add(1, Ordering::Relaxed);
         Beyond::of(&self.texels)
+    }
+
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
+        if !self.counts.settles.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.counts.settled.fetch_add(1, Ordering::Relaxed);
+        let rows = |of: &[Slice<'_>]| -> Vec<Vec<f32>> {
+            let rows = of.iter().map(|&of| match here(of) {
+                Slice::Float(row) => row.to_vec(),
+                _ => unreachable!("they are numbers of `Float`"),
+            });
+            rows.collect()
+        };
+        let (mut of, others) = (rows(parts.of), parts.others.map(rows));
+        let goes = |x: f32| match parts.goes {
+            Goes::NotFinite => !x.is_finite(),
+            Goes::Never => x.to_bits() == NEVER,
+        };
+        for texel in 0..self.len() {
+            if of.iter().any(|row| goes(row[texel])) {
+                for (k, row) in of.iter_mut().enumerate() {
+                    let other = others.as_ref().map(|others| others[k][texel]);
+                    row[texel] = other.unwrap_or(parts.instead);
+                }
+            }
+        }
+        let of = of.into_iter().map(|row| {
+            let counts = Arc::clone(&self.counts);
+            Arc::new(Mine {
+                texels: Texels::Float(row),
+                counts,
+            }) as Arc<dyn There>
+        });
+        Some(Ok(of.collect()))
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -98,7 +148,25 @@ impl There for Mine {
     }
 }
 
+/// These texels, wherever they lie.
+fn here(of: Slice<'_>) -> Slice<'_> {
+    match of {
+        Slice::There(there) => {
+            let mine = there.as_any().downcast_ref::<Mine>();
+            mine.expect("it is").slice()
+        }
+        of => of,
+    }
+}
+
 impl Keeps {
+    /// One that puts others in the place of numbers that are not finite itself.
+    fn that_settles() -> Keeps {
+        let device = Keeps::default();
+        device.counts.settles.store(true, Ordering::Relaxed);
+        device
+    }
+
     fn computes(
         &self,
         kernel: &Kernel,
@@ -108,17 +176,15 @@ impl Keeps {
         if self.counts.refuses_rows.load(Ordering::Relaxed) && matches!(sides, [_, 1]) {
             return Err(Refusal::TooLarge);
         }
+        let from = *self.counts.refuses_from.lock().unwrap();
+        if from.is_some_and(|from| outside.rasters.len() >= from) {
+            self.counts.refused.fetch_add(1, Ordering::Relaxed);
+            return Err(Refusal::TooLarge);
+        }
         let rasters = outside.rasters.iter();
-        let rasters = rasters.map(|&raster| match raster.texels {
-            Slice::There(there) => Raster {
-                texels: there
-                    .as_any()
-                    .downcast_ref::<Mine>()
-                    .expect("it is")
-                    .slice(),
-                ..raster
-            },
-            _ => raster,
+        let rasters = rasters.map(|&raster| Raster {
+            texels: here(raster.texels),
+            ..raster
         });
         let outside = Outside {
             rasters: &rasters.collect::<Vec<_>>(),
@@ -203,6 +269,266 @@ fn a_number_that_is_not_finite_is_the_same_on_a_device() {
         assert_eq!(shown(&with), shown(&without), "it stays, {text}");
     }
     assert!(others > 50, "{others} programs show such a number");
+}
+
+/// Feedbacks over `r` whose names someone reads, `b` over which begin. A colour is also infinite where it is beyond the largest
+/// number of its format (RASTER-50).
+const FEEDBACKS: [&str; 7] = [
+    "(let [s (+ (* 0.5 (prev s b)) r)] s)",
+    "(let [s (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev s b) p.px)) (/ (texel r p.px) (float (- t p.px.x 5))))))] (* 2.0 s))",
+    "(let [c (generate (rel 1.0) (fn [q] (rgba 0.5 0.25 q.uv.x 1.0)))
+           s (+ (* 0.5 (prev s c)) (generate (rel 1.0) (fn [p]
+               (rgba (texel r p.px) (if (> t p.px.x) 50000.0 0.5) (/ 1.0 (float (- t p.px.x 5))) 1.0))))]
+       (generate (rel 1.0) (fn [p] (let [c (texel s p.px)] (+ (+ c.r c.g) c.b)))))",
+    "(let [v (generate (rel 1.0) (fn [q] (vec2 q.uv.x 2.0)))
+           s (mix (prev s v) (generate (rel 1.0) (fn [p] (vec2 (texel r p.px) (/ 1.0 (float (- t p.px.y 5)))))) 0.25)]
+       (generate (rel 1.0) (fn [p] (length (texel s p.px)))))",
+    "(let [m (generate (rel 1.0) (fn [q] (P :a q.uv.x :v (vec2 1.0 2.0) :n 1)))
+           s (generate (rel 1.0) (fn [p] (let [o (texel (prev s m) p.px)]
+               (P :a (/ o.a (float (- t p.px.x 6))) :v (* (texel r p.px) o.v) :n (+ o.n 1)))))]
+       (generate (rel 1.0) (fn [p] (let [o (texel s p.px)] (+ (+ o.a o.v.x) (float o.n))))))",
+    "(let [xs (for-each [k (range 3)] (let [s (+ (* 0.5 (prev s b)) (* (float k) r))] (+ s 1.0)))] (at xs 1))",
+    "(let [s (select (generate (rel 1.0) (fn [p] (= (mod (+ t p.px.x) 3) 0))) (prev s b) r)] s)",
+];
+
+/// The same where another form stands between the name and what computes the raster, and other states over one.
+const BEHIND: [&str; 11] = [
+    "(let [s (if (> (mod t 5) 0) (+ (* 0.5 (prev s b)) z) (* 2.0 b))] s)",
+    "(let [s (let [h (/ (float t) 8.0)] (+ (* h (prev s b)) z))] s)",
+    "(let [s (trail (prev s b) z)] s)",
+    "(let [s (reset-when (= t 6) (+ (* 0.5 (prev s b)) z))] s)",
+    "(let [s (smooth (+ (* 0.5 (prev s b)) z) 0.05)] s)",
+    "(let [u (+ (* 0.5 (prev s b)) z) s u] (+ s u))",
+    "(let [s (match (if (= (mod t 2) 0) (One) (Two 0.5)) ((One) (+ (* 0.5 (prev s b)) z)) ((Two x) (+ (* x (prev s b)) z)))] s)",
+    "(let [xs (for-each [k (range 3)] (let [s (trail (prev s b) (if (= k 1) z r))] (+ s 1.0)))] (at xs 1))",
+    "(delay (+ z r) 0.05)",
+    "(sum-of (history (+ z r) :depth 3) b)",
+    "(let [xs (for-each [k (range 2)] (delay (* z (float k)) 0.05))] (or-else (at xs 1) b))",
+];
+
+/// The same where the cell holds a record of rasters, also one in another one and one with a number beside them.
+const IN_RECORDS: [&str; 8] = [
+    "(let [o (prev s (W :a b :b b)) s (W :a (+ (* 0.5 o.a) z) :b (+ (* 0.5 o.b) o.a))] (+ s.a s.b))",
+    "(let [s (moved (prev s (W :a b :b b)) z r)] (- s.a s.b))",
+    "(let [o (prev s (D :w (W :a b :b r) :n 1.0)) u o.w
+           s (D :w (W :a (+ (* 0.5 u.a) z) :b (+ (* 0.5 u.b) r)) :n (/ 1.0 (float (- t 4)))) w s.w]
+       (* s.n (+ w.a w.b)))",
+    "(let [xs (for-each [k (range 3)] (let [s (moved (prev s (W :a b :b r)) (if (= k 1) z r) r)] (+ s.a s.b)))] (at xs 1))",
+    "(let [s (if (> (mod t 5) 0) (moved (prev s (W :a b :b b)) z r) (W :a r :b b))] (+ s.a s.b))",
+    "(let [o (delay (W :a z :b r) 0.05)] (+ o.a o.b))",
+    // Only one of the elements comes to it.
+    "(let [xs (for-each [k (range 3)] (if (= k 1) (let [s (W :a z :b r) o (prev s (W :a b :b b))] (+ s.a o.b)) b))] (at xs 1))",
+    "(let [xs (for-each [k (range (+ 2 (mod t 2)))] (if (= k 1) (let [o (prev s b) s (+ (* 0.5 o) z)] (- s o)) b))] (at xs 1))",
+];
+
+fn feedback(of: &str) -> String {
+    format!(
+        "(defrecord P (a Float) (v Vec2) (n Int)) (defenum E (One) (Two (x Float)))
+         (defrecord W (a (Texture Float)) (b (Texture Float))) (defrecord D (w W) (n Float))
+         (defop moved [(o W) (z (Texture Float)) (r (Texture Float))] -> W (W :a (+ (* 0.5 o.a) z) :b (- (* 0.5 o.b) (* 0.25 o.a))))
+         (defop trail [(a (Texture Float)) (r (Texture Float))] -> (Texture Float) (+ (* 0.5 a) r))
+         (defop sum-of [(all (List (Texture Float))) (b (Texture Float))] -> (Texture Float) (fold b all (fn [a x] (+ a x))))
+         (let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ (float t) p.uv.x))) b (generate (rel 1.0) (fn [p] p.uv.y))
+               z (generate (rel 1.0) (fn [p] (/ (float t) (float (- t p.px.x 5)))))]
+           {of})"
+    )
+}
+
+/// FINITE-08, FINITE-16: whether a cell keeps something of what it holds only the device can say, and the CPU would have to wait
+/// for that. Once all that the cell holds is finite the kernel keeps it itself, and nobody asks.
+#[test]
+fn nobody_asks_whether_a_cell_keeps_something() {
+    for of in FEEDBACKS.into_iter().chain(BEHIND).chain(IN_RECORDS) {
+        let text = feedback(of);
+        let program = not_finite::program(&text);
+        let asked_in = |mut device: Keeps, ticks| {
+            let recording = Recording::ticks(ticks);
+            let with = run_on(&program, &recording, &mut device);
+            assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+            [&device.counts.wondered, &device.counts.asked].map(|of| of.load(Ordering::Relaxed))
+        };
+        let asked_in_both = |ticks| {
+            let [wondered, _] = asked_in(Keeps::default(), ticks);
+            (wondered, asked_in(Keeps::that_settles(), ticks))
+        };
+        let (few, many) = (asked_in_both(2), asked_in_both(9));
+        assert_eq!((few.0, few.1[0]), (many.0, many.1[0]), "{text}");
+        // What the CPU reads is the picture of each tick at most.
+        assert!(many.1[1] - few.1[1] <= 7, "{few:?} {many:?} {text}");
+    }
+}
+
+/// INCR-06, FINITE-16: what shows a cell stands only as long as that holds it. Whether something stands no program can see: a
+/// function gives the same for an argument that it does not read, whether that is one number or another one in each tick, and
+/// with the second one nothing stands.
+#[test]
+fn what_a_cell_shows_stands_only_as_long_as_that_holds_it() {
+    let of_each = [
+        ["x", "b", "s"],
+        ["(W :a x :b b)", "(W :a b :b b)", "s.a"],
+        ["(W :a b :b x)", "(W :a b :b b)", "(+ s.a s.b)"],
+        [
+            "(D :w (W :a x :b b) :n (/ 1.0 (float (- k 1))))",
+            "(D :w (W :a b :b b) :n 1.0)",
+            "(+ s.n s.w.a)",
+        ],
+    ];
+    for [gives, begins, shows] in of_each {
+        // In some of the ticks another texel of it is not finite, and only in some the cell comes to hold it.
+        let of = |argument: &str| {
+            feedback(&format!(
+                "(let [k (/ t 4) f (fn [u] (let [x (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) k) (/ 1.0 0.0) (+ p.uv.x (float k)))))] {gives}))]
+                   (reset-when (= (mod t 4) 2) (let [s (f {argument}) d (if (= t 1) (prev s {begins}) {begins})] {shows})))"
+            ))
+        };
+        let [stands, never] = [of("1"), of("t")].map(|text| {
+            let program = not_finite::program(&text);
+            let recording = Recording::ticks(14);
+            let without = run(&program, &recording);
+            assert!(
+                matches!(without, Outcome::Values { .. }),
+                "{text}: {without:?}"
+            );
+            let with = run_on(&program, &recording, &mut Keeps::that_settles());
+            assert_eq!(shown(&with), shown(&without), "{text}");
+            let Outcome::Values { ticks, .. } = without else {
+                unreachable!("it has values");
+            };
+            format!("{ticks:?}")
+        });
+        assert_eq!(stands, never, "{gives}");
+    }
+}
+
+/// So it does where the device does not take what the cell holds beside all that the kernel reads: then the cell takes it as it
+/// takes any other raster, and nobody asks either.
+#[test]
+fn a_cell_keeps_the_same_where_its_raster_is_too_much_for_the_device() {
+    for of in FEEDBACKS {
+        let text = feedback(of);
+        let program = not_finite::program(&text);
+        let recording = Recording::ticks(9);
+        let without = shown(&run(&program, &recording));
+        let values_from = |from: usize| {
+            let mut device = Keeps::default();
+            *device.counts.refuses_from.lock().unwrap() = Some(from);
+            let with = run_on(&program, &recording, &mut device);
+            let has_values = matches!(with, Outcome::Values { .. });
+            assert!(!has_values || shown(&with) == without, "{from}, {text}");
+            let counts = [&device.counts.refused, &device.counts.wondered];
+            has_values.then(|| counts.map(|of| of.load(Ordering::Relaxed)))
+        };
+        let of_all: Vec<_> = (1..40).filter_map(values_from).collect();
+        let [_, with_all] = *of_all.last().expect("there is one");
+        assert!(
+            of_all.iter().any(|&[refused, _]| refused > 0),
+            "{text}: {of_all:?}"
+        );
+        assert!(
+            of_all.iter().all(|&[_, asked]| asked == with_all),
+            "{text}: {of_all:?}"
+        );
+    }
+}
+
+/// So it does where its raster gets another size, and where in the lane beside it another one comes, stands or moves while it
+/// begins anew (FINITE-16, RESET-02).
+#[test]
+fn a_cell_keeps_the_same_in_another_size_and_beside_other_lanes() {
+    let of_a_size =
+        "(let [t (+ (prev t 0) 1) n (if (< t 4) 4 3) b (generate (pixels n 2) (fn [p] 5.0))
+              s (generate (pixels n 2) (fn [p]
+                (if (and (= t 4) (= p.px.y 1)) (/ 1.0 0.0) (+ (float t) (* 10.0 (float p.px.y))))))
+              d (prev s b)]
+          (generate (size-of s) (fn [p] (+ (texel s p.px) (* 100.0 (texel d p.px))))))";
+    let of_lanes = |lanes: &str, begins: usize| {
+        format!(
+            "(let [t (+ (prev t 0) 1) e (generate (rel 1.0) (fn [p] 1.0))
+                  all (for-each [i {lanes}]
+                    (let [k (if (and (= i 0) (> t {begins})) 2 9)]
+                      (reset-when (and (= i 0) (= t 6))
+                        (let [r (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) k) (/ 1.0 0.0) p.uv.x)))
+                              s (prev r (generate (rel 1.0) (fn [q] 3.0)))]
+                          (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel s p.px))))))))]
+               (+ (or-else (at all 0) e) (or-else (at all 1) e)))"
+        )
+    };
+    let of_an_operator = "(let [t (+ (prev t 0) 1)
+              a (generate (rel 1.0) (fn [p] (if (= p.px.x (mod t 4)) (/ 1.0 0.0) p.uv.x)))
+              all (for-each [i (range 2)]
+                (let [r (+ a (float i)) s (prev r (generate (rel 1.0) (fn [q] 3.0)))] (+ r s)))]
+          (+ (or-else (at all 0) a) (* 10.0 (or-else (at all 1) a))))";
+    let behind_an_if = of_a_size
+        .replace("s (generate", "s (if (> t 99) b (generate")
+        .replace("(float p.px.y))))))", "(float p.px.y)))))))");
+    let programs = [
+        of_a_size.to_string(),
+        behind_an_if,
+        of_an_operator.to_string(),
+        of_lanes("(range (if (< t 5) 1 2) :max 2)", 2),
+        of_lanes("(range 2)", 3),
+    ];
+    for text in programs {
+        let program = not_finite::program(&text);
+        let recording = Recording::ticks(9);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        let with = run_on(&program, &recording, &mut Keeps::default());
+        assert_eq!(shown(&with), shown(&without), "{text}");
+    }
+}
+
+/// RASTER-58: a live change gives the cell another size, which the CPU brings about. The cases that it holds lie there then, and
+/// those of the start value on the device. That is asked for, as a number of the raster was never finite (FINITE-08).
+#[test]
+fn a_cell_takes_the_cases_of_an_enum_from_both_sides() {
+    let of = |size: &str| {
+        let body = |x: &str| {
+            format!("(generate (rel {size}) (fn [p] (K :e (if (= p.px.x t) (One) (Two)) :x {x})))")
+        };
+        format!(
+            "(defenum E (One) (Two)) (defrecord K (e E) (x Float))
+             (let [t (+ (prev t 0) 1) b {} s {} d (prev s b)]
+               (generate (size-of d)
+                 (fn [p] (let [b (texel d p.px)] (+ b.x (match b.e ((One) 1.0) ((Two) 2.0)))))))",
+            body("(float t)"),
+            body("(if (= p.px.x 1) (/ 1.0 0.0) (float t))"),
+        )
+    };
+    let text = format!("{}\n;; === swap 4\n{}", of("1.0"), of("0.5"));
+    let program = not_finite::program(&text);
+    let recording = Recording::ticks(8);
+    let with = run_on(&program, &recording, &mut Keeps::default());
+    assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+    assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+}
+
+/// What was too much for the device once is not tried again in each tick, where a kernel stays.
+#[test]
+fn what_was_too_much_once_is_not_tried_again() {
+    for of in FEEDBACKS
+        .iter()
+        .filter(|of| of.starts_with("(let [s (generate"))
+    {
+        let text = feedback(of);
+        let program = not_finite::program(&text);
+        let refused = |from: usize| {
+            [6, 9].map(|ticks| {
+                let mut device = Keeps::default();
+                *device.counts.refuses_from.lock().unwrap() = Some(from);
+                let with = run_on(&program, &Recording::ticks(ticks), &mut device);
+                let has_values = matches!(with, Outcome::Values { .. });
+                has_values.then(|| device.counts.refused.load(Ordering::Relaxed))
+            })
+        };
+        let of_all: Vec<_> = (1..40).map(refused).collect();
+        let is_once = |of: &[Option<usize>; 2]| of[0] == of[1] && of[0].is_some_and(|all| all > 0);
+        assert!(of_all.iter().any(is_once), "{text}: {of_all:?}");
+    }
 }
 
 /// STATE-24, STATE-27: a `smooth` that has arrived gives its value as it is, so it compares the texels, also where
@@ -751,9 +1077,48 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
             "(for-each [x [1.0 2.0]] (generate (vox 3 2 1) (fn [p] (* x late))))",
             4,
         ),
+        // The clock moves, but no length and no number that a text says.
+        (
+            "(generate (vox 3 2 1) (fn [p] (* p.uvw.x (seconds now))))",
+            ticks,
+        ),
+        (
+            "(generate (vox 3 2 1) (fn [p] (+ p.uvw.x (cycle now (seconds 0.05)))))",
+            ticks,
+        ),
+        (
+            "(generate (vox 3 2 1) (fn [p] (+ (seconds tick-dt) (seconds (seconds 0.5)))))",
+            1,
+        ),
+        // A `prev` reads its name, so what it gives hangs also on what the cell held. An `if` that moves gives the same raster in
+        // each tick, and no number of that is read anew.
+        (
+            "(let [s (if (< n 100) (generate (vox 3 2 1) (fn [p] (* late p.uvw.x))) r) \
+             u (generate (vox 3 2 1) (fn [p] (+ 1.0 (texel s p.px))))] [u (prev s r)])",
+            5,
+        ),
+        (
+            "(let [s (generate (vox 3 2 1) (fn [p] (* late p.uvw.x)))] [s (prev s r)])",
+            3,
+        ),
+        ("(generate (vox 3 2 1) (fn [p] (random p.px)))", ticks),
+        ("(generate (vox 3 2 1) (fn [p] (hash-float p.px)))", 1),
+        // Two calls of one operator, of which one moves: its kernel is none for the other one.
+        ("[(shaken true) (shaken false)]", ticks + 1),
+        ("[(shaken false) (shaken true)]", ticks + 1),
+        (
+            "[(shaken (< n 3)) (shaken false) (shaken (= n 5))]",
+            3 + 1 + 3,
+        ),
     ] {
         let text = format!(
-            "(let [n (+ (prev n 0) 1) late (if (< n 4) 1.0 2.0) \
+            "(defisland i :tick 60 :out [(o (Option Float) :init (None))] 0)
+             (defop shaken [(is Bool)] -> (Volume Float)
+               (generate (vox 3 2 1) (fn [p]
+                 (match (port i o :init (if is (Some 0.5) (None)))
+                   ((Some x) (* x (seconds now)))
+                   ((None) p.uvw.y)))))
+             (let [n (+ (prev n 0) 1) late (if (< n 4) 1.0 2.0) \
              r (generate (vox 3 2 1) (fn [p] (float p.px.y)))] {of})"
         );
         let program = Program::new(&text);
@@ -766,6 +1131,25 @@ fn a_raster_that_reads_nothing_new_is_computed_once() {
         );
         assert_eq!(device.counts.kept.load(Ordering::Relaxed), kept, "{text}");
     }
+}
+
+/// So is what reads a cell in each of many lanes that all take one raster which stands, and comes again in each tick.
+#[test]
+fn what_many_cells_hold_of_one_raster_is_computed_once() {
+    let text = "(let [n (+ (prev n 0) 1) k (generate (rel 1.0) (fn [p] (/ 1.0 (- p.uv.x 0.5))))
+              xs (for-each [i (range 20)]
+                   (let [c (generate (rel 1.0) (fn [p] (+ p.uv.x (float i)))) s (if (< n 3) c k)]
+                     (generate (rel 1.0) (fn [p] (* 2.0 (texel (prev s c) p.px))))))]
+          (map xs (fn [x] (texel x (ivec2 1 1)))))";
+    let program = not_finite::program(text);
+    let computed_in = |ticks| {
+        let recording = Recording::ticks(ticks);
+        let mut device = Keeps::that_settles();
+        let with = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&with), shown(&run(&program, &recording)));
+        device.counts.kept.load(Ordering::Relaxed)
+    };
+    assert_eq!(computed_in(6), computed_in(9));
 }
 
 /// GPU-09: where the device goes before the CPU has read what it needs, the program stops, and no texel is
@@ -807,4 +1191,64 @@ fn a_raster_in_many_lists_is_brought_once() {
     assert_eq!(shown(&with), shown(&run(&program, &recording)));
     let counts = [&device.counts.kept, &device.counts.read].map(|of| of.load(Ordering::Relaxed));
     assert_eq!(counts, [1, 1]);
+}
+
+/// Every form that holds something, with the messages that go out and with swaps: a tick that is computed twice gives what one
+/// gives that is computed once, and so do those after it.
+fn begins_again(programs: impl Iterator<Item = String>) {
+    let (mut again, mut with_values) = (0, 0);
+    for text in programs {
+        let program = rasters::program(&text);
+        let recording = Recording::of_block(&text, 4);
+        let once = run_on(&program, &recording, &mut device::StepByStep::default());
+        let mut device = trusts::Trusts::new(true, None);
+        let twice = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&twice), shown(&once), "{text}");
+        assert!(2 * device.again <= device.begun, "{text}");
+        again += device.again;
+        with_values += usize::from(matches!(twice, Outcome::Values { .. }));
+    }
+    assert!(
+        again > 400 && with_values > 100,
+        "{again} ticks of {with_values} programs"
+    );
+}
+
+/// GPU-09: where the device gives nothing back in a tick with a wrong drawing the program ends, too, and does not go on with what
+/// stands for that.
+#[test]
+fn what_is_lost_does_not_begin_again() {
+    let text = whole("(let [s (+ (* 0.5 (prev s r)) r)] s)");
+    let program = Program::new(&text);
+    for goes_in in 1..6 {
+        let mut device = trusts::Trusts::new(true, None);
+        device.goes_in = Some(goes_in);
+        match run_on(&program, &Recording::ticks(3), &mut device) {
+            Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
+            other => panic!("{goes_in}: {other:?}"),
+        }
+        assert_eq!(device.begun, goes_in);
+    }
+}
+
+#[test]
+fn a_tick_that_begins_again_leaves_nothing_behind() {
+    let specs = specs::programs().into_iter();
+    begins_again(specs.filter_map(|(number, text)| (number % 2 == 0).then_some(text)));
+}
+
+#[test]
+fn nor_does_one_of_the_other_half() {
+    let specs = specs::programs().into_iter();
+    begins_again(specs.filter_map(|(number, text)| (number % 2 == 1).then_some(text)));
+}
+
+#[test]
+fn nor_does_one_with_rasters_and_pools() {
+    let of_pools = ["", ":domain :gpu"].into_iter().flat_map(|side| {
+        let read = pools::programs(side).chain(pools::heard(side));
+        read.chain(pools::swapped(side))
+    });
+    let others = rasters::all_programs().chain(not_finite::programs());
+    begins_again(of_pools.chain(others));
 }

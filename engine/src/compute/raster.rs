@@ -11,7 +11,7 @@ use super::blocks::{How, Refused};
 use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
-use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
+use super::kernel::{Built, MOST_MADE, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, alone, blocks, port};
 use crate::Size;
@@ -23,11 +23,15 @@ use crate::part::FAULT;
 use crate::scope::OUTPUT_SIZE;
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
-pub(super) const LARGE: &str = "larger sizes than the engine counts";
+pub(crate) const LARGE: &str = "larger sizes than the engine counts";
 
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
 const MOST_IN_A_FLOAT: u32 = 1 << 24;
+
+/// How many steps the blocks make at most for a raster with a loop that may have no end. The walk would stop long
+/// before it has made as many rounds.
+const MOST_IN_DOUBT: u64 = 1 << 28;
 
 impl Walk<'_, '_, '_> {
     /// The size that `(rel k)` or `(vox x y z)` gives.
@@ -85,8 +89,26 @@ fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
     Ok(Extent::of(&sides))
 }
 
+/// What the device has given for all texels, or why the engine stops.
+pub(super) fn given_for_all(
+    ready: &Ready,
+    given: Result<Kept, Refusal>,
+) -> Result<Vec<Computed>, &'static str> {
+    let given = given.map_err(|refusal| match refusal {
+        Refusal::TooLarge => LARGE,
+        Refusal::NotFinite | Refusal::NotYet => {
+            unreachable!("only a drawing is left to the CPU")
+        }
+        Refusal::Lost(_) => LOST,
+    })?;
+    match port::without_a_value(&ready.readers, &given.needed) {
+        Some(reason) => Err(reason),
+        None => Ok(given.texels),
+    }
+}
+
 /// How many texels a raster has at most: more than one of 7680 × 4320.
-pub(super) const MOST_TEXELS: usize = 1 << 25;
+pub(crate) const MOST_TEXELS: usize = 1 << 25;
 
 /// How many texels the rasters of a tick have at most together: rasters computed for the texels of
 /// others are held at once. One with more than the four numbers of a colour counts for as many as they
@@ -331,7 +353,8 @@ impl<'t> Walk<'t, '_, '_> {
                 Built::Kernel(kernel) => kernel,
             };
             self.count(size)?;
-            generated.rasters[lane] = Some(self.texels_of_the_device(&kernel, size)?);
+            let raster = self.raster_of_the_device((at, lane), *kernel, size)?;
+            generated.rasters[lane] = Some(raster);
         }
         Ok(true)
     }
@@ -395,17 +418,7 @@ impl<'t> Walk<'t, '_, '_> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let given = self.of_the_device(ready, size, stay);
-        let given = given.map_err(|refusal| match refusal {
-            Refusal::TooLarge => LARGE,
-            Refusal::NotFinite | Refusal::NotYet => {
-                unreachable!("only a drawing is left to the CPU")
-            }
-            Refusal::Lost(_) => LOST,
-        })?;
-        if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
-            return Err(reason);
-        }
-        Ok(given.texels)
+        given_for_all(ready, given)
     }
 
     /// The same, or why the device does not compute them. Nobody has counted their steps.
@@ -502,10 +515,20 @@ impl<'t> Walk<'t, '_, '_> {
             traces_all,
             idle,
         };
+        // A loop that may have no end: the walk stops at it far sooner than the blocks have made all steps that are left.
+        let of_all = u128::from(ready.made).saturating_mul(size.texels());
+        let may_be_endless = ready.made > MOST_MADE && of_all > (*left).into();
+        let most = match may_be_endless {
+            true => MOST_IN_DOUBT,
+            false => u64::MAX,
+        };
+        let had = most.min(*left);
+        let mut still = had;
         self.does_more_than_steps();
         let given = self.costs_of_a_kernel(ready, || {
-            blocks::texels(&ready.kernel, size.sides(), outside, how, left)
+            blocks::texels(&ready.kernel, size.sides(), outside, how, &mut still)
         });
+        *left -= had - still;
         in_blocks(ready, given)
     }
 

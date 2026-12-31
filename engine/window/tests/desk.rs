@@ -9,8 +9,10 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told, UNKNOWN};
 use fugator::mapping::{Beam, Mapping, Side, Surface, beside};
+use fugator::medium::Fit;
 use fugator::mode::Mode;
-use fugator::picture::Picture;
+use fugator::pen::Drawn;
+use fugator::picture::{Format, Picture};
 use fugator::play::{Held, Host, Incoming, OnCue, Seen, play};
 use fugator::project::{File, Project};
 use fugator::shown::shown_value;
@@ -22,6 +24,7 @@ use fugator_window::desk::{
     ALONE, Asked, DARK, Desk, Elsewhere, LOCKED, Onto, Projected, SHOW as TO_THE_SHOW, UNLOCK,
 };
 use fugator_window::kept::Kept;
+use fugator_window::mouse::Brush;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
 use fugator_window::press::HELD;
@@ -29,7 +32,7 @@ use fugator_window::sheet::Over;
 use fugator_window::texts::{of_a_finding, of_a_reason, plain};
 use fugator_window::touch::touched;
 use winit::dpi::PhysicalPosition;
-use winit::event::{DeviceId, Touch, TouchPhase};
+use winit::event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase, WindowEvent};
 
 const PROGRAM: &str = "\
 (Trigger flash)
@@ -61,6 +64,8 @@ struct Table {
     areas: Areas,
     texts: Vec<(String, Rect)>,
     pictures: Vec<Rect>,
+    /// Where one sees something of the last of them.
+    sees: Rect,
     /// The words of its graph.
     graph: Vec<(String, Rect)>,
     /// The number of the last tick.
@@ -73,25 +78,7 @@ impl Table {
         context.set_fonts(fugator_window::of_this_computer().unwrap());
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
         desk.hears(News::Begins(project(program)));
-        let texels = Texels::Float(vec![0.5; 32]);
-        let size = vec![8, 4];
-        let picture = Picture::of(&Value::Raster { size, texels }).unwrap();
-        desk.takes(&Latest {
-            number: 1,
-            shown: Shown {
-                value: None,
-                effects: Vec::new(),
-                picture: None,
-                no_picture: None,
-                is_dark: false,
-                given: None,
-            },
-            sees: Some(picture.size()),
-            picture: Some(picture),
-            late: 0,
-            seen: Arc::default(),
-            version: 1,
-        });
+        desk.takes(&latest(1, Fit::Contain));
         let mut table = Table {
             number: 1,
             context,
@@ -99,6 +86,7 @@ impl Table {
             areas: Areas::default(),
             texts: Vec::new(),
             pictures: Vec::new(),
+            sees: Rect::NOTHING,
             graph: Vec::new(),
         };
         table.settles();
@@ -129,7 +117,11 @@ impl Table {
                 continue;
             }
             texts(&of.shape, &mut self.texts);
+            let count = self.pictures.len();
             pictures(&of.shape, &mut self.pictures);
+            if self.pictures.len() > count {
+                self.sees = of.clip_rect.intersect(self.pictures[count]);
+            }
         }
         output.drop_without_applying_deltas();
         asked
@@ -186,6 +178,27 @@ impl Table {
             id: 3,
         };
         touched(&touch, &self.desk, &self.context, "wand")
+    }
+
+    /// What it is for the program that the mouse goes to this place of the window, and that its button then goes down or up.
+    fn draws(
+        &self,
+        brush: &mut Brush,
+        at: Pos2,
+        state: Option<ElementState>,
+    ) -> [Option<Drawn>; 2] {
+        let at = at * self.context.pixels_per_point();
+        let device_id = DeviceId::dummy();
+        let moved = WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(at.x, at.y).cast(),
+        };
+        let pressed = state.map(|state| WindowEvent::MouseInput {
+            device_id,
+            state,
+            button: MouseButton::Left,
+        });
+        [Some(moved), pressed].map(|event| brush.drawn(&event?, &self.desk, Some(&self.context)))
     }
 
     fn types(&mut self, key: Key) -> Vec<Asked> {
@@ -261,6 +274,30 @@ fn texts(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
         }
         egui::Shape::Vec(shapes) => shapes.iter().for_each(|of| texts(of, into)),
         _ => {}
+    }
+}
+
+/// A tick whose picture has 8 times 4 texels and lies so on its output.
+fn latest(number: usize, fit: Fit) -> Latest {
+    let texels = Texels::Float(vec![0.5; 32]);
+    let size = vec![8, 4];
+    let picture = Picture::of(&Value::Raster { size, texels }).unwrap();
+    let picture = picture.lying(fit);
+    Latest {
+        number,
+        shown: Shown {
+            value: None,
+            effects: Vec::new(),
+            picture: None,
+            no_picture: None,
+            is_dark: false,
+            given: None,
+        },
+        sees: Some(picture.format()),
+        picture: Some(picture),
+        late: 0,
+        seen: Arc::default(),
+        version: 1,
     }
 }
 
@@ -1365,6 +1402,41 @@ fn a_finger_on_a_surface_is_where_one_sees_it() {
     assert!(at(&table, above).is_some());
 }
 
+/// SRC-26, SRC-30: the mouse draws from where its button goes down on the picture until it goes up, also beside the picture.
+/// What it does elsewhere is for the window.
+#[test]
+fn the_mouse_draws_on_the_picture() {
+    let table = Table::new(PROGRAM);
+    let (picture, mut brush) = (table.picture(), Brush::default());
+    let above = picture.center_top() - picture.height() * Vec2::Y;
+    let [down, up] = [ElementState::Pressed, ElementState::Released].map(Some);
+    let mut draws = |at, state| table.draws(&mut brush, at, state);
+    assert_eq!(draws(picture.center(), None), [None, None]);
+    assert_eq!(draws(above, down), [None, None]);
+    assert_eq!(draws(picture.center(), up), [None, None]);
+    let [None, Some(Drawn::Down(middle))] = draws(picture.center(), down) else {
+        panic!("it begins no stroke");
+    };
+    // The picture has 8 times 4 texels.
+    assert_eq!(middle.size, [8, 4]);
+    let is_there = |at: [f64; 2], there: [f64; 2]| {
+        let apart = at.iter().zip(there).map(|(a, b)| (a - b).abs());
+        assert!(apart.fold(0.0, f64::max) < 0.01, "{at:?} {there:?}");
+    };
+    is_there(middle.at, [4.0, 2.0]);
+    let [Some(Drawn::Moves(beside)), Some(Drawn::Up)] = draws(above, up) else {
+        panic!("it does not end the stroke");
+    };
+    is_there(beside.at, [4.0, -4.0]);
+    assert_eq!(draws(picture.center(), None), [None, None]);
+    // Whoever goes to another window lets go.
+    draws(picture.center(), down);
+    let away = WindowEvent::Focused(false);
+    for ends in [Some(Drawn::Up), None] {
+        assert_eq!(brush.drawn(&away, &table.desk, None), ends);
+    }
+}
+
 /// DEVICE-33: a finger that comes down on the picture is on that place of it, however large it stands there, and stays with
 /// the program when it leaves the picture. Any other is for the window.
 #[test]
@@ -1418,6 +1490,54 @@ fn a_finger_on_the_picture_is_for_the_program() {
         });
     }
     assert_eq!(table.touched(TouchPhase::Started, at), None);
+}
+
+/// RASTER-27, DEVICE-33: whether the picture lies in its area as a whole, over all of it or drawn out, a finger is on the texel
+/// that is seen there. What is cut off is not there for a finger, and lies over no other area. While another picture goes over
+/// into it, what the window draws fills the place, and the finger is on the same texel.
+#[test]
+fn a_finger_is_on_the_texel_that_is_seen_there() {
+    let mut table = Table::new(PROGRAM);
+    for is_alone in [false, true] {
+        if is_alone {
+            table.types(ALONE);
+        }
+        table.desk.takes(&latest(2, Fit::Stretch));
+        table.settles();
+        // That fills it.
+        let place = table.sees;
+        assert_eq!(table.picture(), place);
+        for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+            table.desk.takes(&latest(2, fit));
+            table.settles();
+            let (whole, sees) = (table.picture(), table.sees);
+            assert!(place.contains_rect(sees), "{fit:?}");
+            assert_eq!(sees == place, fit != Fit::Contain, "{fit:?}");
+            assert_eq!(whole == sees, fit != Fit::Cover, "{fit:?}");
+            let sides = whole.size() / Vec2::new(8.0, 4.0);
+            assert!(fit == Fit::Stretch || (sides.x - sides.y).abs() < 0.5);
+            let pixels = place.size().round();
+            assert_eq!(table.desk.place(), Some([pixels.x as u32, pixels.y as u32]));
+            for fades in [false, true] {
+                if fades {
+                    let fades = latest(2, Fit::Stretch).picture.unwrap();
+                    table.desk.shows(&fades, latest(2, fit).sees.unwrap());
+                    table.settles();
+                    assert_eq!(table.picture(), place);
+                }
+                for (x, y) in (0..32).map(|k| (k % 8, k / 8)) {
+                    let at = whole.min + sides * Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                    let on = table.touched(TouchPhase::Started, at);
+                    let on = on.map(|of| match of {
+                        Touched::Down { at, .. } => at.at.map(f64::floor),
+                        of => panic!("{of:?}"),
+                    });
+                    let there = sees.contains(at).then_some([x, y].map(f64::from));
+                    assert_eq!(on, there, "{fit:?}, alone: {is_alone}, fades: {fades}");
+                }
+            }
+        }
+    }
 }
 
 /// The picture goes to another screen, to a window of its own, and comes back; the desk says where it is, how many
@@ -1583,7 +1703,10 @@ impl Table {
                 is_dark,
             },
             picture: None,
-            sees: Some((8, 4)),
+            sees: Some(Format {
+                size: [8, 4],
+                fit: Fit::Contain,
+            }),
             late: 0,
             seen: Arc::new(Seen {
                 cues,

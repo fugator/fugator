@@ -212,7 +212,8 @@ pub struct Input {
     /// The bytes of the name that it binds inside, if it does.
     pub binds: Option<Range<usize>>,
     /// Whether a wire can neither be drawn to it nor be taken off it. It stands for several places of the text, which read
-    /// the same name in a node that shows its text or a diagram, or for the whole node, such as for a chain.
+    /// the same name in a node that shows its text or a diagram, for the whole node, such as for a chain, or for the function
+    /// that a call calls, where no gesture writes anything.
     pub fixed: bool,
 }
 

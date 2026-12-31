@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::epaint::{Mesh, Vertex};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use fugator::mapping::{Point, Surface, Tiles};
+use fugator::medium::Fit;
+use fugator::picture::Format;
 use fugator::touch::Place;
 
-use crate::desk::place_on;
+use crate::desk::{laid, place_on};
 use crate::paint::PICTURE;
 
 /// How many fields the test grid of a surface has across and down.
@@ -123,6 +125,18 @@ impl Thrown {
 
     pub fn has_a_grid(&self) -> bool {
         self.grids.is_some()
+    }
+
+    /// Where the picture stands by itself in this place: as its output says (DEVICE-71). A mapping says by itself where it
+    /// goes, and is counted from where it lies as a whole. So what one has measured on the wall stays there if the program
+    /// says something else.
+    pub fn stands(&self, of: Format, place: Rect, pixels_per_point: f32) -> Rect {
+        let fit = if self.is_plain() {
+            of.fit
+        } else {
+            Fit::Contain
+        };
+        laid(Format { fit, ..of }, place, pixels_per_point)
     }
 
     /// Draws it. Here lies the picture by itself; a surface can reach beyond that, as far as the painter draws.

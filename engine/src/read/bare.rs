@@ -19,6 +19,12 @@ fn parameter(k: usize) -> &'static str {
 }
 
 impl<'a> Tree<'a> {
+    /// Whether this is a parameter of such a `fn`, or its name in the call.
+    pub(crate) fn is_of_a_bare_name(&self, node: usize) -> bool {
+        self.leaf(node)
+            .is_some_and(|text| text.ends_with(OF_A_NAME))
+    }
+
     /// The tree with the `fn` that calls it with so many arguments in the place of each of these names, as in
     /// `(fn [x] (sin x))` for `sin`. There are no more of them than [`MOST_PARAMETERS`].
     pub(crate) fn with_names_called(&self, names: &HashMap<usize, usize>) -> Tree<'a> {

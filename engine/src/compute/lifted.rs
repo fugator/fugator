@@ -42,6 +42,36 @@ pub(super) enum Texel {
     ThereOr,
 }
 
+/// An operator over whole rasters whose kernel can stay: it hangs only on what its arguments are.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Lifted {
+    Operator(Op),
+    Vector(Vector),
+    Select,
+    Mixed,
+    Smoothed,
+    ThereOr,
+}
+
+impl Texel {
+    /// What of it a kernel hangs on that stays from tick to tick; none where it can be another one in the next.
+    pub(super) fn can_stay(&self) -> Option<Lifted> {
+        Some(match self {
+            Texel::Operator(op) => Lifted::Operator(*op),
+            Texel::Vector(of) => Lifted::Vector(*of),
+            Texel::Select => Lifted::Select,
+            Texel::Mixed(Way::Library) => Lifted::Mixed,
+            Texel::Smoothed(Way::Library) => Lifted::Smoothed,
+            Texel::ThereOr => Lifted::ThereOr,
+            Texel::Mixed(_)
+            | Texel::Smoothed(_)
+            | Texel::Mean(..)
+            | Texel::Made(..)
+            | Texel::Grain(_) => return None,
+        })
+    }
+}
+
 /// `lerp`, whose first two arguments are values of one type with `Lerp`.
 pub(super) const LERP: Op = Op::Library(Head::Lerp);
 
@@ -50,25 +80,25 @@ impl Walk<'_, '_, '_> {
     /// one of them.
     pub(super) fn compute_select(
         &mut self,
-        instance: usize,
+        at: Key,
         args: &[usize; 3],
         active: Mask,
     ) -> Result<Column, &'static str> {
-        if let Some(rasters) = self.over_rasters(&Texel::Select, (instance, args), &active)? {
+        if let Some(rasters) = self.over_rasters(&Texel::Select, (at, args), &active)? {
             return Ok(rasters);
         }
-        let args = args.map(|k| self.computed((instance, k)));
+        let args = args.map(|k| self.computed((at.0, k)));
         Ok(selected(&args, &active))
     }
 
-    /// The rasters that this gives over these expressions of an instance; none where none of them has one.
+    /// The rasters that this node gives, which has these arguments; none where none of them has one.
     pub(super) fn over_rasters(
         &mut self,
         of: &Texel,
-        (instance, args): (usize, &[usize]),
+        (at, args): (Key, &[usize]),
         active: &[bool],
     ) -> Result<Option<Column>, &'static str> {
-        let columns = args.iter().map(|&k| self.computed((instance, k)));
+        let columns = args.iter().map(|&k| self.computed((at.0, k)));
         let mut data = columns.clone().map(|column| &column.data);
         if !data.any(|data| matches!(data, Data::Raster(_))) {
             return Ok(None);
@@ -78,23 +108,33 @@ impl Walk<'_, '_, '_> {
         let mut rasters = vec![Raster::none(); active.len()];
         let fits = self.of_one_size(&args, active);
         for lane in (0..active.len()).filter(|&lane| fits[lane]) {
-            rasters[lane] = self.raster_over(of, &args, lane)?;
+            rasters[lane] = match self.turn.by.is_a_device() {
+                true => {
+                    let size = common_size(&args, lane);
+                    self.count(size)?;
+                    let kernel = self.kernel_over(of, Some(at.1), &args, lane)?;
+                    self.raster_of_the_device((at, lane), kernel, size)?
+                }
+                false => self.raster_over(of, None, &args, lane)?,
+            };
         }
         let rasters = Data::Raster(rasters);
         Ok(Some(Column::new(rasters, active.to_vec())))
     }
 
-    /// The raster that this gives over what these columns have in this lane, one of them a raster, and all of one size.
+    /// The raster that this gives over what these columns have in this lane, one of them a raster, and all of one size. The
+    /// node is given whose kernel it is, where it has no other one.
     pub(super) fn raster_over(
         &mut self,
         of: &Texel,
+        node: Option<usize>,
         args: &[&Column],
         lane: usize,
     ) -> Result<Raster, &'static str> {
         let size = common_size(args, lane);
         self.count(size)?;
         if self.turn.by.is_a_device() {
-            let kernel = self.kernel_over(of, args, lane)?;
+            let kernel = self.kernel_over(of, node, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
         }
         if let Some(raster) = self.in_blocks_over(of, args, lane, size)? {
@@ -126,7 +166,7 @@ impl Walk<'_, '_, '_> {
             return Ok(None);
         }
         self.to_look_at.set(self.parts_for(size));
-        let Ok(kernel) = self.kernel_over(of, args, lane) else {
+        let Ok(kernel) = self.kernel_over(of, None, args, lane) else {
             return Ok(None);
         };
         Ok(match self.counted_in_blocks(&kernel, size)? {
@@ -217,8 +257,9 @@ impl Builder<'_, '_, '_, '_> {
             }
             Texel::Vector(of) => self.vector(*of, args.to_vec()),
             Texel::Made(maker, at) => {
-                let before = self.walk.before_its_salts(*maker, *at)?;
-                self.mixed_behind(before, *maker, args)
+                let before = self.walk.now().before_its_salts(*maker, *at)?;
+                let before = before.map(|before| self.outside(Scalar::Int(before.int())));
+                self.mixed_behind(before.transpose()?, *maker, args)
             }
             Texel::Grain(places) => self.grained(args, places),
             Texel::Mixed(way) => {

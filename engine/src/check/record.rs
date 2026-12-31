@@ -38,6 +38,21 @@ impl<'t> Checker<'t, '_> {
         Some(self.declared(declared))
     }
 
+    /// The type of this field of a `Clip` that carries this (SCORE-03).
+    fn field_of_a_clip(&mut self, what: Type, field: usize) -> Type {
+        let fields = self.fields_of_type(self.scoped.clip());
+        match &fields.expect("it is a record")[field] {
+            Declared::Untyped => what,
+            of => self.declared(of),
+        }
+    }
+
+    /// The type of the field of this name in a `Clip` that carries this.
+    pub(super) fn named_field_of_a_clip(&mut self, what: Type, name: &str) -> Option<Type> {
+        let field = self.scoped.types[self.scoped.clip()].field(name)?;
+        Some(self.field_of_a_clip(what, field))
+    }
+
     /// A record is built by field names, every field once, also one with `:else` (REC-01, REC-02,
     /// REC-07): otherwise `E-TYP-04`. Each value has the type of its field (TYPE-05); a field of a type of
     /// a function is no data here (REC-03).
@@ -50,18 +65,35 @@ impl<'t> Checker<'t, '_> {
     ) -> Type {
         let fields = self.fields_of_type(of).expect("a record is built");
         let line = self.line(id);
+        let carried = (of == self.scoped.clip()).then(|| self.types.var(line));
+        let is_whole = paired && values.len() == fields.len();
         for &(field, value) in values {
             let given = self.typ(value);
             match field.filter(|_| paired) {
                 Some(field) => {
-                    let want = self.declared(&fields[field]);
-                    self.expect(want, given, value, MISFIT);
+                    let want = match carried {
+                        Some(what) => self.field_of_a_clip(what, field),
+                        None => self.declared(&fields[field]),
+                    };
+                    // What stands in a `Clip` that is not whole is like the parts of a form that is not written as it must be
+                    // (FIND-12): its place fixes nothing there.
+                    if carried.is_none() || is_whole || !self.types.fits(want, given) {
+                        self.expect(want, given, value, MISFIT);
+                    }
                 }
                 None => self.give_up(&[given]),
             }
         }
-        if !paired || values.len() != fields.len() {
+        if !is_whole {
             self.report("E-TYP-04", line);
+            if carried.is_some() {
+                self.unplaced.extend(values.iter().map(|&(_, value)| value));
+            }
+        }
+        if let Some(what) = carried {
+            return self
+                .types
+                .made(Name::Clip, &[if is_whole { what } else { ANY }]);
         }
         if fields.iter().any(Declared::holds_a_function) {
             self.report("E-FUNKTION-02", line);
@@ -92,7 +124,8 @@ impl<'t> Checker<'t, '_> {
     /// `(with r :field value …)` has the type of `r` (REC-09, REC-10).
     pub(super) fn with(&mut self, id: usize, record: usize) -> Type {
         let of = self.typ(record);
-        if self.types.is_open(of) && !self.types.is_number(of) {
+        let one = self.types.off_the_gpu(of);
+        if self.types.is_open(one) && !self.types.is_number(one) {
             self.soon(super::Later::With { of, node: id });
             return of;
         }
@@ -123,6 +156,10 @@ impl<'t> Checker<'t, '_> {
                 let of = self.record_of(of);
                 self.fields_of_type(of).map(|fields| (of, fields))
             }
+            Some(Name::Clip) => {
+                let clip = self.scoped.clip();
+                self.fields_of_type(clip).map(|fields| (clip, fields))
+            }
             _ => None,
         };
         let Some((number, fields)) = defined else {
@@ -143,7 +180,10 @@ impl<'t> Checker<'t, '_> {
             return got;
         }
         for ((field, got), &(_, value)) in numbers.into_iter().zip(given).zip(values) {
-            let want = self.declared(&fields[field]);
+            let want = match self.types.name(of) {
+                Some(Name::Clip) => self.field_of_a_clip(self.types.args(of)[0], field),
+                _ => self.declared(&fields[field]),
+            };
             self.expect(want, got, value, MISFIT);
         }
         got
@@ -160,6 +200,11 @@ impl<'t> Checker<'t, '_> {
             let [value, error] = [0; 2].map(|_| self.types.var(line));
             let held = if case == ERR { error } else { value };
             return (self.a_result(value, error), vec![held]);
+        }
+        if of == self.scoped.built_in(BuiltIn::Edit) {
+            let what = self.types.var(line);
+            let payload = self.payload_of_an_edit(case, what);
+            return (self.types.made(Name::Edit, &[what]), payload);
         }
         let Parts::Enum(cases) = &self.scoped.types[of].parts else {
             return (ANY, Vec::new());

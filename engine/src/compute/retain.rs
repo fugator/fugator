@@ -121,8 +121,8 @@ impl Walk<'_, '_, '_> {
                 _ => unreachable!("they are kept as a list"),
             });
             let kept = match held {
-                Some(held) => taken_beside(&values, held, &places),
-                None => as_the_first(values.clone()),
+                Some(held) => taken_beside(&values, held, &places)?,
+                None => as_the_first(values.clone())?,
             };
             if lies_never(&kept) {
                 self.cells.partly.insert(at);

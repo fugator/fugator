@@ -214,10 +214,6 @@ impl Walk<'_, '_, '_> {
                 if fading.case == of_now[lane] {
                     *weight = (before + step).min(1.0);
                     *has = true;
-                    // An entry without a weight falls away (FADE-33); the model keeps this one.
-                    if *weight == 0.0 {
-                        return Err(FAULT);
-                    }
                 } else {
                     *weight = before - step;
                     *has &= *weight > 0.0;
@@ -237,7 +233,7 @@ impl Walk<'_, '_, '_> {
                 let taken = match before.get(k) {
                     Some(before) => {
                         let new = Column::new(value.clone(), given.clone());
-                        taken(&new, || Some(before))
+                        taken(&new, || Some(before))?
                     }
                     None => None,
                 };
@@ -269,9 +265,13 @@ impl Walk<'_, '_, '_> {
                     Data::select(&given(fading), &value, &held)
                 }
             },
-            lanes: both(&fading.value.active, active),
+            // An entry without a weight falls away, also that of the case of now (FADE-33), which stays the last one.
+            lanes: (0..lanes)
+                .map(|lane| active[lane] && fading.value.active[lane] && fading.weight[lane] > 0.0)
+                .collect(),
             weight: zip(&fading.weight, &sum, |weight, sum| weight / sum),
         });
+        let entries = entries.filter(|entry| entry.lanes.contains(&true));
         let entries = entries.collect();
         self.cells.fades.insert(at, held);
         Ok(entries)
@@ -330,7 +330,6 @@ impl Walk<'_, '_, '_> {
         mut active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        let lanes = active.len();
         self.acts_alone(at, &active)?;
         let running = self.running(at);
         let running = running.filter(|(_, on)| both(on, &active).contains(&true));
@@ -349,18 +348,30 @@ impl Walk<'_, '_, '_> {
         }
         let portions = self.portions_of_the_branches(at, &active);
         let portions = portions.expect("the branches that run are computed");
+        self.mean_of(at, &portions, active)
+    }
+
+    /// The mean of these values: the first in each lane, and with each further one `(lerp m v share)`.
+    pub(super) fn mean_of(
+        &mut self,
+        at: Key,
+        portions: &[Portion],
+        active: Mask,
+    ) -> Result<Column, &'static str> {
+        let lanes = active.len();
         let mean = match self.all_mixed(at) {
             Some(mean) => mean,
             None if portions.iter().any(Portion::is_a_raster) => {
-                self.mean_of_rasters(at, &portions, &active)?
+                self.mean_of_rasters(at, portions, &active)?
             }
-            // Beside a hole the type of the branches may be one that does not fade (FADE-20, FIND-17).
+            // Beside a hole the type of the branches may be one that does not fade (FADE-20, FIND-17), and clips of any type
+            // may follow each other (LINE-50).
             None if !portions.iter().all(|of| fades(&of.value.data)) => {
-                return alone(&portions, &active);
+                return alone(portions, &active);
             }
             None => {
                 let parts: Vec<&Data> = portions.iter().map(|of| &of.value.data).collect();
-                mean(&portions, &parts, lanes)
+                mean(portions, &parts, lanes)
             }
         };
         Ok(Column::new(mean, active))
@@ -414,7 +425,7 @@ impl Walk<'_, '_, '_> {
                 ([_], Some(Data::Raster(rasters))) => rasters[lane].as_another(),
                 _ => {
                     let mean = Texel::Mean(shares, self.way_of_the_texels(at));
-                    self.raster_over(&mean, &values, lane)?
+                    self.raster_over(&mean, None, &values, lane)?
                 }
             };
         }

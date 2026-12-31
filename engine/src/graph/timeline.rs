@@ -100,9 +100,10 @@ impl Ease {
     }
 }
 
-/// A piece of a film, a sound or a picture.
+/// A piece of a film, a sound or a picture, or a `fn` that computes a value (LINE-40).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
+    /// The name of it, or the text of the `fn`.
     pub source: String,
     /// Whether that is a picture that stands still, in which no time goes on.
     pub is_still: bool,
@@ -305,9 +306,14 @@ impl Track {
                     return None;
                 }
                 let starts_as = option(":from").and_then(|of| tree.leaf(of));
+                let (source, is_still) = match name_of(tree, a) {
+                    Some(name) => (name.into(), is_a_still(tree, name)),
+                    None if tree.head(a) == Some("fn") => (tree.text(a), false),
+                    None => return None,
+                };
                 self.clips.push(Clip {
-                    source: short(name_of(tree, a)?, LONGEST),
-                    is_still: is_a_still(tree, name_of(tree, a)?),
+                    source: short(&source, LONGEST),
+                    is_still,
                     from: time_of(tree.leaf(b)?).filter(is_behind)?,
                     starts: time(":from")?.unwrap_or_default(),
                     starts_as: starts_as.map(|of| short(of, LONGEST)),

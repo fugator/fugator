@@ -13,7 +13,6 @@ use std::rc::Rc;
 use super::Checker;
 use crate::collection::Operation;
 use crate::library::Generic;
-use crate::part::FAULT;
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::{Given, Hole, Kinds, Role, Scoped};
 
@@ -228,8 +227,6 @@ pub(super) struct Following<'c, 'a> {
     units: HashSet<usize>,
     /// The bindings, by their expressions or the leaves that stand for them.
     bound: HashMap<usize, usize>,
-    /// The operators that names stand for which are like holes ([`Scoped::first_operators`]).
-    loose: HashMap<usize, usize>,
     /// The ways: each the one before, and its last call.
     ways: Vec<(Way, usize)>,
     numbers: HashMap<(Way, usize), Way>,
@@ -258,8 +255,6 @@ pub(super) struct Following<'c, 'a> {
     nested: usize,
     /// It takes too much to follow them all.
     is_large: bool,
-    /// The model finds no end ([`Following::left_out`]).
-    is_misread: bool,
 }
 
 impl<'c, 'a> Following<'c, 'a> {
@@ -269,7 +264,6 @@ impl<'c, 'a> Following<'c, 'a> {
             tree,
             scoped,
             units,
-            loose: scoped.first_operators(tree),
             bound: bound.map(|(k, of)| (of.expression, k)).collect(),
             ways: vec![(0, 0)],
             numbers: HashMap::new(),
@@ -289,7 +283,6 @@ impl<'c, 'a> Following<'c, 'a> {
             followed: 0,
             nested: 0,
             is_large: false,
-            is_misread: false,
         }
     }
 
@@ -306,7 +299,7 @@ impl<'c, 'a> Following<'c, 'a> {
             for &top in self.tree.tops() {
                 self.follow(top, &Names::default(), 0);
             }
-            let ends = self.is_large || self.is_misread;
+            let ends = self.is_large;
             if ends || before == (self.gives.clone(), self.endless.clone()) {
                 return;
             }
@@ -317,7 +310,7 @@ impl<'c, 'a> Following<'c, 'a> {
     fn follow(&mut self, node: usize, names: &Names, way: Way) -> Shape {
         self.followed += 1;
         self.is_large |= self.followed > MOST_FOLLOWED || self.nested > DEEPEST_FOLLOWED;
-        if self.is_large || self.is_misread {
+        if self.is_large {
             return Shape::default();
         }
         self.nested += 1;
@@ -414,6 +407,11 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.each(&parts, names, way);
                 Shape::of(Is::NONE)
             }
+            // Which definition the name means shows only the repair (TYPE-33).
+            Role::Hole { .. } if scoped.is_of_a_definition(node) => {
+                self.each(&items[1..], names, way);
+                Shape::default()
+            }
             Role::Apply(_)
             | Role::Call { .. }
             | Role::Record { .. }
@@ -432,16 +430,13 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.each(&items[1..], names, way);
                 Shape::of(Is::UNHEARD)
             }
-            Role::Hole { .. } if self.loose.contains_key(&node) => {
-                self.a_call(node, items, names, way)
-            }
-            // The name of a definition that is like a hole means no function.
-            Role::Hole { .. } if scoped.is_of_a_definition(node) => {
-                self.each(&items[1..], names, way);
-                Shape::parameter(node)
-            }
             role => {
-                let given = self.each(&items[1..], names, way);
+                let mut given = self.each(&items[1..], names, way);
+                if let Role::Reads(reading) = role {
+                    // It runs the clips of its track, which stand in no `let` (LINE-40).
+                    let clips: Vec<usize> = reading.clips.iter().map(|of| of.1).collect();
+                    given.extend(self.each(&clips, &Names::default(), way));
+                }
                 self.of_a_form(node, role, &given, way)
             }
         }
@@ -473,10 +468,7 @@ impl<'c, 'a> Following<'c, 'a> {
         let called = match scoped.roles[node] {
             Role::Apply(used) => self.used(used, names),
             Role::Call { defop, .. } => self.operator(defop),
-            Role::Hole { .. } => match self.loose.get(&node) {
-                Some(&defop) => self.operator(defop),
-                None => Shape::function(None),
-            },
+            Role::Hole { .. } => Shape::function(None),
             _ => Shape::parameter(node),
         };
         self.call(&called, &given, (node, way), true)
@@ -485,7 +477,7 @@ impl<'c, 'a> Following<'c, 'a> {
     /// What a form or an operator of the language gives.
     fn of_a_form(&mut self, node: usize, role: &Role, given: &[Shape], way: Way) -> Shape {
         match (role, self.tree.head(node)) {
-            _ if self.scoped.is_known_by_nobody(self.tree, node) => Shape::of(Is::UNHEARD),
+            _ if self.scoped.is_unheard_of(self.tree, node) => Shape::of(Is::UNHEARD),
             (Role::If { .. }, Some("if")) => Shape::one_of(&given[1..]),
             (Role::ResetWhen { .. } | Role::EveryWhen { .. }, _) => {
                 given.last().cloned().unwrap_or_default()
@@ -614,11 +606,12 @@ impl<'c, 'a> Following<'c, 'a> {
         match self.scoped.roles[node] {
             Role::Name(used) if self.tree.name(node).is_some() => self.used(used, names),
             Role::Bare { defop, .. } => self.operator(defop),
+            // Which definition it means shows only the repair (TYPE-33).
+            Role::Hole { .. } if self.scoped.is_of_a_definition(node) => Shape::of(Is::UNHEARD),
             Role::Hole {
                 of: Hole::Method, ..
             } => Shape::function(None),
             Role::BareBuilder => Shape::parameter(node),
-            _ if self.loose.contains_key(&node) => self.operator(self.loose[&node]),
             _ if self.scoped.is_a_written_hole(self.tree, node) => Shape::of(Is::UNHEARD),
             _ => Shape::of(Is::NONE),
         }
@@ -811,11 +804,10 @@ impl<'c, 'a> Following<'c, 'a> {
         Shape::one_of(&results)
     }
 
-    /// What a default gives where a call leaves it out (DEFOP-33). The model follows it also where the call gives something else,
-    /// and finds no end where it leads to a call of its own operator.
+    /// What a default gives where a call leaves it out (DEFOP-33); nothing where it leads to a call of its own operator that
+    /// leaves it out again.
     fn left_out(&mut self, default: usize, way: Way) -> Shape {
         if self.open_defaults.contains(&default) {
-            self.is_misread = true;
             return Shape::default();
         }
         self.open_defaults.push(default);
@@ -1008,7 +1000,7 @@ pub(super) fn makes_a_seq(tree: &Tree, scoped: &Scoped) -> bool {
         Role::Miscalled {
             gives: Given::Of(of),
             ..
-        } => makes_one(of) && tree.options_apart(&tree.children(id)[1..]).is_some(),
+        } => makes_one(of) && tree.parts_of_a_call(id).is_some(),
         _ => false,
     };
     scoped.roles.iter().enumerate().any(is_one)
@@ -1027,10 +1019,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         });
         if of.is_large {
             self.unstated.get_or_insert(FOLLOWED);
-            return None;
-        }
-        if of.is_misread {
-            self.unstated.get_or_insert(FAULT);
             return None;
         }
         Some(of)
@@ -1065,7 +1053,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     gives: Given::Of(Operation::Append),
                     ..
                 } => {
-                    let args = tree.options_apart(&tree.children(id)[1..]);
+                    let args = tree.parts_of_a_call(id);
                     let first = args.and_then(|(args, _)| args.first().copied());
                     places.extend(first.map(|k| (k, self.line(k), "E-SAMMLUNG-08")));
                 }

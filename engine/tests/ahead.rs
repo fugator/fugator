@@ -164,6 +164,228 @@ fn a_tick_that_is_computed_ahead_gives_what_the_walk_gives() {
     }
 }
 
+/// Many of them in one program that is longer than a kernel on a device may be, and beside so much that one kernel of a tick
+/// has no room for all.
+#[test]
+fn so_does_a_program_of_many_expressions() {
+    // One that has no text is no part of it, nor one with a branch that calls what other places call as well (box
+    // `instances` of `52-defop`).
+    let is_one = |body: &str| {
+        let beside = format!("(let [v {body} w (count-up)] [(str v) (str w)])");
+        let outcome = all_ways(&main_of(&beside), 1);
+        matches!(outcome, Outcome::Values { .. })
+    };
+    let bodies: Vec<&str> = BODIES.iter().copied().filter(|of| is_one(of)).collect();
+    assert!(bodies.len() > BODIES.len() / 2);
+    // Functions do not go beside a reset and a slower clock (box `fn-flow` of `63-transitions`).
+    let [(without_resets, shown), (without_functions, others)] = ["reset-when", "(fn "].map(|of| {
+        let bodies = bodies.iter().filter(|body| !body.contains(of));
+        let names = bodies.enumerate();
+        let names: Vec<_> = names.map(|(k, body)| format!(" v{k} {body}")).collect();
+        let shown: String = (0..names.len()).map(|k| format!(" (str v{k})")).collect();
+        (names.concat(), shown)
+    });
+    let many: String = (0..700).map(|k| format!(" (count-by {k})")).collect();
+    let long = format!("(let [many (+ 0{many}){without_resets}] [(str many){shown}])");
+    let parts: String = (0..40).map(|k| format!(" (* 0.{k}1 y)")).collect();
+    let calls = |of: &str| -> String { (0..8).map(|k| format!(" ({of} (+ y {k}.5))")).collect() };
+    let large = format!(
+        "(defop part [(y Float)] -> Float (+{parts}))
+         (defop some [(y Float)] -> Float (+{}))
+         (defop more [(y Float)] -> Float (+ (low y 0.5){}))\n",
+        calls("part"),
+        calls("some")
+    );
+    // Each of them holds the next one, so that what has no room stands deep in the last expression.
+    let nested = |deep: String, k: usize| format!("(+ w{k} (* 0.5 {deep}))");
+    let nested = (0..50).fold("0.0".to_string(), nested);
+    let wide: String = (0..50)
+        .map(|k| format!(" w{k} (more (+ x {k}.0))"))
+        .collect();
+    let too_long = format!(
+        "(let [early (+ x (prev deep 0.0) (float (prev late 0))){wide} deep {nested}{without_functions}
+               late (count-up)]
+           [(str early) (str deep) (str late){others}])"
+    );
+    for (text, ticks) in [(main_of(&long), 40), (large + &main_of(&too_long), 5)] {
+        let outcome = all_ways(&text, ticks);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    }
+}
+
+/// What asks how long a tick was, and what counts time itself.
+const LENGTHS: &[&str] = &[
+    "[tick-rate (seconds tick-dt)]",
+    "[tick-dt (+ tick-dt tick-dt)]",
+    "[(* 0.5 tick-rate) (float (count-up))]",
+    "(let [s (+ (prev s 0.0) (* x (seconds tick-dt)))] s)",
+    "(let [d tick-dt] [(* 2.0 (seconds d)) (seconds (+ d d))])",
+    "(let [d (+ (prev d (seconds 0.0)) tick-dt)] (seconds d))",
+    "(let [d (if (> x 0.0) tick-dt (seconds 0.25))] (+ (seconds d) (cycle now (seconds 2.0))))",
+    "(let [f (fn [k] (* k (seconds tick-dt)))] (+ (f x) (f t)))",
+    "(sum (for-each [k (range 5)] (* (float k) (seconds tick-dt))))",
+    "[(seconds tick-dt) (seconds tick-dt) (+ (seconds tick-dt) (seconds now)) (+ (seconds tick-dt) (seconds now))]",
+    "(smooth x 0.2)",
+    "(smooth x (abs x))",
+    "(smooth x t)",
+    "(smooth x (if (> t 0.0) 0.1 0.5))",
+    "(smooth x (* 3.0 (seconds tick-dt)))",
+    "[(smooth x 0.2) (smooth t 0.2) (length (smooth (vec2 x t) 0.3))]",
+    "(sum (for-each [k (range 4)] (smooth x (* 0.1 (float k)))))",
+    "(xfade look :time 0.2 ((Bright) x) ((Dark) t))",
+    "(let [f (xfade look :time 0.2 ((Bright) x) ((Dark) t))] (+ f (low x 0.2) (smooth t 0.1)))",
+    "(+ (seconds (time-true (> x 0.0))) (low x 0.2))",
+    "(every-when (> x 0.2) (seconds tick-dt))",
+    "(every-when (> x 0.2) (smooth x 0.2))",
+    "[(float (every-when (> x 0.2) (count-up))) (smooth x 0.2)]",
+    "(if (> t 0.0) (every-when (> x 0.0) (count-up)) 0)",
+    "[(float (if (> t 0.0) (every-when (> x 0.0) (count-up)) 0)) (seconds tick-dt)]",
+    "(every-when (> x -0.2) (+ (count-up) (int (* 1000.0 (every-when (> x 0.0) (smooth x 0.1))))))",
+    "(every-when (pulse-every 3) (xfade look :time 0.2 ((Bright) x) ((Dark) t)))",
+    "(+ (now-and-then x) (now-and-then t))",
+];
+
+/// How the ticks come: on a screen whose rate divides no second into equal parts, late once, late again and again, behind a
+/// standstill, and all of that.
+const COMES: &[&str] = &[
+    ";; @ 0 wall :shows 59",
+    ";; @ 0 wall :shows 143.981",
+    ";; @ 9 main :takes 0.05",
+    ";; @ 5 main :takes 0.02\n;; @ 6 main :takes 0.03\n;; @ 7 main :takes 0.02\n;; @ 20 main :takes 0.04",
+    ";; @ 4 :stands 0.7\n;; @ 70 :stands 0.3",
+    ";; @ 0 wall :shows 59\n;; @ 3 main :takes 0.02\n;; @ 9 main :takes 0.05\n;; @ 12 :stands 0.3",
+];
+
+/// `main` with this body, which comes with a screen, beside these operators.
+fn in_a_venue(operators: &str, body: &str) -> String {
+    let look = format!("(let [look (if (< (mod n 8) 4) (Bright) (Dark))] {body})");
+    format!(
+        "(defenum Look (Bright) (Dark))\n(Venue Foyer (Output wall :display 1))
+         (output wall (fill (pixels 1 1) (rgb 0.0 0.0 0.0)))\n{operators}\n{}",
+        main_of(&look)
+    )
+}
+
+/// ISLAND-28, LAG-14, LAG-15: no two ticks need to have the same length.
+#[test]
+fn so_it_does_where_ticks_are_of_any_length() {
+    let operators =
+        "(defop now-and-then [(k Float)] -> Float (every-when (> k 0.0) (smooth k 0.1)))";
+    for body in LENGTHS {
+        for comes in COMES {
+            let text = format!("{}\n{comes}\n", in_a_venue(operators, body));
+            let outcome = all_ways(&text, 40);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{body}, {comes}: {outcome:?}"
+            );
+        }
+    }
+}
+
+/// LAG-15, EVERY-17: what an `every-when` has added up by a swap another body asks for, where the ticks were of any length,
+/// where a branch around it was entered behind a gap and where that rested in some of them.
+#[test]
+fn a_swap_finds_what_an_every_when_has_added_up() {
+    for asks in [
+        "EVERY",
+        "(if (> x 0.0) EVERY 0.0)",
+        "(if (> (mod n 5) 1) (if (> (mod n 3) 0) EVERY 0.0) 1.0)",
+        "(match look ((Bright) EVERY) ((Dark) 0.0))",
+        "(asks (- (mod n 5) 2) n)",
+        "(if (= 0 (mod n 4)) EVERY 0.0)",
+        "(sum (for-each [k [1 2 3]] (if (= 0 (mod n (+ k 1))) EVERY 0.0)))",
+        "(reset-when (= 0 (mod n 4)) (if (> (mod n 4) 1) EVERY 0.0))",
+    ] {
+        a_swap_finds_the_sums(asks, &[9, 10, 11, 14, 15]);
+    }
+}
+
+/// The same in the body of others, which add up beside it.
+#[test]
+fn a_swap_finds_what_one_in_another_has_added_up() {
+    for asks in [
+        "(every-when (= 0 (mod n 2)) EVERY)",
+        "(every-when (= 0 (mod n 2)) (every-when (< (mod n 5) 3) EVERY))",
+        "(every-when (< (mod n 5) 3) (if (< (mod n 4) 3) EVERY 0.0))",
+        "(if (< (mod n 5) 3) (every-when (= 0 (mod n 2)) EVERY) 0.0)",
+        "(if (< (mod n 5) 3) (every-when (= 0 (mod n 2)) (if (> (mod n 3) 0) EVERY 0.0)) 0.0)",
+        "(reset-when (= 0 (mod n 8)) (every-when (< (mod n 4) 3) EVERY))",
+        "(every-when (< (mod n 5) 3) (reset-when (= 0 (mod n 12)) EVERY))",
+        "(every-when (= 0 (mod n 2)) (asks (- 3 (mod n 5)) n))",
+        "(sum (for-each [k [1 2]] (every-when (= 0 (mod n k)) EVERY)))",
+    ] {
+        a_swap_finds_the_sums(asks, &[9, 14]);
+    }
+}
+
+/// `asks` with an `every-when` for EVERY that asks for a time only from a swap on, in one of these ticks.
+fn a_swap_finds_the_sums(asks: &str, swaps: &[u32]) {
+    let version = |body: &str| {
+        let every = format!("(every-when (> (mod n 7) 5) {body})");
+        match asks.contains("(asks ") {
+            true => {
+                let asks_for = "(defop asks [(k Int) (n Int)] -> Float (if (> k 0) EVERY 0.0))";
+                in_a_venue(&asks_for.replace("EVERY", &every), asks)
+            }
+            false => in_a_venue("", &asks.replace("EVERY", &every)),
+        }
+    };
+    for comes in COMES {
+        // Without a state, for which the second version would have no place: the swap would wait for a word.
+        let first = format!("{}\n{comes}\n", version("(float n)"));
+        let stays = all_ways(&first, 30);
+        for then in [
+            "(seconds tick-dt)",
+            "(seconds (time-true true))",
+            "(cycle tick-dt (seconds 0.001))",
+        ] {
+            let mut is_seen = false;
+            for swap in swaps {
+                let text = format!("{first};; === swap {swap}\n{}\n", version(then));
+                let outcome = all_ways(&text, 30);
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{text}: {outcome:?}"
+                );
+                is_seen |= outcome != stays;
+            }
+            assert!(is_seen, "{asks}, {then}, {comes}: no swap shows");
+        }
+    }
+}
+
+/// EVERY-07: an `every-when` in the body of another one adds up how long it was, also as long as nobody asks for that: behind a
+/// swap that does, a program gives what it would have given from the start.
+#[test]
+fn one_in_another_adds_up_before_anyone_asks() {
+    for every in [
+        "(every-when (= 0 (mod n 2)) (every-when (= 0 (mod n 6)) BODY))",
+        "(every-when (= 0 (mod n 2)) (+ 1.0 (now-and-then n)))",
+        "(every-when (= 0 (mod n 2)) (every-when (= 0 (mod n 4)) (every-when (= 0 (mod n 8)) BODY)))",
+        "(sum (for-each [k [2 3]] (every-when (= 0 (mod n k)) (every-when (= 0 (mod n 6)) BODY))))",
+        "(+ (every-when (= 0 (mod n 6)) BODY) (every-when (= 0 (mod n 2)) (every-when (= 0 (mod n 6)) BODY)))",
+    ] {
+        for comes in COMES {
+            let version = |body: &str| {
+                let operator =
+                    "(defop now-and-then [(n Int)] -> Float (every-when (= 0 (mod n 6)) BODY))";
+                in_a_venue(operator, every).replace("BODY", body)
+            };
+            let asks = version("(seconds tick-dt)");
+            let swapped = format!("{}\n{comes}\n;; === swap 9\n{asks}\n", version("(float n)"));
+            let [from_the_start, swapped] =
+                [format!("{asks}\n{comes}\n"), swapped].map(|text| match all_ways(&text, 30) {
+                    Outcome::Values { ticks, .. } => ticks,
+                    other => panic!("{text}: {other:?}"),
+                });
+            // What ran last before the swap still shows until the next run.
+            assert_eq!(swapped[16..], from_the_start[16..], "{every}, {comes}");
+            assert_ne!(swapped, from_the_start, "{every}, {comes}: no swap shows");
+        }
+    }
+}
+
 /// MATCH-06, FADE-12: a case without a branch gives no value in the ticks in which it comes, and all else goes on.
 #[test]
 fn a_case_without_a_branch_has_no_value() {

@@ -25,10 +25,8 @@
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
 //!   elements it had.
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
-//! - [`FAULT`]: the model does not do what the rules say. To it the name of an operator is bound in its own body
-//!   (SWAP-08), it takes over a cell whose type variable stands for another type now (SWAP-11), and it loses the function
-//!   of a `Some` (EVERY-25; both #837). What only decides whether something may be lost is a reason to stop only without a
-//!   word that confirms the swap ([`Firm::Disputed`]).
+//! - [`FAULT`]: the model does not do what the rules say. What only decides whether something may be
+//!   lost is a reason to stop only without a word that confirms the swap ([`Firm::Disputed`]).
 
 mod ahead;
 mod alike;
@@ -176,8 +174,6 @@ struct Pair {
     codes: [Whose; 2],
     /// The calls of operators around it, by their numbers in [`Ways`].
     calls: [usize; 2],
-    /// The type variables of its operator stand for other types.
-    varied: bool,
     /// The context in which its body stands in the new version, or which that is.
     context: Key,
     /// It lies in an element of a pool on the GPU.
@@ -189,10 +185,43 @@ struct Pair {
 /// Something of an instance of the old version that hints lead to another place than the rest of it.
 struct Away {
     lying: Lying,
-    /// The calls around the rest in the new version, and whether the type variables of its operator stand for other types.
-    varied: Option<(usize, bool)>,
     /// As in [`Pair`].
     parts: [usize; 2],
+}
+
+/// What each type variable of an operator stands for, by its name.
+type Variables = HashMap<String, Written>;
+
+/// Of two nodes, one of each version, where the type variables of each stand for this: whether their types are the same.
+type AreAlike = HashMap<([usize; 2], [usize; 2]), Result<bool, &'static str>>;
+
+/// The number in [`GivenVariables`] of what stands for no variable.
+const NOTHING_GIVEN: usize = 0;
+
+/// What the type variables stand for within the calls of each version, each once.
+struct GivenVariables {
+    all: Vec<Variables>,
+    /// By the number of the calls.
+    within: [HashMap<usize, usize>; 2],
+}
+
+impl Default for GivenVariables {
+    fn default() -> Self {
+        GivenVariables {
+            all: vec![Variables::new()],
+            within: Default::default(),
+        }
+    }
+}
+
+impl GivenVariables {
+    fn number(&mut self, of: Variables) -> usize {
+        let known = self.all.iter().position(|known| *known == of);
+        known.unwrap_or_else(|| {
+            self.all.push(of);
+            self.all.len() - 1
+        })
+    }
 }
 
 impl Pair {
@@ -202,7 +231,6 @@ impl Pair {
             instances,
             codes: [Whose::Island; 2],
             calls,
-            varied: false,
             context: OUTERMOST,
             there,
             parts: [WHOLE; 2],
@@ -252,8 +280,9 @@ struct Swap<'v, 'c> {
     /// Each in the context in which it is seen.
     bodies: HashMap<(usize, Whose, usize), Arc<Body<'v>>>,
     found: HashMap<([Whose; 2], usize), Arc<Found<'v>>>,
-    /// Whether the types at these nodes are the same.
-    types: HashMap<([usize; 2], bool), Result<bool, &'static str>>,
+    /// As far as anyone has asked.
+    types: AreAlike,
+    given: GivenVariables,
     /// The binding of the leaf of each name of the old version.
     named: HashMap<usize, usize>,
     /// Of each operator of the old version, whether a branch or a `for-each` stands in it.
@@ -506,13 +535,16 @@ fn code_of<'v>(
 
 /// Whether the types at these nodes, one of each version, are one (SWAP-11): they are written alike, and
 /// so are the definitions of all that they name (STORE-14).
-///
-/// A type variable of an operator is one only where it stands for the same types: where that is
-/// `varied`, or the types are functions, the model does not see it.
-pub(crate) fn same_type(
+pub(crate) fn same_type(sides: [Side<'_>; 2], nodes: [usize; 2]) -> Result<bool, &'static str> {
+    let none = Variables::new();
+    are_one_type(sides, nodes, [&none; 2])
+}
+
+/// The same where the type variables of the operators around stand for what is `given` for each version.
+fn are_one_type(
     sides: [Side<'_>; 2],
     nodes: [usize; 2],
-    varied: bool,
+    given: [&Variables; 2],
 ) -> Result<bool, &'static str> {
     let held = |side: usize| sides[side].checked.held.get(&nodes[side]);
     let seen = |side: usize| match &sides[side].checked.seen {
@@ -525,15 +557,15 @@ pub(crate) fn same_type(
     if old.is_cut || new.is_cut {
         return Err(LARGE_TYPES);
     }
-    let are_same =
-        |old: &Written, new: &Written| sides[OLD].spelled(old) == sides[NEW].spelled(new);
+    let spelled = |side: usize, of: &Written| sides[side].spelled(&of.with(given[side]));
+    let are_same = |old: &Written, new: &Written| spelled(OLD, old) == spelled(NEW, new);
     let same = are_same(old, new);
     // What the ports give, the model does not know, and so it may compare other types.
     let as_seen = match (seen(OLD), seen(NEW)) {
         (Some(old), Some(new)) => are_same(old, new),
         (old, new) => old.is_none() && new.is_none(),
     };
-    if same != as_seen || same && (old.function || old.variable && varied) {
+    if same != as_seen || same && old.function {
         return Err(FAULT);
     }
     Ok(same)
@@ -577,7 +609,7 @@ pub(crate) fn carried<'v, 't: 'v>(
     let mut cells = swap.to;
     let [was, is] = roots.map(|of| of.is_guarded);
     if !was || !from.partly.is_empty() {
-        cells.go_on(sides[NEW].scoped, is && !was);
+        cells.go_on(sides[NEW].scoped, is && !was)?;
     }
     Ok(Carried {
         cells,
@@ -753,6 +785,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             bodies: HashMap::new(),
             found: HashMap::new(),
             types: HashMap::new(),
+            given: GivenVariables::default(),
             named: bindings.map(|(k, of)| (of.name, k)).collect(),
             bits: reaching(sides[OLD].scoped, has_a_bit),
             entered: reaching(sides[NEW].scoped, |role| {
@@ -804,7 +837,6 @@ impl<'v, 'c> Swap<'v, 'c> {
                 swap.leads_away(&pair, &mut away)?;
             }
             let found = swap.found(pair.codes, pair.parts[1]);
-            swap.stood_still(&found)?;
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
             swap.bits(&pair, &found)?;
@@ -836,27 +868,58 @@ impl<'v, 'c> Swap<'v, 'c> {
         to
     }
 
-    /// Whether what a cell holds has the same type at both nodes (SWAP-11); the reason to stop where not.
-    fn same_type(&mut self, nodes: [usize; 2], varied: bool) -> Result<(), &'static str> {
+    /// Whether what a cell holds has the same type at both nodes within these calls (SWAP-11); the reason to stop where not.
+    fn same_type(&mut self, nodes: [usize; 2], calls: [usize; 2]) -> Result<(), &'static str> {
         let sides = self.versions.each_ref().map(|of| of.side);
-        let same = self.types.entry((nodes, varied));
-        match same.or_insert_with(|| same_type(sides, nodes, varied)) {
+        let given = [OLD, NEW].map(|side| self.given_in(side, calls[side]));
+        let same = self.types.entry((nodes, given));
+        let given = given.map(|of| &self.given.all[of]);
+        match same.or_insert_with(|| are_one_type(sides, nodes, given)) {
             Ok(true) => Ok(()),
             Ok(false) => Err(SHAPES),
             Err(reason) => Err(reason),
         }
     }
 
+    /// The number of what the type variables stand for in the operator to which these calls lead: each call says it with what
+    /// they stand for around it (TYPE-18).
+    fn given_in(&mut self, side: usize, calls: usize) -> usize {
+        let checked = self.versions[side].side.checked;
+        let (mut calls, mut to_come) = (calls, Vec::new());
+        let mut given = loop {
+            if let Some(&known) = self.given.within[side].get(&calls) {
+                break known;
+            }
+            match self.ways[side].calls.last(calls) {
+                Some((call, k, around)) => {
+                    to_come.push((calls, call, k));
+                    calls = around;
+                }
+                None => break NOTHING_GIVEN,
+            }
+        };
+        for (calls, call, k) in to_come.into_iter().rev() {
+            // In an element of a `for-each` they stand for what they stand for around it.
+            if let (None, Some(own)) = (k, checked.variables.get(&call)) {
+                let around = &self.given.all[given];
+                let own = own.iter().map(|(name, of)| (name.clone(), of.with(around)));
+                given = self.given.number(own.collect());
+            }
+            self.given.within[side].insert(calls, given);
+        }
+        given
+    }
+
     /// The same for what a cell without a name holds beside what its form gives.
     fn same_type_of_the_rest(
         &mut self,
         nodes: [usize; 2],
-        varied: bool,
+        calls: [usize; 2],
     ) -> Result<(), &'static str> {
         let sides = self.versions.each_ref().map(|of| of.side);
         let [old, new] = [OLD, NEW].map(|side| sides[side].scoped.roles[nodes[side]].holds_too());
         match (old, new) {
-            (Some(old), Some(new)) => self.same_type([old, new], varied),
+            (Some(old), Some(new)) => self.same_type([old, new], calls),
             _ => Ok(()),
         }
     }
@@ -892,29 +955,6 @@ impl<'v, 'c> Swap<'v, 'c> {
         let body = Arc::new(body);
         self.bodies.insert((side, code, context), Arc::clone(&body));
         body
-    }
-
-    /// Stops where a loop over a pool on the GPU goes on that did not run, because a hole stood in it (GPU-20): its cells
-    /// keep what they held (FAIL-07), but the model computes them on beside the hole.
-    fn stood_still(&self, found: &Found<'v>) -> Result<(), &'static str> {
-        let [old, new] = self.versions.each_ref().map(|of| of.side);
-        let unfinished = &old.checked.typed.unfinished;
-        if unfinished.kernels.is_empty() {
-            return Ok(());
-        }
-        let stateful = reaching(old.scoped, has_a_cell);
-        let mut loops = (unfinished.kernels.keys().chain(unfinished.reads.keys())).filter(|&&k| {
-            matches!(old.scoped.roles[k], Role::ForEach { .. })
-                && holds_state(old.scoped, &stateful, k)
-        });
-        let goes_on = |&k: &usize| {
-            let other = found.call(k).ok().flatten();
-            other.is_some_and(|other| !new.checked.typed.unfinished.kernels.contains_key(&other))
-        };
-        match loops.any(goes_on) {
-            true => Err(FAULT),
-            false => Ok(()),
-        }
     }
 
     /// What the swap finds again in these two bodies, which lie in this part.
@@ -1326,7 +1366,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 }
             });
             match events {
-                [Some(old), Some(new)] => self.same_type([old, new], pair.varied)?,
+                [Some(old), Some(new)] => self.same_type([old, new], pair.calls)?,
                 _ => {
                     self.lost = Firm::Yes;
                     held.waiting.iter_mut().for_each(Vec::clear);
@@ -1515,10 +1555,6 @@ impl<'v, 'c> Swap<'v, 'c> {
                         None => calls,
                     }
                 }),
-                varied: match is_call {
-                    true => self.varies(pair, of_the_calls)?,
-                    false => pair.varied,
-                },
                 context,
                 there: lies_there,
                 parts: match self.guides.are_none() {
@@ -1642,10 +1678,8 @@ impl<'v, 'c> Swap<'v, 'c> {
                 parts.push(there);
             }
         }
-        let is_there = pair.codes[NEW] != Whose::Nothing;
         away.extend(parts.into_iter().map(|there| Away {
             lying: pair.lying(),
-            varied: is_there.then_some((pair.calls[NEW], pair.varied)),
             parts: [body, there],
         }));
         Ok(())
@@ -1674,10 +1708,6 @@ impl<'v, 'c> Swap<'v, 'c> {
             instances: [from, instance],
             codes: part.codes,
             calls: part.calls,
-            varied: match of.varied {
-                Some((calls, varied)) if calls == part.calls[NEW] => varied,
-                _ => self.are_varied(part.calls),
-            },
             context: self.context_around((instance, node)),
             there: [lies_there, is_there],
             parts: of.parts,
@@ -1991,24 +2021,6 @@ impl<'v, 'c> Swap<'v, 'c> {
         self.has_bits(old + 1..here.ends[old]) || self.asks(new)
     }
 
-    /// Whether the type variables of an operator stand for other types in the new call.
-    fn varies(&self, pair: &Pair, calls: [usize; 2]) -> Result<bool, &'static str> {
-        let sides = self.versions.each_ref().map(|of| of.side);
-        let none = Written::default();
-        let written = |side: usize| {
-            let checked = sides[side].checked;
-            match checked.variables.get(&calls[side]) {
-                // One is too large to be written.
-                None if checked.typed.fixed.contains_key(&calls[side]) => Err(FAULT),
-                of => Ok(of.unwrap_or(&none)),
-            }
-        };
-        let (old, new) = (written(OLD)?, written(NEW)?);
-        Ok(old.function
-            || old.variable && pair.varied
-            || sides[OLD].spelled(old) != sides[NEW].spelled(new))
-    }
-
     /// Whether an `(entered?)` stands in this form of the new version or in an operator that it calls.
     fn asks(&self, node: usize) -> bool {
         let scoped = self.versions[NEW].side.scoped;
@@ -2136,10 +2148,10 @@ impl<'v, 'c> Swap<'v, 'c> {
                 Role::EveryWhen { .. } => true,
                 _ => false,
             };
-            let parts = tree.children(node).iter().enumerate();
+            let parts = tree.inside(node).enumerate();
             let parts =
-                parts.filter(|&(k, &part)| !(is_slower && k > 1) && !self.is_a_context(node, part));
-            todo.extend(parts.map(|(_, &part)| part));
+                parts.filter(|&(k, part)| !(is_slower && k > 1) && !self.is_a_context(node, part));
+            todo.extend(parts.map(|(_, part)| part));
         }
         false
     }
@@ -2259,7 +2271,8 @@ impl Cells {
         if let Some((_, there)) = self.is_alone(instance) {
             return (there.iter().enumerate()).any(|(lane, &is_there)| is_there && !came(lane));
         }
-        let elements = self.elements.get(&instance).into_iter().flatten();
+        let elements = self.elements.get(&instance).into_iter();
+        let elements = elements.flat_map(|of| of.iter());
         (elements.enumerate()).any(|(lane, of)| of.is_some() && !came(lane))
     }
 }

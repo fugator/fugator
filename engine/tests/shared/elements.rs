@@ -40,6 +40,12 @@ const BODIES: &[&str] = &[
     "(if (< x n) (* late (float x)) 0.5)",
     "(if (< x 100) (+ (prev t 0.0) (float x)) bad)",
     "(if (< (+ x n) 100) (float x) bad)",
+    // Which of these names an element needs, another one of them says, or a state that comes of one.
+    "(if (= x 1) 0.5 (if on late bad))",
+    "(if (= x 1) 0.5 (match e ((A k) (* late (float k))) ((B) bad)))",
+    "(if (= x 1) 0.5 (fold 0.0 (range 3) (fn [a k] (if (< k turn) (+ a late) (+ a bad)))))",
+    "(if (= x 1) 0.5 (fold 0.0 (range 4) (fn [a k] (if (< a late) (+ a 1.0) (* a bad)))))",
+    "(if (= x 1) 0.5 (iterate-until 0.0 (fn [a k] (+ a late)) (fn [a] (< (float n) (* a bad))) :max 5))",
     // Some need a number that is not finite, and only in some ticks.
     "(/ 1.0 (float (- (+ x n) 9)))",
     "(let [h (+ (prev h 0.0) (/ 1.0 (float (- (* x n) 6))))] h)",

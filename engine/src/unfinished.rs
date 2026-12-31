@@ -119,7 +119,7 @@ fn of_a_version(text: &str, program: &Program<'_>) -> Result<Vec<Unfinished>, &'
     let written = module::read(text, &tree, None)?;
     let (tree, scoped) = resolved(written.tree(&tree), &written.modules, program.size)?;
     // Of a part of the language that the engine does not know yet it does not know the holes either.
-    let is_unknown = |&reason: &&str| reason != part::FAULT || scoped.misreads_an_interface;
+    let is_unknown = |&reason: &&str| reason != part::FAULT;
     match scoped.unstated.filter(is_unknown) {
         Some(reason) => Err(reason),
         None => check::unfinished(&tree, &scoped),

@@ -308,6 +308,12 @@ Diese Funktion darf nichts senden.
 
 Lass sie nur rechnen, und sende das Ergebnis außerhalb.
 
+### E-REIN-03
+
+Eine Deklaration, etwa ein Clip einer Timeline, darf sich nichts merken und nichts senden.
+
+Zieh `prev`, `smooth` und alles, was über die Zeit weiterläuft, heraus, und rechne damit dort, wo du die Spur mit `track` liest.
+
 ### E-REIN-05
 
 Ein Startwert darf sich selbst nichts merken.
