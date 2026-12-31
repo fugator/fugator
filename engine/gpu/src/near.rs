@@ -19,7 +19,7 @@ use fugator::Head;
 
 /// What the GPU gives for this function; one that takes one number passes over the second.
 pub fn near(head: Head, a: f32, b: f32) -> f32 {
-    match head {
+    let found = match head {
         Head::Sin => sine(a),
         Head::Cos => cosine(a),
         Head::Tan => tangent(a),
@@ -31,7 +31,9 @@ pub fn near(head: Head, a: f32, b: f32) -> f32 {
         Head::Log => logarithm(a),
         Head::Pow => power(a, b),
         _ => unreachable!("only these are near the exact result"),
-    }
+    };
+    // Where the bits count, each NaN has the same (NUM-24).
+    if found.is_nan() { f32::NAN } else { found }
 }
 
 /// The function of the shader that computes this one.
@@ -140,16 +142,25 @@ fn wave(turns: u32, x: f32) -> f32 {
 }
 
 fn sine(x: f32) -> f32 {
+    if !x.is_finite() {
+        return f32::NAN;
+    }
     let (turns, left) = quarters(x.abs());
     turned(wave(turns, left), x)
 }
 
 fn cosine(x: f32) -> f32 {
+    if !x.is_finite() {
+        return f32::NAN;
+    }
     let (turns, left) = quarters(x.abs());
     wave(turns + 1, left)
 }
 
 fn tangent(x: f32) -> f32 {
+    if !x.is_finite() {
+        return f32::NAN;
+    }
     let (turns, left) = quarters(x.abs());
     turned(wave(turns, left) / wave(turns + 1, left), x)
 }
@@ -205,14 +216,17 @@ fn wave(turns: u32, x: f32) -> f32 {
   return select(negative(size), size, (turns & 2u) == 0u);
 }
 fn sine(x: f32) -> f32 {
+  if beyond(x) { return none(); }
   let angle = quarters(without_sign(x));
   return turned(wave(angle.turns, angle.left), x);
 }
 fn cosine(x: f32) -> f32 {
+  if beyond(x) { return none(); }
   let angle = quarters(without_sign(x));
   return wave(angle.turns + 1u, angle.left);
 }
 fn tangent(x: f32) -> f32 {
+  if beyond(x) { return none(); }
   let angle = quarters(without_sign(x));
   return turned(rounded(wave(angle.turns, angle.left) / other(wave(angle.turns + 1u, angle.left))), x);
 }
@@ -261,9 +275,17 @@ fn twice_half_angle(cosine: f32) -> f32 {
 
 /// The angle of the point (x, y): that to the nearest of eight rays, and from there by a polynomial.
 ///
-/// On the negative x axis it is `pi` for either zero (MATH-16), and 0.0 at the origin (MATH-22).
+/// On the negative x axis it is `pi` for either zero (MATH-16), and 0.0 at the origin (MATH-22). Beside infinity a finite
+/// number counts as zero, and two infinities are as far away as each other.
 fn arctangent(y: f32, x: f32) -> f32 {
-    let (a, b) = (x.abs(), y.abs());
+    if x.is_nan() || y.is_nan() {
+        return f32::NAN;
+    }
+    let (mut a, mut b) = (x.abs(), y.abs());
+    if x.is_infinite() || y.is_infinite() {
+        let one = |is_infinite| if is_infinite { 1.0 } else { 0.0 };
+        (a, b) = (one(x.is_infinite()), one(y.is_infinite()));
+    }
     // So that neither their sum nor what one over the other gives leaves the numbers that a card divides well, and
     // that their difference is not so small that a card takes it for 0.0.
     let by = match a.max(b) {
@@ -309,7 +331,7 @@ fn twice_half_angle(cosine: f32) -> f32 {
 }
 fn arcsine(x: f32) -> f32 {
   let size = without_sign(x);
-  if size > 1.0 { return bitcast<f32>(0x7fc00000u ^ nothing); }
+  if bitcast<u32>(size) > 0x3f800000u { return none(); }
   if size > 0.5 {
     return turned(rounded(1.5707964 - rounded(twice_half_angle(size) + 4.371139e-8)), x);
   }
@@ -317,7 +339,7 @@ fn arcsine(x: f32) -> f32 {
 }
 fn arccosine(x: f32) -> f32 {
   let size = without_sign(x);
-  if size > 1.0 { return bitcast<f32>(0x7fc00000u ^ nothing); }
+  if bitcast<u32>(size) > 0x3f800000u { return none(); }
   if size > 0.5 {
     let angle = twice_half_angle(size);
     if x > 0.0 { return angle; }
@@ -327,8 +349,13 @@ fn arccosine(x: f32) -> f32 {
   return rounded(1.5707964 - rounded(x + less));
 }
 fn arctangent(y: f32, x: f32) -> f32 {
-  let a = without_sign(x);
-  let b = without_sign(y);
+  if is_none(x) || is_none(y) { return none(); }
+  var a = without_sign(x);
+  var b = without_sign(y);
+  if beyond(x) || beyond(y) {
+    a = select(0.0, 1.0, beyond(x));
+    b = select(0.0, 1.0, beyond(y));
+  }
   let most = max(a, b);
   let by = select(select(5.421011e-20, 1.0, most < 1.8446744e19), 1.8446744e19, most < 5.421011e-20);
   let far = rounded(most * by);
@@ -380,6 +407,9 @@ fn e_to(x: f32, less: f32, twos: f32) -> f32 {
 }
 
 fn exponential(x: f32) -> f32 {
+    if x.is_nan() {
+        return f32::NAN;
+    }
     // Further out it is far beyond the largest `Float` or far below the smallest.
     let x = x.clamp(-120.0, 120.0);
     let twos = (x * LOG2_E).round_ties_even();
@@ -408,13 +438,13 @@ fn in_logarithm(z: f32) -> f32 {
     z * (0.666_667_76 + z * (0.399_775_42 + z * 0.298_717_35))
 }
 
-/// -oo at 0 (MATH-19) and NaN below (MATH-15).
+/// -oo at 0 (MATH-19), NaN below (MATH-15) and oo at oo (MATH-52).
 fn logarithm(x: f32) -> f32 {
     if x == 0.0 {
         return f32::NEG_INFINITY;
     }
-    if x < 0.0 {
-        return f32::NAN;
+    if x < 0.0 || !x.is_finite() {
+        return if x == f32::INFINITY { x } else { f32::NAN };
     }
     let (twos, size) = split(x);
     let more = size - 1.0;
@@ -430,19 +460,33 @@ fn short(x: f32) -> f32 {
 }
 
 /// 1.0 with the exponent 0 (MATH-17), oo for 0 with one below (MATH-18), and NaN for a negative number with one that
-/// is not whole (MATH-15).
+/// is not whole (MATH-15). For what is not finite it is what MATH-52 names: 1.0 has only one power, also with NaN, and
+/// with an infinite exponent neither -1.0 has another.
 fn power(x: f32, y: f32) -> f32 {
+    if y == 0.0 || x == 1.0 {
+        return 1.0;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f32::NAN;
+    }
+    if x == 0.0 && y < 0.0 {
+        return f32::INFINITY;
+    }
     let is_whole = y == y.floor();
     let is_odd = is_whole && y != 2.0 * (0.5 * y).floor();
     let sign = if is_odd { x } else { 1.0 };
-    if y == 0.0 {
-        return 1.0;
-    }
     if x == 0.0 {
-        return turned(if y < 0.0 { f32::INFINITY } else { 0.0 }, sign);
+        return turned(0.0, sign);
     }
     if x < 0.0 && !is_whole {
         return f32::NAN;
+    }
+    if x.is_infinite() || y.is_infinite() {
+        return match (x.abs() > 1.0) == (y > 0.0) {
+            _ if x == -1.0 => 1.0,
+            true => turned(f32::INFINITY, sign),
+            false => turned(0.0, sign),
+        };
     }
     turned(size_of_power(x.abs(), y), sign)
 }
@@ -499,6 +543,7 @@ fn e_to(x: f32, less: f32, twos: f32) -> f32 {
   return scaled(rounded(1.0 + rounded(x + rounded(square + less))), i32(twos));
 }
 fn exponential(x: f32) -> f32 {
+  if is_none(x) { return none(); }
   let near = clamp(x, -120.0, 120.0);
   let twos = round(rounded(near * 1.442695));
   let left = rounded(near - rounded(twos * 0.69314575));
@@ -518,7 +563,8 @@ fn in_logarithm(z: f32) -> f32 {
 }
 fn logarithm(x: f32) -> f32 {
   if x == 0.0 { return bitcast<f32>(0xff800000u ^ nothing); }
-  if x < 0.0 { return bitcast<f32>(0x7fc00000u ^ nothing); }
+  // Below 0, NaN or infinity.
+  if bitcast<u32>(x) >= 0x7f800000u { return select(none(), x, bitcast<u32>(x) == 0x7f800000u); }
   let parts = split(x);
   let more = rounded(parts.size - 1.0);
   let half = rounded(rounded(0.5 * more) * more);
@@ -560,18 +606,24 @@ fn size_of_power(x: f32, exponent: f32) -> f32 {
   return e_to(last, rounded(rest_7 - rounded(last - main_4)), twos);
 }
 fn power(x: f32, y: f32) -> f32 {
-  let is_whole = y == floor(y);
-  let is_odd = is_whole && y != 2.0 * floor(0.5 * y);
-  if y == 0.0 { return bitcast<f32>(0x3f800000u ^ nothing); }
+  if y == 0.0 || x == 1.0 { return bitcast<f32>(0x3f800000u ^ nothing); }
+  if is_none(x) || is_none(y) { return none(); }
+  if x == 0.0 && y < 0.0 { return bitcast<f32>(0x7f800000u ^ nothing); }
+  let is_whole = beyond(y) || y == floor(y);
+  let is_odd = !beyond(y) && is_whole && y != 2.0 * floor(0.5 * y);
   let sign = select(0u, bitcast<u32>(x) & 0x80000000u, is_odd);
-  if x == 0.0 { return bitcast<f32>((select(0u, 0x7f800000u, y < 0.0) | sign) ^ nothing); }
-  if x < 0.0 && !is_whole { return bitcast<f32>(0x7fc00000u ^ nothing); }
+  if x == 0.0 { return bitcast<f32>(sign ^ nothing); }
+  if x < 0.0 && !is_whole { return none(); }
+  if beyond(x) || beyond(y) {
+    let far = select(0u, 0x7f800000u, (without_sign(x) > 1.0) == (y > 0.0));
+    return bitcast<f32>(select(far | sign, 0x3f800000u, x == -1.0) ^ nothing);
+  }
   return bitcast<f32>(bitcast<u32>(size_of_power(without_sign(x), y)) ^ sign);
 }
 ";
 
 /// The noise of `noise.rs` of the engine, whose comments hold here too (MATH-30 to MATH-37); no step of it
-/// needs to be near. Four corners are computed side by side, in the order (low, low), (high, low), (low, high),
+/// needs to be near. At a place that is not finite it is the lower bound, as there. Four corners are computed side by side, in the order (low, low), (high, low), (low, high),
 /// (high, high) of `x` and `y`.
 const NOISE: &str = "
 struct Ends { low: f32, high: f32, from_low: f32, from_high: f32, weight: f32 }
@@ -611,12 +663,15 @@ fn across(x: Ends, y: Ends, values: vec4f) -> f32 {
   let high = between(x.weight, values.z, values.w);
   return between(y.weight, low, high);
 }
+fn at_no_place() -> f32 { return bitcast<f32>(0xbf800000u ^ nothing); }
 fn noise2(x: f32, y: f32, seed: i32) -> f32 {
+  if beyond(x) || beyond(y) { return at_no_place(); }
   let in_x = ends(x);
   let in_y = ends(y);
   return clamp(across(in_x, in_y, flat_sum(hashes_of(in_x, in_y, seed), in_x, in_y)), -1.0, 1.0);
 }
 fn noise3(x: f32, y: f32, z: f32, seed: i32) -> f32 {
+  if beyond(x) || beyond(y) || beyond(z) { return at_no_place(); }
   let in_x = ends(x);
   let in_y = ends(y);
   let in_z = ends(z);

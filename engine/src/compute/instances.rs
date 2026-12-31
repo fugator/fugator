@@ -749,7 +749,7 @@ impl<'t> Walk<'t, '_, '_> {
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
-                column = self.shows((callee, param), column)?;
+                column = self.shows((callee, param), column);
                 self.write((callee, name), Rc::clone(&column));
             }
             let frame = self.frames.get_mut(&callee).expect("it computes");

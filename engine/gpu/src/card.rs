@@ -2,14 +2,14 @@
 //! CPU needs them.
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use fugator::Texels;
-use fugator::kernel::{Slice, There};
+use fugator::kernel::{Beyond, Parts, Slice, There};
 use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
@@ -22,7 +22,23 @@ pub(crate) struct Card {
     /// Why the device is gone, once it is.
     lost: Arc<OnceLock<String>>,
     counts: Mutex<Counts>,
+    /// How the buffers of every kernel lie.
+    pub(crate) layout: wgpu::BindGroupLayout,
+    made: Mutex<Made>,
 }
+
+/// The shaders that are compiled.
+#[derive(Default)]
+struct Made {
+    /// Those that lie as `layout` says, each by its text.
+    pipelines: HashMap<String, wgpu::ComputePipeline>,
+    /// What makes words of a channel of a picture that came from outside, once there was one.
+    unpacks: Option<wgpu::ComputePipeline>,
+}
+
+/// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
+/// again. At more, all are forgotten: whoever changes a program leaves many behind.
+const MOST_PIPELINES: usize = 256;
 
 /// What it knows of its work so far.
 #[derive(Default)]
@@ -94,11 +110,96 @@ impl Card {
             // The first reason is the one that counts.
             let _ = told.set(format!("{reason:?} {message}").trim().to_string());
         });
+        let buffer = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("kernel"),
+            entries: &[buffer(0, true), buffer(1, false), buffer(2, false)],
+        });
         Arc::new(Card {
             device,
             queue,
             lost,
             counts: Mutex::default(),
+            layout,
+            made: Mutex::default(),
+        })
+    }
+
+    fn made(&self) -> MutexGuard<'_, Made> {
+        self.made.lock().expect("nothing breaks down with it")
+    }
+
+    /// The pipeline of this shader, which is compiled where it is not yet.
+    pub(crate) fn pipeline(&self, shader: &str) -> wgpu::ComputePipeline {
+        let known = self.made().pipelines.get(shader).cloned();
+        known.unwrap_or_else(|| {
+            let pipeline = self.compiled(shader);
+            self.has_compiled(shader.to_string(), pipeline.clone());
+            pipeline
+        })
+    }
+
+    pub(crate) fn knows(&self, shader: &str) -> bool {
+        self.made().pipelines.contains_key(shader)
+    }
+
+    pub(crate) fn has_compiled(&self, shader: String, pipeline: wgpu::ComputePipeline) {
+        let known = &mut self.made().pipelines;
+        if known.len() >= MOST_PIPELINES {
+            known.clear();
+        }
+        known.insert(shader, pipeline);
+    }
+
+    /// What makes words of a channel, which this compiles where it is not yet.
+    pub(crate) fn unpacks(
+        &self,
+        compiled: impl FnOnce(&wgpu::Device) -> wgpu::ComputePipeline,
+    ) -> wgpu::ComputePipeline {
+        let known = self.made().unpacks.clone();
+        known.unwrap_or_else(|| {
+            let pipeline = compiled(&self.device);
+            self.made().unpacks = Some(pipeline.clone());
+            pipeline
+        })
+    }
+
+    /// Computes with other shaders in the place of those that it has compiled.
+    #[cfg(test)]
+    pub(crate) fn takes_instead(&self, other: impl Fn(&str) -> String) {
+        for (shader, pipeline) in &mut self.made().pipelines {
+            *pipeline = self.compiled(&other(shader));
+        }
+    }
+
+    /// The pipeline of a shader.
+    pub(crate) fn compiled(&self, shader: &str) -> wgpu::ComputePipeline {
+        let Card { device, layout, .. } = self;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("kernel"),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("kernel"),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("kernel"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("compute"),
+            compilation_options: Default::default(),
+            cache: None,
         })
     }
 
@@ -132,7 +233,7 @@ impl Card {
         drop(gone);
         let buffer = match known {
             Some(buffer) => buffer,
-            None => self.made(usage, size)?,
+            None => self.new_buffer(usage, size)?,
         };
         self.counts().free.lent += size;
         Ok(Lent {
@@ -142,7 +243,7 @@ impl Card {
     }
 
     /// A new buffer. Where memory runs out, all that nobody uses goes first.
-    fn made(&self, usage: BufferUsages, size: u64) -> Result<wgpu::Buffer, Error> {
+    fn new_buffer(&self, usage: BufferUsages, size: u64) -> Result<wgpu::Buffer, Error> {
         let make = || {
             let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -374,6 +475,7 @@ pub(crate) struct OnTheCard {
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,
+    pub(crate) beyond: Beyond,
 }
 
 impl OnTheCard {
@@ -404,6 +506,14 @@ impl There for OnTheCard {
             Err(Error::Lost(why)) => Err(why),
             Err(error) => unreachable!("{error:?}, where a pass has given them"),
         }
+    }
+
+    fn beyond(&self) -> Beyond {
+        self.beyond
+    }
+
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+        self.result.card.settled(parts)
     }
 
     fn as_any(&self) -> &dyn Any {
