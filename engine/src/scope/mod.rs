@@ -1655,7 +1655,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "control" => self.control_form(node, children, context),
             "fired?" => self.fired_form(node, children),
             "merge" => self.merge_form(node, &children[1..], context),
-            "ok?" | "ready?" | "age" => self.status_form(node, head, children),
+            "ok?" | "ready?" | "age" | "position" => self.status_form(node, head, children),
             "texture" | "audio" | "ended?" | "duration" | "count" | "file" | "model"
                 if self.look_form(node, head, children, context).is_some() => {}
             "silence" => self.silence_form(node, children, context),

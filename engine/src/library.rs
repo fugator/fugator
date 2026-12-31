@@ -915,15 +915,18 @@ pub(crate) enum Input {
     TouchPoint,
     /// A person that a tracker sees (TRACK-02).
     Body,
+    /// Where a clock from outside is, and how fast it goes on from there (TC-03).
+    ClockReading,
 }
 
 impl Input {
     /// All of them, in the order of their numbers.
-    pub(crate) const ALL: [Input; 4] = [
+    pub(crate) const ALL: [Input; 5] = [
         Input::NoteEvent,
         Input::ControlChange,
         Input::TouchPoint,
         Input::Body,
+        Input::ClockReading,
     ];
 
     /// The one of this name.
@@ -942,6 +945,7 @@ impl Input {
             Input::ControlChange => "ControlChange",
             Input::TouchPoint => "TouchPoint",
             Input::Body => "Body",
+            Input::ClockReading => "ClockReading",
         }
     }
 
@@ -952,6 +956,7 @@ impl Input {
             Input::ControlChange => &["number", "value"],
             Input::TouchPoint => &["id", "pos"],
             Input::Body => &["id", "pos", "head", "hand-left", "hand-right"],
+            Input::ClockReading => &["at", "speed"],
         };
         names_of(self.name(), parts)
     }

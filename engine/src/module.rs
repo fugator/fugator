@@ -37,9 +37,10 @@ use crate::{Events, Finding, Texels, Value};
 const UNREACHED: &str = "module without a name";
 
 /// The forms whose first word names an island or a declaration (MOD-14, MOD-21).
-const ASKING: [&str; 19] = [
-    "port", "control", "stored", "fired?", "Save", "output", "ok?", "ready?", "age", "texture",
-    "audio", "file", "model", "ended?", "duration", "track", "playhead", "passed?", "Clip",
+const ASKING: [&str; 20] = [
+    "port", "control", "stored", "fired?", "Save", "output", "ok?", "ready?", "age", "position",
+    "texture", "audio", "file", "model", "ended?", "duration", "track", "playhead", "passed?",
+    "Clip",
 ];
 
 /// The forms that name a declaration behind `:font`.
@@ -71,7 +72,7 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
     ),
     (
         "input",
-        "StrokeId NoteEvent NoteOn NoteOff ControlChange TouchPoint Body",
+        "StrokeId NoteEvent NoteOn NoteOff ControlChange TouchPoint Body ClockReading",
     ),
     ("show", ""),
     ("stage", ""),
@@ -116,8 +117,8 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      iterate iterate-until iterate-all any all sum mean min-of max-of bounded pool event-id \
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
      Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
-     draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Gpio Keyboard Touch \
-     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age Presets Cues Bindings";
+     draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Timecode Gpio Keyboard Touch \
+     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age position Presets Cues Bindings";
 
 /// The interfaces that decided text gives the library.
 const INTERFACES: &str = "Eq Ord Hash Lerp";
