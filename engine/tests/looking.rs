@@ -308,3 +308,36 @@ fn each_context_is_seen() {
         }
     }
 }
+
+/// Who does not say that they look, for whom nobody gathers what there is to see.
+struct Passes(usize);
+
+impl Host for Passes {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        (k < 2 * TICKS as u64).then(Vec::new)
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, _: &str, _: Result<(), &'static str>) {}
+
+    fn sees(&mut self, _: Seen) {
+        panic!("nobody looks");
+    }
+
+    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+        self.0 += 1;
+        ControlFlow::Continue(())
+    }
+}
+
+/// A host is shown what a program holds only where it says that someone looks.
+#[test]
+fn nobody_gathers_for_a_host_that_does_not_look() {
+    for machine in MACHINES {
+        let mut host = Passes(0);
+        let text = program(machine);
+        play(&Program::new(&text), None, &mut host);
+        assert_eq!(host.0, plays(&text, true).ticks.len(), "{machine}");
+    }
+}

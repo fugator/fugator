@@ -384,4 +384,39 @@ mod tests {
         }
         std::fs::remove_dir_all(folder).unwrap();
     }
+
+    /// FILE-63: it is looked at often enough to see when it rests, and not without a pause between two looks.
+    #[test]
+    fn there_is_a_pause_between_two_looks() {
+        let place = Place {
+            folder: PathBuf::new(),
+            path: "a.csv".to_string(),
+            is_confined: false,
+        };
+        let every = Bytes(place, None).every();
+        assert!(!every.is_zero() && 2 * every < PAUSE, "{every:?}");
+    }
+
+    /// Only what is not as it was read last is something new.
+    #[test]
+    fn what_was_read_before_is_nothing_new() {
+        let place = Place {
+            folder: PathBuf::new(),
+            path: "a.csv".to_string(),
+            is_confined: false,
+        };
+        let [one, other] = [b"1".to_vec(), b"2".to_vec()];
+        let mut of = Bytes(place, Some(one.clone()));
+        for (read, is_as_before) in [
+            (Some(&one), true),
+            (Some(&other), false),
+            (Some(&other), true),
+            (None, false),
+            (None, true),
+            (Some(&other), false),
+            (Some(&one), false),
+        ] {
+            assert_eq!(of.is_as_before(read), is_as_before, "{read:?}");
+        }
+    }
 }

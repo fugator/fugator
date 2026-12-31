@@ -1248,4 +1248,28 @@ mod tests {
         let mut to = To::This(SocketAddrV4::new(device, 1));
         assert!(to.has_sent(device, fails(), at(0)).is_err());
     }
+
+    /// Each sender of light has a number of its own, and the bits stand in it that say that it was drawn by lot (RFC 9562).
+    #[test]
+    fn no_two_senders_have_one_number() {
+        let numbers: Vec<[u8; 16]> = (0..64).map(|_| drawn()).collect();
+        let others: HashSet<[u8; 16]> = numbers.iter().copied().collect();
+        assert_eq!(others.len(), numbers.len());
+        for number in &numbers {
+            assert_eq!((number[6] >> 4, number[8] >> 6), (4, 2), "{number:?}");
+        }
+        // The other bits are drawn: none of them stands so in all numbers.
+        let all = |with: fn(u8, u8) -> u8| {
+            let both = |a: [u8; 16], b: &[u8; 16]| std::array::from_fn(|k| with(a[k], b[k]));
+            numbers.iter().fold(numbers[0], both)
+        };
+        let mut drawn = [0xff; 16];
+        (drawn[6], drawn[8]) = (0x0f, 0x3f);
+        let (always, ever) = (all(|a, b| a & b), all(|a, b| a | b));
+        for (k, drawn) in drawn.into_iter().enumerate() {
+            assert_eq!((always[k] & drawn, ever[k] & drawn), (0, drawn), "{k}");
+            let is_another = |l: usize| numbers.iter().any(|of| of[k] != of[l]);
+            assert!((0..k).all(is_another), "{k} is drawn once more");
+        }
+    }
 }
