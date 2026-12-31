@@ -1685,8 +1685,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let slower = self.slower(at);
         match (self.is_of_a_tick(), &slower) {
             // The row knows how long its ticks were.
-            (true, None) => {}
-            (true, Some(_)) => return Err(NO_KERNEL),
+            (true, None | Some(Slower::Inside(_))) => {}
+            (true, Some(Slower::Outside(..))) => return Err(NO_KERNEL),
             (false, _) => self.sees_no_gap(at)?,
         }
         Ok((context, slower))

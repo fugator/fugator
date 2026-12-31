@@ -628,7 +628,7 @@ impl Walk<'_, '_, '_> {
             Some(mut open) if Arc::ptr_eq(&open.of, way) => {
                 match self.goes_on_with(&mut open.row, &way.way, is_as_long) {
                     Some(()) => {
-                        open.lasted.goes_on(&way.way, &open.row, length);
+                        open.lasted.goes_on(&way.way, &mut open.row, length);
                         Some((open.row, open.before, open.lasted))
                     }
                     None => {
@@ -641,7 +641,7 @@ impl Walk<'_, '_, '_> {
                 self.cells.open = open;
                 self.cells.settle();
                 let row = self.row_of(&way.way)?;
-                Some((row, self.cells.ticks, Lasted::of(length)))
+                Some((row, self.cells.ticks, self.cells.lasted(&way.way, length)))
             }
         }
     }

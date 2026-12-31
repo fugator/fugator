@@ -287,16 +287,6 @@ fn so_it_does_where_ticks_are_of_any_length() {
 /// where a branch around it was entered behind a gap and where that rested in some of them.
 #[test]
 fn a_swap_finds_what_an_every_when_has_added_up() {
-    let version = |asks: &str, body: &str| {
-        let every = format!("(every-when (> (mod n 7) 5) {body})");
-        match asks.contains("(asks ") {
-            true => {
-                let asks_for = "(defop asks [(k Int) (n Int)] -> Float (if (> k 0) EVERY 0.0))";
-                in_a_venue(&asks_for.replace("EVERY", &every), asks)
-            }
-            false => in_a_venue("", &asks.replace("EVERY", &every)),
-        }
-    };
     for asks in [
         "EVERY",
         "(if (> x 0.0) EVERY 0.0)",
@@ -307,27 +297,91 @@ fn a_swap_finds_what_an_every_when_has_added_up() {
         "(sum (for-each [k [1 2 3]] (if (= 0 (mod n (+ k 1))) EVERY 0.0)))",
         "(reset-when (= 0 (mod n 4)) (if (> (mod n 4) 1) EVERY 0.0))",
     ] {
-        for comes in COMES {
-            // Without a state, for which the second version would have no place: the swap would wait for a word.
-            let first = format!("{}\n{comes}\n", version(asks, "(float n)"));
-            let stays = all_ways(&first, 30);
-            for then in [
-                "(seconds tick-dt)",
-                "(seconds (time-true true))",
-                "(cycle tick-dt (seconds 0.001))",
-            ] {
-                let mut is_seen = false;
-                for swap in [9, 10, 11, 14, 15] {
-                    let text = format!("{first};; === swap {swap}\n{}\n", version(asks, then));
-                    let outcome = all_ways(&text, 30);
-                    assert!(
-                        matches!(outcome, Outcome::Values { .. }),
-                        "{text}: {outcome:?}"
-                    );
-                    is_seen |= outcome != stays;
-                }
-                assert!(is_seen, "{asks}, {then}, {comes}: no swap shows");
+        a_swap_finds_the_sums(asks, &[9, 10, 11, 14, 15]);
+    }
+}
+
+/// The same in the body of others, which add up beside it.
+#[test]
+fn a_swap_finds_what_one_in_another_has_added_up() {
+    for asks in [
+        "(every-when (= 0 (mod n 2)) EVERY)",
+        "(every-when (= 0 (mod n 2)) (every-when (< (mod n 5) 3) EVERY))",
+        "(every-when (< (mod n 5) 3) (if (< (mod n 4) 3) EVERY 0.0))",
+        "(if (< (mod n 5) 3) (every-when (= 0 (mod n 2)) EVERY) 0.0)",
+        "(if (< (mod n 5) 3) (every-when (= 0 (mod n 2)) (if (> (mod n 3) 0) EVERY 0.0)) 0.0)",
+        "(reset-when (= 0 (mod n 8)) (every-when (< (mod n 4) 3) EVERY))",
+        "(every-when (< (mod n 5) 3) (reset-when (= 0 (mod n 12)) EVERY))",
+        "(every-when (= 0 (mod n 2)) (asks (- 3 (mod n 5)) n))",
+        "(sum (for-each [k [1 2]] (every-when (= 0 (mod n k)) EVERY)))",
+    ] {
+        a_swap_finds_the_sums(asks, &[9, 14]);
+    }
+}
+
+/// `asks` with an `every-when` for EVERY that asks for a time only from a swap on, in one of these ticks.
+fn a_swap_finds_the_sums(asks: &str, swaps: &[u32]) {
+    let version = |body: &str| {
+        let every = format!("(every-when (> (mod n 7) 5) {body})");
+        match asks.contains("(asks ") {
+            true => {
+                let asks_for = "(defop asks [(k Int) (n Int)] -> Float (if (> k 0) EVERY 0.0))";
+                in_a_venue(&asks_for.replace("EVERY", &every), asks)
             }
+            false => in_a_venue("", &asks.replace("EVERY", &every)),
+        }
+    };
+    for comes in COMES {
+        // Without a state, for which the second version would have no place: the swap would wait for a word.
+        let first = format!("{}\n{comes}\n", version("(float n)"));
+        let stays = all_ways(&first, 30);
+        for then in [
+            "(seconds tick-dt)",
+            "(seconds (time-true true))",
+            "(cycle tick-dt (seconds 0.001))",
+        ] {
+            let mut is_seen = false;
+            for swap in swaps {
+                let text = format!("{first};; === swap {swap}\n{}\n", version(then));
+                let outcome = all_ways(&text, 30);
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{text}: {outcome:?}"
+                );
+                is_seen |= outcome != stays;
+            }
+            assert!(is_seen, "{asks}, {then}, {comes}: no swap shows");
+        }
+    }
+}
+
+/// EVERY-07: an `every-when` in the body of another one adds up how long it was, also as long as nobody asks for that: behind a
+/// swap that does, a program gives what it would have given from the start.
+#[test]
+fn one_in_another_adds_up_before_anyone_asks() {
+    for every in [
+        "(every-when (= 0 (mod n 2)) (every-when (= 0 (mod n 6)) BODY))",
+        "(every-when (= 0 (mod n 2)) (+ 1.0 (now-and-then n)))",
+        "(every-when (= 0 (mod n 2)) (every-when (= 0 (mod n 4)) (every-when (= 0 (mod n 8)) BODY)))",
+        "(sum (for-each [k [2 3]] (every-when (= 0 (mod n k)) (every-when (= 0 (mod n 6)) BODY))))",
+        "(+ (every-when (= 0 (mod n 6)) BODY) (every-when (= 0 (mod n 2)) (every-when (= 0 (mod n 6)) BODY)))",
+    ] {
+        for comes in COMES {
+            let version = |body: &str| {
+                let operator =
+                    "(defop now-and-then [(n Int)] -> Float (every-when (= 0 (mod n 6)) BODY))";
+                in_a_venue(operator, every).replace("BODY", body)
+            };
+            let asks = version("(seconds tick-dt)");
+            let swapped = format!("{}\n{comes}\n;; === swap 9\n{asks}\n", version("(float n)"));
+            let [from_the_start, swapped] =
+                [format!("{asks}\n{comes}\n"), swapped].map(|text| match all_ways(&text, 30) {
+                    Outcome::Values { ticks, .. } => ticks,
+                    other => panic!("{text}: {other:?}"),
+                });
+            // What ran last before the swap still shows until the next run.
+            assert_eq!(swapped[16..], from_the_start[16..], "{every}, {comes}");
+            assert_ne!(swapped, from_the_start, "{every}, {comes}: no swap shows");
         }
     }
 }

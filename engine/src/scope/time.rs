@@ -119,7 +119,17 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         ) || matches!(role, Role::Stateful { of, .. } if of.rests_on_the_tick())
             || matches!(role, Role::Reads(of) if of.by.has_state())
     };
-    if scoped.roles.iter().any(rests_on_it) {
-        scoped.slower = slower(tree, scoped);
+    let slower = slower(tree, scoped);
+    // What an `every-when` in the body of another one adds up rests on it, too, also where only a later version of the program
+    // asks for that (EVERY-07). One in an operator or a `fn` may be called from there.
+    let may_add_up = |node: usize| {
+        let is_called =
+            |node: usize| matches!(scoped.roles[node], Role::Defop(_) | Role::Fn { .. });
+        let mut around = std::iter::successors(Some(node), |&node| tree.around(node));
+        matches!(scoped.roles[node], Role::EveryWhen { .. })
+            && (slower[node].is_some() || around.any(is_called))
+    };
+    if scoped.roles.iter().any(rests_on_it) || (0..slower.len()).any(may_add_up) {
+        scoped.slower = slower;
     }
 }
