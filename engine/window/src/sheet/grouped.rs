@@ -65,7 +65,7 @@ impl Sheet {
         match grouped {
             Ok(of) => {
                 let typing = Typing::of(&of.change.text, Field::Everywhere(of.name));
-                self.changes_with(Ok(of.change), stays, puts);
+                self.changes_with(Ok(of.change), stays, puts, None);
                 if self.refused.is_none() {
                     self.typing = Some(typing);
                 }

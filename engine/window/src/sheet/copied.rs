@@ -202,7 +202,7 @@ impl Sheet {
             let lay = lay.filter_map(|(k, of)| Some((k, at + of.as_ref()?.center_top().to_vec2())));
             (region, lay.collect())
         });
-        self.changes_with(change, None, puts);
+        self.changes_with(change, None, puts, None);
     }
 
     /// Does what one has asked for with a key of the clipboard, where the hand is at this place of the sheet.

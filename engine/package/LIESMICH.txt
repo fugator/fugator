@@ -53,8 +53,9 @@ EIGENE PROGRAMME
   kein Programm aus ihrem Ordner, und die rote Zeile nennt sie.
 
 FERTIGE EFFEKTE
-  Im Ordner nodes liegen Effekte für Bilder, jeder eine Zeile in deiner Show. Oben in die Show kommt (use fx.blur), dann
-  macht (blur bild 0.3) ein Bild weich. Was es gibt:
+  Im Ordner nodes liegen Effekte für Bilder, jeder eine Zeile in deiner Show. Im Graphen: Doppelklick auf eine
+  freie Stelle oder ein Kabel ins Leere ziehen, den Namen tippen, Enter. Im Text: Oben in die Show kommt (use fx.blur),
+  dann macht (blur bild 0.3) ein Bild weich. Was es gibt:
       fx.blur     weichzeichnen, verwischen, Strahlen       blur, smear, rays
       fx.glow     Helles leuchten lassen                    glow
       fx.blend    zwei Bilder mischen                       add-light, screen, multiply, difference, overlay
@@ -85,8 +86,9 @@ FERTIGE SIMULATIONEN
 
 EIGENE NODES FÜR ALLE SHOWS
   Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
-  liegt. Wie eine solche Datei aussieht, steht in my-nodes\LIESMICH.txt. Zieht eine neue Version von Fugator ein, dann
-  my-nodes und die Ordner mit deinen Shows aus dem alten Ordner in den neuen kopieren.
+  liegt, und im Graphen steht es in der Liste der Nodes. Wie eine solche Datei aussieht, steht in
+  my-nodes\LIESMICH.txt. Zieht eine neue Version von Fugator ein, dann my-nodes und die Ordner mit deinen Shows aus
+  dem alten Ordner in den neuen kopieren.
 
 WENN ETWAS NICHT GEHT
   Unten auf der ersten Seite stehen der Stand und die Grafikkarte. Beides hilft bei der Suche, dazu die rote Zeile,
