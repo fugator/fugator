@@ -55,7 +55,7 @@ pub(crate) struct Made(Arc<Words>);
 impl Made {
     /// None before anyone has waited for the device.
     pub(crate) fn says(&self) -> Option<Says> {
-        let said = self.0.said.words.get()?;
+        let said = self.0.said().ok()?.words.get()?;
         Some(Says {
             is_lost: said[0] != 0,
             needs: said[1] as usize,

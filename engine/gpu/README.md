@@ -32,6 +32,7 @@ src/corners.wgsl    what a texel needs to know of each of these triangles, and i
 src/order.wgsl      these in the order of the tiles, as one list for each
 src/watch.rs        where the shader looks what a texel needs that is not there
 src/pass.rs         one pass of a shader over its lanes, and what comes of it
+src/light.rs        light passes, which the pass that reads them computes itself
 src/own.rs          which rasters a shader reads where they lie
 src/parts.rs        what a cell takes of texels that lie on the device
 src/trial.rs        the program with NaN and infinity that a device has to compute first
@@ -56,6 +57,7 @@ tests/pools.rs      the same for bodies over the elements of a pool, with their 
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
 tests/standing.rs   what the GPU copies, and that it is little
+tests/light.rs      how many passes light ones save
 tests/known.rs      how many shaders are written down, and that no kernel gets that of another one
 tests/pictures.rs   photos, films and cameras: what a GPU reads in them, and how much of them goes up
 tests/lost.rs       a GPU that goes while a program runs
@@ -110,6 +112,22 @@ last 256 numbers at most of an aggregate over a raster, the texels that the CPU 
 them all (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
 moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back while each raster came to the
 CPU. `Gpu::travelled` counts them.
+
+An operator over whole rasters is a pass of its own, and often it costs more to write its texels down and to read them again
+than to compute them. So a light pass, one with few steps, no loop and no function of many steps, waits until something needs
+what it gives (`src/light.rs`). Where that is a pass over as many texels that reads of it only the texel at its own place,
+this one computes that texel itself, rounded as in a raster: `(+ (* 0.9 a) (* 0.1 b))` is one pass and not three, and so is a
+`(texel a p.px)` in a body. Where a texel is read elsewhere, by the CPU, by a cell or by a drawing, the pass runs as it is, and
+so does one that many others read. So a program never has more passes in all than without this, but one of them can come a tick
+later: a raster that is still kept when the next tick ends, as it stands or as a cell has it, is computed then, also where
+others have taken it in, since a pass that waits keeps all rasters that it reads. What only such ones keep is 256 MiB at most;
+where it would be more, those run that keep some of it.
+Where the CPU has to wait for the GPU, that computes all light passes that nobody has taken in yet, too, so that the CPU does
+not wait for each of them.
+The shader of several passes in one is compiled beside the ticks once two of them have asked for it, and until it is there each
+of them is a pass of its own, so that no tick waits for it. So it stays where the compiler breaks down with that shader: nobody
+tries it again as long as the program asks for it. For whoever asks what an expression costs, those whose passes are
+one share the time of that, each by how many steps it has. `Gpu::passes` counts the passes.
 
 All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
 work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: what
