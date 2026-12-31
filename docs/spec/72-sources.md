@@ -925,7 +925,7 @@ def lay_there(islands, line):
     names = declarations(islands.trees)
     name = line.word if line.word in names else next(name for name in names if line.word in sources(islands.trees, name))
     typ, value = option(read_parts(names[name], 1)[1], ':type'), line.value
-    if text_of(typ) == 'Float' and is_number(line.written):
+    if text_of(typ) == 'Float' and is_number(line.written) and '.' not in line.written.text:
         value = finite_in_script(line, as_float(line.written))
     if holds(value, typ, program_types(islands.trees)) is not True:
         raise Unspecified('shapes', f'Zeile {line.line}: im Stored {name} lag {show_value(value)}, kein Wert vom Typ {text_of(typ)}')
