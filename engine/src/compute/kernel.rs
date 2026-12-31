@@ -941,7 +941,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         order.iter().for_each(|&step| is_taken[step] = true);
         let taken = self.spare.iter().filter(|(step, _)| is_taken[*step]);
         self.made = taken.fold(self.made, |made, (_, times)| made.saturating_add(*times));
-        match order.len() > MOST || self.made > MOST_MADE {
+        match order.len() > self.most || self.made > MOST_MADE {
             true => Err(self.too_large()),
             false => Ok(()),
         }
