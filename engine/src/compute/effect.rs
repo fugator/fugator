@@ -81,22 +81,22 @@ impl Walk<'_, '_, '_> {
                 mut effect,
                 ..
             } = act;
-            if !is_finite(&effect.value) {
-                match goal {
-                    Goal::Main(output) | Goal::Own(output) => {
-                        if self.scoped.outside.outputs[output].events {
-                            continue;
-                        }
-                        let before = out.iter().rev().find(|(to, _)| *to == goal);
-                        let before = before.map(|(_, effect)| &effect.value);
-                        match self.sent_to(output, &effect.value, before)? {
-                            Some(value) => effect.value = self.as_it_lies(node, value)?,
-                            None => continue,
-                        }
+            match goal {
+                // They go out as they are, and nobody has to look at each number of a picture.
+                Goal::Shown(_) | Goal::Told(_) | Goal::None => {}
+                _ if is_finite(&effect.value) => {}
+                Goal::Main(output) | Goal::Own(output) => {
+                    if self.scoped.outside.outputs[output].events {
+                        continue;
                     }
-                    Goal::Stored(_) => continue,
-                    Goal::Shown(_) | Goal::Told(_) | Goal::None => {}
+                    let before = out.iter().rev().find(|(to, _)| *to == goal);
+                    let before = before.map(|(_, effect)| &effect.value);
+                    match self.sent_to(output, &effect.value, before)? {
+                        Some(value) => effect.value = self.as_it_lies(node, value)?,
+                        None => continue,
+                    }
                 }
+                Goal::Stored(_) => continue,
             }
             out.push((goal, effect));
         }
