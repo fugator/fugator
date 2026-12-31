@@ -49,6 +49,8 @@ pub(super) struct Plan<'k> {
     pub(super) is_told: Vec<bool>,
     /// For each [`Step::Loop`] its [`Step::Next`].
     pub(super) ends: Vec<usize>,
+    /// For each [`Step::Loop`] the steps of which the largest says how many rounds it makes ([`Kernel::rounds`]), if any do.
+    pub(super) rounds: Vec<Vec<usize>>,
     pub(super) count: usize,
     /// For each step that is a small one what it computes.
     pub(super) small: Vec<Option<Small>>,
@@ -88,8 +90,10 @@ impl<'k> Plan<'k> {
         let steps = kernel.steps();
         let loops = kernel.loops();
         let mut ends = vec![0; steps.len()];
+        let mut rounds = vec![Vec::new(); steps.len()];
         for of in &loops {
             ends[of.begin] = of.next;
+            rounds[of.begin] = kernel.rounds(of).unwrap_or_default();
         }
         let mut kinds: Vec<Kind> = Vec::with_capacity(steps.len());
         let mut same: Vec<bool> = Vec::with_capacity(steps.len());
@@ -198,6 +202,7 @@ impl<'k> Plan<'k> {
             updates,
             is_told,
             ends,
+            rounds,
             count,
             small,
             same,

@@ -377,6 +377,27 @@ impl Kernel {
         loops
     }
 
+    /// The steps before this loop of which the largest says how many rounds it makes: it goes on as long as its first state,
+    /// which is always the number of the round, is less than one of them. None where anything else can end it.
+    pub(crate) fn rounds(&self, of: &Loop) -> Option<Vec<usize>> {
+        let Step::While(_, condition) = self.steps[of.leave] else {
+            unreachable!("it ends there")
+        };
+        let is_the_round =
+            |step: usize| matches!(self.steps[step], Step::State(begin, 0) if begin == of.begin);
+        let (mut todo, mut out) = (vec![condition], Vec::new());
+        while let Some(step) = todo.pop() {
+            match &self.steps[step] {
+                Step::Call(Op::Library(Head::Or), either) => todo.extend(either),
+                Step::Call(Op::Less, both) if is_the_round(both[0]) && both[1] < of.begin => {
+                    out.push(both[1]);
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
     /// For each step who needs it. The last one is needed in every texel, and one that nobody needs
     /// has an empty list. Who needs a value of a loop needs its [`Step::Next`], and that needs all
     /// that a round computes for the next one.
