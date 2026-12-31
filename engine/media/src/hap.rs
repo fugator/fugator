@@ -10,7 +10,7 @@ use fugator::blocks::{InBlocks, Kind, Texture};
 
 use crate::colours::{EIGHT, srgb};
 use crate::container::{Sample, Track};
-use crate::film::{Shot, Unpack, Unpacked};
+use crate::film::{Unpack, Unpacked};
 
 /// The most texels a picture has.
 const MOST: usize = 1 << 27;
@@ -70,11 +70,7 @@ impl Unpack for Hap {
         let read = self.file.seek(SeekFrom::Start(sample.at));
         let read = read.and_then(|_| self.file.read_exact(&mut packed));
         read.map_err(|_| "the file breaks off".to_string())?;
-        Ok(Some(Shot::InBlocks(in_blocks(
-            &packed,
-            size,
-            self.threads,
-        )?)))
+        Ok(Some(in_blocks(&packed, size, self.threads)?.into()))
     }
 }
 

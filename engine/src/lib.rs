@@ -103,6 +103,7 @@ mod pace;
 mod pan;
 mod part;
 pub mod picture;
+pub mod planes;
 pub mod play;
 mod port;
 pub mod project;

@@ -24,6 +24,7 @@ use crate::leaf::{self, Kind as Leaf, text_of};
 use crate::library::Vector;
 use crate::message::written;
 use crate::part::FAULT;
+use crate::planes::Planes;
 use crate::read::Tree;
 use crate::row::Row;
 use crate::typeface::Face;
@@ -166,17 +167,61 @@ pub trait Picture: Sync {
 /// The texels of a picture on a raster, whose channels are binary16, as those of every raster of colours (RASTER-50).
 pub struct Placed {
     size: [u32; 2],
-    /// There from the begin on, or, of a picture in blocks, once someone needs them.
+    /// There from the begin on, or, of a picture that stays as it came, once someone needs them.
     channels: OnceLock<[Vec<u16>; 4]>,
     packed: Option<Packed>,
     /// Whether someone has read them here.
     is_read: AtomicBool,
 }
 
-/// A picture in blocks that is to lie on a raster.
+/// A picture as it came, whose texels a device can make itself.
+#[derive(Clone, Debug)]
+pub enum AsItCame {
+    InBlocks(InBlocks),
+    InPlanes(Planes),
+}
+
+impl From<InBlocks> for AsItCame {
+    fn from(blocks: InBlocks) -> AsItCame {
+        AsItCame::InBlocks(blocks)
+    }
+}
+
+impl From<Planes> for AsItCame {
+    fn from(planes: Planes) -> AsItCame {
+        AsItCame::InPlanes(planes)
+    }
+}
+
+impl AsItCame {
+    pub fn size(&self) -> [u32; 2] {
+        match self {
+            AsItCame::InBlocks(blocks) => blocks.size(),
+            AsItCame::InPlanes(planes) => planes.size(),
+        }
+    }
+
+    /// How much memory it takes.
+    pub fn bytes(&self) -> usize {
+        match self {
+            AsItCame::InBlocks(blocks) => blocks.bytes(),
+            AsItCame::InPlanes(planes) => planes.bytes(),
+        }
+    }
+
+    /// Its channels on a raster, by so many threads: see [`Placed::of`].
+    fn laid(&self, onto: Onto, threads: usize) -> [Vec<u16>; 4] {
+        match self {
+            AsItCame::InBlocks(blocks) => laid(&blocks.unpacked(threads), onto, threads),
+            AsItCame::InPlanes(planes) => laid(planes, onto, threads),
+        }
+    }
+}
+
+/// A picture as it came that is to lie on a raster.
 #[derive(Debug)]
 pub struct Packed {
-    pub blocks: InBlocks,
+    pub picture: AsItCame,
     /// Which columns of the picture each column of the raster shows, and which rows each row, with their shares: those that
     /// follow each other. The rows of the picture count from its upper edge on.
     pub across: Shares,
@@ -187,6 +232,11 @@ pub struct Packed {
 
 /// For each texel of a raster in one direction the texels of a picture that it shows, each with its share.
 pub type Shares = Vec<Vec<(usize, f32)>>;
+
+/// How many texels of a picture that stays as it came one of the raster shows at most: where the picture is much larger than
+/// the raster, one group of a shader would take long. All groups together read each texel of a picture that is larger than the
+/// raster about four times, and a film has 2^27 at most.
+const MOST_SHOWN: usize = 1 << 12;
 
 impl Debug for Placed {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -211,15 +261,20 @@ impl Placed {
         }
     }
 
-    /// The same as [`Placed::of`] gives for a picture in blocks. A device can unpack it itself ([`Placed::packed`]), so
-    /// that is done here only once someone reads its texels, or with [`Placed::unpacks`].
-    pub fn in_blocks(blocks: InBlocks, onto: Onto, threads: usize) -> Placed {
-        let [across, down] = shares(blocks.size(), onto);
+    /// The same as [`Placed::of`] gives for this picture. A device can unpack it itself ([`Placed::packed`]), so that is done
+    /// here only once someone reads its texels, or with [`Placed::unpacks`], but at once where it is too large for a device.
+    pub fn as_it_came(picture: impl Into<AsItCame>, onto: Onto, threads: usize) -> Placed {
+        let picture = picture.into();
+        let [across, down] = shares(picture.size(), onto);
+        let longest = |shares: &Shares| shares.iter().map(Vec::len).max().unwrap_or(0);
+        if longest(&across) * longest(&down) > MOST_SHOWN {
+            return Placed::new(onto.size, picture.laid(onto, threads));
+        }
         Placed {
             size: onto.size,
             channels: OnceLock::new(),
             packed: Some(Packed {
-                blocks,
+                picture,
                 across,
                 down,
                 onto,
@@ -229,7 +284,7 @@ impl Placed {
         }
     }
 
-    /// Its blocks, where it came in some.
+    /// What came, where a device can unpack it.
     pub fn packed(&self) -> Option<&Packed> {
         self.packed.as_ref()
     }
@@ -253,7 +308,7 @@ impl Placed {
         self.channels.get_or_init(|| {
             let packed = self.packed.as_ref().expect("else they are there");
             let Packed { onto, threads, .. } = *packed;
-            laid(&packed.blocks.unpacked(threads), onto, threads)
+            packed.picture.laid(onto, threads)
         })
     }
 

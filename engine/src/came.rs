@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::Texels;
 use crate::kernel::{Beyond, Kind, There};
-use crate::medium::{Packed, Placed};
+use crate::medium::Placed;
 use crate::row::Row;
 
 /// One channel of such a picture, a `Float` for each texel. Whoever does not know it reads it with
@@ -41,11 +41,6 @@ impl Channel {
     /// The picture, without what a device has made of it.
     pub fn placed(&self) -> &Arc<Placed> {
         &self.placed
-    }
-
-    /// The blocks in which the picture came, where a device can unpack it itself.
-    pub fn packed(&self) -> Option<&Packed> {
-        self.placed.packed()
     }
 
     /// The numbers of this channel of the picture as they came, in binary16 and all finite, row by row.

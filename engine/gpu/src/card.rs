@@ -26,6 +26,7 @@ use crate::light::{self, Light};
 use crate::own::{self, Put};
 use crate::pass::OF_EACH;
 use crate::standing::Standing;
+use crate::unpacked::Curves;
 use crate::wgsl::Shader;
 
 /// Who asks the device for work, and every raster that lies there, share this.
@@ -46,6 +47,8 @@ pub(crate) struct Card {
     stamps: Mutex<Stamps>,
     /// Shaders that would save a pass, had someone compiled them ([`Card::is_ready`]).
     asked: Mutex<Vec<Shader>>,
+    /// What the pictures of films share.
+    pub(crate) curves: Curves,
     /// The light passes that may wait.
     light: Mutex<Later>,
     /// Whether it waits for such a one in place of asking.
@@ -311,6 +314,7 @@ impl Card {
             standing: Mutex::default(),
             stamps: Mutex::default(),
             asked: Mutex::default(),
+            curves: Curves::default(),
             bound: Mutex::default(),
             doubts: Mutex::default(),
             light: Mutex::default(),
@@ -835,29 +839,15 @@ impl Card {
         self.write_there(to, 0, words.len(), |there| copy(words, |word| word, there));
     }
 
-    /// Writes these numbers of binary16 there, two to a word, of which the first one has the lower half, from this word on,
-    /// before the next work begins.
-    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, first: usize, two: [&[u16]; 2]) {
-        self.write_two(to, first, two, |half| half);
-    }
-
-    /// The same for numbers that this makes such ones of, or for none in the place of one of the two.
-    fn write_two<T: Copy>(
-        &self,
-        to: &wgpu::Buffer,
-        first: usize,
-        two: [&[T]; 2],
-        half: impl Fn(T) -> u16,
-    ) {
-        let len = two[0].len().max(two[1].len());
-        self.write_there(to, first, len, |there| copy_two(two, half, there));
-    }
-
     /// Writes these words there, from this one on, before the next work begins.
     pub(crate) fn write(&self, to: &wgpu::Buffer, first: usize, words: Put<'_>) {
         let texels = match words {
             Put::One(texels) => texels,
-            Put::Two(two) => return self.write_two(to, first, two, narrowed),
+            Put::Two(two) => {
+                let words = two[0].len().max(two[1].len());
+                let writes = |there: wgpu::WriteOnly<'_, [u8]>| copy_two(two, narrowed, there);
+                return self.write_there(to, first, words, writes);
+            }
         };
         self.write_there(to, first, texels.len(), |there| match texels {
             Slice::Int(of) => copy(of, i32::cast_unsigned, there),
@@ -884,7 +874,7 @@ impl Card {
         self.has_travelled(bytes, 0);
     }
 
-    /// The same as [`Card::write_halves`] for two channels of a picture. Where they are many, another thread writes them.
+    /// Writes two channels of a picture there, two numbers of binary16 to a word, from this one on.
     pub(crate) fn write_channels(
         &self,
         to: &wgpu::Buffer,
@@ -893,16 +883,26 @@ impl Card {
         numbers: [usize; 2],
     ) {
         let words = picture.len();
-        if words < WORTH_A_THREAD {
-            let two = numbers.map(|number| picture.halves(number));
-            return self.write_halves(to, first, two);
-        }
         // Without what the card has made of the picture, as that holds the card.
         let picture = Arc::clone(picture.placed());
-        self.write_beside(to, first, words, move |there| {
+        self.write_large(to, first, words, move |there| {
             let two = numbers.map(|number| picture.halves(number));
             copy_two(two, |half| half, there);
         });
+    }
+
+    /// The same as [`Card::write_there`]. Where the words are many, another thread writes them.
+    pub(crate) fn write_large(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        words: usize,
+        writes: impl FnOnce(wgpu::WriteOnly<'_, [u8]>) + Send + 'static,
+    ) {
+        match words < WORTH_A_THREAD {
+            true => self.write_there(to, first, words, writes),
+            false => self.write_beside(to, first, words, writes),
+        }
     }
 
     /// Another thread writes so many words there, and the work that waits goes to the device only once that has ended.
@@ -1389,7 +1389,7 @@ fn read<T>((bytes, from): (u64, &wgpu::Buffer), take: impl FnOnce(&[[u8; 4]]) ->
 const WORTH_A_THREAD: usize = 1 << 18;
 
 /// Writes these there, each as a word.
-fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> u32, there: wgpu::WriteOnly<'_, [u8]>) {
+pub(crate) fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> u32, there: wgpu::WriteOnly<'_, [u8]>) {
     in_blocks(of.len(), there, |some, words| {
         for (there, &x) in words.iter_mut().zip(&of[some]) {
             *there = word(x).to_le_bytes();

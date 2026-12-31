@@ -18,7 +18,7 @@ use nokhwa::{Camera as Device, NokhwaError};
 use rust_h264::decoder::{ChromaFormat, Frame};
 
 use crate::colours::Coded;
-use crate::h264::Planes;
+use crate::h264::in_planes;
 use crate::held::{Held, Problem};
 use crate::{first, guarded, locked, still, threads};
 
@@ -330,7 +330,7 @@ impl Packed {
         let placed = |picture: &dyn Picture| Placed::of(picture, onto, threads());
         Ok(match self.format {
             FrameFormat::MJPEG => placed(&still::unpacked(&with_tables(&self.bytes))?),
-            _ => placed(&Planes::of(self.planes()?, COLOURS)?),
+            _ => placed(&in_planes(self.planes()?, COLOURS)?),
         })
     }
 

@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use fugator::kernel::{Channel, Refusal, There};
 use wgpu::BufferUsages;
 
-use crate::blocks;
 use crate::bound::Wish;
 use crate::card::{Card, Lay, OnTheCard, Words};
 use crate::gpu::Error;
 use crate::lanes::Kind;
 use crate::pass::refused;
+use crate::unpacked::unpacked;
 
 /// Two channels of a picture that share their words: the reds and the greens, or the blues and the opacities.
 pub(crate) type Two = [Arc<OnTheCard>; 2];
@@ -54,10 +54,7 @@ pub(crate) fn brought(
     {
         return Ok(two.clone());
     }
-    let made = match channel
-        .packed()
-        .map(|picture| blocks::unpacked(card, picture))
-    {
+    let made = match unpacked(card, channel.placed()) {
         Some(Ok(words)) => {
             Ok([0, 1].map(|n| Some(two_in(card, &words, n, channel.len(), there[n].as_ref()))))
         }

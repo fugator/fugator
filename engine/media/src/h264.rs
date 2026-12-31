@@ -5,14 +5,14 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 
-use fugator::medium::Picture;
+use fugator::planes::{Lie, Planes};
 use rust_h264::decoder::{ChromaFormat, Frame};
 use rust_h264::nal::{parse_avcc, parse_avcc_config, parse_sps_info};
 use rust_h264::threading::ThreadedDecoder;
 
-use crate::colours::{Coded, Differences};
+use crate::colours::Coded;
 use crate::container::{Sample, Track, boxed, number};
-use crate::film::{Shot, Unpack, Unpacked};
+use crate::film::{Unpack, Unpacked};
 
 /// How long a packed picture may be.
 const LONGEST: u32 = 1 << 28;
@@ -212,10 +212,7 @@ impl Unpack for H264 {
             while let Some(frame) = self.out.pop_front() {
                 self.place += 1;
                 if self.place == place + 1 {
-                    return Ok(Some(Shot::Whole(Box::new(Planes::of(
-                        frame,
-                        self.stream.coded,
-                    )?))));
+                    return Ok(Some(in_planes(frame, self.stream.coded)?.into()));
                 }
             }
             if !is_wanted(self.place) {
@@ -236,71 +233,14 @@ impl Unpack for H264 {
     }
 }
 
-/// A picture as a brightness for each texel, and two differences of colour for each two or four of them.
-pub(crate) struct Planes {
-    frame: Frame,
-    of: Differences,
-}
-
-impl Planes {
-    pub(crate) fn of(frame: Frame, coded: Coded) -> Result<Planes, String> {
-        let of = Differences::of(coded, frame.bit_depth, frame.height)?;
-        Ok(Planes { frame, of })
-    }
-
-    /// The numbers of a row of a plane that is so wide.
-    fn numbers(&self, plane: &[u8], y: usize, width: usize, out: &mut Vec<f32>) {
-        out.clear();
-        match self.frame.bytes_per_sample() {
-            1 => out.extend(plane[y * width..][..width].iter().map(|&x| f32::from(x))),
-            _ => {
-                let row = &plane[2 * y * width..][..2 * width];
-                let row = row.as_chunks::<2>().0;
-                out.extend(row.iter().map(|&x| f32::from(u16::from_le_bytes(x))));
-            }
-        }
-    }
-}
-
-impl Picture for Planes {
-    fn size(&self) -> [u32; 2] {
-        [self.frame.width, self.frame.height]
-    }
-
-    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
-        let frame = &self.frame;
-        let y = y as usize;
-        let mut brightness = Vec::new();
-        self.numbers(&frame.y, y, frame.width as usize, &mut brightness);
-        let [width, height] = [frame.chroma_width(), frame.chroma_height()].map(|x| x as usize);
-        // A row of differences stands between two rows of texels, and what lies between two of them is mixed.
-        let (near, far) = match frame.chroma_format {
-            ChromaFormat::Yuv420 if y.is_multiple_of(2) => (y / 2, (y / 2).saturating_sub(1)),
-            ChromaFormat::Yuv420 => (y / 2, y / 2 + 1),
-            _ => (y, y),
-        };
-        let [near, far] = [near, far].map(|row| row.min(height - 1));
-        let mut other = Vec::new();
-        let [blue, red] = [&frame.u, &frame.v].map(|plane| {
-            let mut row = Vec::new();
-            self.numbers(plane, near, width, &mut row);
-            self.numbers(plane, far, width, &mut other);
-            for (x, other) in row.iter_mut().zip(&other) {
-                *x = 0.75 * *x + 0.25 * other;
-            }
-            // The last one stands for the texels behind it.
-            row.extend_from_within(width - 1..);
-            row.extend_from_within(width - 1..);
-            row
-        });
-        // Each stands at every second texel, and what lies between two of them is their mean.
-        for (x, (texel, brightness)) in texels.iter_mut().zip(brightness).enumerate() {
-            let k = x / 2;
-            let [blue, red] = match x % 2 {
-                0 => [blue[k], red[k]],
-                _ => [&blue, &red].map(|row| 0.5 * (row[k] + row[k + 1])),
-            };
-            *texel = self.of.linear(brightness, blue, red);
-        }
-    }
+/// What a picture says, as a device can make its texels itself.
+pub(crate) fn in_planes(frame: Frame, coded: Coded) -> Result<Planes, String> {
+    let of = coded.differences(frame.bit_depth, frame.height)?;
+    let lie = Lie {
+        shares_rows: frame.chroma_format == ChromaFormat::Yuv420,
+        is_wide: frame.bytes_per_sample() > 1,
+    };
+    let size = [frame.width, frame.height];
+    let planes = Planes::new(size, lie, [frame.y, frame.u, frame.v], of);
+    Ok(planes.ok_or("a part of a picture is missing")?)
 }

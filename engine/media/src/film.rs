@@ -8,9 +8,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use fugator::blocks::InBlocks;
 use fugator::media::{Lies, Opened, Opening, Show};
-use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::medium::{AsItCame, Inside, Medium, Onto, Placed};
 
 use crate::container::{Container, Track};
 use crate::h264::{self, H264};
@@ -48,37 +47,19 @@ pub(crate) trait Unpack: Send {
     fn unpack(&mut self, place: usize, is_wanted: &dyn Fn(usize) -> bool) -> Unpacked;
 }
 
-pub(crate) type Unpacked = Result<Option<Shot>, String>;
+/// A picture as far as a film unpacks it: a device can do the rest itself.
+pub(crate) type Unpacked = Result<Option<AsItCame>, String>;
 
-/// A picture as far as a film unpacks it.
-pub(crate) enum Shot {
-    Whole(Box<dyn Picture + Send>),
-    /// A device can do the rest itself.
-    InBlocks(InBlocks),
-}
-
-impl Shot {
-    fn size(&self) -> [u32; 2] {
-        match self {
-            Shot::Whole(picture) => picture.size(),
-            Shot::InBlocks(blocks) => blocks.size(),
-        }
-    }
-
-    /// It on a raster, turned clockwise by so many quarters.
-    fn laid(self, quarters: u8, onto: Onto) -> Arc<Placed> {
-        let [width, height] = onto.size;
-        let lies = match quarters % 2 {
-            1 => [height, width],
-            _ => [width, height],
-        };
-        let onto = Onto { size: lies, ..onto };
-        let placed = match self {
-            Shot::Whole(picture) => Placed::of(&*picture, onto, threads()),
-            Shot::InBlocks(blocks) => Placed::in_blocks(blocks, onto, threads()),
-        };
-        Arc::new(placed.turned(quarters))
-    }
+/// It on a raster, turned clockwise by so many quarters.
+fn laid(picture: AsItCame, quarters: u8, onto: Onto) -> Arc<Placed> {
+    let [width, height] = onto.size;
+    let lies = match quarters % 2 {
+        1 => [height, width],
+        _ => [width, height],
+    };
+    let onto = Onto { size: lies, ..onto };
+    let placed = Placed::as_it_came(picture, onto, threads());
+    Arc::new(placed.turned(quarters))
 }
 
 /// How the pictures of a file are packed.
@@ -302,8 +283,8 @@ impl Films {
         let how = How::of(track, order)?;
         let mut unpacks = how.begins(file, threads());
         let mut unpack = |place: usize| {
-            let shot = unpacks.unpack(plan.in_the_file(place), &|_| true)?;
-            shot.ok_or_else(|| "it shows no picture".to_string())
+            let picture = unpacks.unpack(plan.in_the_file(place), &|_| true)?;
+            picture.ok_or_else(|| "it shows no picture".to_string())
         };
         let first = unpack(0)?;
         let mut size = first.size();
@@ -314,8 +295,8 @@ impl Films {
             size: of.size.unwrap_or(size),
             fit: of.fit,
         };
-        let ready = |place: usize, shot: Shot| {
-            let placed = shot.laid(quarters, onto);
+        let ready = |place: usize, picture: AsItCame| {
+            let placed = laid(picture, quarters, onto);
             // Who reads it is not known yet.
             placed.unpacks();
             Ready {
@@ -325,9 +306,9 @@ impl Films {
             }
         };
         let first = ready(0, first);
-        let blocks = first.placed.packed().map(|packed| &packed.blocks);
+        let came = first.placed.packed().map(|packed| &packed.picture);
         let mut state = State {
-            beside: blocks.map_or(0, InBlocks::bytes),
+            beside: came.map_or(0, AsItCame::bytes),
             ready: vec![first],
             ..State::default()
         };
@@ -511,8 +492,8 @@ impl Shared {
                     state.is_read_here().then(|| ready.collect())
                 };
                 let placed = guarded(|| {
-                    let shot = unpacks.unpack(self.plan.in_the_file(place), &is_wanted)?;
-                    let placed = shot.map(|shot| shot.laid(self.quarters, onto));
+                    let picture = unpacks.unpack(self.plan.in_the_file(place), &is_wanted)?;
+                    let placed = picture.map(|picture| laid(picture, self.quarters, onto));
                     if let Some(before) = before {
                         // Those before it are, too, but where no one has read the film for long.
                         let all = before.iter().chain(&placed);
@@ -817,7 +798,7 @@ impl Drop for Film {
 mod tests {
     use std::cell::Cell;
 
-    use fugator::blocks::{Kind, Texture};
+    use fugator::blocks::{InBlocks, Kind, Texture};
     use fugator::medium::Fit;
 
     use super::*;
@@ -875,10 +856,10 @@ mod tests {
     }
 
     /// What each of them says.
-    fn black() -> Shot {
+    fn black() -> AsItCame {
         let block = Texture::of(Kind::Colours, &[0; 8]);
         let blocks = InBlocks::new([4, 2], vec![block], vec![0.0; 256].into());
-        Shot::InBlocks(blocks.expect("no block is missing"))
+        blocks.expect("no block is missing").into()
     }
 
     impl Slow {
@@ -1149,7 +1130,7 @@ mod tests {
     #[test]
     fn a_picture_that_is_turned_does_not_stay_in_blocks() {
         for quarters in 0..4 {
-            let placed = black().laid(quarters, ONTO);
+            let placed = laid(black(), quarters, ONTO);
             assert_eq!(placed.packed().is_some(), quarters == 0);
         }
     }

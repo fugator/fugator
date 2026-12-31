@@ -44,8 +44,9 @@ src/bound.rs        which buffers a pass had in the ticks before, and what it is
 src/brought.rs      rasters that lie otherwise than a shader reads them, made so
 src/came.rs         a picture of a file or a camera on its way to a device
 src/beside.rs       a few threads that do something for the tick while that goes on, such as writing such pictures
-src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
-src/blocks.wgsl     the shader that unpacks these
+src/unpacked.rs     the same for one that a film holds in its own way: with unpacked.wgsl it lies on its raster
+src/blocks.rs       those in blocks, as in HAP: blocks.wgsl finds a texel
+src/planes.rs       those as a brightness and two differences, as in H.264: planes.wgsl finds a texel
 src/lanes.rs        values of one type, one for each lane
 src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
@@ -219,10 +220,15 @@ pictures of 640 x 360 took 35 and takes 26. No card was measured.
 A picture of a film in HAP goes up in the blocks of four by four texels in which it stands in its file, all four channels at
 once: 1 to 3 MB for one of 1920 × 1080 texels. A shader finds in them the bits that the CPU would find, and lays them on the
 raster in the same steps. It takes no compressed texture for that, as each card has its own way to round between the colours
-of a block. On the card it takes 8 bytes for each texel of the raster, also where the program reads only one of its channels. The
-CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of the raster shows
-more than 4096 of the picture, where more than two textures make a picture, and where the blocks or the four channels find no
-room in one buffer.
+of a block. On the card it takes 8 bytes for each texel of the raster, also where the program reads only one of its channels.
+The CPU still does it where it reads the texels itself, where the film is turned by its file, where a texel of the raster
+shows more than 4096 of the picture (that before the tick needs it), where more than two textures make a picture, and where
+the blocks or the four channels find no room in one buffer.
+
+A picture of a film in H.264 goes up as the brightness of each texel and the two differences of colour that two or four
+texels share, 3 MB for one of 1920 × 1080 texels in place of 17. A shader mixes the differences and makes the colours in the
+same steps as the CPU (`Planes` in `../src/planes.rs`), and finds the same bits. The curve that makes linear numbers of them,
+256 KB, lies on the card once for all films. The CPU does it where it does so for HAP.
 
 So long takes a tick with a drawing onto a `generate`, measured on 28 December 2026 on four processors, on the CPU alone and
 with the driver of Mesa in software, whose GPU is the same processors; bringing the picture back is part of it:

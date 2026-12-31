@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use fugator::planes::{CURVE, Differences};
 use moxcms::{
     CicpColorPrimaries, CicpProfile, ColorProfile, DataColorSpace, Layout, MatrixCoefficients,
     ToneReprCurve, TransferCharacteristics, TransformF32Executor, TransformOptions,
@@ -9,7 +10,7 @@ use moxcms::{
 
 /// How many numbers a channel of 8 and of 16 bits has.
 pub(crate) const EIGHT: usize = 1 << 8;
-pub(crate) const SIXTEEN: usize = 1 << 16;
+pub(crate) const SIXTEEN: usize = CURVE;
 
 /// The linear number for each number of a channel.
 type Curve = Arc<[f32]>;
@@ -120,26 +121,14 @@ pub(crate) struct Coded {
     pub(crate) is_full: bool,
 }
 
-/// How a brightness and two differences of colour become a linear colour.
-pub(crate) struct Differences {
-    /// What is taken off each number, and what the rest is multiplied with: for the brightness, and for a difference.
-    brightness: [f32; 2],
-    difference: [f32; 2],
-    /// What the second difference gives to red, both to green, and the first one to blue.
-    parts: [f32; 4],
-    /// From the colours of the film into those of sRGB, where they are others.
-    matrix: Option<[[f32; 3]; 3]>,
-    curve: Curve,
-}
-
-impl Differences {
-    /// For numbers of so many bits, in pictures of this height.
-    pub(crate) fn of(coded: Coded, bits: u8, height: u32) -> Result<Differences, String> {
-        if matches!(coded.transfer, 16 | 18) {
+impl Coded {
+    /// How its brightnesses and differences become linear colours: numbers of so many bits, in pictures of this height.
+    pub(crate) fn differences(self, bits: u8, height: u32) -> Result<Differences, String> {
+        if matches!(self.transfer, 16 | 18) {
             return Err("its colours are brighter than white (HDR), which is not read".to_string());
         }
         // How much of the brightness is red, and how much of it is blue.
-        let [red, blue] = match coded.matrix {
+        let [red, blue] = match self.matrix {
             1 => [0.2126, 0.0722],
             4 => [0.30, 0.11],
             5 | 6 => [0.299, 0.114],
@@ -154,7 +143,7 @@ impl Differences {
         let step = f32::from(1u16 << (bits - 8));
         let largest = f32::from(1u16 << bits.min(15)) - 1.0;
         let middle = 128.0 * step;
-        let (brightness, difference) = match coded.is_full {
+        let (brightness, difference) = match self.is_full {
             true => ([0.0, 1.0 / largest], [middle, 1.0 / largest]),
             false => {
                 let brightness = [16.0 * step, 1.0 / (219.0 * step)];
@@ -170,32 +159,10 @@ impl Differences {
                 -2.0 * red * (1.0 - red) / green,
                 2.0 * (1.0 - blue),
             ],
-            matrix: primaries(coded.primaries),
+            matrix: primaries(self.primaries),
             curve: srgb(SIXTEEN),
         })
     }
-
-    /// The linear colour of a brightness and two differences, which are numbers of the file.
-    #[inline]
-    pub(crate) fn linear(&self, brightness: f32, blue: f32, red: f32) -> [f32; 4] {
-        let y = (brightness - self.brightness[0]) * self.brightness[1];
-        let [b, r] = [blue, red].map(|x| (x - self.difference[0]) * self.difference[1]);
-        let [of_red, first, second, of_blue] = self.parts;
-        let colour = [y + of_red * r, y + first * b + second * r, y + of_blue * b];
-        let [red, green, blue] = colour.map(|x| through(&self.curve, x));
-        let [red, green, blue] = match &self.matrix {
-            None => [red, green, blue],
-            Some(rows) => rows.map(|[r, g, b]| within(r * red + g * green + b * blue)),
-        };
-        [red, green, blue, 1.0]
-    }
-}
-
-/// A number from 0 to 1 through a curve of 16 bits.
-#[inline]
-fn through(curve: &Curve, x: f32) -> f32 {
-    // What is no number does not come here, and what lies outside becomes the nearest one.
-    curve[(x * (SIXTEEN - 1) as f32 + 0.5).clamp(0.0, (SIXTEEN - 1) as f32) as usize]
 }
 
 /// The way from colours with these primaries to those of sRGB; none where they are the same or the film names none.
@@ -294,7 +261,7 @@ mod tests {
             matrix: 1,
             is_full: false,
         };
-        let of = Differences::of(coded, 8, 1080).unwrap();
+        let of = coded.differences(8, 1080).unwrap();
         let near = |a: [f32; 4], b: [f32; 3]| {
             assert!(
                 a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01),
@@ -305,7 +272,7 @@ mod tests {
         near(of.linear(235.0, 128.0, 128.0), [1.0; 3]);
         // The full red of BT.709 in 8 bits, and its full blue in 10.
         near(of.linear(63.0, 102.0, 240.0), [1.0, 0.0, 0.0]);
-        let of = Differences::of(coded, 10, 1080).unwrap();
+        let of = coded.differences(10, 1080).unwrap();
         near(of.linear(127.0, 960.0, 471.0), [0.0, 0.0, 1.0]);
         // A small film that says nothing has the numbers of BT.601.
         let silent = Coded {
@@ -314,24 +281,21 @@ mod tests {
             matrix: 2,
             is_full: false,
         };
-        let of = Differences::of(silent, 8, 576).unwrap();
+        let of = silent.differences(8, 576).unwrap();
         near(of.linear(81.0, 90.0, 240.0), [1.0, 0.0, 0.0]);
         // The white of other primaries stays white.
         let wide = Coded {
             primaries: 9,
             ..coded
         };
-        let of = Differences::of(wide, 8, 1080).unwrap();
+        let of = wide.differences(8, 1080).unwrap();
         near(of.linear(235.0, 128.0, 128.0), [1.0; 3]);
         assert!(
-            Differences::of(
-                Coded {
-                    transfer: 16,
-                    ..coded
-                },
-                10,
-                1080
-            )
+            Coded {
+                transfer: 16,
+                ..coded
+            }
+            .differences(10, 1080)
             .is_err()
         );
     }

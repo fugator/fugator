@@ -7,12 +7,13 @@ mod device;
 mod gpus;
 
 use std::ops::ControlFlow;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use device::StepByStep;
 use fugator::blocks::{InBlocks, Kind, Texture};
 use fugator::kernel::Device;
-use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::medium::{AsItCame, Inside, Medium, Onto, Picture, Placed};
+use fugator::planes::{CURVE, Differences, Lie, Planes};
 use fugator::play::{Host, Incoming, play};
 use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run, run_on};
 use fugator_gpu::Compared;
@@ -645,27 +646,35 @@ fn a_gpu_draws_onto_what_came() {
     }
 }
 
-/// Pictures in blocks in which everything stands by chance, and what became of them.
+/// What a film holds of its pictures.
+#[derive(Clone, Copy, Debug)]
+enum Holds {
+    Blocks(&'static [Kind]),
+    /// A brightness and two differences, whose colours go through a matrix or not.
+    Planes(Lie, bool),
+}
+
+/// Pictures as they come out of a film, in which everything stands by chance, and what became of them.
 #[derive(Debug)]
-struct Blocks {
+struct Came {
     size: [u32; 2],
-    kinds: &'static [Kind],
+    holds: Holds,
     placed: Mutex<Vec<Arc<Placed>>>,
 }
 
-impl Blocks {
-    fn film(size: [u32; 2], kinds: &'static [Kind]) -> (Arc<Blocks>, Option<Medium>) {
-        let blocks = Arc::new(Blocks {
+impl Came {
+    fn film(size: [u32; 2], holds: Holds) -> (Arc<Came>, Option<Medium>) {
+        let came = Arc::new(Came {
             size,
-            kinds,
+            holds,
             placed: Mutex::default(),
         });
-        let film = Medium::film(size, [60, 1], 100, Arc::clone(&blocks) as Arc<dyn Inside>);
+        let film = Medium::film(size, [60, 1], 100, Arc::clone(&came) as Arc<dyn Inside>);
         assert!(film.is_some());
-        (blocks, film)
+        (came, film)
     }
 
-    fn picture(&self, number: usize) -> InBlocks {
+    fn picture(&self, number: usize) -> AsItCame {
         let mut state = 88_172_645_463_325_252 + number as u64;
         let mut chance = || {
             state ^= state << 13;
@@ -673,28 +682,79 @@ impl Blocks {
             state ^= state << 17;
             (state >> 16) as i32
         };
-        let blocks: u32 = self.size.iter().map(|side| side.div_ceil(4)).product();
-        let texture = |&kind: &Kind| {
-            let words = blocks as usize * kind.words();
-            let words = (0..words).map(|_| chance()).collect();
-            Texture { kind, words }
-        };
-        let textures = self.kinds.iter().map(texture).collect();
-        let curve = (0..256).map(|k| (k as f32 / 255.0).powf(2.2)).collect();
-        InBlocks::new(self.size, textures, curve).expect("no block is missing")
+        match self.holds {
+            Holds::Blocks(kinds) => {
+                let blocks: u32 = self.size.iter().map(|side| side.div_ceil(4)).product();
+                let texture = |&kind: &Kind| {
+                    let words = blocks as usize * kind.words();
+                    let words = (0..words).map(|_| chance()).collect();
+                    Texture { kind, words }
+                };
+                let textures = kinds.iter().map(texture).collect();
+                let curve = (0..256).map(|k| (k as f32 / 255.0).powf(2.2)).collect();
+                let blocks = InBlocks::new(self.size, textures, curve);
+                blocks.expect("no block is missing").into()
+            }
+            Holds::Planes(lie, has_matrix) => {
+                let [width, height] = self.size.map(|side| side as usize);
+                let rows = if lie.shares_rows { height / 2 } else { height };
+                let of_differences = width / 2 * rows;
+                let planes = [width * height, of_differences, of_differences];
+                let planes = planes.map(|count| {
+                    let numbers = (0..count).map(|_| chance());
+                    match lie.is_wide {
+                        true => numbers
+                            .flat_map(|x| (x.cast_unsigned() as u16 & 0x3ff).to_le_bytes())
+                            .collect(),
+                        false => numbers.map(|x| x as u8).collect(),
+                    }
+                });
+                let step = if lie.is_wide { 4.0 } else { 1.0 };
+                let matrix = [
+                    [1.6605, -0.5876, -0.0728],
+                    [-0.1246, 1.1329, -0.0083],
+                    [-0.0182, -0.1006, 1.1187],
+                ];
+                let of = Differences {
+                    brightness: [16.0 * step, 1.0 / (219.0 * step)],
+                    difference: [128.0 * step, 1.0 / (224.0 * step)],
+                    parts: [1.5748, -0.187_324, -0.468_124, 1.8556],
+                    curve: Arc::clone(&CURVE_OF_FILMS),
+                    matrix: has_matrix.then_some(matrix),
+                };
+                let planes = Planes::new(self.size, lie, planes, of);
+                planes.expect("no number is missing").into()
+            }
+        }
     }
 }
 
-impl Inside for Blocks {
+static CURVE_OF_FILMS: LazyLock<Arc<[f32]>> = LazyLock::new(|| {
+    let numbers = (0..CURVE).map(|k| (k as f32 / (CURVE - 1) as f32).powf(2.2));
+    numbers.collect()
+});
+
+impl Inside for Came {
     fn stands(&self, number: usize, _: Onto, _: u64) -> Option<usize> {
         Some(number)
     }
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
-        let placed = Arc::new(Placed::in_blocks(self.picture(number), onto, 1));
+        let placed = Arc::new(Placed::as_it_came(self.picture(number), onto, 1));
         self.placed.lock().unwrap().push(Arc::clone(&placed));
         Some(placed)
     }
+}
+
+/// Every way in which a film of H.264 holds them.
+fn planes() -> impl Iterator<Item = Holds> + Clone {
+    (0..8).map(|k| {
+        let lie = Lie {
+            shares_rows: k & 1 == 0,
+            is_wide: k & 2 != 0,
+        };
+        Holds::Planes(lie, k & 4 != 0)
+    })
 }
 
 const TEXTURES: &[&[Kind]] = &[
@@ -709,13 +769,23 @@ const TEXTURES: &[&[Kind]] = &[
 /// CPU finds, to the bit. Only the blocks go up, once for all channels, and the CPU unpacks none.
 #[test]
 fn a_gpu_unpacks_a_picture_in_blocks() {
+    unpacks(TEXTURES.iter().map(|kinds| Holds::Blocks(kinds)));
+}
+
+/// The same for one as a brightness and two differences of colour: the planes go up as they came.
+#[test]
+fn a_gpu_makes_the_colours_of_a_picture_in_planes() {
+    unpacks(planes());
+}
+
+fn unpacks(films: impl Iterator<Item = Holds> + Clone) {
     const FITS: [&str; 3] = [":contain", ":cover", ":stretch"];
     // As large as the raster, larger and smaller ones, and one that is far from it.
     let sizes = [SIZE, [600, 333], [61, 130], [3, 40]];
     for mut gpu in gpus() {
-        for (k, kinds) in TEXTURES.iter().enumerate() {
+        for (k, holds) in films.clone().enumerate() {
             for (n, size) in sizes.into_iter().enumerate() {
-                let (blocks, film) = Blocks::film(size, kinds);
+                let (came, film) = Came::film(size, holds);
                 let fit = FITS[(k + n) % 3];
                 let text = format!(
                     "(Video x :file \"a.mov\" :fit {fit})
@@ -724,24 +794,24 @@ fn a_gpu_unpacks_a_picture_in_blocks() {
                        (generate (rel 1.0) (fn [p] (+ (texel c p.px) (rgba 0.0 (texel r p.px) 0.0 0.0)))))"
                 );
                 let without = played(&text, film.clone(), None);
-                let are_read = |of: &Blocks| {
+                let are_read = |of: &Came| {
                     let placed = std::mem::take(&mut *of.placed.lock().unwrap());
                     assert!(!placed.is_empty(), "{text}");
                     placed.iter().filter(|placed| placed.is_read()).count()
                 };
-                assert!(are_read(&blocks) > 0, "{text}");
+                assert!(are_read(&came) > 0, "{text}");
                 let begun = gpu.travelled();
                 let with = played(&text, film, Some(&mut gpu));
                 let up = gpu.travelled().up - begun.up;
-                assert!(with == without, "{kinds:?} of {size:?}: {text}");
-                assert_eq!(are_read(&blocks), 0, "{text}");
-                let words: usize = blocks
-                    .picture(0)
-                    .textures()
-                    .iter()
-                    .map(|of| of.words.len())
-                    .sum();
-                let most = with.len() * (4 * words + 24_000);
+                assert!(with == without, "{holds:?} of {size:?}: {text}");
+                assert_eq!(are_read(&came), 0, "{text}");
+                // Each part of it in whole words, and once the curve that all planes have.
+                let bytes = came.picture(0).bytes() + 12;
+                let curve = match holds {
+                    Holds::Blocks(_) => 0,
+                    Holds::Planes(..) => 4 * CURVE,
+                };
+                let most = with.len() * (bytes + 24_000) + curve;
                 assert!(up <= most as u64, "{up} bytes go up: {text}");
             }
         }
@@ -751,9 +821,19 @@ fn a_gpu_unpacks_a_picture_in_blocks() {
 /// LINE-17, LINE-19: so it does where a track lays two of them over each other, one of which fades.
 #[test]
 fn a_gpu_lays_pictures_in_blocks_over_each_other() {
+    lays_over_each_other(TEXTURES.iter().map(|kinds| Holds::Blocks(kinds)));
+}
+
+/// The same for those in planes.
+#[test]
+fn a_gpu_lays_pictures_in_planes_over_each_other() {
+    lays_over_each_other(planes().step_by(3));
+}
+
+fn lays_over_each_other(films: impl Iterator<Item = Holds> + Clone) {
     for mut gpu in gpus() {
-        for kinds in TEXTURES {
-            let [(below, x), (above, y)] = [SIZE, [61, 130]].map(|size| Blocks::film(size, kinds));
+        for holds in films.clone() {
+            let [(below, x), (above, y)] = [SIZE, [61, 130]].map(|size| Came::film(size, holds));
             let text = "(Video x :file \"a.mov\")\n(Video y :file \"b.mov\" :fit :cover)\n\
                 (Timeline t (Track v (Clip x 0) (Clip y 0.03 :fade-in 0.06)))\n\
                 (let [c (texture t.v (playhead t))] (generate (rel 1.0) (fn [p] (texel c p.px))))";
@@ -771,9 +851,9 @@ fn a_gpu_lays_pictures_in_blocks_over_each_other() {
             assert!(are_read() > 0);
             assert!(
                 played_on(SIZE, text, films, Some(&mut gpu)) == without,
-                "{kinds:?}"
+                "{holds:?}"
             );
-            assert_eq!(are_read(), 0, "{kinds:?}");
+            assert_eq!(are_read(), 0, "{holds:?}");
         }
     }
 }
@@ -792,15 +872,25 @@ fn the_cpu_unpacks_a_picture_in_blocks_where_it_has_to() {
         (SIZE, SIZE, TEXTURES[3], BOTH),
         (SIZE, SIZE, TEXTURES[1], "c"),
     ];
+    let in_blocks =
+        films.map(|(raster, size, kinds, body)| (raster, size, Holds::Blocks(kinds), body));
+    let in_planes = planes().flat_map(|holds| {
+        [
+            ([3, 2], [400, 300], holds, READS),
+            (SIZE, [400, 300], holds, BOTH),
+            (SIZE, SIZE, holds, "c"),
+        ]
+    });
+    let films: Vec<_> = in_blocks.into_iter().chain(in_planes).collect();
     for mut gpu in gpus() {
-        for (raster, size, kinds, body) in films {
-            let (blocks, film) = Blocks::film(size, kinds);
+        for &(raster, size, holds, body) in &films {
+            let (came, film) = Came::film(size, holds);
             let text = format!("(Video x :file \"a.mov\")\n(let [c (texture x)] {body})");
             let without = played_on(raster, &text, film.clone(), None);
-            blocks.placed.lock().unwrap().clear();
+            came.placed.lock().unwrap().clear();
             let with = played_on(raster, &text, film.clone(), Some(&mut gpu));
             assert!(with == without, "{text}");
-            let placed = std::mem::take(&mut *blocks.placed.lock().unwrap());
+            let placed = std::mem::take(&mut *came.placed.lock().unwrap());
             assert!(placed.iter().all(|placed| placed.is_read()), "{text}");
             let slowly = played_on(raster, &text, film, Some(&mut StepByStep::default()));
             assert!(slowly == without, "{text}");
