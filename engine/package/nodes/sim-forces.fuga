@@ -1,0 +1,28 @@
+; Kräfte für alles, was sich bewegt: anziehen, ausweichen, kreisen, wirbeln. Man addiert sie mit +, und auch ganze Raster aus Orten nehmen sie.
+(module sim.forces :private [potential])
+
+; Kraft: zum Ort target hin, mit der Stärke k; näher als soft wird sie nicht stärker
+(defop attract [(pos Vec3) (target Vec3) (k Float) :soft (soft Float :default 0.1)] -> Vec3 :pure
+  (let [d (- target pos) r (max soft (length d))] (* (/ k (* r (* r r))) d)))
+
+; Kraft: von at weg, in der Entfernung reach null
+(defop dodge [(pos Vec3) (at Vec3) (reach Float)] -> Vec3 :pure
+  (let [d (- pos at) l (length d)]
+    (if (>= l reach) (vec3 0.0 0.0 0.0) (* (/ (* 30.0 (- reach l)) (max l 0.0001)) d))))
+
+; Kraft: im Kreis um die Achse durch target, von vorn gesehen
+(defop spin [(pos Vec3) (target Vec3) (k Float) :soft (soft Float :default 0.1)] -> Vec3 :pure
+  (let [d (- pos target) r (max soft (length d))] (* (/ k r) (vec3 (- d.y) d.x 0.0))))
+
+; Drei Rauschen, aus denen curl die Strömung ableitet
+(defop potential [(q Vec3)] -> Vec3 :pure (vec3 (noise3 q :seed 1) (noise3 q :seed 2) (noise3 q :seed 3)))
+
+; Strömung aus Rauschen, die nirgends zusammenläuft: size sagt, wie groß die Wirbel sind, time lässt sie wandern
+(defop curl [(pos Vec3) :size (size Float :default 1.0) :time (time Float :default 0.0)] -> Vec3 :pure
+  (let [q  (+ (/ pos size) (vec3 0.0 0.0 time))
+        x+ (potential (+ q (vec3 0.05 0.0 0.0))) x- (potential (- q (vec3 0.05 0.0 0.0)))
+        y+ (potential (+ q (vec3 0.0 0.05 0.0))) y- (potential (- q (vec3 0.0 0.05 0.0)))
+        z+ (potential (+ q (vec3 0.0 0.0 0.05))) z- (potential (- q (vec3 0.0 0.0 0.05)))
+        dx (* 10.0 (- x+ x-)) dy (* 10.0 (- y+ y-)) dz (* 10.0 (- z+ z-))]
+    (vec3 (- dy.z dz.y) (- dz.x dx.z) (- dx.y dy.x))))
+

@@ -7,7 +7,7 @@ mod nodes;
 use std::path::PathBuf;
 
 use fugator::{Outcome, Program, Recording, Size, Value, run};
-use nodes::{TICKS, files, shows, stem};
+use nodes::{SIMULATION, TICKS, files, shows, stem};
 
 const SIZE: Size = Size::Of(16, 9);
 
@@ -45,7 +45,14 @@ fn each_file_says_what_it_is_for() {
             assert!(above.starts_with("; "), "{name}: {operator} says nothing");
         }
         for line in text.lines().filter(|of| of.starts_with('(')) {
-            let is_free = ["(module ", "(use ", "(defop ", "(defrecord ", "(defenum "];
+            let is_free = [
+                "(module ",
+                "(use ",
+                "(defop ",
+                "(defrecord ",
+                "(defenum ",
+                "(derive ",
+            ];
             assert!(
                 is_free.iter().any(|of| line.starts_with(of)),
                 "{name}: {line}"
@@ -54,12 +61,22 @@ fn each_file_says_what_it_is_for() {
     }
 }
 
-/// Each file has a show of its name that calls every one of its nodes.
+/// Each file has a show of its name that calls every one of its nodes. What a simulation is built from may also be called in
+/// another show or file, as a part of what that shows.
 #[test]
 fn each_node_is_shown() {
     let shows = files("beispiele-nodes");
     let names = |files: &[PathBuf]| files.iter().map(|of| stem(of)).collect::<Vec<_>>();
     assert_eq!(names(&files("nodes")), names(&shows));
+    let without_comments = |file: &PathBuf| {
+        let text = std::fs::read_to_string(file).unwrap();
+        let code = text.lines().map(|of| of.split(';').next().unwrap());
+        code.collect::<Vec<_>>().join("\n")
+    };
+    let all: String = (files("nodes").iter())
+        .chain(&shows)
+        .map(without_comments)
+        .collect();
     for file in files("nodes") {
         let of = |folder: &str| {
             let path = file.parent().unwrap().with_file_name(folder);
@@ -68,8 +85,11 @@ fn each_node_is_shown() {
         let show = of("beispiele-nodes");
         assert!(show.starts_with("; "), "{} says nothing", stem(&file));
         for (operator, _) in operators(&of("nodes")) {
+            let calls = [format!("({operator} "), format!("({operator})")];
             assert!(
-                show.contains(&format!("({operator} ")),
+                calls.iter().any(|of| {
+                    show.contains(of) || (stem(&file).starts_with(SIMULATION) && all.contains(of))
+                }),
                 "{} shows no {operator}",
                 stem(&file)
             );
@@ -77,10 +97,12 @@ fn each_node_is_shown() {
     }
 }
 
-/// Every show gives a picture in each tick, wherever one of its Controls stands, and the same bits twice.
+/// Every show gives a picture in each tick, wherever one of its Controls stands, and the same bits twice. A build for tests
+/// needs minutes for the simulations: `gpu/tests/nodes.rs` computes them on the CPU as well.
 #[test]
 fn each_show_gives_pictures() {
-    for (name, text) in shows() {
+    let are_quick = shows().into_iter();
+    for (name, text) in are_quick.filter(|(name, _)| !name.starts_with(SIMULATION)) {
         let program = Program {
             text: &text,
             size: SIZE,
