@@ -278,6 +278,31 @@ impl Frame {
         !self.stateless && self.deep == 0
     }
 
+    /// Whether it computes on the GPU, as for each texel (GPU-01).
+    pub(super) fn computes_on_the_gpu(&self) -> bool {
+        self.on_the_gpu
+    }
+
+    /// The nodes of its code.
+    pub(super) fn nodes(&self) -> Range<usize> {
+        self.base..self.base + self.columns.len()
+    }
+
+    /// Each node of its code that has a value in some lane, or none and why.
+    pub(super) fn all_computed(
+        &self,
+    ) -> impl Iterator<Item = (usize, Option<&Rc<Column>>, Option<&Lacks>)> {
+        let columns = self.columns.iter().enumerate();
+        columns.filter_map(|(k, column)| {
+            let node = self.base + k;
+            let lacks = match self.lacks.0.is_empty() {
+                true => None,
+                false => self.lacks.get(node),
+            };
+            (column.is_some() || lacks.is_some()).then_some((node, column.as_ref(), lacks))
+        })
+    }
+
     pub(super) fn made_for(&self) -> usize {
         self.made_for
     }
@@ -482,6 +507,18 @@ impl Frames {
     /// Whether this tick has made the instance.
     pub(super) fn has(&self, instance: usize) -> bool {
         self.place(instance).is_some()
+    }
+
+    /// All that this tick has made and somebody may still read.
+    pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Frame)> {
+        let numbers = self.places.iter().zip([0, STATELESS]);
+        let numbers = numbers.flat_map(|(of, first)| {
+            of.iter()
+                .enumerate()
+                .map(move |(k, &place)| (first + k, place))
+        });
+        let made = numbers.filter(|&(_, place)| place != NOWHERE);
+        made.map(|(instance, place)| (instance, &self.all[place]))
     }
 
     pub(super) fn get_mut(&mut self, instance: &usize) -> Option<&mut Frame> {
@@ -783,6 +820,7 @@ impl<'t> Walk<'t, '_, '_> {
         inside.extend(self.applied.remove(&at).into_iter().flat_map(callees));
         let mut elements = 0;
         while let Some(instance) = inside.pop() {
+            self.looks_at(instance);
             if let Some(frame) = self.frames.get_mut(&instance) {
                 self.places -= weight(frame.columns.len(), frame.lanes);
                 elements += frame.elements;
@@ -927,6 +965,7 @@ impl<'t> Walk<'t, '_, '_> {
             ..Frame::top()
         };
         self.frames.insert(callee, frame, nodes);
+        self.is_made_for(callee, base, at);
         Ok(callee)
     }
 

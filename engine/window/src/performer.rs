@@ -111,6 +111,8 @@ pub struct Performer {
     /// How far the window that has this looked at the output that it shows.
     seen: Cell<u64>,
     begins_anew: Arc<AtomicBool>,
+    /// Whether one sees what the expressions of the program give.
+    is_watched: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -240,6 +242,7 @@ impl Performer {
             at: Mutex::default(),
         });
         let begins_anew = Arc::new(AtomicBool::new(false));
+        let is_watched = Arc::new(AtomicBool::new(false));
         let is_over = Arc::new(AtomicBool::new(false));
         watched.tells(changes.clone(), call.confirm);
         let keyboard = Keyboard::default();
@@ -256,6 +259,7 @@ impl Performer {
             latest: Arc::clone(&latest),
             walls: Arc::clone(&walls),
             begins_anew: Arc::clone(&begins_anew),
+            is_watched: Arc::clone(&is_watched),
             is_over: Arc::clone(&is_over),
             wake: Arc::new(wake),
             versions: Cell::new(0),
@@ -271,9 +275,15 @@ impl Performer {
             walls,
             seen: Cell::new(0),
             begins_anew,
+            is_watched,
             is_over,
             thread: Some(thread),
         })
+    }
+
+    /// Whether one sees what the expressions of the program give: only then the engine says it.
+    pub fn is_watched(&self, is_watched: bool) {
+        self.is_watched.store(is_watched, Ordering::Relaxed);
     }
 
     /// Lets a line come in, such as `speed 1.5`.
@@ -376,6 +386,8 @@ struct Stage {
     latest: Arc<Mutex<Option<Latest>>>,
     walls: Arc<Walls>,
     begins_anew: Arc<AtomicBool>,
+    /// Whether one sees what the expressions of the program give.
+    is_watched: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// How many versions of a program have performed.
@@ -518,6 +530,7 @@ impl Stage {
             keep: Some(&mut keep),
             gives: Some(&mut gives),
             look: Some(&mut look),
+            values: Some(&self.is_watched),
         };
         perform_and_look(project, &performance, device, in_short, watches, &mut hear)
     }
