@@ -6,7 +6,7 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in sixteen parts, eight at a time, and
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in thirty-two parts, eight at a time, and
 keeps one issue of what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
 
 ## All faults in one engine
@@ -33,7 +33,8 @@ What has no such form is built alone, by cargo-mutants, as every fault was befor
 `const` that other files use, in a function that gives back another `impl Trait`, what the compiler refuses only
 because of the switch, and what ended the process of the hunt. Of the 27672 faults of 2026-12-27 these are about 500:
 316 without a form and, in the run of that day, 202 that ended the hunt or were on beside one that did. They take a
-good part of the time.
+good part of the time. The run builds only as many at once as the memory of the machine holds, and it ends where a
+compiler was killed: cargo-mutants would say that the fault cannot be built.
 
 With `--alone` the run builds every fault alone. It should say the same, less what a switch does otherwise: where the
 compiler sees by itself that the code with a fault panics, such as at a division by a `const` that is zero now, it
