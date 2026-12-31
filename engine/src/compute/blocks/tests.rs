@@ -3,10 +3,11 @@ use std::cell::RefCell;
 use fugator::kernel::Blocks;
 use fugator::{Recording, run_in_blocks};
 
-use super::registers::floor;
 use super::{How, MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
 use crate::column::Data;
+use crate::compute::alone;
+use crate::compute::small::floor;
 use crate::compute::trace::{Guesses, Traced};
 use crate::kernel::{Kernel, Outside};
 
@@ -19,7 +20,7 @@ mod long;
 #[path = "../../../tests/shared/rasters.rs"]
 mod rasters;
 
-/// Computes each kernel in both ways: step by step and in blocks.
+/// Computes each kernel step by step, in blocks and, where it has one texel, as a list for that alone.
 #[derive(Default)]
 struct Compared {
     computed: usize,
@@ -41,14 +42,14 @@ impl Compared {
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-        (threads, made): (usize, u64),
+        (way, made): (Way, u64),
     ) {
         let mut left = made;
-        let as_many = texels(kernel, sides, outside, how(threads), &mut left);
+        let as_many = way.gives(kernel, sides, outside, &mut left);
         assert!(as_many.is_ok() && left == 0, "{kernel:?}");
         if made > 0 {
             left = made - 1;
-            let fewer = texels(kernel, sides, outside, how(threads), &mut left);
+            let fewer = way.gives(kernel, sides, outside, &mut left);
             assert!(
                 matches!(fewer, Err(Refused::Never)) && left == 0,
                 "{kernel:?}"
@@ -73,6 +74,7 @@ fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize;
         rounds: 0,
         stands: true,
         samples: true,
+        ahead: true,
     };
     for text in programs {
         let recording = Recording::of_block(&text, ticks);
@@ -80,6 +82,28 @@ fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize;
     }
     let of = COMPARED.take().expect("it is there");
     [of.computed, of.needed]
+}
+
+#[derive(Clone, Copy)]
+enum Way {
+    /// On so many threads.
+    Blocks(usize),
+    Alone,
+}
+
+impl Way {
+    fn gives(
+        self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+        left: &mut u64,
+    ) -> Result<Vec<Data>, Refused> {
+        match self {
+            Way::Blocks(threads) => texels(kernel, sides, outside, how(threads), left),
+            Way::Alone => alone::one(kernel, outside, true, left),
+        }
+    }
 }
 
 /// So that every thread has work.
@@ -102,8 +126,8 @@ thread_local! {
     static COMPARED: RefCell<Option<Compared>> = const { RefCell::new(None) };
 }
 
-/// Computes this kernel in both ways, too, if the thread compares.
-pub(super) fn look(kernel: &Kernel, sides: &[u32], outside: Outside<'_>) {
+/// Computes this kernel in all ways, too, if the thread compares.
+pub(in crate::compute) fn look(kernel: &Kernel, sides: &[u32], outside: Outside<'_>) {
     // What is computed on the way there is not compared again.
     if let Some(mut compared) = COMPARED.take() {
         compared.compare(kernel, sides, outside);
@@ -136,11 +160,15 @@ impl Compared {
         // With loops a block that needs something keeps some others from being computed.
         let has_loops = !kernel.loops().is_empty();
         let mut says = Vec::new();
-        for threads in [1, 4] {
+        let mut ways = vec![Way::Blocks(1), Way::Blocks(4)];
+        if all == 1 && kernel.gives().1.is_empty() {
+            ways.push(Way::Alone);
+        }
+        for way in ways {
             let mut left = MOST_STEPS;
-            match texels(kernel, sides, outside, how(threads), &mut left) {
+            match way.gives(kernel, sides, outside, &mut left) {
                 Ok(given) => {
-                    self.with_too_few_steps(kernel, sides, outside, (threads, MOST_STEPS - left));
+                    self.with_too_few_steps(kernel, sides, outside, (way, MOST_STEPS - left));
                     assert!(is_there, "a texel needs what is not there: {kernel:?}");
                     let given: Vec<Texels> = given.iter().map(Data::as_texels).collect();
                     assert_eq!(bits(&given), bits(&traced.given.texels), "{kernel:?}");
@@ -183,7 +211,7 @@ fn blocks_round_a_colour_as_the_steps_do() {
 
 /// The same for the loops outside a GPU body: a kernel gives the value of each of them that it can compute.
 #[test]
-fn a_loop_is_a_kernel_of_one_value() {
+fn a_loop_is_a_kernel_for_each_lane() {
     for text in long::programs() {
         let [computed, needed] = compared([text.clone()].into_iter());
         assert!(computed + needed > 0, "{text}");

@@ -222,6 +222,8 @@ pub(crate) struct Typed {
     /// The aggregates that give numbers or vectors, but of which nobody knows which, for a hole leaves the type of their
     /// elements open.
     pub(crate) open_aggregates: HashSet<usize>,
+    /// The forms with patterns that have no branch for some case (MATCH-06, FADE-12).
+    pub(crate) uncovered: HashSet<usize>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
