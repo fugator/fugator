@@ -170,8 +170,9 @@ pub struct Placed {
     /// There from the begin on, or, of a picture that stays as it came, once someone needs them.
     channels: OnceLock<[Vec<u16>; 4]>,
     packed: Option<Packed>,
-    /// Whether someone has read them here.
+    /// Whether someone has read them here, and whether a device has made them of what came.
     is_read: AtomicBool,
+    is_up: AtomicBool,
 }
 
 /// A picture as it came, whose texels a device can make itself.
@@ -258,6 +259,7 @@ impl Placed {
             channels: OnceLock::from(channels),
             packed: None,
             is_read: AtomicBool::new(false),
+            is_up: AtomicBool::new(false),
         }
     }
 
@@ -281,6 +283,7 @@ impl Placed {
                 threads,
             }),
             is_read: AtomicBool::new(false),
+            is_up: AtomicBool::new(false),
         }
     }
 
@@ -302,6 +305,16 @@ impl Placed {
     /// Whether someone has read its texels here, and not on a device.
     pub fn is_read(&self) -> bool {
         self.is_read.load(Ordering::Relaxed)
+    }
+
+    /// Says that a device has made its texels itself.
+    pub fn has_gone_up(&self) {
+        self.is_up.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a device has made its texels itself.
+    pub fn is_up(&self) -> bool {
+        self.is_up.load(Ordering::Relaxed)
     }
 
     fn unpacked(&self) -> &[Vec<u16>; 4] {

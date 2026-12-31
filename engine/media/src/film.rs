@@ -16,6 +16,7 @@ use crate::h264::{self, H264};
 use crate::hap::{self, Hap};
 use crate::places::Places;
 use crate::plan::Plan;
+use crate::readers::Readers;
 use crate::sound::Sound;
 use crate::{Read, guarded, locked, threads};
 
@@ -24,9 +25,6 @@ use crate::{Read, guarded, locked, threads};
 const READY: usize = 1 << 28;
 const LEAST: usize = 3;
 const MOST: usize = 12;
-/// In how many ticks that show a film no one has to read its texels here until the film leaves them to the device that
-/// shows it: at its begin, and after someone has read some.
-const UNREAD: [usize; 2] = [4, 600];
 /// At how many places of one film pictures are made ready at once, each by a thread of its own: a program may show it now
 /// and as it was before. One that asks at more places in turn sees the last picture stand (FILE-06).
 const HEADS: usize = 4;
@@ -136,10 +134,8 @@ struct State {
     tick: u64,
     /// How many bytes a picture takes beside its texels, as it came.
     beside: usize,
-    /// Whether someone has read texels of the film here and not on a device, and in how many ticks that showed it no one
-    /// has done so since then.
-    was_read: bool,
-    unread: usize,
+    /// Who reads its texels, of which each tick that has shown it says something.
+    readers: Readers,
     is_over: bool,
     /// The heads whose threads have found nothing to do since the program asked last.
     #[cfg(test)]
@@ -157,20 +153,12 @@ impl State {
         ready.any(|of| of.place == place && of.onto == onto)
     }
 
-    /// A tick that has shown the film is over. No one says beforehand who reads its texels, but whoever does it here does so
-    /// again.
+    /// A tick that has shown the film is over.
     fn was_shown(&mut self) {
-        self.unread += 1;
         // One whose texels no device can make has them anyway. That says nothing of the others.
         let mut ready = self.ready.iter().map(|of| &of.placed);
-        if ready.any(|placed| placed.packed().is_some() && placed.is_read()) {
-            (self.was_read, self.unread) = (true, 0);
-        }
-    }
-
-    /// Whether its pictures are to be unpacked to their texels ahead of the program.
-    fn is_read_here(&self) -> bool {
-        self.unread < UNREAD[usize::from(self.was_read)]
+        let is_read = ready.any(|placed| placed.packed().is_some() && placed.is_read());
+        self.readers.have_seen(is_read);
     }
 
     /// How many pictures are to be ready behind each one that stands.
@@ -491,7 +479,7 @@ impl Shared {
                 let before: Option<Vec<Arc<Placed>>> = {
                     let state = locked(&self.state);
                     let ready = state.ready.iter().map(|of| Arc::clone(&of.placed));
-                    state.is_read_here().then(|| ready.collect())
+                    state.readers.are_here().then(|| ready.collect())
                 };
                 let placed = guarded(|| {
                     let picture = unpacks.unpack(self.plan.in_the_file(place), &is_wanted)?;
@@ -805,6 +793,7 @@ mod tests {
 
     use super::*;
     use crate::container::{Cut, Sample};
+    use crate::readers::UNREAD;
 
     const ONTO: Onto = Onto {
         size: [4, 2],
@@ -1127,8 +1116,10 @@ mod tests {
                 }],
                 ..State::default()
             };
-            state.was_shown();
-            assert_eq!(state.was_read, is_learned, "{side}");
+            for _ in 0..UNREAD[0] {
+                state.was_shown();
+            }
+            assert_eq!(state.readers.are_here(), is_learned, "{side}");
         }
     }
 

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fugator::media::{Camera, Sight};
-use fugator::medium::{Fit, Onto, Picture, Placed};
+use fugator::medium::{Fit, Onto, Placed};
 use fugator::named::Named;
 use nokhwa::utils::{
     ApiBackend, CameraFormat, CameraIndex, CameraInfo, FrameFormat, RequestedFormat,
@@ -20,6 +20,7 @@ use rust_h264::decoder::{ChromaFormat, Frame};
 use crate::colours::Coded;
 use crate::h264::in_planes;
 use crate::held::{Held, Problem};
+use crate::readers::Readers;
 use crate::{first, guarded, locked, still, threads};
 
 /// The ways in which a camera may deliver its pictures that are read, the one with the best pictures first.
@@ -61,10 +62,44 @@ struct Packed {
 struct Last {
     /// None once the program has taken it.
     picture: Option<Arc<Placed>>,
+    /// The one that the program has taken last.
+    shown: Option<Arc<Placed>>,
+    /// Who reads their texels, of which each one says something that anyone has shown.
+    readers: Readers,
     /// When a picture came that could be read.
     came: Instant,
     /// Why the last one could not be.
     broken: Option<String>,
+}
+
+impl Last {
+    fn new() -> Last {
+        Last {
+            picture: None,
+            shown: None,
+            readers: Readers::default(),
+            came: Instant::now(),
+            broken: None,
+        }
+    }
+
+    /// Whether the texels of the next one are to be made here, before someone needs them.
+    fn is_read_here(&self) -> bool {
+        let is_read = self.shown.as_ref().is_some_and(|shown| shown.is_read());
+        is_read || self.readers.are_here()
+    }
+
+    /// The newest one, if the program has not taken it yet.
+    fn taken(&mut self) -> Option<Arc<Placed>> {
+        let picture = self.picture.take()?;
+        let before = self.shown.replace(Arc::clone(&picture));
+        if let Some(before) = before
+            && (before.is_read() || before.is_up())
+        {
+            self.readers.have_seen(before.is_read());
+        }
+        Some(picture)
+    }
 }
 
 /// A camera that is open.
@@ -113,11 +148,7 @@ pub(crate) fn looks(of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
         let _: Result<(), _> = begun.recv_timeout(BEGINS);
     }
     drop(alone);
-    let last = Arc::new(Mutex::new(Last {
-        picture: None,
-        came: Instant::now(),
-        broken: None,
-    }));
+    let last = Arc::new(Mutex::new(Last::new()));
     let unpacks = Arc::clone(&last);
     std::thread::spawn(move || unpacked(&given, size, &unpacks));
     Ok(Box::new(Seeing {
@@ -135,7 +166,7 @@ impl Camera for Seeing {
     }
 
     fn sees(&mut self) -> Option<Arc<Placed>> {
-        locked(&self.last).picture.take()
+        locked(&self.last).taken()
     }
 
     fn problem(&mut self) -> Option<String> {
@@ -157,19 +188,23 @@ impl Drop for Seeing {
 }
 
 /// Lays the newest picture on the raster until none comes any more. One that is broken is left out, as many a camera begins
-/// with one.
+/// with one. Its texels are made here where someone reads them, so that no tick has to, and else a device makes them.
 fn unpacked(given: &Receiver<Packed>, size: [u32; 2], last: &Mutex<Last>) {
     while let Ok(packed) = given.recv() {
         let newest = given.try_iter().last().unwrap_or(packed);
-        let picture = guarded(|| newest.placed(size));
+        let is_read_here = locked(last).is_read_here();
+        let picture = guarded(|| {
+            let placed = newest.placed(size)?;
+            if is_read_here {
+                placed.unpacks();
+            }
+            Ok(placed)
+        });
         let mut last = locked(last);
         match picture {
             Ok(picture) => {
-                *last = Last {
-                    picture: Some(Arc::new(picture)),
-                    came: Instant::now(),
-                    broken: None,
-                }
+                last.picture = Some(Arc::new(picture));
+                (last.came, last.broken) = (Instant::now(), None);
             }
             Err(problem) => last.broken = Some(problem),
         }
@@ -327,10 +362,11 @@ impl Packed {
             size,
             fit: Fit::Cover,
         };
-        let placed = |picture: &dyn Picture| Placed::of(picture, onto, threads());
         Ok(match self.format {
-            FrameFormat::MJPEG => placed(&still::unpacked(&with_tables(&self.bytes))?),
-            _ => placed(&in_planes(self.planes()?, COLOURS)?),
+            FrameFormat::MJPEG => {
+                Placed::of(&still::unpacked(&with_tables(&self.bytes))?, onto, threads())
+            }
+            _ => Placed::as_it_came(in_planes(self.planes()?, COLOURS)?, onto, threads()),
         })
     }
 
@@ -414,6 +450,7 @@ mod tests {
     use nokhwa::utils::Resolution;
 
     use super::*;
+    use crate::readers::UNREAD;
 
     /// Red in the numbers of BT.601, with the room that a film leaves at both ends: its brightness and two differences.
     const RED: [u8; 3] = [81, 90, 240];
@@ -540,6 +577,43 @@ mod tests {
         let mut none = halves(FrameFormat::YUYV, 2, 0);
         none.size = [0, 0];
         assert!(none.placed([4, 2]).is_err());
+    }
+
+    /// The thread of a camera makes the texels of its pictures as long as someone reads them here, or no one shows them, and
+    /// else it leaves that to the device that shows them.
+    #[test]
+    fn a_camera_makes_texels_only_for_whoever_reads_them_here() {
+        let last = Arc::new(Mutex::new(Last::new()));
+        let (gives, given) = channel();
+        let unpacks = Arc::clone(&last);
+        std::thread::spawn(move || unpacked(&given, [4, 2], &unpacks));
+        // Another picture comes, and this happens to it. Whether its texels were there before?
+        let comes = |happens: fn(&Placed)| {
+            gives.send(halves(FrameFormat::YUYV, 2, 0)).unwrap();
+            let begun = Instant::now();
+            let placed = loop {
+                if let Some(placed) = locked(&last).taken() {
+                    break placed;
+                }
+                assert!(begun.elapsed() < Duration::from_secs(60));
+                std::thread::yield_now();
+            };
+            let was_there = placed.is_unpacked();
+            happens(&placed);
+            was_there
+        };
+        let (goes_up, is_read) = (Placed::has_gone_up, |placed: &Placed| {
+            placed.texel(0, 0);
+        });
+        // What no one shows says nothing.
+        assert!((0..3 * UNREAD[0]).all(|_| comes(|_| ())));
+        assert!((0..UNREAD[0]).all(|_| comes(goes_up)));
+        comes(goes_up);
+        assert!(!(0..20).any(|_| comes(goes_up)));
+        // The first one that is read here has to be made then, and those behind it are there.
+        assert!(!comes(is_read));
+        assert!((0..20).all(|_| comes(goes_up)));
+        assert!(comes(is_read) && comes(|_| ()));
     }
 
     /// Many a camera sends a JPEG without the tables with which it was packed, as they are always the same.

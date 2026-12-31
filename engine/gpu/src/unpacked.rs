@@ -135,6 +135,7 @@ fn made(card: &Arc<Card>, placed: &Arc<Placed>) -> Result<Arc<Words>, Error> {
         asks: false,
         stay: true,
     })?;
+    placed.has_gone_up();
     Ok(Arc::clone(&results.there()[0].result))
 }
 
