@@ -221,6 +221,10 @@ macro_rules! is_told_the_stage {
             self.stage.confirms()
         }
 
+        fn wants(&self) -> Option<usize> {
+            self.stage.wants()
+        }
+
         fn looks(&self) -> bool {
             self.stage.looks()
         }

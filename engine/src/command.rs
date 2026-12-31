@@ -1067,6 +1067,10 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.performance.confirm
     }
 
+    fn wants(&self) -> Option<usize> {
+        self.performance.ticks
+    }
+
     fn goes_on(&mut self, islands: &[String], at: Duration) {
         self.disk.show.goes_on(at);
         for island in islands {
@@ -1221,9 +1225,7 @@ impl Host for Stage<'_, '_, '_, '_> {
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
-        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
-        let is_over = |ticks| self.ticks >= ticks && begins_at(k) >= self.lies[1];
-        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
+        if self.failed.is_some() {
             return None;
         }
         if self.since.back().is_none_or(|last| last.1 < self.ticks) {
@@ -1416,14 +1418,6 @@ impl Host for Stage<'_, '_, '_, '_> {
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         if self.failed.is_some() {
-            return ControlFlow::Break(());
-        }
-        if self
-            .performance
-            .ticks
-            .is_some_and(|ticks| self.ticks >= ticks)
-        {
-            // On a quick display it comes with the same tick of `show` as the last one that was asked for.
             return ControlFlow::Break(());
         }
         self.ticks += 1;
