@@ -422,27 +422,72 @@ fn a_list_may_hold_a_picture_twice() {
     }
 }
 
-/// LINE-19, LINE-34: a fade of a `Timeline` the CPU computes, also out of a picture that is there for a GPU, and what
-/// reads the track gets the same.
+/// LINE-17, LINE-19, LINE-34: a GPU lays the pictures of a track over each other as the CPU does, each to the bit, and
+/// what reads the track gets the same. Of a picture that came for it nothing goes back.
 #[test]
-fn the_cpu_fades_what_came_for_a_gpu() {
-    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(Shows(|k| Box::new(Parts(k)))));
-    assert!(film.is_some());
+fn a_gpu_lays_clips_over_each_other() {
+    const CLIPS: &[&str] = &[
+        "(Clip x 0 :fade-in 0.1)",
+        "(Clip x 0) (Clip x 0.02 :fade-in 0.06)",
+        "(Clip x 0 :until 0.1 :fade-in 0.07 :fade-out 0.05) (Clip y 0.03 :fade-in 0.2) (Clip x 0.05 :from 1)",
+        "(Clip y 0) (Clip x 0.05)",
+    ];
+    let film = |shows| Medium::film(SIZE, [60, 1], 100, Arc::new(Shows(shows))).unwrap();
+    let parts: fn(usize) -> Box<dyn Picture> = |k| Box::new(Parts(k));
+    let every: fn(usize) -> Box<dyn Picture> = |k| Box::new(Every(k));
     for mut gpu in gpus() {
-        for clips in [
-            "(Clip x 0 :fade-in 0.1)",
-            "(Clip x 0) (Clip x 0.02 :fade-in 0.06)",
-        ] {
-            for body in ["c", "(generate (rel 1.0) (fn [p] (texel c.g p.px)))"] {
-                let text = format!(
-                    "(Video x :file \"a.mp4\")\n(Timeline t (Track v {clips}))\n\
-                     (let [c (texture t.v (seconds 0.05))] {body})"
-                );
-                let without = played(&text, film.clone(), None);
-                let with = played(&text, film.clone(), Some(&mut gpu));
-                assert!(with == without, "{text}");
+        for clips in CLIPS {
+            for (body, comes_back) in [
+                ("c", true),
+                ("(generate (rel 1.0) (fn [p] (texel c.g p.px)))", true),
+                (
+                    "(generate (rel 1.0) (fn [p] (+ (texel (texture t.v (seconds 0.05)) p.px) (texel c p.px))))",
+                    true,
+                ),
+                (
+                    "(generate (pixels 4 4) (fn [p] (texel c.g (* 60 p.px))))",
+                    false,
+                ),
+            ] {
+                for shows in [parts, every] {
+                    let text = format!(
+                        "(Video x :file \"a.mp4\")\n(Video y :file \"b.mp4\")\n(Timeline t (Track v {clips}))\n\
+                         (let [c (texture t.v (playhead t))] {body})"
+                    );
+                    let films = [film(shows), film(parts)];
+                    let without = played_on(SIZE, &text, films.clone(), None);
+                    let begun = gpu.travelled();
+                    let with = played_on(SIZE, &text, films, Some(&mut gpu));
+                    assert!(with == without, "{text}");
+                    let down = gpu.travelled().down - begun.down;
+                    let picture = u64::from(SIZE[0] * SIZE[1] * 2);
+                    assert!(
+                        comes_back || down < picture,
+                        "{text}: {down} bytes come back"
+                    );
+                }
             }
         }
+    }
+}
+
+/// LINE-17: in the ticks in which no clip of a track shows, nothing goes to the GPU but what says what it computes.
+#[test]
+fn a_track_without_a_clip_brings_nothing() {
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(EVERY));
+    assert!(film.is_some());
+    let text =
+        "(Video x :file \"a.mp4\")\n(Timeline t (Track v (Clip x 1)) (Track w (Clip x 2)))\n\
+        (let [k (playhead t) c (texture t.v k) d (texture t.w k)]
+           (generate (rel 1.0) (fn [p] (+ (texel c.g p.px) (texel d.b p.px)))))";
+    let without = played(text, film.clone(), None);
+    for mut gpu in gpus() {
+        let begun = gpu.travelled();
+        assert!(played(text, film.clone(), Some(&mut gpu)) == without);
+        let up = gpu.travelled().up - begun.up;
+        // Two channels go up together, and those of the first tick stay for all others and for both tracks.
+        let channel = u64::from(SIZE[0] * SIZE[1] * 2);
+        assert!((4..6).contains(&(up / channel)), "{up} bytes go up");
     }
 }
 
@@ -587,6 +632,36 @@ fn a_gpu_unpacks_a_picture_in_blocks() {
                 let most = with.len() * (4 * words + 24_000);
                 assert!(up <= most as u64, "{up} bytes go up: {text}");
             }
+        }
+    }
+}
+
+/// LINE-17, LINE-19: so it does where a track lays two of them over each other, one of which fades.
+#[test]
+fn a_gpu_lays_pictures_in_blocks_over_each_other() {
+    for mut gpu in gpus() {
+        for kinds in TEXTURES {
+            let [(below, x), (above, y)] = [SIZE, [61, 130]].map(|size| Blocks::film(size, kinds));
+            let text = "(Video x :file \"a.mov\")\n(Video y :file \"b.mov\" :fit :cover)\n\
+                (Timeline t (Track v (Clip x 0) (Clip y 0.03 :fade-in 0.06)))\n\
+                (let [c (texture t.v (playhead t))] (generate (rel 1.0) (fn [p] (texel c p.px))))";
+            let films = [x, y].map(|film| film.expect("it has pictures"));
+            let without = played_on(SIZE, text, films.clone(), None);
+            let are_read = || {
+                let placed =
+                    [&below, &above].map(|of| std::mem::take(&mut *of.placed.lock().unwrap()));
+                placed
+                    .iter()
+                    .flatten()
+                    .filter(|placed| placed.is_read())
+                    .count()
+            };
+            assert!(are_read() > 0);
+            assert!(
+                played_on(SIZE, text, films, Some(&mut gpu)) == without,
+                "{kinds:?}"
+            );
+            assert_eq!(are_read(), 0, "{kinds:?}");
         }
     }
 }

@@ -792,7 +792,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The kernel that gives this value for each texel of a raster, in the format of its colours.
-    fn for_a_raster(mut self, value: Held) -> Result<OfATexel, &'static str> {
+    pub(super) fn for_a_raster(mut self, value: Held) -> Result<OfATexel, &'static str> {
         if !value.can_be_given() {
             return Err(NO_KERNEL);
         }

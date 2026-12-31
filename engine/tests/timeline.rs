@@ -2,9 +2,13 @@
 //! written by hand, the source that a clip plays, single heads in place of many, and itself in another version or in
 //! another order (AGENTS.md rule 30). What a program gives is not stated here; the comparison with the model judges that.
 
-use fugator::kernel::Blocks;
+#[path = "shared/device.rs"]
+mod device;
+
+use device::StepByStep;
+use fugator::kernel::{Blocks, Device, Given, Kernel, Outside, Refusal};
 use fugator::{
-    Effect, Finding, Outcome, Program, Recording, Size, Tick, Value, run, run_in_blocks,
+    Effect, Finding, Outcome, Program, Recording, Size, Tick, Value, run, run_in_blocks, run_on,
 };
 
 const TICKS: usize = 16;
@@ -398,6 +402,66 @@ fn a_blend_is_its_formula_written_out() {
                 "{size:?} {threads}"
             );
         }
+    }
+}
+
+/// A device that is asked and refuses.
+#[derive(Default)]
+struct Refuses {
+    asked: usize,
+}
+
+impl Device for Refuses {
+    fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
+        self.asked += 1;
+        Err(Refusal::TooLarge)
+    }
+}
+
+/// LINE-17, LINE-19, LINE-34: a device lays the pictures of a track over each other as the CPU does, by one kernel for as many
+/// clips however their shares change, and where it refuses, the CPU does it. Where one clip shows or none, there is nothing to
+/// compute.
+#[test]
+fn a_device_lays_clips_over_each_other() {
+    for (clips, kernels) in [
+        ("(Clip f 0 :fade-in 0.7)", 1),
+        ("(Clip i 0 :until 0.25 :fade-in 0.7 :fade-out 0.2)", 1),
+        (
+            "(Clip f 0 :until 0.2 :fade-out 0.1) (Clip i 0.15 :fade-in 0.7)",
+            2,
+        ),
+        (
+            "(Clip f 0 :fade-in 3.0) (Clip i 0 :fade-in 7.0) (Clip f 0 :until 0.3 :from 1 :fade-in 0.7 :fade-out 0.1)",
+            1,
+        ),
+        ("(Clip f 0 :until 0.3) (Clip i 0)", 1),
+        ("(Clip f 0.05 :until 0.1) (Clip i 0.15)", 0),
+    ] {
+        let text = format!(
+            "{FILES}(Timeline t (Track v {clips}))\n(let [k (playhead t)] (texture t.v k)){SCRIPT}"
+        );
+        let program = Program {
+            size: Size::Of(4, 2),
+            ..Program::new(&text)
+        };
+        let without = ticks(&text);
+        let (mut lays, mut refuses) = (StepByStep::default(), Refuses::default());
+        let devices: [&mut dyn Device; 2] = [&mut lays, &mut refuses];
+        for device in devices {
+            let on = run_on(&program, &Recording::of_block(&text, TICKS), device);
+            let Outcome::Values { ticks, .. } = on else {
+                panic!("{text}: {on:?}");
+            };
+            assert_eq!(ticks, without, "{text}");
+        }
+        assert_eq!(lays.kernels.len(), refuses.asked, "{text}");
+        let mut different: Vec<Kernel> = Vec::new();
+        for kernel in lays.kernels {
+            if !different.contains(&kernel) {
+                different.push(kernel);
+            }
+        }
+        assert_eq!(different.len(), kernels, "{text}");
     }
 }
 

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use super::cells::Key;
+use super::composed::Steps;
 use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Builder, NO_KERNEL};
@@ -15,6 +16,7 @@ use super::vertex::numbers;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Names, Piece, Raster};
 use crate::half::half;
+use crate::kernel::Scalar;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
 use crate::row::Row;
@@ -291,8 +293,13 @@ impl<'t> Walk<'t, '_, '_> {
         match &pictures[..] {
             // Nothing lies below it.
             [(picture, shares)] if shares.is_empty() => Ok(picture.clone()),
+            // The next tick, which most often shows none either, gets the same one.
+            [] => self.no_picture(self.scoped.outside.sources.devices.len(), size),
             _ => {
                 self.count(Extent::of(&size))?;
+                if let Some(raster) = self.over_each_other_there(size, &pictures)? {
+                    return Ok(raster);
+                }
                 for (picture, _) in &pictures {
                     picture.texels().bring()?;
                 }
@@ -300,6 +307,47 @@ impl<'t> Walk<'t, '_, '_> {
                 Ok(over_each_other(size, &pictures, threads))
             }
         }
+    }
+
+    /// What [`over_each_other`] gives, computed by the device; none where there is none, or where it cannot.
+    fn over_each_other_there(
+        &self,
+        size: [u32; 2],
+        pictures: &[(Raster, Vec<f32>)],
+    ) -> Result<Option<Raster>, &'static str> {
+        if !self.turn.by.is_a_device() {
+            return Ok(None);
+        }
+        let built = self.built(|mut builder| {
+            let one = builder.float(1.0)?;
+            let mut below = vec![builder.float(0.0)?; 4];
+            for (picture, shares) in pictures {
+                let image = builder.image(picture.clone())?;
+                let picture = builder.shape_of_image(image);
+                let picture = builder.at_the_place(&picture)?;
+                // They come from outside, so that the kernel stays the same while they change.
+                let share = |k: usize| Scalar::Float(shares.get(k).copied().unwrap_or(1.0));
+                let shares = [builder.outside(share(0))?, builder.outside(share(1))?];
+                let mut layer = Vec::new();
+                for channel in Steps::parts(&builder, &picture) {
+                    let part = builder.times(&channel, &shares[0])?;
+                    layer.push(builder.times(&part, &shares[1])?);
+                }
+                let rest = builder.minus(&one, &layer[3])?;
+                for (below, layer) in below.iter_mut().zip(&layer) {
+                    let shows = builder.times(below, &rest)?;
+                    *below = builder.plus(layer, &shows)?;
+                }
+            }
+            let color = builder.record(Vector::COLOR.names(), below)?;
+            builder.for_a_raster(color)
+        });
+        let Ok(of) = built else {
+            return Ok(None);
+        };
+        let size = Extent::of(&size);
+        let texels = self.if_the_device_can(&of, size, true)?;
+        Ok(texels.map(|texels| Raster::new(size, Arc::new(texels))))
     }
 
     /// The sounds of the clips, each a voice of its own (LINE-18, LINE-36), and on the sample clock their sum.

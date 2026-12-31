@@ -300,7 +300,9 @@ What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the ti
 all lanes (LINE-11 to LINE-14); between two of them it is the `lerp` of these values, with a share that is rounded once
 (LINE-33). A Key that has no value lacks only in the lanes whose places need it (LINE-09, FAIL-02). `texture` lays the
 pictures of the clips over each other and `audio` gives a voice for each (LINE-17, LINE-18, LINE-36). A blend is new in
-each tick, so it is computed on several threads, a channel after the other for a part of the texels at a time. A
+each tick, so the GPU computes it, by a kernel that the shares of the clips come into from outside. Where there is none,
+or where it cannot, the CPU does on several threads, a channel after the other for a part of the texels at a time. Where no
+clip of a track shows, its transparent picture is the one of the tick before, and lies on the GPU already. A
 `playhead` keeps the place where it stands and whether its `:leave` was true since it is in its `Loop` (LINE-24), a
 `passed?` the place of the tick before (LINE-26). In a body on the GPU what a `track` or a `texture` of a
 `Timeline` gives comes into the kernel from outside, where its place is the same in all texels or one of some that
