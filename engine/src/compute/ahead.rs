@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::Cells;
+use super::costs::of_small;
 use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Body, Builder, MOST_OF_A_TICK, NO_KERNEL};
@@ -420,7 +421,10 @@ impl Walk<'_, '_, '_> {
         };
         ahead.misses = 0;
         ahead.hits += 1;
-        if !way.way.begins(&mut row) {
+        let (costs, by) = (self.turn.costs, &self.turn.by);
+        let begins = |row: &mut Row| way.way.begins(row);
+        let read = |_: &_, _: &_| unreachable!("a tick computes such a time by itself");
+        if !of_small(costs, by, way.way.costs(), read, &mut row, begins) {
             // The steps have left nothing yet.
             let of = way;
             self.cells.open = Some(Open { of, row, before });

@@ -30,7 +30,7 @@ use crate::mapping::{MEASURES, Mapper, Wall};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 use crate::press::Hold;
-use crate::sheet::Sheet;
+use crate::sheet::{Over, Sheet};
 use crate::text::{Text, called};
 use crate::texts::{self, Words, plain, written};
 use crate::thrown::Thrown;
@@ -597,9 +597,12 @@ impl Desk {
         self.picture = latest.sees.map(Into::into);
     }
 
-    /// Whether one sees what the expressions of the program give, so that the engine is to say it.
-    pub fn watches(&self) -> bool {
-        !self.is_alone && self.sheet.watches()
+    /// What one sees of the expressions of the program while it runs, so that the engine is to say it.
+    pub fn watches(&self) -> Over {
+        match self.is_alone {
+            true => Over::Nothing,
+            false => self.sheet.watches(),
+        }
     }
 
     /// The output for the picture shows this, which need not be from the last tick.

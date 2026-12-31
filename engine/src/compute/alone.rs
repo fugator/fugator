@@ -333,6 +333,39 @@ pub(super) fn run(
     true
 }
 
+/// How often each of these steps is made, from this row on, up to where [`run`] with so much `left` gives up. `read` as there.
+pub(super) fn counted(
+    steps: &[Small],
+    row: &mut [u32],
+    mut left: u64,
+    read: impl Fn(&Small, &[[u32; 1]]) -> u32,
+) -> Vec<u32> {
+    let row = row.as_chunks_mut().0;
+    let mut times = vec![0; steps.len()];
+    let mut at = 0;
+    while let Some(step) = steps.get(at) {
+        times[at] += 1;
+        at += 1;
+        match step.code {
+            Code::Unless => {
+                let [holds] = row[step.from[0] as usize];
+                at += if holds == 0 { step.to as usize } else { 0 };
+            }
+            Code::Back => {
+                let many = u64::from(step.to);
+                if left < many {
+                    break;
+                }
+                left -= many;
+                at -= step.to as usize;
+            }
+            Code::Read => row[step.to as usize] = [read(step, row)],
+            _ => compute(step, row),
+        }
+    }
+    times
+}
+
 /// What a kernel with loops gives for the only texel of a raster, for each of its values, where it may make no more than
 /// `left` steps, from which those are taken that it made. It says what it needs, whatever it takes to find that out, or
 /// gives up.
@@ -480,5 +513,22 @@ fn needs_nothing(
             Err(Refused::Needs(first.collect()))
         }
         false => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// To count how often steps are made ends where a loop does not, as what it waits for may never come.
+    #[test]
+    fn a_loop_without_an_end_is_counted_up_to_a_bound() {
+        let back = Small {
+            code: Code::Back,
+            from: [0; _],
+            to: 1,
+        };
+        assert!(!run(&[back], &mut [0], &mut 9, |_, _| 0));
+        assert_eq!(counted(&[back], &mut [0], 9, |_, _| 0), [10]);
     }
 }

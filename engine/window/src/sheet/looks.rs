@@ -1,14 +1,17 @@
-//! What the expressions give while the program runs, over the graph: a word beside the output of each node, and more of the
-//! value of the one over which the hand rests. It takes no click, so a node is chosen and held as without it.
+//! What the expressions give while the program runs, or what they cost, over the graph: a word beside the output of each
+//! node, and more of the one over which the hand rests. It takes no click, so a node is chosen and held as without it.
 
 use std::time::Duration;
 
 use egui::{
     Color32, CornerRadius, FontId, Id, LayerId, Order, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
 };
+use fugator::cost::Costs;
 use fugator::glance::Looked;
 use fugator::graph::look::GROUND;
-use fugator::graph::{Layout, in_a_word, in_lines, looked_at, values};
+use fugator::graph::{
+    Layout, Said, cost_at, cost_in_lines, costs, in_a_word, in_lines, looked_at, values,
+};
 
 use super::{Brush, Drawn, LEGIBLE, colour};
 
@@ -22,17 +25,44 @@ const AROUND: f32 = 7.0;
 /// How wide a letter of the words is where the graph has its own size.
 const SMALL: f32 = 6.2;
 
+/// What the nodes say.
+#[derive(Clone, Copy)]
+pub(super) enum Shown<'s> {
+    Values(&'s [Looked]),
+    Costs(&'s Costs),
+}
+
 /// The word of each node, unless the letters are too small to be read.
-pub(super) fn draws(drawn: &Drawn, layout: &Layout, looked: &[Looked], brush: &Brush) {
+pub(super) fn draws(drawn: &Drawn, layout: &Layout, shown: Shown<'_>, brush: &Brush) {
     if brush.view.scale * SMALL >= LEGIBLE {
-        let marks = values(&drawn.graph, layout, looked);
+        let marks = match shown {
+            Shown::Values(looked) => values(&drawn.graph, layout, looked),
+            Shown::Costs(of) => costs(&drawn.graph, layout, of),
+        };
         marks.iter().for_each(|mark| brush.draw(mark, None));
     }
 }
 
-/// More of the value of this node, beside it.
-pub(super) fn says_more(drawn: &Drawn, (node, looked): (usize, &[Looked]), brush: &Brush, ui: &Ui) {
-    let Some(looked) = looked_at(&drawn.graph, node, looked) else {
+/// What there is to say of this node beside its word; nothing where the word has said all.
+fn lines(drawn: &Drawn, node: usize, shown: Shown<'_>) -> Option<Vec<Said>> {
+    match shown {
+        Shown::Values(looked) => {
+            let looked = looked_at(&drawn.graph, node, looked)?;
+            let lines = in_lines(looked);
+            let has_said_all =
+                lines.len() == 1 && lines[0].text == in_a_word(looked, usize::MAX).text;
+            (!has_said_all).then_some(lines)
+        }
+        Shown::Costs(costs) => {
+            let (cost, _) = cost_at(&drawn.graph, node, costs)?;
+            Some(cost_in_lines(cost, costs.tick))
+        }
+    }
+}
+
+/// More of this node, beside it.
+pub(super) fn says_more(drawn: &Drawn, (node, shown): (usize, Shown<'_>), brush: &Brush, ui: &Ui) {
+    let Some(lines) = lines(drawn, node, shown) else {
         return;
     };
     let rests = ui.input(|input| input.pointer.time_since_last_movement());
@@ -40,11 +70,6 @@ pub(super) fn says_more(drawn: &Drawn, (node, looked): (usize, &[Looked]), brush
         && !left.is_zero()
     {
         ui.ctx().request_repaint_after(left);
-        return;
-    }
-    let lines = in_lines(looked);
-    if lines.len() == 1 && lines[0].text == in_a_word(looked, usize::MAX).text {
-        // The word beside the node has said all.
         return;
     }
     let above = LayerId::new(Order::Tooltip, Id::unique("the value of a node"));

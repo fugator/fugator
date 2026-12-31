@@ -122,6 +122,10 @@ order in which the triangles are drawn. How many there are shows only then. So t
 tick and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
 rectangle is the whole target: of some thousand such ones there are too many places, and then the CPU draws.
 
+While someone asks what the expressions of a program cost (`../README.md`), each pass of a tick that is measured writes
+down when it began and ended, where the GPU can do so (`TIMESTAMP_QUERY`). What it says comes with the next answer for
+which the CPU waits anyway. In all other ticks nothing is written and nothing asked.
+
 A picture of a file, a film or a camera goes up as it came, in the two bytes of binary16 for a number, and only those of
 its four channels that a pass reads; a shader makes words of them there. It goes up once, however many passes read it, in
 this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the

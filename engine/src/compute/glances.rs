@@ -777,6 +777,7 @@ impl Walk<'_, '_, '_> {
 
     /// This instance computes for what stands at this place: the code that begins at `base`.
     pub(super) fn is_made_for(&mut self, instance: usize, base: usize, at: Key) {
+        self.costs_for(instance, at);
         if let Some(glances) = &mut self.turn.glances
             && (glances.looks || glances.keeps && glances.wants_in(0..usize::MAX))
         {
