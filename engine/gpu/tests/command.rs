@@ -7,10 +7,10 @@ use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::channel;
 
 use fugator::Size;
-use fugator::command::{Changed, Performance, Rehearsal, Told, in_short, perform, rehearse};
+use fugator::command::{Changed, END, Performance, Rehearsal, Told, in_short, perform, rehearse};
+use fugator::files::Record;
 use fugator::json::Json;
 use fugator::kernel::Device;
-use fugator::play::swap_line;
 use fugator::project::{File, Project};
 use fugator_gpu::Gpu;
 
@@ -23,6 +23,9 @@ const PROGRAMS: [&str; 3] = [
     "(let [xs (pool Float :capacity 5 :init (fn [i] (- 1.5 (float i))) :domain :gpu)]
        (for-each [x xs] (+ (prev x 0.0) (* 0.5 x))))",
 ];
+
+/// So many ticks are more than any test here waits for.
+const LONG: usize = 3600;
 
 /// The file of a test, which goes with it.
 struct Written(PathBuf);
@@ -93,9 +96,9 @@ fn the_command_computes_on_the_gpu() {
     }
 }
 
-/// A program changes while it plays on the GPU as the CPU computes it from a block with both versions,
-/// a picture in a cell included, and where a version cannot take its place, as a counter would be lost, it plays on as
-/// it was.
+/// A program changes while it plays on the GPU as the CPU computes it from the recording of that, a picture in a cell included,
+/// and where a version cannot take its place, as a counter would be lost, it plays on as it was. On a slow computer `main`
+/// leaves out ticks, and the recording says which.
 #[test]
 fn a_version_takes_its_place_on_the_gpu() {
     let mut gpu = Gpu::best(|_| {}).unwrap();
@@ -121,41 +124,50 @@ fn a_version_takes_its_place_on_the_gpu() {
             confirm: false,
         };
         send.send(version).unwrap();
-        let (_keep, lines) = channel();
+        let (says, lines) = channel();
         let performance = Performance {
             size: Size::Of(5, 3),
-            ticks: Some(6),
+            keeps_up: true,
+            ticks: Some(LONG),
             lines: &lines,
             writes: false,
             confirm: false,
             changes: Some(&versions),
         };
-        let (mut values, mut block) = (Vec::new(), None);
+        let show = project(text);
+        let file = Written::new("recording", "");
+        std::fs::remove_file(&file.0).unwrap();
+        let mut record = Record::of(&show, &file.0).unwrap();
+        // It plays until three ticks behind what becomes of the version.
+        let (mut values, mut became) = (Vec::new(), None);
         let mut hear = |of: Told| {
+            assert_eq!(record.hear(&of), Ok(None));
             match of {
-                Told::Tick { shown, .. } => values.push(shown.value),
-                Told::Swapped { from, .. } => {
-                    let line = swap_line(from as u64 - 1, false);
-                    block = Some(format!("{text}\n{line}\n{other}"));
+                Told::Tick { shown, .. } => {
+                    values.push(shown.value);
+                    if became.is_some_and(|(at, _)| values.len() == at + 3) {
+                        says.send(Ok(END.to_string())).unwrap();
+                    }
                 }
-                Told::Kept { .. } => block = Some(text.to_string()),
+                Told::Swapped { .. } => became = Some((values.len(), true)),
+                Told::Kept { .. } => became = Some((values.len(), false)),
                 _ => {}
             }
             Ok(())
         };
         let device = Some(&mut gpu as &mut (dyn Device + 'static));
-        let show = project(text);
         perform(&show, &performance, device, in_short, None, &mut hear).unwrap();
-        let block = block.expect("something becomes of the version");
-        assert_eq!(block != text, is_taken, "{text}");
+        let (_, is_swapped) = became.expect("something becomes of the version");
+        assert_eq!(is_swapped, is_taken, "{text}");
+        let recording = std::fs::read_to_string(&file.0).unwrap();
         let rehearsal = Rehearsal {
-            ticks: 6,
+            ticks: values.len(),
             size: Size::Of(5, 3),
             limit: None,
         };
-        let answer = rehearse(&project(&block), rehearsal, None, in_short, None).unwrap();
+        let answer = rehearse(&project(&recording), rehearsal, None, in_short, None).unwrap();
         let expected: Vec<_> = answer.ticks.into_iter().map(|tick| tick.value).collect();
-        assert_eq!(values, expected, "{block}");
+        assert_eq!(values, expected, "{recording}");
     }
 }
 

@@ -72,9 +72,11 @@ impl Checker<'_, '_> {
     /// What this says for the type of the item, once that is known.
     pub(super) fn by_raster(&mut self, what: ByRaster, item: usize, node: usize) -> Type {
         let out = self.types.left(self.line(node), Left::Waits);
+        let got = self.typ(item);
+        self.followers.push((got, vec![out]));
         self.soon(Later::ByRaster {
             what,
-            got: self.typ(item),
+            got,
             item,
             node,
             out,

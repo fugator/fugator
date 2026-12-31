@@ -182,7 +182,7 @@ impl Checker<'_, '_> {
         // What a `readback` looks back at, where that is no name (SWAP-58).
         let looked_at = self.scoped.roles.iter().filter_map(|role| match *role {
             Role::Prev {
-                target: Target::Expression(node),
+                target: Target::Expression(node) | Target::Unsaid(node),
                 delay: Some(_),
                 ..
             } => Some(node),

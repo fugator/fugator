@@ -18,6 +18,12 @@ SPIELEN
   lässt sich an seinem Reiter an eine andere Stelle ziehen.
   „programs“ unten rechts führt zur ersten Seite zurück.
 
+EIN MIDI-PULT
+  Neben einem Regler im Fenster steht „MIDI“, wenn er stufenlos von einer Zahl zu einer anderen geht; bei ganzen Zahlen
+  und bei einer Auswahl steht dort nichts. Auf „MIDI“ klicken und am Pult einen Knopf drehen oder schieben: Von da an
+  bewegt er den Regler im Fenster, und daneben steht seine Nummer. Fugator schreibt das als eine Zeile in das Programm.
+  „×“ daneben nimmt es wieder weg.
+
 AUF EINEN KÖRPER PROJIZIEREN
   Hinter dem Bild liegt der Reiter „mapping“. „+ surface“ legt eine Fläche an. In „the picture“ sagt man, welchen Teil
   des Bildes sie zeigt, in „the wall“ zieht man ihre Ecken dorthin, wo sie liegen soll. Unten bei
@@ -46,11 +52,56 @@ FILME, FOTOS UND TON
   PNG, JPEG und WebP, Ton als WAV, FLAC, MP3, OGG und M4A. Viele Handys filmen in HEVC (H.265): Das muss man vorher in
   H.264 umwandeln. Kann eine Datei nicht gelesen werden, steht unten im Fenster, warum.
 
+FRÜHERE FASSUNGEN
+  Fugator hebt von selbst auf, was ein Programm vorher war: jede Fassung, die mindestens drei Sekunden lief, sobald eine
+  andere an ihre Stelle tritt. Hinter den Reglern liegt der Reiter „versions“ mit einem Bild von jeder. Auf eines klicken:
+  Darunter steht, welche Zeilen anders wären, und „go back to it“ holt die Fassung zurück. Was bis dahin da stand, liegt
+  dann ebenso dort, es geht also nichts verloren. Die Fassungen liegen im Ordner .fugator/versions neben dem Programm, je
+  eine in einem Ordner mit ihren Dateien und dem Bild.
+
 EIGENE PROGRAMME
   Einen Ordner neben Fugator.exe anlegen und darin sammeln: Was dort liegt, steht auf der ersten Seite. Am einfachsten
   eine Datei aus beispiele hineinkopieren und umbenennen, dann stimmt die Endung .fuga. Oder eine Datei auf das Fenster
   ziehen. Gespeichert wird als UTF-8, wie es der Editor von selbst macht. Ist eine Datei anders gespeichert, öffnet sich
   kein Programm aus ihrem Ordner, und die rote Zeile nennt sie.
+
+FERTIGE EFFEKTE
+  Im Ordner nodes liegen Effekte für Bilder, jeder eine Zeile in deiner Show. Im Graphen: Doppelklick auf eine
+  freie Stelle oder ein Kabel ins Leere ziehen, den Namen tippen, Enter. Im Text: Oben in die Show kommt (use fx.blur),
+  dann macht (blur bild 0.3) ein Bild weich. Was es gibt:
+      fx.blur     weichzeichnen, verwischen, Strahlen       blur, smear, rays
+      fx.glow     Helles leuchten lassen                    glow
+      fx.blend    zwei Bilder mischen                       add-light, screen, multiply, difference, overlay
+      fx.key      freistellen                               key-color, key-dark, key-bright
+      fx.color    Farben einstellen und umfärben            grade, two-tone, posterize, negative
+      fx.warp     bewegen und verzerren                     move, ripple, swirl, melt, kaleidoscope, mosaic, mirror
+      fx.trail    Spuren und Rückkopplung                   trails, tunnel
+      fx.pattern  Muster, die sich bewegen                  stripes, dots, checker, clouds, waves, ramp
+      fx.wipe     von einem Bild zum nächsten               fade-over, wipe, iris, dissolve, push
+      fx.mask     Masken und weiche Ränder                  circle-mask, soft-edges, stencil
+      fx.look     Film, Fernseher, Umrisse, Störung         sharpen, outlines, grain, split-colors, scanlines, vignette,
+                                                            glitch
+  Zu jeder Datei gibt es in beispiele-nodes eine kleine Show mit Reglern zum Ausprobieren. Was die Regler eines Nodes
+  tun, steht in seiner Datei über ihm. Die Dateien sind gewöhnliches Fuga: Wer einen Effekt anders will, kopiert die
+  Datei nach my-nodes und ändert sie dort. Dann gilt für alle Shows die eigene Fassung.
+
+FERTIGE SIMULATIONEN
+  Auch sie liegen in nodes und sind für die Grafikkarte gemacht; sim.physics und sim.softbody rechnen nur dort. Die
+  Tinte ist ein einziger Node. Bei den anderen rechnet einer die Simulation weiter, und einer zeichnet sie, sodass man
+  dazwischen alles ändern kann, etwa die Farben:
+      sim.particles  Funken, Fontäne, Schnee, Schwarm       spray, draw-spray
+      sim.physics    Kugeln fallen, stoßen, stapeln sich    tumble, draw-balls
+      sim.softbody   Tücher im Wind und Würfel aus Gelee    cloth, draw-cloth, jellies, draw-jellies
+      sim.fluid      Tinte, die strömt und wirbelt          ink
+  Fast alle haben eine Hand (hand und reach), die wegschiebt, was ihr im Weg ist: Dorthin passt ein Regler, ein
+  MIDI-Pult oder ein Sensor. Für eigene Simulationen gibt es die Teile daraus, dazu sim.near (wer ist in der Nähe?),
+  sim.forces (Kräfte) und sim.view (Punkte und Kugeln zeichnen). Zu jeder Datei gibt es eine Show in beispiele-nodes.
+
+EIGENE NODES FÜR ALLE SHOWS
+  Was mehrere Shows brauchen, gehört in den Ordner my-nodes: Jede Show findet es dort, egal in welchem Ordner sie
+  liegt, und im Graphen steht es in der Liste der Nodes. Wie eine solche Datei aussieht, steht in
+  my-nodes\LIESMICH.txt. Zieht eine neue Version von Fugator ein, dann my-nodes und die Ordner mit deinen Shows aus
+  dem alten Ordner in den neuen kopieren.
 
 WENN ETWAS NICHT GEHT
   Unten auf der ersten Seite stehen der Stand und die Grafikkarte. Beides hilft bei der Suche, dazu die rote Zeile,

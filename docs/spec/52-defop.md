@@ -557,8 +557,9 @@ def says_nothing(b, facts):
 
 
 def loose_uses(facts):
-    """The uses of the names that are like a hole."""
-    return [use for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and (use.binding is None or says_nothing(use.binding, facts))]
+    """The uses of the names that are like a hole, or of one that is so at this place (chapter 70)."""
+    holes = facts.notes.get('like-holes', ())
+    return [use for use in facts.uses if (use.name in holes or use.path in holes) and (use.binding is None or names_definition(use.binding, facts))]
 
 
 def not_chosen(path, facts):

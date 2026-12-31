@@ -4,9 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::desk::Source;
+use crate::desk::{Does, Source};
 use crate::device::Shows;
-use crate::module::as_written;
+use crate::leaf::string_of;
+use crate::module::{as_written, without_a_mark};
 use crate::port::Post;
 use crate::read::apart;
 use crate::scope::{Parts, declared_name};
@@ -20,13 +21,34 @@ pub struct Movable {
     pub controls: Vec<Control>,
     /// Their names.
     pub triggers: Vec<String>,
-    /// The names of the lists of cues: `(Go l)` goes on in one (CUE-15).
-    pub lists: Vec<String>,
+    /// The lists of cues: `(Go l)` goes on in the one of this name (CUE-15).
+    pub lists: Vec<CueList>,
     /// The keys that do something, by the name that `KeyboardEvent.key` has for each, in lower case and `space` for the
     /// space bar, each with the line that says it was pressed, such as `Desk (key :t)` (CUE-41, CUE-42).
     pub keys: BTreeMap<String, String>,
     /// The names of its outputs for a picture: those of its `Venue`, or `main` (DEVICE-72, DEVICE-73).
     pub outputs: Vec<String>,
+}
+
+/// A list of cues.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CueList {
+    pub name: String,
+    /// In the order of the text, which is that in which they come (CUE-04).
+    pub cues: Vec<Cue>,
+}
+
+/// A cue of a list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cue {
+    /// How it is called, as it is written: `(Go l :cue k)` goes to it (CUE-02, CUE-16).
+    pub key: String,
+    /// What it is for those at the desk (CUE-03).
+    pub title: Option<String>,
+    /// The preset that it recalls (CUE-07).
+    pub recall: Option<String>,
+    /// How many seconds it takes behind `:fade`; none where nothing stands there, or nothing that counts (CUE-63).
+    pub fade: Option<f32>,
 }
 
 /// A Control of a program.
@@ -41,6 +63,9 @@ pub struct Control {
     /// Every value it can take, in the order of the text, where the `:default` is an enum of the program of which no
     /// case holds anything (ENUM-02); otherwise none, also where a line cannot name one of its cases.
     pub choices: Vec<Choice>,
+    /// The numbers of the controls of a MIDI device that move it, in the order of the text; none where it is not one that
+    /// such a control can move (CUE-39, CUE-44).
+    pub turned_by: Option<Vec<u8>>,
 }
 
 /// One of the values that a Control can take.
@@ -52,24 +77,22 @@ pub struct Choice {
 }
 
 impl Choice {
-    /// Those of a Control with this `:default`, as [`Control::choices`] has them.
-    fn all(version: &Version<'_>, default: &Value) -> Vec<Choice> {
+    /// Those of the Control at this node with this `:default`, as [`Control::choices`] has them.
+    fn all(version: &Version<'_>, node: usize, default: &Value) -> Vec<Choice> {
         let Value::Case { name, .. } = default else {
             return Vec::new();
         };
         let types = version.scoped.types.iter();
         let mut of_the_type = types.filter_map(|of| match &of.parts {
             Parts::Enum(payloads) => {
-                let cases = of.names.parts.iter().zip(payloads).enumerate();
-                let own = cases.filter(|(case, _)| !of.meant_elsewhere.contains(case));
-                let own: Vec<(&String, &Vec<_>)> = own.map(|(_, of)| of).collect();
+                let own: Vec<(&String, &Vec<_>)> = of.names.parts.iter().zip(payloads).collect();
                 own.iter().any(|&(case, _)| case == name).then_some(own)
             }
             Parts::Record(_) => None,
         });
         let choices = of_the_type.next().and_then(|cases| {
             let choices = cases.into_iter().map(|(case, holds)| {
-                let word = version.modules.types.get(case)?;
+                let word = version.modules.word_for(&version.tree, node, case)?;
                 let mut value = Value::Case {
                     name: case.clone(),
                     payload: Vec::new(),
@@ -120,13 +143,25 @@ impl Movable {
                 Some(default) => computed(default)?.ok(),
                 None => None,
             };
-            let choices = default.as_ref().map(|of| Choice::all(&version, of));
+            let choices = default
+                .as_ref()
+                .map(|of| Choice::all(&version, control.node, of));
             default.iter_mut().for_each(as_written);
+            let binds = sources.board.binds.iter();
+            let turned_by = binds.filter_map(|bind| match (&bind.source, &bind.does) {
+                (Source::Turns(number), Does::Else(does)) => {
+                    let is_it = tree.leaf(*does).map(without_a_mark)? == control.name;
+                    is_it.then_some(*number)
+                }
+                _ => None,
+            });
+            let can_be_turned = matches!(range, Some([Value::Float(_), Value::Float(_)]));
             Some(Control {
                 name: control.name.clone(),
                 default,
                 range,
                 choices: choices.unwrap_or_default(),
+                turned_by: can_be_turned.then(|| turned_by.collect()),
             })
         });
         let controls = controls.collect::<Option<_>>()?;
@@ -147,10 +182,35 @@ impl Movable {
         }
         let sinks = scoped.outside.sinks.iter();
         let pictures = sinks.filter(|of| of.shows == Shows::Picture);
+        let word = |node: usize| tree.leaf(node);
+        let lists = board.lists.iter().map(|list| {
+            let cues = list.cues.iter().map(|cue| {
+                let fade = cue.fade.and_then(&mut computed).and_then(Result::ok);
+                Cue {
+                    key: cue.key.clone(),
+                    title: cue.title.and_then(word).map(string_of),
+                    recall: cue
+                        .recall
+                        .and_then(word)
+                        .map(|of| without_a_mark(of).into_owned()),
+                    fade: fade.and_then(|of| match of {
+                        Value::Float(seconds) if seconds.is_finite() && seconds > 0.0 => {
+                            Some(seconds)
+                        }
+                        _ => None,
+                    }),
+                }
+            });
+            CueList {
+                name: list.name.clone(),
+                cues: cues.collect(),
+            }
+        });
+        let lists = lists.collect();
         Some(Movable {
             controls,
             triggers: triggers.collect(),
-            lists: board.lists.iter().map(|of| of.name.clone()).collect(),
+            lists,
             keys,
             outputs: pictures.map(|of| of.name.clone()).collect(),
         })

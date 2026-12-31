@@ -327,7 +327,7 @@ class Tick:
             for line in [line for line in group.lines if ':on' in line.behind]:
                 got = matched(line.behind[':on'], event)
                 if got is not None:
-                    env = naming(line.behind[':on'], got, line.node.path, self.inside(group, holds))
+                    env = naming(line.behind[':on'], got, line.node.path, self.inside(group, holds, self.run))
                     if ':when' not in line.behind or self.compute(line.behind[':when'], env, self.run) is True:
                         to = self.leads(line, holds, 0, env)
                         if to is not None:
@@ -359,9 +359,7 @@ class Tick:
                 continue
             self.asked.add(group.node.path)
             run = self.run if goes_on else begun(group.node.path, self.run)
-            env = self.inside(group, holds)
-            for name in pattern_names(group.pattern):    # a prev on the name reads its cell (PREV-02)
-                run.fresh[(group.node.path, name.text)] = env.values[name.text]
+            env = self.inside(group, holds, run)
             for line in [line for line in group.lines if ':on' not in line.behind]:
                 after, when = [self.compute(line.behind[w], env, run) if w in line.behind else None for w in (':after', ':when')]
                 lacks = isinstance(after, NoValue) or isinstance(when, NoValue)      # STATES-31
@@ -371,9 +369,12 @@ class Tick:
     def fitting(self, state):
         return [group for group in self.groups if matched(group.pattern, state) is not None]
 
-    def inside(self, group, holds):
-        """What stands in a group sees the names of its pattern and the time of the state that holds."""
+    def inside(self, group, holds, run):
+        """What stands in a group sees the names of its pattern, each with a cell that a prev on it reads (PREV-02,
+        FINITE-16), and the time of the state that holds."""
         env = naming(group.pattern, matched(group.pattern, holds.state), group.node.path, self.env)
+        for name in pattern_names(group.pattern):
+            env.values[name.text] = kept_in((group.node.path, name.text), env.values[name.text], run)
         env.values[STATE_TIME] = holds.time
         return env
 

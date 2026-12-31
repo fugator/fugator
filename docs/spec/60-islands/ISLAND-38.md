@@ -93,9 +93,9 @@ und bei einem `match` in Zeile 5:
   s)
 ```
 
-Über einen Operator, der die Events gibt; danach hält das Modell an, weil es den Typ `PenEvent` in einer Signatur nicht kennt (Kasten `library` in [[73-library]]):
+Über einen Operator, der die Events gibt:
 
-```fuga finding=W-HINWEIS-20@4 open=library
+```fuga finding=W-HINWEIS-20@4 value=0,0,0,0
 (Pen stift)
 (defop lies [] -> (Events PenEvent) (port stift pen))
 (let [es (lies)
@@ -105,7 +105,7 @@ und bei einem `match` in Zeile 5:
 
 Fängt eine Funktion einen solchen Namen ein, liest ihr Aufruf die Events, in Zeile 5:
 
-```fuga finding=W-HINWEIS-20@5 open=library
+```fuga finding=W-HINWEIS-20@5 value=0,0,0,0
 (Pen stift)
 (defop lies [] -> (Events PenEvent) (port stift pen))
 (let [es (lies)

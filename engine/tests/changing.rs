@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,8 @@ use fugator::command::{CONFIRM, Changed, END, ENDED, LOSS, Performance, Told, in
 use fugator::files::{
     ANOTHER_TEXT, NOTHING_IN_IT, Record, Rewritten, Watched, as_recorded, files_of, put_all_back,
 };
-use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
+use fugator::media::Played;
+use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, script_line, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 
@@ -51,6 +53,13 @@ struct Stage {
     is_beside: bool,
     /// The ticks of `show` behind which a version was given.
     asked: Vec<u64>,
+    /// When each tick of `main` begins, and when the next one does.
+    lie: Vec<[Duration; 2]>,
+    /// What an output for sound got with each.
+    heard: Vec<Played>,
+    /// The lines on how long a tick has computed beside the others, each with its tick of `show`, and of how many versions
+    /// something was told by then.
+    took: Vec<(usize, u64, String)>,
 }
 
 impl Host for Stage {
@@ -74,9 +83,17 @@ impl Host for Stage {
         self.judged.push((self.came.len(), judged));
     }
 
+    fn lies(&mut self, at: Duration, next: Duration) {
+        self.lie.push([at, next]);
+    }
+
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         self.ticks.push(tick);
         ControlFlow::Continue(())
+    }
+
+    fn sounds(&mut self, _: &str, tick: Played) {
+        self.heard.push(tick);
     }
 
     fn changes(&mut self) -> Option<New> {
@@ -90,6 +107,13 @@ impl Host for Stage {
 
     fn goes_on_beside(&self) -> bool {
         self.is_beside
+    }
+
+    fn took(&mut self, k: u64, line: &str) {
+        let line = script_line(k, line).unwrap();
+        // Of one that takes long somebody hears later than of those behind it, and a script has its lines in their order.
+        self.took.push((self.came.len(), k, line));
+        self.took.sort_by_key(|&(version, k, _)| (version, k));
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
@@ -150,7 +174,7 @@ fn block(text: &str, later: &[Later<'_>]) -> String {
 }
 
 fn rehearsed(text: &str, ticks: usize) -> Vec<Tick> {
-    match run(&Program::new(text), &Recording::ticks(ticks)) {
+    match run(&Program::new(text), &Recording::of_block(text, ticks)) {
         Outcome::Values { ticks, .. } => ticks,
         other => panic!("{text}: {other:?}"),
     }
@@ -260,7 +284,8 @@ fn played_beside(text: &str, later: &[&str]) -> Stage {
 }
 
 /// SWAP-01, SWAP-03: the ticks can go on while a version is read and checked. Then it takes its place a little later, and
-/// the run is that of the block with a swap there.
+/// the run is that of the block with a swap there. A tick of `main` with which a version was tried has computed for longer
+/// than the others wait, and a line says so (LAG-29).
 #[test]
 fn the_ticks_go_on_beside_a_version() {
     // It takes a while to read so many.
@@ -270,15 +295,42 @@ fn the_ticks_go_on_beside_a_version() {
     for [one, other] in EDITS {
         for [from, to] in [[one, other], [other, one]] {
             let to = format!("{to}{many}");
-            let stage = played_beside(from, &[&to, from]);
+            let begun = Instant::now();
+            let stage = loop {
+                let stage = played_beside(from, &[&to, from]);
+                // That an island takes long which only a later version has no recording can say yet (#1272).
+                let is_told = |(_, _, line): &(usize, u64, String)| {
+                    let name = line.split(' ').nth(3).unwrap();
+                    name == "main" || from.contains(&format!("(defisland {name} "))
+                };
+                if stage.took.iter().all(is_told) {
+                    break stage;
+                }
+                assert!(
+                    begun.elapsed() < Duration::from_secs(120),
+                    "{:?}",
+                    stage.took
+                );
+            };
             let ticks = stage.ticks.len();
             let [(Came::Swapped(first), _), (second, _)] = &stage.came[..] else {
                 panic!("{from}: {:?}", stage.came);
             };
             meanwhile += 2 * first - stage.asked[0];
+            // Of a version that has not come something was told, too, and the one before it goes on.
+            let is_of = |of: &&(usize, u64, String), version| match second {
+                Came::Kept(_) => of.0.min(1) == version,
+                _ => of.0 == version,
+            };
+            let with_lines = |text: &str, version: usize| {
+                let lines = stage.took.iter().filter(|of| is_of(of, version));
+                lines.fold(text.to_string(), |all, (_, _, line)| all + "\n" + line)
+            };
+            let [before, to, again] =
+                [with_lines(from, 0), with_lines(&to, 1), with_lines(from, 2)];
             let mut later = vec![(*first, to.as_str(), true)];
             match second {
-                Came::Swapped(second) => later.push((*second, *from, true)),
+                Came::Swapped(second) => later.push((*second, again.as_str(), true)),
                 Came::Kept(why) => {
                     // The block stops for that, too.
                     let whole = block(from, &[later[0], (first + 1, from, true)]);
@@ -289,7 +341,7 @@ fn the_ticks_go_on_beside_a_version() {
                 }
                 other => panic!("{from}: {other:?}"),
             }
-            let whole = block(from, &later);
+            let whole = block(&before, &later);
             assert_eq!(stage.ticks, rehearsed(&whole, ticks), "{whole}");
         }
     }
@@ -404,6 +456,105 @@ fn a_line_is_for_the_version_that_plays() {
         assert!(judged.eq(expected), "{:?}", stage.judged);
         assert_eq!(stage.ticks[6..], whole.ticks[6..]);
     }
+}
+
+/// A program whose `main` computes so many ticks a second, and says when each of them lies.
+fn at_a_rate(rate: &str, more: &str) -> String {
+    format!(
+        "(Venue F (Output w :display 1 :rate {rate}))\n(Control k :default 1)\n\
+         (defisland a :tick 90 :out [(n Int :init 0)] (let [c (+ (prev c 0) (control k))] (send c -> n)))\n\
+         (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n\
+         (let [n (+ (prev n 0) (control k)) t (time-true true)]\n\
+         \x20 [(round-int (* 10000.0 (seconds now))) (round-int (* 10000.0 (seconds t))) (+ {more} (port a n))])"
+    )
+}
+
+/// SWAP-01, LAG-12, LAG-22: `main` has the rate that its first output says, also while it plays. A version comes in before the
+/// next tick of `main`, wherever that lies between two of `show`: the run is that of the block. What came before that tick is
+/// for the version that played, so with one that gives the same the run is as if none had come.
+#[test]
+fn a_version_comes_in_at_any_rate() {
+    let lines = [(5, "k 3"), (11, "k 7"), (12, "k 2"), (31, "k 5")];
+    for (one, other) in [
+        ("50", "50"),
+        ("59.94", "24"),
+        ("24", "144"),
+        ("7.3", "7.3"),
+        ("100", "33.3"),
+    ] {
+        let (one, other) = (at_a_rate(one, "n"), at_a_rate(other, "(* n 1000)"));
+        let (whole, _) = played(&one, &[], &lines, 40);
+        for from in [0, 3, 4, 5, 10, 11, 12, 17] {
+            let (stage, _) = played_from(&one, &[(from, &other, true)], &[], 40);
+            let [(Came::Swapped(first), _)] = stage.came[..] else {
+                panic!("{one}: {:?}", stage.came);
+            };
+            let block = block(&one, &[(first, &other, true)]);
+            assert!(stage.ticks.len() > 4 && first < 20, "{block}");
+            assert_eq!(
+                stage.ticks,
+                rehearsed(&block, stage.ticks.len()),
+                "{from}: {block}"
+            );
+            let same = one.clone() + "\n; the same";
+            let (stage, _) = played_from(&one, &[(from, &same, true)], &lines, 40);
+            assert_eq!(stage.came[0].0, Came::Swapped(first));
+            assert!(stage.judged.iter().all(|(_, of)| of.is_ok()));
+            assert_eq!(stage.ticks, whole.ticks, "{from}: {one}");
+        }
+    }
+}
+
+/// LAG-26, FILE-23: a tick of `main` and what is heard with it last until the next one begins, also behind a version with
+/// another rate.
+#[test]
+fn a_tick_lasts_until_the_next_one() {
+    let sounds = |rate: &str, more: &str| {
+        format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n(Sound gong :file \"gong.wav\" :loop true)\n\
+             (AudioOut boxen :device \"x\")\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n(output boxen (audio gong))\n{more}"
+        )
+    };
+    for (one, other) in [("60", "60"), ("10", "60"), ("60", "10"), ("100", "23.976")] {
+        let later = [(20, &*sounds(other, "2"), true)];
+        let lines = [(0, "gong (Sound :duration 5.0)")];
+        let (stage, _) = played_from(&sounds(one, "1"), &later, &lines, 40);
+        assert!(matches!(stage.came[0].0, Came::Swapped(_)));
+        assert_eq!(stage.lie.len(), stage.ticks.len());
+        assert!(stage.heard.len() > 5);
+        // Only with the last tick before the change nobody knows of it.
+        let breaks = |of: usize| assert!(of <= usize::from(one != other), "{one} {other}: {of}");
+        breaks(
+            stage
+                .lie
+                .windows(2)
+                .filter(|of| of[0][1] != of[1][0])
+                .count(),
+        );
+        let ends = |of: &Played| of.at + of.lasts;
+        breaks(
+            stage
+                .heard
+                .windows(2)
+                .filter(|of| ends(&of[0]) != of[1].at)
+                .count(),
+        );
+    }
+}
+
+/// LAG-27, LAG-28: what a script says of the computer nobody tells the program that plays.
+#[test]
+fn a_line_on_the_computer_does_not_come_in() {
+    let lines = [
+        (2, ":stands 0.5"),
+        (2, "main :stands 0.5"),
+        (2, "w :shows 144"),
+    ];
+    let text = at_a_rate("50", "n");
+    let (stage, _) = played(&text, &[], &lines, 9);
+    assert!(stage.judged.len() == 3 && stage.judged.iter().all(|(_, of)| of.is_err()));
+    assert_eq!(stage.ticks, played(&text, &[], &[], 9).0.ticks);
 }
 
 /// Something is written, and taken away again: the run goes on as if nothing had been, whatever was
@@ -546,8 +697,8 @@ fn project(text: &str) -> Project {
 }
 
 /// Of a performance: the versions wait from the beginning, and each time something was told of one, the next
-/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks
-/// and that the show begins, and after which tick it was told.
+/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks, how long
+/// they took and that the show begins, and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
     performed_with(text, &[], first, then)
 }
@@ -564,10 +715,11 @@ fn performed_with(
         .for_each(|line| says.send(Ok(line.to_string())).unwrap());
     let (send, changes) = channel();
     // While a version is read, the ticks do not count: how many come, that depends on the computer.
-    let (mut is_read, mut counts) = (!first.is_empty(), 0);
+    let (mut is_read, mut counts, mut behind) = (!first.is_empty(), 0, 0);
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
+        keeps_up: false,
         ticks: Some(LONG),
         lines: &lines,
         writes: false,
@@ -581,13 +733,18 @@ fn performed_with(
             Told::Tick { number, .. } => {
                 ticks += 1;
                 assert_eq!(number, ticks);
-                counts += usize::from(!is_read);
                 if counts == 20 {
-                    // Where nobody hears it any more, the last one has been.
-                    let _ = says.send(Ok(END.to_string()));
+                    behind += 1;
+                } else if !is_read {
+                    counts += 1;
+                    if counts == 20 {
+                        // Where nobody hears it any more, the last one has been.
+                        let _ = says.send(Ok(END.to_string()));
+                    }
                 }
             }
-            Told::Findings(_) | Told::Begins => {}
+            // A tick can take long on a computer that is busy.
+            Told::Findings(_) | Told::Begins | Told::Lasted { .. } => {}
             _ => {
                 is_read &= !matches!(
                     of,
@@ -606,6 +763,8 @@ fn performed_with(
     let show = project(text);
     perform(&show, &performance, None, in_short, None, &mut hear).unwrap();
     assert_eq!(counts, 20);
+    // One more can be on its way before the end is heard.
+    assert!(behind <= 1, "{behind}");
     told
 }
 
@@ -652,6 +811,7 @@ fn a_version_that_comes_too_late_is_told_of() {
     let (send, changes) = channel();
     let performance = Performance {
         size: fugator::Size::Unknown,
+        keeps_up: false,
         ticks: Some(3),
         lines: &lines,
         writes: false,
@@ -676,12 +836,16 @@ fn a_version_that_comes_too_late_is_told_of() {
 /// SWAP-42: where the engine does not follow a hint yet, the version before plays on, and the line of that hint is told.
 #[test]
 fn a_version_stays_out_at_the_line_of_its_hint() {
-    let elements = |name: &str| {
-        format!("(for-each [x [1 2] :key x]\n  (let [{name} (+ (prev {name} 0) x)] {name}))")
+    let program = |island: &str| {
+        format!(
+            "(defisland {island} :tick 60 :out [(p Int :init 0)]\n  \
+             (let [n (+ (prev n 0) 1)] (send n -> p)))\n(port {island} p)"
+        )
     };
-    let hints = "(Moved [main zz] [main yy])\n(Moved [main for-each (key 1) n] [main for-each (key 1) m])\n";
-    let next = format!("{hints}{}", elements("m"));
-    let told = performed(&elements("n"), vec![version(&next, true)], Vec::new());
+    // What a hint for a whole island says, no rule tells.
+    let hints = "(Moved [main zz] [main yy])\n(Moved [uhr] [takt])\n";
+    let next = format!("{hints}{}", program("takt"));
+    let told = performed(&program("uhr"), vec![version(&next, true)], Vec::new());
     let [(_, Told::Kept { reason, .. })] = &told[..] else {
         panic!("{told:?}");
     };
@@ -850,6 +1014,7 @@ fn a_file_is_not_read_while_it_is_written() {
 #[test]
 fn files_written_together_are_read_together() {
     const FILES: usize = 9;
+    // On a computer that has much else to do they go on until one was read.
     const STEPS: usize = 300;
     let folder = folder("together");
     let path = |n: usize| match n {
@@ -879,37 +1044,45 @@ fn files_written_together_are_read_together() {
     }
     let others = [folder.clone()];
     let (_, mut files) = Watched::gathered(&path(0), &others, None).unwrap();
-    std::thread::scope(|scope| {
+    let versions = AtomicUsize::new(0);
+    let steps = std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
-            for k in 0..STEPS {
+            let begun = Instant::now();
+            let goes_on = |k: &usize| {
+                let is_read = versions.load(Ordering::Relaxed) > 0;
+                *k < STEPS || !is_read && begun.elapsed() < Duration::from_secs(60)
+            };
+            let steps = (0..).take_while(goes_on).inspect(|&k| {
                 put_all_back(&step(k, k + 1)).unwrap();
                 std::thread::sleep(Duration::from_millis(1));
-            }
+            });
+            steps.count()
         });
-        let mut versions = 0;
         while !writer.is_finished() {
             let Some(version) = files.look() else {
                 continue;
             };
             let version = version.unwrap();
             let read: Vec<&str> = version.files().map(|of| of.text.as_str()).collect();
-            let is_it = |k: usize| (0..FILES).map(|n| text(n, k)).eq(read.iter().copied());
-            assert!((0..=STEPS).any(is_it), "{read:?}");
-            versions += 1;
+            let k = read[0].lines().last().unwrap().parse().unwrap();
+            let is_whole = (0..FILES).map(|n| text(n, k)).eq(read.iter().copied());
+            assert!(is_whole, "{read:?}");
+            versions.fetch_add(1, Ordering::Relaxed);
         }
-        assert!(versions > 0);
+        writer.join().unwrap()
     });
+    assert!(versions.into_inner() > 0);
 
     // Where one of them holds another text by now, or is gone, all stay as they are.
     let stand =
-        || (0..FILES - 1).all(|n| std::fs::read_to_string(path(n)).unwrap() == text(n, STEPS));
+        || (0..FILES - 1).all(|n| std::fs::read_to_string(path(n)).unwrap() == text(n, steps));
     let last = path(FILES - 1);
     std::fs::write(&last, "(module b)").unwrap();
-    let problem = put_all_back(&step(STEPS, 0)).unwrap_err();
+    let problem = put_all_back(&step(steps, 0)).unwrap_err();
     assert_eq!(problem, format!("{}: {ANOTHER_TEXT}", last.display()));
     assert!(stand());
     std::fs::remove_file(&last).unwrap();
-    assert!(put_all_back(&step(STEPS, 0)).is_err());
+    assert!(put_all_back(&step(steps, 0)).is_err());
     assert!(stand());
     std::fs::remove_dir_all(folder).unwrap();
 }

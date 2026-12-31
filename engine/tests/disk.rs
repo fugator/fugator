@@ -6,7 +6,7 @@ use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use fugator::command::{
     Changed, END, Performance, Placed, Rehearsal, State, Told, in_short, perform, rehearse,
@@ -76,12 +76,23 @@ fn performed(
     project: &Project,
     ticks: usize,
     writes: bool,
+    hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
+) -> Vec<Told> {
+    performed_in_time(project, ticks, [writes, false], hears)
+}
+
+/// The same, which leaves out ticks where the computer does not keep up, or none.
+fn performed_in_time(
+    project: &Project,
+    ticks: usize,
+    [writes, keeps_up]: [bool; 2],
     mut hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
 ) -> Vec<Told> {
     let (send, lines) = channel();
     let (change, changes) = channel();
     let performance = Performance {
         size: Size::Of(4, 2),
+        keeps_up,
         ticks: Some(ticks),
         lines: &lines,
         writes,
@@ -165,11 +176,16 @@ fn hints(findings: &[Placed]) -> Vec<u32> {
 /// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
 fn is_as_recorded(text: &str, told: &[Told]) {
     let mut recording = text.to_string();
-    for of in told {
-        if let Told::Heard { at, line, .. } = of {
-            recording += "\n";
-            recording += &script_line(*at, line).unwrap();
-        }
+    let lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    let mut lines: Vec<_> = lines.collect();
+    // How long a tick has computed is told when it has ended (LAG-34).
+    lines.sort_by_key(|of| of.0);
+    for (at, line) in lines {
+        recording += "\n";
+        recording += &script_line(at, line).unwrap();
     }
     let played: Vec<&str> = told.iter().filter_map(value).collect();
     assert_eq!(rehearsed(&recording, played.len()), played);
@@ -668,7 +684,10 @@ fn a_log_goes_by_the_clock_of_the_program() {
     };
     let p: Vec<_> = p.lines().skip(1).filter_map(line).collect();
     let q: Vec<_> = q.lines().skip(1).filter_map(line).collect();
-    assert_eq!(p.len(), 40);
+    // Where the computer has not kept up, the tick behind the last can have begun, which nobody hears of (#1382).
+    let is_late = |of: &Told| matches!(of, Told::Lasted { .. } | Told::Tick { late: Some(_), .. });
+    let most = 40 + usize::from(told.iter().any(is_late));
+    assert!((40..=most).contains(&p.len()), "{} of {most}", p.len());
     assert!(
         p.iter()
             .zip(&q)
@@ -677,6 +696,96 @@ fn a_log_goes_by_the_clock_of_the_program() {
     );
     let is_set_back = p.windows(2).filter(|of| of[1][0] < of[0][0]).count();
     assert_eq!(is_set_back, 1, "{p:?}");
+}
+
+/// How long a tick has computed that has taken long.
+fn lasted(of: &Told) -> Option<Duration> {
+    match of {
+        Told::Lasted { line, .. } => {
+            let seconds = line.rsplit(' ').next().unwrap().parse().unwrap();
+            Some(Duration::from_secs_f64(seconds))
+        }
+        _ => None,
+    }
+}
+
+/// Performs a program for three seconds, in which each tick makes so many rounds that it takes longer than a tenth of one.
+/// So most seconds of a clock begin in the middle of a tick. Gives its folder, and what was told and when.
+fn with_long_ticks(name: &str, text: impl Fn(u32) -> String) -> (Folder, Vec<(Told, SystemTime)>) {
+    for rounds in (10..).map(|k| 1 << k) {
+        let (begun, mut told, mut long) = (Instant::now(), Vec::new(), 0);
+        let folder = Folder::new(&format!("{name}-{rounds}"));
+        let project = folder.project(&text(rounds));
+        performed_in_time(&project, 60 * 60, [true; 2], |all, send, _| {
+            let last = all.last().unwrap();
+            told.push((last.clone(), SystemTime::now()));
+            long += usize::from(lasted(last).is_some_and(|of| of > Duration::from_millis(100)));
+            let ticks = all.iter().filter(|of| matches!(of, Told::Tick { .. }));
+            let has_all = match long {
+                0..3 => ticks.count() > 4,
+                _ => begun.elapsed() > Duration::from_secs(3),
+            };
+            if has_all {
+                let _ = send.send(Ok(END.to_string()));
+            }
+        });
+        if long >= 3 {
+            return (folder, told);
+        }
+    }
+    panic!("no tick has taken long");
+}
+
+/// FILE-78, TIME-22: also where a tick takes long, a log has the time at which it begins.
+#[test]
+fn a_log_has_the_time_at_which_a_tick_begins() {
+    // Another one in each tick.
+    let sum = |rounds| {
+        format!(
+            "(fold (seconds now) (range {rounds}) (fn [a k] (+ (* a 0.5) (sin (+ a (float k))))))"
+        )
+    };
+    // As a field of the same tick has it.
+    let (folder, _) = with_long_ticks("reads", |rounds| {
+        format!(
+            "(defrecord Zahl (s Bool))\n(defrecord Zeit (zeit WallTime))
+(CsvLog p :file \"p.csv\" :type Zahl)\n(CsvLog q :file \"q.csv\" :type Zeit)
+(let [s {}] (do (send (Zahl :s (< s 1000.0)) -> p) (send (Zeit :zeit wall-clock) -> q)))",
+            sum(rounds)
+        )
+    });
+    let [p, q] = ["p.csv", "q.csv"].map(|name| folder.read(name));
+    let times = p.lines().map(|line| line.split(',').next().unwrap());
+    assert!(times.skip(1).eq(q.lines().skip(1)), "{p}\n{q}");
+
+    // And where the program does not ask for the time, that of the computer before the tick has computed for so long.
+    let (folder, told) = with_long_ticks("alone", |rounds| {
+        format!(
+            "(defrecord Zahl (s Bool))\n(CsvLog p :file \"p.csv\" :type Zahl)
+(let [s {}] (send (Zahl :s (< s 1000.0)) -> p))",
+            sum(rounds)
+        )
+    });
+    let p = folder.read("p.csv");
+    let (mut lines, mut are_long) = (p.lines().skip(1).peekable(), 0);
+    for (of, end) in &told {
+        // It is told right before what the tick gives.
+        if matches!(of, Told::Tick { .. }) {
+            lines.next();
+        }
+        let (Some(took), Some(line)) = (lasted(of), lines.peek()) else {
+            continue;
+        };
+        // In which second of its minute the tick began at the latest, whatever hour it is where the computer stands.
+        let begun = *end + Duration::from_millis(1) - took;
+        let begun = begun.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+        let time = line.split(',').next().unwrap();
+        let second: u64 = time.rsplit(':').next().unwrap().parse().unwrap();
+        let ago = (begun.as_secs() + 60 - second) % 60;
+        assert!(ago < 30, "{time}, {}:\n{p}", begun.as_secs() % 60);
+        are_long += 1;
+    }
+    assert!(are_long > 2, "{told:?}");
 }
 
 /// FILE-86: while a file cannot be written the program knows it, and no line is lost.
@@ -819,7 +928,7 @@ fn a_program_that_is_not_to_write_writes_nothing() {
 /// FILE-72: a hint at each source whose file is missing; what a program writes does not have to be there.
 #[test]
 fn a_file_that_is_missing_is_a_hint() {
-    let folder = Folder::new("missing");
+    let folder = Folder::new("missing-hint");
     folder.write("a.json", "1");
     let source = |name: &str, path: &str| {
         format!("(File {name} :file \"{path}\" :type Int :else 0 :watch true)\n")
@@ -1064,7 +1173,8 @@ fn a_log_comes_back_with_another_record() {
         logs(FIELDS, RECORDS, ":time false"),
         logs("(anders Int)", "(Zeile :anders 1)", ":time false"),
     ];
-    // What comes in at the time of a tick, the next one sees (ISLAND-03).
+    // What comes in at the time of a tick, the next one sees (ISLAND-03), and behind a standstill of the computer many come
+    // late.
     let is_back = |told: &[Told]| {
         let is_open = |of: &Told| {
             matches!(
@@ -1076,7 +1186,8 @@ fn a_log_comes_back_with_another_record() {
             )
         };
         let open = told.iter().position(is_open);
-        open.is_some_and(|open| told[open..].iter().filter_map(value).count() == 2)
+        let is_on_time = |of: &&Told| matches!(of, Told::Tick { late: None, .. });
+        open.is_some_and(|open| told[open..].iter().filter(is_on_time).count() >= 2)
     };
     let told = blocked(&folder, versions.each_ref().map(String::as_str), is_back);
     assert!(matches!(

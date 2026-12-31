@@ -10,11 +10,19 @@ use crate::journal::{Journal, Reads, Row, Writes};
 use crate::kept::Saved;
 use crate::kernel::By;
 use crate::light::Lights;
+use crate::pace::{Computer, Rate};
 use crate::play::Snapshot;
 use crate::port::Owner;
 
+/// From this time on the screen of the display shows so many pictures a second, or there is none.
+pub(super) type Screen = (i128, Option<Rate>);
+
 /// What stands above the rows of a tick of `show`.
 pub(super) struct Heading {
+    /// From when to when the computer stood still before it.
+    pub(super) stood: Option<[i128; 2]>,
+    /// From when on the screen shows so many pictures a second, or none, where that has changed.
+    pub(super) shows: Option<Screen>,
     /// The tick of `show` that comes next.
     pub(super) k: u64,
     /// How the wall clock is set, where that has changed.
@@ -22,7 +30,13 @@ pub(super) struct Heading {
     /// What was saved in the tick.
     pub(super) saved: Vec<Saved>,
 }
-in_bytes!(Heading { k, clock, saved });
+in_bytes!(Heading {
+    stood,
+    shows,
+    k,
+    clock,
+    saved
+});
 
 impl Heading {
     /// It and what has been written since the last time; or why nothing of that can be said.
@@ -49,14 +63,28 @@ impl Version<'_> {
     /// none where one of them asks for something that does not stand there.
     pub(super) fn computes_again(
         &self,
-        Stands { run, at, clock }: Stands,
+        Stands {
+            run,
+            at,
+            clock,
+            display,
+        }: Stands,
         rests: Vec<Rest>,
         journal: &[Vec<u8>],
         mut by: By<'_>,
     ) -> Option<(Vec<Rest>, Stands)> {
-        let mut session = Session::begin(self, run, at, true).ok()?;
+        let computer = Computer::with_display(display);
+        let mut session = Session::begin(self, run, at, true, &computer).ok()?;
+        // The screen shows what it has shown in that run.
+        session.computer = computer;
+        session.keeps_up(self);
         session.takes_up(rests)?;
-        let Session { running, post, .. } = &mut session;
+        let Session {
+            running,
+            post,
+            computer,
+            ..
+        } = &mut session;
         *post.book.journal() = Journal::Read(Reads::default());
         post.clock = clock;
         let mut lights = Lights::default();
@@ -64,6 +92,17 @@ impl Version<'_> {
         for tick in journal {
             let mut from = self.reads(tick);
             let heading = Heading::takes(&mut from)?;
+            if let Some(times) = heading.stood {
+                computer.stood(None, times);
+                next = Clock::SHOW.first_from(times[1] + 1) - 1;
+            }
+            if let Some((now, screen)) = heading.shows {
+                computer.turns(self.rate(), screen, now);
+            }
+            if heading.stood.is_some() || heading.shows.is_some() {
+                let islands = running.iter_mut().filter(|island| island.resumed);
+                islands.for_each(|island| island.keeps_up(self, computer));
+            }
             // What stands behind a tick that is missing does not follow.
             if heading.k != next + 1 {
                 break;
@@ -78,8 +117,7 @@ impl Version<'_> {
                     if k == ticks {
                         row.take().into_iter().for_each(|row| post.book.tells(row));
                     }
-                    let around = (&mut *post, &mut lights, None);
-                    turn(self, run, island, around, by.again(), false).ok()?;
+                    turn(self, run, island, (&mut *post, &mut lights), by.again()).ok()?;
                 }
             }
             if post.book.lacks() {
@@ -92,8 +130,9 @@ impl Version<'_> {
         let rests = rests.collect();
         let stands = Stands {
             run,
-            at: Clock::SHOW.begins(next),
+            at: Clock::SHOW.due(next),
             clock: post.clock.take(),
+            display: computer.display(),
         };
         Some((rests, stands))
     }

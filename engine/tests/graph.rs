@@ -9,8 +9,8 @@ use std::process::{Command, Output};
 
 use fugator::edit::Change;
 use fugator::graph::{
-    Carries, End, Entry, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside, json,
-    of_text, page, rename, same, svg, wrong,
+    Carries, End, Entry, Field, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside,
+    json, of_text, page, same, svg, wrong,
 };
 use fugator::json::Json;
 use fugator::{Outcome, Program, Recording, Value, run};
@@ -270,6 +270,35 @@ fn with_each(mut hold: impl FnMut(&str, &Graph)) -> usize {
         }
     }
     read
+}
+
+/// What is said of a node is what it holds, each in a line of its own: the names of its value, that it keeps state, what
+/// it reads and its effect; and nothing of what it has not.
+#[test]
+fn a_node_says_what_it_holds() {
+    let mut met = [0; 4];
+    with_each(|text, graph| {
+        for (k, node) in graph.nodes.iter().enumerate() {
+            let said = graph.says(k);
+            let number = node.effect.map(|number| number.to_string());
+            let held = [
+                !node.names.is_empty(),
+                node.state,
+                !node.reads.is_empty(),
+                number.is_some(),
+            ];
+            let count = held.iter().filter(|&&of| of).count();
+            assert_eq!(said.len(), count, "{said:?} of {node:?} in\n{text}");
+            for word in node.names.iter().chain(&node.reads).chain(&number) {
+                let is_there = said.iter().any(|line| line.contains(word.as_str()));
+                assert!(is_there, "{said:?} lacks {word} in\n{text}");
+            }
+            for (count, held) in met.iter_mut().zip(held) {
+                *count += usize::from(held);
+            }
+        }
+    });
+    assert!(met.iter().all(|&count| count > 0), "{met:?}");
 }
 
 /// The wires that end at an end.
@@ -1105,7 +1134,35 @@ fn the_same_text_gives_the_same() {
     });
 }
 
-/// What the picture holds stands in marks that close, and the page holds the text, character for character.
+/// Holds a page of the text against the graph: its script finds each node where it stands in the text, counted as a
+/// browser counts, in units of UTF-16, with its wires and what is said of it.
+fn finds_each_node(shown: &str, text: &str, graph: &Graph) {
+    let (_, places) = shown.split_once("id=\"places\">").expect("the places");
+    let (places, _) = places.split_once("</script>").expect("their end");
+    let places = Json::read(places).expect("JSON");
+    let places = places.items().expect("a list");
+    assert_eq!(places.len(), graph.nodes.len());
+    let units = |until: usize| text[..until].encode_utf16().count();
+    for (k, (place, node)) in places.iter().zip(&graph.nodes).enumerate() {
+        let at = |name| usize::try_from(place.get(name)?.int()?).ok();
+        let stands = [node.range.start, node.range.end].map(|byte| Some(units(byte)));
+        assert_eq!([at("from"), at("to")], stands, "{node:?} in\n{text}");
+        let wires = place.get("wires").and_then(Json::items).expect("a list");
+        let wires: Vec<i64> = wires.iter().filter_map(Json::int).collect();
+        for (number, wire) in graph.wires.iter().enumerate() {
+            let is_at_it =
+                matches!(wire.to, End::Input(node, _) if node == k) || wire.from == End::Output(k);
+            assert!(!is_at_it || wires.contains(&(number as i64)), "{text}");
+        }
+        let says = place.get("says").and_then(Json::text).expect("a text");
+        for line in graph.says(k) {
+            assert!(says.contains(&line), "{says} lacks {line} in\n{text}");
+        }
+    }
+}
+
+/// What the picture holds stands in marks that close, and the page holds the text, character for character, and where
+/// each node stands in it.
 #[test]
 fn the_page_holds_the_text_and_the_picture() {
     let plain = |text: &str| {
@@ -1137,7 +1194,14 @@ fn the_page_holds_the_text_and_the_picture() {
             .expect("the text");
         let (held, _) = held.split_once("</pre>").expect("its end");
         assert_eq!(plain(held), *text);
+        finds_each_node(&shown, text, graph);
     });
+    // The first of these characters is two units in a browser and four bytes here.
+    let text = "(f \"\u{1F3B5}\" (g \"\u{E4}\" 1))";
+    let graph = of_text(text).expect("a text");
+    assert!(graph.nodes.len() > 1);
+    let shown = page("a.fuga", text, &graph, &Layout::of(&graph));
+    finds_each_node(&shown, text, &graph);
     let graph = of_text("(f \"\u{FFFE}\u{FFFF}\u{1}\")").expect("a text");
     let picture = svg(&graph, &Layout::of(&graph));
     assert!(
@@ -2769,7 +2833,8 @@ fn another_name_leaves_a_node_where_it_was_put() {
         let by = Point { x: 130.0, y: 90.0 };
         let (places, _) = put(graph, &Places::default(), node, by);
         let layout = Opened::of(graph, &places);
-        let Ok(change) = rename(text, &graph.nodes[node].named_at[0], "z") else {
+        let name = Field::Name(graph.nodes[node].named_at[0].clone());
+        let Ok((change, _)) = name.types(text, "z") else {
             continue;
         };
         let new = of_text(&change.text).expect("a text");
@@ -2778,7 +2843,7 @@ fn another_name_leaves_a_node_where_it_was_put() {
         let now =
             now.unwrap_or_else(|| panic!("no {:?} in\n{text}\n{}", graph.nodes[node], change.text));
         assert!(new.nodes[now].names.iter().any(|name| name == "z"));
-        let after = Opened::of(&new, &places.follow((graph, &layout), &new, &same, None));
+        let after = Opened::of(&new, &places.follow((graph, &layout), &new, &same, &[]));
         let in_its_region = |graph: &Graph, layout: &Opened, node: usize| {
             let (at, ground) = (layout.seen.boxes[node], layout.ground(graph, node));
             [at.x - ground.x, at.y - ground.y]

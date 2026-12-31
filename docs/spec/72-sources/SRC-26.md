@@ -5,7 +5,7 @@ title: "Wo ein Stift ist"
 status: decided
 decisions:
   - "[[ADR-0124]]"
-implementation: "keiner: Die Lage rechnet der Host um, mit `in_world` in [[DEVICE-33]]; einen `PenSample` hält das Modell noch nicht ([[SRC-04]])"
+implementation: "keiner: Die Lage rechnet der Host um, mit `in_world` in [[DEVICE-33]]; ein Drehbuch schreibt schon die Lage in der Welt"
 ---
 # SRC-26 Wo ein Stift ist
 

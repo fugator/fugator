@@ -5,7 +5,7 @@ title: "Die Maus zählt als Stift"
 status: proposed
 decisions:
   - "[[ADR-0156]]"
-implementation: "keiner: Was `Pen` liefert, schreibt im Modell das Drehbuch eines Beispiels ([[ADR-0091]]), ohne zu sagen, ob es vom Stift oder von der Maus kommt; `(Committed s)` baut es erst mit den Typen von [[SRC-04]]"
+implementation: "keiner: Was `Pen` liefert, schreibt im Modell das Drehbuch eines Beispiels ([[ADR-0091]]), ohne zu sagen, ob es vom Stift oder von der Maus kommt"
 ---
 # SRC-30 Die Maus zählt als Stift
 
@@ -21,9 +21,9 @@ Ein Malprogramm nennt nur den Stift und zeichnet auch mit der Maus. Solange niem
 (count (port stift pen))
 ```
 
-Ein Strich mit der Maus in zwei Stücken kommt an wie einer mit dem Stift. Von Hand gibt `welt` 0, 0, 1, 1, 2; das Modell hält an, bis es die Typen von [[SRC-04]] kennt:
+Ein Strich mit der Maus in zwei Stücken kommt an wie einer mit dem Stift. `welt` gibt 0, 0, 1, 1, 2:
 
-```fuga clean open=library
+```fuga clean
 (use core input)
 (Pen stift)
 (defisland welt :tick 120
@@ -33,9 +33,19 @@ Ein Strich mit der Maus in zwei Stücken kommt an wie einer mit dem Stift. Von H
 ;; @ 3 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
 ```
 
-Wer die Breite mit dem Druck wachsen lässt, bekommt mit der Maus überall dieselbe. Von Hand gibt der Strich unten, dessen Eckpunkte alle den Druck 0.5 haben, in Tick 1 `true`; das Modell hält ebenso an:
+```pycon
+>>> stueck = '(Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))'
+>>> island_values(f'''(Pen stift)
+... (defisland welt :tick 120 :in [(pen (Events PenEvent) :from stift)]
+...   (let [z (+ (prev z 0) (count pen))] z))
+... ;; @ 1 stift pen {stueck}
+... ;; @ 3 stift pen {stueck}''', 'welt', 5)
+[0, 0, 1, 1, 2]
+```
 
-```fuga clean open=library
+Wer die Breite mit dem Druck wachsen lässt, bekommt mit der Maus überall dieselbe. Die Eckpunkte eines solchen Strichs haben alle den Druck 0.5:
+
+```fuga clean value=true
 (use core input)
 (let [druck [(PenSample :pos (vec2 0.1 0.1) :pressure 0.5 :tilt (vec2 0.0 0.0))
              (PenSample :pos (vec2 0.9 0.1) :pressure 0.5 :tilt (vec2 0.0 0.0))]]

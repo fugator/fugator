@@ -21,8 +21,12 @@ use fugator::named::Named;
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
+#[path = "room/again.rs"]
+mod again;
 #[path = "room/cameras.rs"]
 mod cameras;
+#[path = "room/learning.rs"]
+mod learning;
 #[path = "room/midi.rs"]
 mod midi;
 #[path = "room/timecode.rs"]
@@ -90,12 +94,14 @@ impl Room {
     }
 
     /// Performs a program, and does after each tick of `show` what this says, which gets how many there were and what was
-    /// told so far. Those that come while a version is read are none of them. Gives what was told.
+    /// told so far. Those that come while a version is read are none of them, and neither are those that come late: behind a
+    /// standstill of the computer many come at once, before anything that is played in between can. Gives what was told.
     fn performed(&self, text: &str, mut goes_on: impl FnMut(usize, &[Told]) -> Next) -> Vec<Told> {
         let (send, lines) = channel();
         let (change, changes) = channel();
         let performance = Performance {
             size: SIZE,
+            keeps_up: false,
             ticks: Some(LONG),
             lines: &lines,
             writes: false,
@@ -109,8 +115,9 @@ impl Room {
                 _ => false,
             };
             assert!(!is_refused(&of), "{of:?}");
+            again::hears(&of);
             is_read &= !matches!(of, Told::Swapped { .. } | Told::Kept { .. });
-            let counted = matches!(of, Told::Tick { .. }) && !is_read;
+            let counted = matches!(of, Told::Tick { late: None, .. }) && !is_read;
             told.push(of);
             if counted {
                 counts += 1;
@@ -275,10 +282,13 @@ fn is_as_recorded(text: &str, told: &[Told]) {
 fn is_as_with(text: &str, told: &[Told], says: impl Fn(usize, &str) -> String) {
     let mut recording = text.to_string();
     let heard = told.iter().filter_map(|of| match of {
-        Told::Heard { at, line, .. } => Some((*at, line)),
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
         _ => None,
     });
-    for (k, (at, line)) in heard.enumerate() {
+    let mut heard: Vec<_> = heard.collect();
+    // How long a tick has computed is told when it has ended (LAG-34).
+    heard.sort_by_key(|of| of.0);
+    for (k, (at, line)) in heard.into_iter().enumerate() {
         recording += "\n";
         recording += &script_line(at, &says(k, line)).unwrap();
     }

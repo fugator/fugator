@@ -125,7 +125,35 @@ Ein Loch kann die Zahl, die Bedingung oder der Ausdruck sein, der noch wartet:
 (sequence (repeat (let [_ _] (if (stay (nothing) :until _ :timeout 0.0) (send 1 -> p) (nothing)))))
 ```
 
-Das gilt auch durch einen Zweig, ein `let` und einen Aufruf hindurch, und für den Namen, den eine falsch geschriebene Definition nennt:
+Hat neben dem Loch ein anderer Weg keinen Warteschritt, bleibt der Fehler, was auch in das Loch kommt ([[FIND-18]]):
+
+```fuga finding=E-ABLAUF-02@2 unfinished=2
+(let [n (+ (prev n -1) 1)]
+  (sequence (repeat (when (< n 1) _))))
+```
+
+```fuga finding=E-ABLAUF-02@1 unfinished=1
+(sequence (repeat (if false _ (nothing))))
+```
+
+```fuga finding=E-ABLAUF-02@1 unfinished=1
+(sequence (repeat (let [x 1] (if false _ (nothing)))))
+```
+
+```fuga finding=E-ABLAUF-02@1 unfinished=1
+(sequence (repeat (together (when false _) (nothing))))
+```
+
+```fuga finding=E-ABLAUF-02@2 unfinished=1
+(defop f [] -> Unit _)
+(sequence (repeat (if false (f) (nothing))))
+```
+
+```fuga clean value=(),(),() unfinished=1
+(sequence (repeat (if false _ (wait 0.0))))
+```
+
+Wo der Prüfer einen Schritt nicht kennt oder einer falsch geschrieben ist, fehlt auch durch einen Zweig, ein `let` und einen Aufruf hindurch kein Warteschritt, und ebenso für den Namen, den eine falsch geschriebene Definition nennt:
 
 ```fuga finding=E-FORM-03@2
 (let [n (+ (prev n -1) 1)]
@@ -162,7 +190,7 @@ Was in einer Handlung nicht bekannt ist, macht aus ihr keinen Warteschritt:
 def surely_waits(node, facts, seen=()):
     """Does a waiting step stand on every way through this step?"""
     what = role(node, facts)
-    if what in ('waits', 'unknown'):                     # where the checker cannot say it, nothing is missing (FIND-03, FIND-12)
+    if what == 'waits' or what == 'unknown' and (ways(node, facts) is None or misread(node, facts)):      # where the checker cannot say it, nothing is missing (FIND-03, FIND-12)
         return True
     if what == 'lasts':                                  # the steps of its sequence stand in its place (STEP-28)
         place = written(lasting(node, facts))
@@ -173,6 +201,11 @@ def surely_waits(node, facts, seen=()):
     through = [any(surely_waits(s, facts, seen) for s in way) for way in on]
     return (any(may_wait(a, facts) for a in asked)
             or (any(through) if what == 'together' else all(through)) and passed_through(node))
+
+
+def misread(node, facts):
+    """Does the checker not know a step in this form, for another reason than a hole? What is right beside it shows the repair."""
+    return any(what == 'unknown' and ways(s, facts) is None and not of_a_hole(ending(s, facts)[1]) for what, s in steps_in((node,), facts))
 
 
 def passed_through(node):

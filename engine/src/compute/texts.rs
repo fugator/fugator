@@ -3,14 +3,13 @@
 //! A sign that one does not see is left out before its picture has lines, and how many lines each one has depends on how
 //! large one sees it alone: so a long text costs what is seen of it, however near the camera passes by a part of it.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::draw::ascending;
 use super::spatial::placed;
 use super::vertex::{numbers, places, vectors};
 use crate::column::Data;
-use crate::draw::{self, Hit, Letters, Rays, Room, Seen, Shape, V3};
+use crate::draw::{self, Band, Letters, Rays, Room, Seen, Shape, V3};
 use crate::lettering::Layout;
 use crate::library::{Spatial, Vector};
 use crate::scope::Says;
@@ -91,7 +90,7 @@ impl Texts {
     }
 
     /// One text alone (LETTER-32, LETTER-41).
-    pub(super) fn of_one(text: Rc<Layout>, opacity: f32) -> Texts {
+    pub(super) fn of_one(text: Arc<Layout>, opacity: f32) -> Texts {
         let element = Data::record(&Spatial::Text.names(), vec![Data::Layout(vec![text])], 1);
         Texts {
             opacity,
@@ -192,7 +191,7 @@ impl Texts {
                 self.colors = (0..self.count).map(of).collect();
             }
             Says::Text => {
-                let empty = Rc::new(Layout::empty());
+                let empty = Arc::new(Layout::empty());
                 let texts = match or_field("text") {
                     Some(Data::Layout(texts)) => texts,
                     None => vec![empty; self.count],
@@ -298,9 +297,10 @@ impl Texts {
         &self.colors
     }
 
-    /// The colours of these hits.
-    pub(super) fn colors(&self, hits: &[Hit]) -> Data {
-        let colors = hits.iter().map(|hit| self.colors[hit.shape as usize]);
+    /// The colours of the hits of these bands.
+    pub(super) fn colors(&self, bands: &[&Band]) -> Data {
+        let hits = bands.iter().flat_map(|band| &band.hits);
+        let colors = hits.map(|hit| self.colors[hit.shape as usize]);
         vectors(Vector::COLOR, &colors.collect::<Vec<_>>())
     }
 }

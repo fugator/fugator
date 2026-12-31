@@ -125,11 +125,18 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What the text shows of each `for-each`: whether its elements have state, and the hint at a `:wrap` over one
     /// collection (EACH-11).
     pub(super) fn hints_of_for_each(&mut self) {
-        let mut roles = self.out.roles.iter();
-        if !roles.any(|role| matches!(role, Role::ForEach { .. } | Role::Sequence(_))) {
-            return;
-        }
         (self.out.state_of_elements, self.out.state_inside) = self.state_of_elements();
+        let over_a_hole = |role: &Role| match role {
+            Role::Prev {
+                target: Target::Unsaid(leaf),
+                delay: Some(_),
+                ..
+            } => self.is_a_hole(*leaf),
+            _ => false,
+        };
+        let roles = self.out.roles.iter().enumerate();
+        let over_holes = roles.filter(|(_, role)| over_a_hole(role));
+        self.out.starts_over_holes = over_holes.map(|(node, _)| node).collect();
         for node in 0..self.out.roles.len() {
             if let Role::ForEach {
                 pairs, wrap: true, ..
@@ -194,6 +201,14 @@ pub(crate) struct StateAt {
 }
 
 impl Scoped {
+    /// Whether the elements of this `for-each` hold something from one tick to the next.
+    pub(crate) fn elements_hold(&self, id: usize) -> bool {
+        let starts = &self.starts_over_holes;
+        let next = starts.partition_point(|&start| start < id);
+        let holds_a_start = || starts.get(next).is_some_and(|&start| start < self.ends[id]);
+        self.state_of_elements[id] || holds_a_start()
+    }
+
     pub(crate) fn state_at(&self, node: usize) -> StateAt {
         match &self.roles[node] {
             Role::Prev {

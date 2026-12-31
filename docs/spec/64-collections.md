@@ -58,7 +58,8 @@ def call_parts(node):
     rest = list(node.items[1:])
     if node.items[0].text in OPERATIONS and OPERATIONS[node.items[0].text][0] is None:
         return rest, {}
-    args = []
+    n = OPERATIONS[node.items[0].text][0] if node.items[0].text in OPERATIONS else 0      # there a keyword is a value (DEFOP-25)
+    args, rest = rest[:n], rest[n:]
     while rest and not is_keyword(rest[0]):
         args.append(rest.pop(0))
     words = rest[0::2]
@@ -382,6 +383,18 @@ Am Kopf von `list` oder `pool` ist nur ein Name mit großem Anfangsbuchstaben ei
 (count (list Int 1))
 ```
 
+Ein kleiner Name am Kopf eines Pools ist deshalb kein Typ, auch wenn nichts ihn bindet, und das ist `E-TYP-03`. Was er sonst heißt, weiß das Modell nicht:
+
+```fuga finding=E-TYP-03@1 open=library
+(let [a (pool nt :capacity 2)]
+  (count a))
+```
+
+```fuga finding=E-TYP-03@1 open=library unfinished=2
+(let [a (pool nt :capacity 2)]
+  (+ (count a) _))
+```
+
 Ein Argument zu viel passt nicht zu den Parametern; was es enthält, liest der Prüfer trotzdem:
 
 ```pycon
@@ -533,8 +546,9 @@ def built_in(node, facts):
 
 
 def nobody_knows(node, facts):
-    """Is this a hole, a form that is like one (FIND-12), or a name that nothing binds?"""
-    return is_blank(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
+    """Is this a hole or a leaf that is wrong wherever a collection stands, a form that is like a hole (FIND-12), or a name
+    that nothing binds?"""
+    return of_a_hole(node) or isinstance(node, Atom) and not is_other_leaf(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
 
 
 POOLS = {'pool', 'gpu-pool', 'either-pool'}
@@ -952,6 +966,14 @@ Aus einer Liste kommt der Pool, den der Körper in sie bringt:
   (for-each [p (for-each [i [1]] qs)] (range (count p))))
 ```
 
+Bringt er einen Pool des Programms in sie, ist der Fehler sicher, auch neben einem Loch ([[FIND-18]]):
+
+```fuga finding=E-GPU-02@3 unfinished=1
+(let [qs _
+      y (pool Int :capacity 2)]
+  (for-each [p (for-each [i [1]] y)] (range (count p))))
+```
+
 Ruft das Programm etwas auf, das erst in ein Loch kommt, weiß niemand, was der Aufruf gibt. Er bringt nicht den Pool, den er bekommt:
 
 ```fuga clean value=_ unfinished=1
@@ -1310,7 +1332,7 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.heard = computing(facts)
+        self.heard, self.loose = computing(facts), {use.path for use in loose_uses(facts)}
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False
@@ -1412,6 +1434,8 @@ class Following:
     def name(self, node, names):
         """What a name is, or a field path that begins with it: what stands in a field or a payload is stored there."""
         b = self.meant[node.path]
+        if node.path in self.loose:                      # which definition it means shows only the repair (TYPE-33)
+            return UNHEARD
         if not is_name(node):
             return PLAIN
         if b.index is None and b.place in self.defops:
@@ -1465,8 +1489,8 @@ class Following:
                 continue
             f, inner = node_at(self.facts, path), way if lies_in(path, node.path) else here
             places, defaults = parameter_places(f)
-            taken = {**{i: self.follow(e, {}, way) for i, e in defaults.items()}, **{places[k]: s for k, s in given.items() if k in places}}
-            if written and (len(taken) < len(places) or any(k not in places for k in given)):
+            taken = {places[k]: s for k, s in given.items() if k in places}
+            if written and (len({*taken, *defaults}) < len(places) or any(k not in places for k in given)):
                 self.unfit.add(path)
                 continue
             if not lies_in(node.path, path):             # else it calls itself
@@ -1482,6 +1506,7 @@ class Following:
                 results.append(LOST)
             else:
                 self.open.append((key, here))
+                names.update({(path, i): handed(self.follow(e, {}, way), None, here) for i, e in defaults.items() if i not in taken})     # DEFOP-33
                 body = fn_parts(f)[1] if f.items[0].text == 'fn' else split_options(defop_parts(f)[3])[1]
                 self.gives[key, here] = one_of([self.gives.get((key, here), UNSEEN), self.each(body, names, inner)[-1]])
                 self.open.pop()
@@ -1583,6 +1608,32 @@ Was ein Operator gibt, hängt auch davon ab, was er sich selbst gibt. Hier gibt 
   (if (= n 0) [[1]]
               (for-each [i (fold [1] (f 0) (fn [a x] x))] (range i))))
 (append (f 1) [[2]])
+```
+
+Die Vorgabe eines Parameters rechnet nur ein Aufruf, der ihn nicht nennt ([[DEFOP-33]]), und nur dort folgt er ihr. Hier ruft die Vorgabe von `k` denselben Operator auf und nennt `k`; der Weg endet dort, und der Fehler dahinter steht für sich:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k Float :default (g 0.0 :k 1.0))] -> Float x)
+(+ (g 1.0) (sum (append (bounded [1.0] 3) [2.0])))
+```
+
+Ruft sie ihn ohne `k` auf, liefe sie ohne Ende. Auch damit kommt der Prüfer zu Ende:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k Float :default (g 0.0))] -> Float x)
+(+ (g 1.0 :k 1.0) (sum (append (bounded [1.0] 3) [2.0])))
+```
+
+Was die Vorgabe gibt, kommt im Körper nur an, wo sie gilt. In Zeile 2 gilt sie für den ersten Aufruf, und die Folge aus `bounded` steht vorn in einem `append` ([[COLL-69]]); ein Aufruf mit `:k` allein ist richtig:
+
+```fuga finding=E-SAMMLUNG-08@2
+(defop g [(x Float) :k (k (List Float) :default (bounded [1.0] 2))] -> Float (sum (append k [x])))
+(+ (g 1.0) (g 1.0 :k [2.0]))
+```
+
+```fuga clean value=3.0
+(defop g [(x Float) :k (k (List Float) :default (bounded [1.0] 2))] -> Float (sum (append k [x])))
+(g 1.0 :k [2.0])
 ```
 
 Passen die Argumente eines Aufrufs nicht zu den Parametern, folgt er ihm nicht: Es bleibt bei dem einen Fehler ([[FIND-16]]), und was an den Parametern ankäme, meldet er nicht:

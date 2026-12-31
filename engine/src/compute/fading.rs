@@ -10,9 +10,11 @@ use std::collections::BTreeMap;
 use super::cells::{Fading, Key};
 use super::held::{Case, Held, What, number_of};
 use super::kernel::{At, Branch, Builder, NO_KERNEL, Slower};
+use super::taken::{lies_never, taken};
 use super::{Walk, both};
 use crate::Value;
 use crate::column::{Column, Data};
+use crate::island::Lapse;
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -29,9 +31,17 @@ pub(super) struct Kept {
     pub(super) value: Held,
 }
 
+/// The time that ends with a tick at a place: the same for all elements, or that of each.
+enum Lapses {
+    Same(Lapse),
+    Each(Vec<Lapse>),
+}
+
 /// The weights that the elements have after this tick.
 pub(super) struct Weights {
     pub(super) cases: Vec<Kept>,
+    /// For each of them the step that says whether the value is of it in this tick.
+    pub(super) is_it: Vec<usize>,
     /// What each element adds to one of them and takes from the others.
     step: usize,
 }
@@ -47,6 +57,7 @@ struct Before {
 pub(super) struct KeptByLane {
     pub(super) case: usize,
     pub(super) has: Vec<bool>,
+    pub(super) is_it: Vec<bool>,
     pub(super) weight: Vec<f32>,
     pub(super) value: Data,
 }
@@ -67,6 +78,7 @@ impl Builder<'_, '_, '_, '_> {
             _ => return Err(NO_KERNEL),
         };
         let time = self.number(time)?;
+        self.sees_no_gap(at)?;
         let before = self.cases_before(at, &of)?;
         let [zero, one] = [0.0, 1.0].map(|x| self.push(Step::Literal(Scalar::Float(x))));
         let (zero, one) = (zero?, one?);
@@ -74,11 +86,20 @@ impl Builder<'_, '_, '_, '_> {
         let ran = self.any(before.values().map(|before| before.has).collect())?;
         let lasts = self.push(Step::Call(Op::Less, vec![zero, time]))?;
         let goes_on = self.both(ran, lasts)?;
-        let length = self.seconds_of_a_tick(at)?;
+        let length = self.seconds_of_a_tick(at, |lapse| lapse.whole)?;
         let share = self.push(Step::Call(Op::Divide, vec![length, time]))?;
         let step = self.push(Step::If(goes_on, share, one))?;
-        let mut kept = Vec::new();
+        let [yes, no] = [true, false].map(|of| self.push(Step::Literal(Scalar::Bool(of))));
+        let (yes, no) = (yes?, no?);
+        let (mut kept, mut is_now) = (Vec::new(), Vec::new());
         for (case, before) in before {
+            let is_one = of.payload(case).is_some();
+            let is_it = match (is_one, of.payloads.len()) {
+                (false, _) => no,
+                (true, 1) => yes,
+                (true, _) => self.is_the_case(of.case, case)?,
+            };
+            is_now.push(is_it);
             // What becomes of the weight where the value is of another case.
             let rest = Step::Call(Op::Subtract, vec![before.weight, step]);
             let rest = self.push(rest)?;
@@ -93,7 +114,6 @@ impl Builder<'_, '_, '_, '_> {
                     match of.payloads.len() {
                         1 => (None, rises, payload.clone()),
                         _ => {
-                            let is_it = self.is_the_case(of.case, case)?;
                             let parts = payload.iter().zip(&before.payload);
                             let parts = parts.map(|(now, last)| self.either(is_it, now, last));
                             let parts = parts.collect::<Result<_, _>>()?;
@@ -113,7 +133,11 @@ impl Builder<'_, '_, '_, '_> {
         }
         let sum = self.sum_of_the_weights(&kept, [zero, one])?;
         let branches = self.shares(at, &kept, branches, Some(sum))?;
-        let weights = Weights { cases: kept, step };
+        let weights = Weights {
+            cases: kept,
+            is_it: is_now,
+            step,
+        };
         let elements = self.elements.as_mut().expect("it has some");
         elements.weights.insert(at, weights);
         Ok(branches)
@@ -301,10 +325,10 @@ impl Builder<'_, '_, '_, '_> {
             .instance
             .and_then(|of| walk.cells.fades.get(&(of, node)));
         let kept = kept.into_iter().flatten();
-        // What was never finite the walk brings back as the neutral value (FINITE-14).
         let place = (state.instance.unwrap_or_default(), node);
-        if (kept.clone()).any(|of| walk.waits_for_parts(place, &of.value.data)) {
-            return Err(self.stops_at_other_numbers());
+        let mut waits = false;
+        for of in kept.clone() {
+            waits |= self.waits(place, &of.value.data)?;
         }
         let some = |of: &Fading| lanes.iter().copied().find(|&lane| of.has(lane));
         let kept = kept.filter_map(|of| Some((of.case, Some((of, some(of)?)))));
@@ -336,7 +360,12 @@ impl Builder<'_, '_, '_, '_> {
             let What::Case(value) = &value.what else {
                 unreachable!("the checker gives the weights to an enum")
             };
-            let payload = value.payload(case).expect("each has this case").clone();
+            let mut payload = value.payload(case).expect("each has this case").clone();
+            if waits {
+                // What was never finite is the neutral value (FINITE-14).
+                let first = payload.iter().map(|part| self.as_a_start(part));
+                payload = first.collect::<Result<_, _>>()?;
+            }
             let [has, weight] = [Data::Bool(has.into()), Data::Float(weight.into())].map(|of| {
                 let row = self.row(of)?;
                 self.push(Step::Texel(row))
@@ -353,15 +382,47 @@ impl Builder<'_, '_, '_, '_> {
         Ok(cases)
     }
 
-    /// The step of the length of the tick at this place, in seconds.
-    pub(super) fn seconds_of_a_tick(&mut self, at: At) -> Result<usize, &'static str> {
+    /// The step of this time of the tick at this place, in seconds.
+    pub(super) fn seconds_of_a_tick(
+        &mut self,
+        at: At,
+        time: fn(&Lapse) -> i128,
+    ) -> Result<usize, &'static str> {
+        let of = |lapse: &Lapse| in_seconds(time(lapse));
+        match self.lapses_at(at)? {
+            Lapses::Same(lapse) => {
+                let seconds = self.outside(Scalar::Float(of(&lapse)))?;
+                self.number(&seconds)
+            }
+            Lapses::Each(lapses) => {
+                let row = self.row(Data::Float(lapses.iter().map(of).collect()))?;
+                self.push(Step::Texel(row))
+            }
+        }
+    }
+
+    /// Where ticks were left out before this one, what a place counts of that hangs on what began to compute there only
+    /// now (LAG-15): that the walk knows.
+    pub(super) fn sees_no_gap(&self, at: At) -> Result<(), &'static str> {
+        let has_one = match self.lapses_at(at)? {
+            Lapses::Same(lapse) => lapse.gap() > 0,
+            Lapses::Each(lapses) => lapses.iter().any(|lapse| lapse.gap() > 0),
+        };
+        match has_one {
+            true => Err(NO_KERNEL),
+            false => Ok(()),
+        }
+    }
+
+    /// The time that ends with this tick at this place.
+    fn lapses_at(&self, at: At) -> Result<Lapses, &'static str> {
         // The runs of an `every-when` in a body are the ticks there (EVERY-07), and each element has its
         // own: those around the place, from the inside out.
         let (mut inside, mut around) = (Vec::new(), at);
-        let length = loop {
+        let lapse = loop {
             match self.slower(around) {
-                None => break self.walk.turn.tick_dt(),
-                Some(Slower::Outside(every, lane)) => break self.walk.lengths[&every][lane],
+                None => break self.walk.turn.lapse(),
+                Some(Slower::Outside(every, lane)) => break self.walk.lapses[&every][lane],
                 Some(Slower::Inside(every)) => {
                     inside.push(every);
                     around = every;
@@ -369,11 +430,14 @@ impl Builder<'_, '_, '_, '_> {
             }
         };
         if inside.is_empty() {
-            let seconds = self.outside(Scalar::Float(in_seconds(length)))?;
-            return self.number(&seconds);
+            return Ok(Lapses::Same(lapse));
+        }
+        // It is another one in each sample.
+        if self.fed.is_some() {
+            return Err(NO_KERNEL);
         }
         let lanes = self.elements.as_ref().ok_or(NO_KERNEL)?.lanes;
-        let mut lengths = vec![length; lanes.len()];
+        let mut lapses = vec![lapse; lanes.len()];
         // Where a `reset-when` takes away what has passed, it takes the weights and what a `smooth` holds
         // as well, and this counts for nothing.
         for (body, node) in inside {
@@ -381,13 +445,11 @@ impl Builder<'_, '_, '_, '_> {
             // What has passed since it was last due (`Walk::add_up`).
             let sums = &self.walk.cells.sums;
             let sums = state.instance.and_then(|of| sums.get(&(of, node)));
-            for (length, &lane) in lengths.iter_mut().zip(lanes) {
-                *length += sums.and_then(|sums| *sums.get(lane)?).unwrap_or(0);
+            for (lapse, &lane) in lapses.iter_mut().zip(lanes) {
+                *lapse = *lapse + sums.and_then(|sums| *sums.get(lane)?).unwrap_or_default();
             }
         }
-        let seconds = lengths.iter().map(|&length| in_seconds(length)).collect();
-        let row = self.row(Data::Float(seconds))?;
-        self.push(Step::Texel(row))
+        Ok(Lapses::Each(lapses))
     }
 
     /// Whether one of these steps holds; none where there is none.
@@ -414,7 +476,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<(), &'static str> {
         let mut held = self.cells.fades.remove(&at).unwrap_or_default();
         for of in cases {
-            let has = both(ran, &of.has);
+            let [has, is_it] = [&of.has, &of.is_it].map(|of| both(ran, of));
             // An entry without a weight falls away (FADE-33); the model keeps this one.
             if (0..ran.len()).any(|lane| has[lane] && of.weight[lane] == 0.0) {
                 return Err(FAULT);
@@ -425,14 +487,28 @@ impl Walk<'_, '_, '_> {
                     case: of.case,
                     value: Column::new(of.value.clone(), vec![false; ran.len()]),
                     weight: vec![0.0; ran.len()],
+                    last: vec![false; ran.len()],
                 };
                 held.insert(k, fading);
             }
             let fading = &mut held[k];
-            fading.value.data = Data::select(&has, &of.value, &fading.value.data);
+            let mut value = Column::new(of.value, has.clone());
+            // As a cell takes it (STATE-43). In the blocks of the CPU no such number is left.
+            let taken = match self.is_guarded {
+                true => taken(&value, || Some(&fading.value)),
+                false => None,
+            };
+            if let Some(taken) = taken {
+                if lies_never(&taken) {
+                    self.cells.partly.insert(at);
+                }
+                value.data = taken;
+            }
+            fading.value.data = Data::select(&has, &value.data, &fading.value.data);
             for lane in (0..ran.len()).filter(|&lane| ran[lane]) {
                 fading.value.lanes_mut()[lane] = has[lane];
                 fading.weight[lane] = of.weight[lane];
+                fading.last[lane] = is_it[lane];
             }
         }
         held.retain(Fading::is_any);

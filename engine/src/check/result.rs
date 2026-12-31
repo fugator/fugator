@@ -99,7 +99,32 @@ fn without_open_numbers(of: &Declared) -> Declared {
 
 /// Checks the definitions that a Control uses together with it, but not its numbers.
 pub(super) fn alone(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
-    with_the_zone(tree, modules, scoped, |scoped| first(tree, scoped).checked)
+    with_the_zone(tree, modules, scoped, |scoped| {
+        let First {
+            mut checked,
+            outputs,
+            open,
+            ..
+        } = first(tree, scoped);
+        if has_a_merge(scoped) {
+            // What it gives, too, a Control computes with (FIND-12).
+            let unseen = BTreeSet::new();
+            let mut second = with_what_is_sent(tree, scoped, &unseen, true, outputs, open);
+            second.finish();
+            let outputs = second.types_in_a_tick();
+            checked.unknown = Unknown {
+                stops: checked.unknown.stops,
+                placeless: checked.unknown.placeless,
+                ..second.checked(&outputs).unknown
+            };
+        }
+        checked
+    })
+}
+
+fn has_a_merge(scoped: &Scoped) -> bool {
+    let mut roles = scoped.roles.iter();
+    roles.any(|role| matches!(role, Role::Merge(_)))
 }
 
 /// Checks a program of which the engine lacks no part.
@@ -133,8 +158,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
         open,
     } = first(tree, scoped);
     sources::add_findings(tree, modules, scoped, &mut first);
-    let mut roles = scoped.roles.iter();
-    let merged = roles.any(|role| matches!(role, Role::Merge(_)));
+    let merged = has_a_merge(scoped);
     let is_open = |k: &usize| open.as_ref().is_some_and(|open| open.contains(k));
     let is_untyped = |&k: &usize| {
         let of = &scoped.outside.outputs[k];
@@ -673,6 +697,7 @@ impl Checker<'_, '_> {
             |&node: &usize| self.of[node].is_some() && self.types.is_any(self.typ(node));
         Unknown {
             untyped: (0..self.of.len()).filter(is_untyped).collect(),
+            of_unread_signs: self.of_unread_signs.clone(),
             of_nobody,
             asked,
             stops: self
@@ -716,6 +741,7 @@ impl Checker<'_, '_> {
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
                 open_aggregates: self.aggregates_of_anything(|_| true),
+                uncovered: self.lacking.keys().copied().collect(),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
                 endless: std::mem::take(&mut self.sequences.endless),
@@ -751,6 +777,7 @@ impl Checker<'_, '_> {
             with_values: std::mem::take(&mut self.sequences.with_values),
             seen: None,
             hanging,
+            display: self.display,
         }
     }
 }

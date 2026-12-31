@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use fugator::media::{Instruments, Midi, Synth};
+use fugator::media::{Instruments, Midi, NOTICED, Synth};
 use fugator::named::Named;
 use midir::{
     ConnectErrorKind, Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection,
@@ -21,6 +21,8 @@ const OURS: &str = "fugator";
 /// has to look while it is away; and with USB that is longer, as a plug has to be in for a tenth of a second before the
 /// system asks what it is (USB 2.0, section 7.1.7.3).
 const LOOKS: Duration = Duration::from_millis(100);
+// The list of the system takes a while, too.
+const _: () = assert!(LOOKS.as_millis() * 2 <= NOTICED.as_millis());
 /// How often it tries again to open one that could not be opened.
 const TRIES: Duration = Duration::from_secs(1);
 /// How many messages one takes in at once; those behind them wait.

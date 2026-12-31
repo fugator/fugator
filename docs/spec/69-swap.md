@@ -150,7 +150,7 @@ class Body:
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
-        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s
+        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s and b.at is not None    # not the name of a defop, which is bound around it
                         and (s is self.element or head_of(s.node) != 'for-each') and not is_blank(s.node)]
         bound = [(s, b.name) for s, b in self.binders if (() if s is self.element else s.node.path, b.name) not in self.moved]
         self.names = by_stelle([(s, n) for s, n in bound if s is not self.element])
@@ -474,11 +474,8 @@ def as_written(labels):
 
 def bound_in(body, way):
     """Each name bound in a body, with its Stelle and what a hint names by it."""
-    own = [b for d, b in body.side.facts.notes.get('defops', [])]
     order = {s: i for i, s in enumerate([body.element] + body.spots)}            # first the names of an element
     for s, b in sorted(body.binders, key=lambda binder: order[binder[0]]):
-        if any(b is o for o in own):                     # the name of a defop is bound around it, not in its body
-            continue
         labels, bound, _ = stelle(s.labels, s.bound, b.name)
         yield labels, bound, b.name, Named(way, (() if s is body.element else s.node.path, b.name), bound_value(s.node, b.name), bound=b)
 
@@ -891,9 +888,20 @@ CELL_TYPES = {}           # name of a cell that no program can bind -> function(
 
 
 def cell_type(cell, side):
-    """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
-    what the xfade looks at, else that of a prev on the name, whose start value alone says it (PREV-07), or of the name
-    where none reads it whole; None for a bit."""
+    """The type of what a cell holds; None for a bit. A type variable of a defop stands in it for what the calls on the way to
+    the cell give for it."""
+    typ, given = type_as_written(cell, side), types_at(cell[0], tuple(side.trees))
+
+    def there(word):
+        name = word.strip('()[]')
+        return word.replace(name, show_type(given[name])) if name in given else word
+    return typ and ' '.join(map(there, typ.split(' ')))
+
+
+def type_as_written(cell, side):
+    """The type of what a cell holds, as it is where the program writes it: that of the form where the cell has no name, for
+    the weights behind :time that of what the xfade looks at, else that of a prev on the name, whose start value alone says
+    it (PREV-07), or of the name where none reads it whole; None for a bit."""
     place, name = site(cell), cell[1]
     if name in CELL_TYPES:
         return CELL_TYPES[name](side.nodes[place], side)
@@ -904,7 +912,8 @@ def cell_type(cell, side):
     own = typing(side.facts).own
     b = next((b for b in side.facts.bindings if (cell_place(b, side.facts), b.name) == (place, name)), None)
     read = [p.place for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding is b and is_name(side.nodes[p.place].items[1])]
-    return None if b is None else side.types[read[0]] if read else show_type(own[b])
+    value = bound_value(side.nodes.get(place), name)
+    return None if b is None else side.types[read[0]] if read else show_type(own[b]) if value is None else side.types[value.path]     # of a waiting step what its answer is, beside a hole too (STEP-14)
 
 
 def named_prevs(facts):
@@ -1030,19 +1039,23 @@ def pair_for(a, b, name):
 
 
 def handed_on(facts):
-    """The places whose value goes on without being called there: the end of each defop, fn and method, and each default."""
+    """The places whose value goes on without being called there: the end of each defop, fn and method, each default, and what a
+    Some, an Ok or an Err holds."""
     defops = [node for node, own in facts.notes.get('defops', [])]
     forms = defops + [fn for fn, owner in facts.notes.get('fns', [])] + [m for find in METHOD_CALLS for call, methods in find(facts) for m in methods]
+    forms += [some for some in facts.notes.get('forms', []) if some.items[0].text in ('Some', 'Ok', 'Err')]
     return [f.items[-1].path for f in forms] + [p.items[3].path for d in defops for word, p in param_parts(defop_parts(d)[1])[1] if len(p.items) == 4]
 
 
 def is_taken(path, facts):
-    """Does a form of the library get what arrives at this place, which calls it if it is a function (EVERY-25)?"""
-    return let_binding(path, facts) is None and value_place(path, facts) == path and path not in handed_on(facts)
+    """Does a form of the library get the function that arrives at this place, and calls it (EVERY-25)?"""
+    return (let_binding(path, facts) is None and value_place(path, facts) == path and path not in handed_on(facts)
+            and is_function(final_type(node_at(facts, path), typing(facts))))
 
 
 def functions_at(p, side, seen=()):
-    """The code of the function that the expression at this place of the run gives, or nothing where it gives none."""
+    """The code of the function that the expression at this place of the run gives, or that the Option holds which it gives; of
+    each that it may be, and nothing where it gives none."""
     facts, q, node = side.facts, written(p), side.nodes[written(p)]
     here = beside_calls(p, side), told_apart(types_at(p, side.program), side.program)
     if here in seen or comes_again(p, side):
@@ -1052,6 +1065,8 @@ def functions_at(p, side, seen=()):
         return [p]
     if is_call(node) and node.items[0].text in ('let', 'do', '|>'):
         return at(place_beside(p, node.items[-1].path))
+    if built_in(node, facts):                                      # an Option, which a form of the library makes or hands on
+        return [f for e in gives_on(node, facts) if has_function(final_type(e, typing(facts))) for f in at(place_beside(p, e.path))]
     if bound_expression(node, facts) is not None:
         return at(place_beside(p, bound_expression(node, facts).path))
     found = [p + (AT,) + defop.path for use, defop in bare_operator_names(facts) if use.path == q]
@@ -1059,6 +1074,9 @@ def functions_at(p, side, seen=()):
     for form, inside in run_there(p, side, at):                    # what the call gives
         found += at(inside + form.items[-1].path)
     for b in [u.binding for u in facts.uses if u.path == q and u.binding is not None]:
+        form = side.nodes.get(b.place[:-1])
+        if head_of(form) in ('match', 'xfade'):                    # what a pattern takes out
+            found += at(place_beside(p, form.items[1].path))
         outer = call_around(p, b.place)                            # what the call around it gives its parameter
         for form, inside in run_there(outer, side, at) if outer else ():
             found += [f for x, given in params_given(side.nodes[written(outer)], form, facts) if x is b
@@ -1105,9 +1123,9 @@ def comes_again(p, side):
 
 
 def handing_on(facts):
-    """The places of the calls that have a function among their arguments, once for each that is one."""
+    """The places of the calls that have a function among their arguments, or an Option that holds one, once for each."""
     if 'handing-on' not in facts.notes:
-        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if is_function(final_type(e, typing(facts)))]
+        facts.notes['handing-on'] = [call.path for call, head in facts.notes.get('calls', []) for e in call.items[1:] if has_function(final_type(e, typing(facts)))]
     return facts.notes['handing-on']
 
 
@@ -1246,7 +1264,8 @@ def port_types(trees):
 def sent_typed(s, trees):
     """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
     enum it names (STORE-14), E17 decides (box shapes). Where a hole leaves the type of an output of main open, each
-    message says its own; where nobody reads the output, it does no harm."""
+    message says its own; where nobody reads the output, it does no harm. So a message whose type the model does not know
+    was never at an output that is open: it has the type of its port."""
     old = s.islands.trees
     before, after, read = port_types(old), port_types(trees), {n.text for n in read_of_main(trees)}
     for (sender, port), letters in s.islands.letters.items():
@@ -1258,12 +1277,12 @@ def sent_typed(s, trees):
             same = was == now and named_definitions(old, was) == named_definitions(trees, was)
             said = f'hat den Typ {was}, der Port in der neuen Fassung einen anderen'
             if same and sender == 'main' and port in read:
-                same = all(has_type(letter.value, now, trees) is not False for letter in letters)
+                same = all(has_type(letter.value, now, trees) or type_of_value(letter.value, trees) is None for letter in letters)
                 said = f'ist älter als der Typ des Ports und hat ihn nicht: {now}'
         elif port in read and ANY.name in words_in(was) and port not in {n.text for n in read_of_main(old)}:
             same, said = False, 'kommt von einem Ausgang, den niemand las und dessen Typ ein Loch offen ließ'
         else:
-            same = port not in read or all(fits_main(typ, port, old, trees) for typ in types_in(letters, trees))
+            same = all(typ is not None and (port not in read or fits_main(typ, port, old, trees)) for typ in types_in(letters, trees))
             said = f'passt nicht zur neuen Fassung, oder das Modell kennt ihren Typ nicht; der Port hat dort den Typ {now}'
         if not same:
             raise Unspecified('shapes', f'eine Nachricht an {port} {said}')
@@ -1279,7 +1298,7 @@ def fits_main(typ, port, old, trees):
     """May a message of this type wait at this output of main in the new version? It fits what main sends there and its
     readers name (open_outputs in 61-ports); the checker says of the program with this type what it says without; and the
     definitions it names stay."""
-    if typ is None or named_definitions(old, show_type(typ)) != named_definitions(trees, show_type(typ)):
+    if named_definitions(old, show_type(typ)) != named_definitions(trees, show_type(typ)):
         return False
     facts, found = said_by_rules(trees)
     t = typing(facts)
@@ -1344,7 +1363,7 @@ def version_after(s, trees, confirm):
         more = [(cell, there) for cell in hinted for there in takers(cell, top) if takes_over(cell, there, top, state)]
         inputs = handed_over(state, top)
         when = s.islands.computed.get(name, {})
-        pairs = goes_over(more + inputs, when, top) | goes_over([(cell, there) for cell, there in cells_of_b.items() if there], when, top)
+        pairs = goes_over([(cell, there) for cell, there in cells_of_b.items() if there] + more + inputs, when, top)
         new.islands.computed[name] = {there: when[cell] for there, cell in pairs.items() if cell in when}
         lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs} - light)
         for there, cell in pairs.items():
@@ -1730,6 +1749,20 @@ Eine Nachricht kann älter sein als der Typ ihres Ports. Hier schickt die erste 
 (port w y)
 ```
 
+Ebenso, wo der neue Typ einer ist, dessen Werte das Modell nicht erkennt:
+
+```fuga clean unfinished=3 open=shapes ticks=6
+(send 5 -> q)
+;; === swap 2
+(send _ -> q)
+;; === swap 3
+(when false (send (id-of 1) -> q))
+;; === swap 4
+(defisland w :tick 60 :out [(n Int :init 0)] (send (count (port main q :read :all)) -> n))
+(when false (send (id-of 1) -> q))
+(port w n)
+```
+
 Auch der Wert einer Nachricht kann einen Record oder ein Enum des Programms nennen, dessen Definition der Swap ändert:
 
 ```fuga clean unfinished=8 value=0,0,1,1 ticks=4
@@ -1766,6 +1799,42 @@ Von welchem Typ manche Werte sind, weiß das Modell nicht, so bei einer `Id`; au
 (defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
 (send _ -> p)
 (port a n)
+```
+
+Es hält auch an, wo den Ausgang in der neuen Fassung niemand liest, denn ein späterer Swap kann dem Port wieder einen festen Typ geben. Bleibt der Typ des Ports, wie er war, ist jede Nachricht von diesem Typ, auch wo das Modell ihn nicht nachprüfen kann:
+
+```fuga clean unfinished=3 open=shapes ticks=3
+(send (id-of 1) -> p)
+;; === swap 2
+(send _ -> p)
+```
+
+```fuga clean value=(),(),0,1 ticks=4
+(send (id-of 1) -> p)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (id-of 1) -> p)
+(port a n)
+```
+
+Ebenso, wo der Typ in einem anderen Modul steht; die Nachrichten aus der alten Fassung sind ein `Punkt` von dort:
+
+```fuga clean value=(),(),0,1 ticks=4
+(module haupt)
+(use formen)
+(send (Punkt :x 1) -> p)
+;; ---
+(module formen)
+(defrecord Punkt (x Int))
+;; === swap 2
+(module haupt)
+(use formen)
+(defisland a :tick 60 :out [(n Int :init 0)] (send (count (port main p :read :all)) -> n))
+(send (Punkt :x 1) -> p)
+(port a n)
+;; ---
+(module formen)
+(defrecord Punkt (x Int))
 ```
 
 Eine Definition, die kein Port nennt, darf der Swap ändern:

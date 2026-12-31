@@ -34,6 +34,11 @@ impl Walk<'_, '_, '_> {
         if let Some(mean) = self.all_mixed(at) {
             return Ok(Column::new(mean, active));
         }
+        let ones = nodes.iter().map(|&k| (instance, k));
+        let gives = move |args: &[&Column]| apply(op, args, [true].into()).data;
+        if let Some(late) = self.of_late_ones(ones, gives) {
+            return Ok(late);
+        }
         let texel = match self.way_of_the_texels(at) {
             Way::Library => Texel::Operator(op),
             way => Texel::Mixed(way),

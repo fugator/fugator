@@ -49,6 +49,7 @@ fn a_quotient_that_is_off_turns_no_probe() {
         Dice::level,
         Dice::groups,
         Dice::tiny,
+        Dice::crowd,
         Dice::texts,
     ];
     let scenes = some
@@ -62,7 +63,12 @@ fn a_quotient_that_is_off_turns_no_probe() {
     let Some(gpu) = made_of_software() else {
         return;
     };
-    let shaders = [include_str!("draw.wgsl"), include_str!("exact.wgsl")].concat();
+    let shaders = [
+        include_str!("draw.wgsl"),
+        include_str!("steps.wgsl"),
+        include_str!("exact.wgsl"),
+    ];
+    let shaders = shaders.concat();
     assert!(STEPS.iter().all(|step| shaders.contains(step)));
     let mut compared = Compared::on(gpu);
     // How many of them have a drawing that the GPU leaves to the CPU, as some that are tiny.
@@ -83,6 +89,7 @@ fn a_quotient_that_is_off_turns_no_probe() {
     };
     let refused = draw(&mut compared);
     assert!(refused <= 12, "{refused}");
+    assert!(compared.drawn.with_corners > 0);
     for by in BY {
         let gpu = compared.gpu_mut();
         gpu.takes_instead(|shader| off_by(by, shader));
@@ -132,10 +139,7 @@ fn a_quotient_and_a_root_are_the_nearest_numbers() {
     let Some(mut gpu) = made_of_software() else {
         return;
     };
-    let exact = include_str!("exact.wgsl");
-    let (steps, _) = exact
-        .split_once("// What of the gap between")
-        .expect("they come first");
+    let steps = include_str!("steps.wgsl");
     let lanes = |of: &str| {
         format!(
             "{BUFFERS}{steps}
@@ -177,9 +181,9 @@ fn compute(@builtin(global_invocation_id) id: vec3u) {{
         let shader = lanes(of);
         let others = BY.map(|by| off_by(by, &shader));
         for shader in others.into_iter().chain([shader]) {
-            let numbers = gpu.numbers(shader, &given, cases.len());
+            let numbers = gpu.words(shader.into(), &given, cases.len()).unwrap();
             for ([a, b, due], number) in cases.iter().zip(numbers) {
-                assert_eq!(number.to_bits(), due.to_bits(), "{of} of {a:e} and {b:e}");
+                assert_eq!(number, due.to_bits(), "{of} of {a:e} and {b:e}");
             }
         }
     }

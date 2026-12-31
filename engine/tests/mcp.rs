@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fugator::command::{Rehearsal, Taken, in_short, rehearse};
 use fugator::json::Json;
@@ -194,37 +194,51 @@ fn run_answers_as_the_command_does() {
 /// A program plays beside the server: lines go in, what it gives now can be asked for, and it ends.
 #[test]
 fn a_program_plays_beside_the_server() {
-    let mut server = Server::default();
+    let folder = folder("beside");
+    let mut server = Server::default().within(&folder).unwrap();
     let none = || Json::object([]);
     for tool in ["look", "stop"] {
         assert!(problem(&mut server, tool, none()).contains("no program plays"));
     }
-    let play = || Json::object([("program", text(COUNTS))]);
-    let (data, _) = given(&mut server, "play", play());
-    assert_eq!(data.get("plays"), Some(&Json::Bool(true)));
-    assert!(
-        data.get("findings")
-            .and_then(Json::items)
-            .unwrap()
-            .is_empty()
-    );
-    // One plays at a time.
-    assert!(problem(&mut server, "play", play()).contains("stop it first"));
-    let lines = Json::object([("lines", list(&["flash", "flush", "flash"]))]);
-    let (data, _) = given(&mut server, "send", lines);
-    let lines = data.get("lines").and_then(Json::items).unwrap();
-    let under = |name: &str| {
-        let texts = lines.iter().map(|of| of.get(name).and_then(Json::text));
-        texts.collect::<Vec<_>>()
-    };
-    assert_eq!(under("took"), [Some("flash"), None, Some("flash")]);
-    assert_eq!(under("refused"), [None, Some("flush"), None]);
-    // `show` has two ticks for each of the program, and the first of them comes before it.
-    let taken = [&lines[0], &lines[2]].map(|of| {
-        let count = |name: &str| of.get(name).and_then(Json::int).unwrap();
-        (count("at"), count("after"))
-    });
-    assert!(taken.iter().all(|(at, after)| (at + 1) / 2 == *after));
+    let begun = Instant::now();
+    for k in 0.. {
+        let evening = format!("evening-{k}.fuga");
+        let play = || Json::object([("program", text(COUNTS)), ("record", text(&evening))]);
+        let (data, _) = given(&mut server, "play", play());
+        assert_eq!(data.get("plays"), Some(&Json::Bool(true)));
+        assert!(
+            data.get("findings")
+                .and_then(Json::items)
+                .unwrap()
+                .is_empty()
+        );
+        // One plays at a time.
+        assert!(problem(&mut server, "play", play()).contains("stop it first"));
+        let lines = Json::object([("lines", list(&["flash", "flush", "flash"]))]);
+        let (data, _) = given(&mut server, "send", lines);
+        let lines = data.get("lines").and_then(Json::items).unwrap();
+        let under = |name: &str| {
+            let texts = lines.iter().map(|of| of.get(name).and_then(Json::text));
+            texts.collect::<Vec<_>>()
+        };
+        assert_eq!(under("took"), [Some("flash"), None, Some("flash")]);
+        assert_eq!(under("refused"), [None, Some("flush"), None]);
+        // `show` has two ticks for each of the program, and the first of them comes before it.
+        let taken = [&lines[0], &lines[2]].map(|of| {
+            let count = |name: &str| of.get(name).and_then(Json::int).unwrap();
+            (count("at"), count("after"))
+        });
+        assert!(taken.iter().all(|(at, after)| (at + 1) / 2 >= *after));
+        if taken.iter().all(|(at, after)| (at + 1) / 2 == *after) {
+            break;
+        }
+        // Where the computer stood still, the program has left out ticks, as its recording says, and it plays once more.
+        given(&mut server, "stop", none());
+        let recording = std::fs::read_to_string(folder.join(&evening)).unwrap();
+        let has_stood = recording.contains(" :stands ") || recording.contains(" :takes ");
+        let has_time = begun.elapsed() < Duration::from_secs(60);
+        assert!(has_stood && has_time, "{taken:?}\n{recording}");
+    }
     let number = |data: &Json| data.get("tick").and_then(Json::int).unwrap();
     // Time goes on without anyone asking.
     let first = given(&mut server, "look", none()).0;
@@ -247,6 +261,7 @@ fn a_program_plays_beside_the_server() {
     let value = in_short(&ticks[2].value.clone().unwrap());
     assert_eq!(last.get("value").and_then(Json::text), Some(value.as_str()));
     assert!(problem(&mut server, "look", none()).contains("no program plays"));
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// A line for a program of several modules names what is in one of them by its name (MOD-21), also in the version that
@@ -264,12 +279,13 @@ fn a_line_names_what_is_in_a_module() {
     for (tool, of) in [("play", "viertel"), ("swap", "teil")] {
         let (data, _) = given(&mut server, tool, program(of));
         assert!(data.get("kept").is_none(), "{data}");
-        let lines = [format!("k (b-c/{of})"), format!("k ({of})")];
+        // The module of the Control sees it, and `achtel` nobody (ADR-0186).
+        let lines = [&format!("b-c/{of}"), of, "achtel"].map(|name| format!("k ({name})"));
         let lines = lines.each_ref().map(String::as_str);
         let (data, _) = given(&mut server, "send", Json::object([("lines", list(&lines))]));
         let answers = data.get("lines").and_then(Json::items).unwrap();
         let took = answers.iter().map(|of| of.get("took").is_some());
-        assert_eq!(took.collect::<Vec<_>>(), [true, false], "{data}");
+        assert_eq!(took.collect::<Vec<_>>(), [true, true, false], "{data}");
     }
     given(&mut server, "stop", Json::object([]));
 }
@@ -310,8 +326,12 @@ fn a_program_changes_while_it_plays() {
     let (data, _) = given(&mut server, "swap", Json::object(sure));
     let until = data.get("swapped").and_then(Json::int).unwrap();
     let number = last.get("tick").and_then(Json::int).unwrap();
-    assert!((from..until).contains(&number), "{from} {number} {until}");
     given(&mut server, "stop", Json::object([]));
+    // Where the computer stood still, the program has left out ticks, which count for the place of a swap only.
+    let recording = std::fs::read_to_string(folder.join("show/evening.fuga")).unwrap();
+    let has_stood = recording.contains(" :stands ") || recording.contains(" :takes ");
+    let is_there = number < until && (number >= from || has_stood);
+    assert!(is_there, "{from} {number} {until}\n{recording}");
 
     let run = [("file", text("evening.fuga")), ("ticks", Json::Int(until))];
     let (data, _) = given(&mut server, "run", Json::object(run));
@@ -348,6 +368,32 @@ fn a_picture_belongs_to_its_tick() {
         assert!(data.get("value").is_some());
         assert_eq!(data.get("no_picture").is_some(), is_a_raster, "{data}");
     }
+}
+
+/// CUE-49: as long as Panic is on, the picture is black, whatever its tick gives.
+#[test]
+fn panic_makes_the_picture_black() {
+    let mut server = Server::default();
+    let play = [("program", text(PICTURES)), ("size", text("5x3"))];
+    given(&mut server, "play", Json::object(play));
+    let mut seen = Vec::new();
+    for is_on in [true, false, true] {
+        let panic = Json::object([("lines", list(&["(Panic)"]))]);
+        given(&mut server, "send", panic);
+        let ends = Instant::now() + Duration::from_secs(60);
+        let (data, images) = loop {
+            let (data, images) = given(&mut server, "look", Json::object([]));
+            assert!(data.get("plays").is_some(), "{data}");
+            if data.get("dark").is_some() == is_on {
+                break (data, images);
+            }
+            assert!(Instant::now() < ends, "{data}");
+        };
+        assert_eq!(data.get("picture").and_then(Json::text), Some("image 1"));
+        seen.push(images);
+    }
+    assert_eq!(seen[0], seen[2]);
+    assert_ne!(seen[0], seen[1]);
 }
 
 /// A program with an error, or one that the engine cannot go on with, plays no more, and says why; then
@@ -480,7 +526,11 @@ fn files_lie_in_the_folder_of_the_server() {
     let ticks = again.get("ticks").and_then(Json::items).unwrap();
     assert_eq!(ticks.last().unwrap().get("value"), last.get("value"));
     let written = std::fs::read_to_string(show.join("lib/new.fuga")).unwrap();
-    assert_eq!(Recording::of_block(&written, 0).inputs().len(), 1);
+    // On a busy computer it also has a line for each time in which that has stood still, or in which a tick has taken long.
+    let lines = written.lines().filter(|line| line.starts_with(";; @ "));
+    let is_of_the_time = |line: &&str| line.contains(" :stands ") || line.contains(" :takes ");
+    let of_the_client = lines.filter(|line| !is_of_the_time(line));
+    assert_eq!(of_the_client.count(), 1, "{written}");
     assert!(!folder.join("new.fuga").exists());
 
     // Without a folder there are no files.
@@ -601,8 +651,9 @@ fn a_schema_says_what_a_tool_takes() {
         assert_eq!(required, Some(&needs), "{tool_name}");
         for (name, schema) in properties {
             let is = |schema: &Json, kind: &str| schema.get("type") == Some(&text(kind));
+            let one_of = schema.get("enum").and_then(Json::items);
             let of = |schema: &Json| match is(schema, "string") {
-                true => text("1"),
+                true => one_of.map_or(text("1"), |of| of[0].clone()),
                 false if is(schema, "boolean") => Json::Bool(true),
                 false => Json::Int(1),
             };
@@ -619,7 +670,7 @@ fn a_schema_says_what_a_tool_takes() {
                 Json::Null,
             ];
             let refused = format!("\"{name}\" is ");
-            for other in others {
+            for other in others.into_iter().chain([value.clone()]) {
                 let given = Json::object([(name.as_str(), other.clone())]);
                 let (_, data, _) = called(&mut server, tool_name, given);
                 let is_refused = data.text().is_some_and(|of| of.starts_with(&refused));
@@ -883,7 +934,7 @@ fn it_speaks_the_protocol() {
         .collect();
     assert_eq!(
         names,
-        ["run", "play", "swap", "send", "look", "stop"].map(Some)
+        ["run", "play", "swap", "send", "look", "nodes", "stop"].map(Some)
     );
     for tool in tools {
         let schema = tool.get("inputSchema").unwrap();

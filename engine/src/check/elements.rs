@@ -198,6 +198,42 @@ impl Checker<'_, '_> {
         }
         found
     }
+
+    /// Those of these `for-each` in whose body an `audio` that gives a voice computes, also in what it calls there: it counts
+    /// like state (MEDIA-09). On the clock of the sound an `audio` gives samples (FILE-19).
+    pub(super) fn with_voices(&mut self, each: &[usize]) -> HashSet<usize> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let clocks = &scoped.outside.clocks;
+        let voices = (0..scoped.roles.len()).filter(|&node| {
+            let gives_samples = |node| clocks.get(node).is_some_and(|of| of.samples || of.blocks);
+            scoped.form_at(tree, node) == Some("audio") && !gives_samples(&node)
+        });
+        let voices: BTreeSet<usize> = voices.collect();
+        let mut found = HashSet::new();
+        if voices.is_empty() || each.is_empty() {
+            return found;
+        }
+        let mut elements = Elements::new(self);
+        let computed = elements.computed();
+        for &each in each {
+            let Role::ForEach { body, .. } = &scoped.roles[each] else {
+                continue;
+            };
+            let mut bodies = Vec::new();
+            for worth in elements.worths_around(each, &computed) {
+                bodies.extend(body.iter().map(|&part| ((part, worth), At::Cpu)));
+            }
+            elements.reached(&mut bodies, 0);
+            let mut bodies = bodies.into_iter();
+            if bodies.any(|((body, _), _)| voices.range(body..scoped.ends[body]).next().is_some()) {
+                found.insert(each);
+            }
+        }
+        if elements.is_large {
+            self.unstated.get_or_insert(LARGE);
+        }
+        found
+    }
 }
 
 impl<'c, 't, 'a> Elements<'c, 't, 'a> {
@@ -445,6 +481,21 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
     /// library: its value first, then what else stands in its body, and each default that the call leaves in place. Without
     /// what the names are worth the functions that the call gives count already where they stand.
     fn run_by(&mut self, function: usize, call: Option<usize>, worth: Option<usize>) -> Vec<Body> {
+        self.run(function, call, worth, true)
+    }
+
+    /// The same where only a hole may call it: nobody knows what stands there for its named parameters (FIND-17).
+    fn run_by_a_hole(&mut self, function: usize) -> Vec<Body> {
+        self.run(function, None, None, false)
+    }
+
+    fn run(
+        &mut self,
+        function: usize,
+        call: Option<usize>,
+        worth: Option<usize>,
+        with_defaults: bool,
+    ) -> Vec<Body> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let Function {
             form, worth: own, ..
@@ -466,7 +517,8 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
             let mut numbers = 0..args.len();
             let given =
                 numbers.find(|&k| meant::number_of(tree, scoped, args, k, form) == Some(number));
-            let default = defop.and_then(|of| *scoped.defops[of].defaults.get(number)?);
+            let default = defop.filter(|_| with_defaults);
+            let default = default.and_then(|of| *scoped.defops[of].defaults.get(number)?);
             let mut functions = match (given, default, worth) {
                 (Some(given), _, Some(worth)) => self.from(args[given], worth),
                 (None, Some(default), _) => {
@@ -643,7 +695,12 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                 line: None,
             });
             let followed = found.len();
-            let bodies = self.run_by(function, None, None).into_iter();
+            let meant = &self.checker.meant;
+            let bodies = match meant.is_called_by_holes(tree, scoped, defop.node, &[]) {
+                true => self.run_by_a_hole(function),
+                false => self.run_by(function, None, None),
+            };
+            let bodies = bodies.into_iter();
             found.extend(bodies.map(|body| (body, At::Cpu)));
             self.reached(&mut found, followed);
         }
@@ -691,7 +748,9 @@ impl<'c, 't, 'a> Elements<'c, 't, 'a> {
                     found.extend(bodies.map(|body| (body, at)));
                 }
             }
-            if found.len() == before {
+            // What gives on a hole may give a function (FIND-17).
+            let is_a_body = self.checker.is_the_body_of_a_loop(node);
+            if found.len() == before && (is_a_body || !self.checker.is_only_a_hole(node)) {
                 found.extend(there.into_iter().map(|worth| ((node, worth), At::There)));
             }
         }

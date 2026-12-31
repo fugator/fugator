@@ -16,11 +16,15 @@ fn movable(text: &str) -> Option<Movable> {
 
 fn control(name: &str, default: Option<Value>, range: Option<[Value; 2]>) -> Control {
     let name = name.to_string();
+    // A `Float` with `:range` is one that a control of MIDI can move (CUE-44).
+    let can_be_turned = matches!(range, Some([Value::Float(_), Value::Float(_)]));
+    let turned_by = can_be_turned.then(Vec::new);
     Control {
         name,
         default,
         range,
         choices: Vec::new(),
+        turned_by,
     }
 }
 
@@ -94,7 +98,8 @@ fn a_program_says_which_keys_it_takes() {
 (Bindings Stage (Bind (key :f) flash) (Bind (key :escape) (Panic)))
 (if (fired? flash) 0.0 (control w))";
     let movable = movable(text).unwrap();
-    assert_eq!(movable.lists, ["Evening", "Side"]);
+    let lists = movable.lists.iter().map(|of| of.name.as_str());
+    assert_eq!(lists.collect::<Vec<_>>(), ["Evening", "Side"]);
     let keys: Vec<(&str, &str)> = movable
         .keys
         .iter()
@@ -106,6 +111,38 @@ fn a_program_says_which_keys_it_takes() {
         ("space", "Desk (key :space)"),
     ];
     assert_eq!(keys, expected);
+}
+
+/// Of each cue there is what stands in the text for those at the desk, in its order (CUE-02 to CUE-04, CUE-07), and how
+/// long it takes, where that is a time (CUE-13, CUE-63).
+#[test]
+fn a_program_says_what_its_cues_are() {
+    let text = "\
+(Control w :default 0.5 :range [0 1])
+(Presets Looks (Preset calm {w 0.0}) (Preset storm {w 1.0}))
+(Cues Evening :update-fade 2
+  (Cue 1 \"Doors \\\"open\\\"\" :recall calm)
+  (Cue 12.5 \"Storm\" :recall storm :fade 8)
+  (Cue 3 :set {w 0.25} :fade 0.5)
+  (Cue out :fade (at! [1.0] 4))
+  (Cue end \"End\" :fade -1.0))
+(control w)";
+    let movable = movable(text).unwrap();
+    let [list] = &movable.lists[..] else {
+        panic!("{:?}", movable.lists);
+    };
+    let cues = list.cues.iter().map(|of| {
+        let words = (of.title.as_deref(), of.recall.as_deref());
+        (of.key.as_str(), words.0, words.1, of.fade)
+    });
+    let expected = [
+        ("1", Some("Doors \"open\""), Some("calm"), None),
+        ("12.5", Some("Storm"), Some("storm"), Some(8.0)),
+        ("3", None, None, Some(0.5)),
+        ("out", None, None, None),
+        ("end", Some("End"), None, None),
+    ];
+    assert_eq!(cues.collect::<Vec<_>>(), expected);
 }
 
 /// Where nothing plays there is nothing to move.
@@ -196,7 +233,7 @@ fn a_line_with_the_name_moves_it() {
         let movable = movable(text).unwrap();
         let controls = movable.controls.iter();
         let controls = controls.map(|of| format!("{} 2.0", of.name));
-        let lists = movable.lists.iter().map(|of| format!("(Go {of})"));
+        let lists = movable.lists.iter().map(|of| format!("(Go {})", of.name));
         let keys = movable.keys.into_values();
         let lines = controls.chain(movable.triggers).chain(lists).chain(keys);
         let lines: Vec<String> = lines.collect();
@@ -220,7 +257,7 @@ fn performing(files: &[&str]) -> Project {
 /// whichever module has the enum and whatever else is called like one of its cases.
 #[test]
 fn the_cases_of_an_enum_are_choices() {
-    let programs: [&[&str]; 4] = [
+    let programs: [&[&str]; 6] = [
         &["(defenum Sky (Night) (Storm) (Dawn))\n(Control sky :default (Storm))\n(control sky)"],
         &["(defenum Mood (Point) (Mesh) (Low))\n(Control sky :default (Mesh))\n(control sky)"],
         &[
@@ -231,6 +268,16 @@ fn the_cases_of_an_enum_are_choices() {
             "(module show)\n(use a :as a)\n(use b)\n(Control sky :default (a/On))\n(control sky)",
             "(module a)\n(defenum Light (On) (Off))",
             "(module b)\n(defenum Sound (Off) (On) (Low))",
+        ],
+        // The module that reads the lines does not see it, but that of the Control does (ADR-0186).
+        &[
+            "(use other)\n(defenum Sky (Night) (Storm))\n(Control sky :default (Night))\n(control sky)",
+            "(module other)",
+        ],
+        &[
+            "(module show)\n(use a)\n(told)",
+            "(module a :private [Sky])\n(defenum Sky (Night) (Storm))\n(Control sky :default (Night))\n\
+             (defop told [] -> Sky (control sky))",
         ],
     ];
     for files in programs {
@@ -269,7 +316,7 @@ fn a_cue_moves_it_to_one_of_its_choices() {
         let project = performing(files);
         let text = project.text();
         let movable = movable(text).unwrap();
-        let host = Moves::of(text, vec![format!("(Go {})", movable.lists[0])]);
+        let host = Moves::of(text, vec![format!("(Go {})", movable.lists[0].name)]);
         let [told] = &host.moved[..] else {
             panic!("{text}: {:?}", host.moved);
         };
@@ -291,10 +338,10 @@ fn what_no_line_can_say_is_no_choice() {
         &["(Control sky :default (vec2 0.0 1.0))\n(control sky)"],
         &["(Control sky :default (Some 1.0))\n(control sky)"],
         &["(Control sky :default 1.0)\n(control sky)"],
-        // A root without a name cannot be named from the module that reads the lines.
+        // Neither the module that reads the lines sees it nor that of the Control.
         &[
-            "(use other)\n(defenum Sky (Night) (Storm))\n(Control sky :default (Night))\n(half (match (control sky) ((Night) 0.0) ((Storm) 1.0)))",
-            "(module other)\n(defop half [(x Float)] -> Float (* 0.5 x))",
+            "(module show)\n(use other)\n(Control sky :default (night))\n(control sky)",
+            "(module other :private [Sky])\n(defenum Sky (Night) (Storm))\n(defop night [] -> Sky (Night))",
         ],
     ];
     for files in programs {

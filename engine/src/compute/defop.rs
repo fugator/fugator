@@ -98,7 +98,9 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(false);
         }
         let raster = |k: usize| {
-            let column = self.column((instance, k));
+            // What comes late is a number or a vector.
+            let is_late = self.frames[&instance].late(k).is_some();
+            let column = (!is_late).then(|| self.column((instance, k))).flatten();
             column.is_some_and(|column| matches!(column.data, Data::Raster(_)))
         };
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));

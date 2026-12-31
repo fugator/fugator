@@ -2,17 +2,25 @@
 //! line of words (DEVICE-06, DEVICE-07): the value that an entry gets, and the line of a script that says the same. The
 //! run goes on with the value, and the recording holds the line, so that a rehearsal of it gives the same (ZS-10).
 
+use std::borrow::Cow;
+
 use crate::Value;
 use crate::civil::{self, Civil, Told};
 use crate::device::{Declaration, PICTURE, Ports};
+use crate::kept::fitted;
 use crate::leaf::string_of;
-use crate::module::{self, Modules};
+use crate::library::Vector;
+use crate::module::{self, Modules, Readers};
 use crate::osc::{Argument, Message};
 use crate::play::Holds;
 use crate::port::Entry;
+use crate::read::Tree;
 use crate::scope::{Declared, Defined, Parts, Scoped};
 use crate::session::Version;
 use crate::shown::shown_value;
+use crate::source::Written;
+use crate::stored::Stored;
+use crate::time;
 use crate::touch;
 use crate::unicode::normal;
 use crate::zone::{self, Zone};
@@ -31,11 +39,12 @@ pub(crate) const WORDS: [&str; 9] = [
 ];
 /// Why there is no line where the program calls something of its own by such a name.
 const HIDDEN: &str = "the program defines a name of the library that the value is written with";
-/// Why there is no line for a value with a record or a case that the last module of the text does not see: in its
-/// text the line stands (MOD-01). What performs has one that sees all that a module does not keep to itself, if it has a
-/// name ([`crate::project::Project::performing`]).
-const UNSEEN: &str =
-    "no line can name a type of the value, as its module keeps it :private or has no name";
+/// Why there is no line for a value with a record or a case that neither the last module of the text sees, in whose text the
+/// line stands, nor the one where the device stands (ADR-0186), or that the first one means something else by. What
+/// performs has a last one that sees all that a module does not keep to itself, if it has a name
+/// ([`crate::project::Project::performing`]).
+const UNSEEN: &str = "no line can name a type of the value, as a third module keeps it :private or the last one means something \
+                      else by its name";
 /// Why the engine does nothing with a message for an entry whose type it does not know.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
@@ -45,6 +54,8 @@ pub(crate) const NO_ZONE: &str =
     "no line has set the clock, and with it the time zone of the computer";
 /// Why there is no line for a point of the wall clock beyond the years that a leaf can write (TIME-28).
 const FAR_AWAY: &str = "a point of the wall clock on a day that no program can write";
+/// Why there is no line for a value whose type has no word that an expression gives.
+const NO_WORD: &str = "a value that no expression gives";
 
 /// How deep a value may lie in others, so that nothing that reads the line is deep.
 const DEEPEST: usize = 64;
@@ -129,7 +140,7 @@ fn told(
     if entry.declared == Declared::Unit {
         return Ok(line);
     }
-    let value = written_as(value, &entry.declared, version, zone)?;
+    let value = written_as(value, (device.node, &entry.declared), version, zone)?;
     Ok(format!("{line} {value}"))
 }
 
@@ -237,19 +248,45 @@ fn number_in(word: &str) -> Option<Argument> {
     })
 }
 
-/// A value of this type as a program writes it, or why the program cannot. The computer is in this time zone, as far as
-/// that is known.
+/// A value of this type as a line writes it that names what is declared at this node, or why none can. The computer is in
+/// this time zone, as far as that is known.
 pub(crate) fn written_as(
     value: &Value,
-    of: &Declared,
+    declared: (usize, &Declared),
     version: &Version<'_>,
     zone: Option<&Zone>,
+) -> Result<String, &'static str> {
+    written_where(value, declared, version, zone, false)
+}
+
+/// What this `Stored` of a version holds, as a line writes it that stands in the text of the module of that; none where the
+/// line would say something else.
+pub(crate) fn stored(value: &Value, of: &Stored, version: &Version<'_>) -> Option<String> {
+    let text = written_where(value, (of.node, &of.of), version, None, true).ok()?;
+    let by = Readers::alone(version.modules.in_the_block(&version.tree, of.node));
+    let read = Written {
+        text: Cow::Borrowed(&text),
+        by,
+    };
+    let read = crate::value_beside(version, version.size, &read, None, None).ok()?;
+    let read = fitted(&read, &of.of, &version.scoped)?;
+    (!text.contains('\n') && written(&read) == written(value)).then_some(text)
+}
+
+fn written_where(
+    value: &Value,
+    (node, of): (usize, &Declared),
+    version: &Version<'_>,
+    zone: Option<&Zone>,
+    is_within: bool,
 ) -> Result<String, &'static str> {
     let mut line = String::new();
     let mut text = Text {
         scoped: &version.scoped,
         zone,
         modules: version.modules,
+        of: (&version.tree, node),
+        is_within,
         out: &mut line,
         records: 0,
         is_open: false,
@@ -437,6 +474,10 @@ struct Text<'t> {
     zone: Option<&'t Zone>,
     /// They say what a name means where the line is read.
     modules: &'t Modules,
+    /// What the line names, by the node where it is declared.
+    of: (&'t Tree<'t>, usize),
+    /// Whether the line stands in the text of the same module.
+    is_within: bool,
     out: &'t mut String,
     /// In how many records and cases of the program it writes: they fix the types of what is in them.
     records: usize,
@@ -447,14 +488,129 @@ struct Text<'t> {
 impl Text<'_> {
     /// Writes a value of this type, or says why the program cannot.
     fn write(&mut self, value: &Value, of: &Declared) -> Result<(), &'static str> {
+        // Values stand in one another, and the stack of a thread is small. So what a value needs beside those in it lies in
+        // functions of its own.
+        match (value, of) {
+            (Value::Record { fields, .. }, Declared::Named(of)) => self.record(fields, *of),
+            (Value::Case { name, payload }, Declared::Named(of)) => self.case(name, payload, *of),
+            (Value::Case { name, payload }, Declared::Option(_) | Declared::Result(_)) => {
+                self.held(name, payload, of.args())
+            }
+            (Value::Map(entries), Declared::Map(of)) => self.map(entries, of),
+            (Value::List(values), Declared::List(of)) => self.list(values, of),
+            (Value::Pair(parts), Declared::Pair(of)) => self.pair(parts, of),
+            (
+                Value::Curve(values) | Value::Mesh(values) | Value::Anim(values),
+                Declared::Geometry(kind, of),
+            ) => {
+                self.opens(&kind.name().to_lowercase())?;
+                self.out.push(' ');
+                self.list(values, of)?;
+                self.out.push(')');
+                Ok(())
+            }
+            _ => self.alone(value, of),
+        }
+    }
+
+    /// Begins a call of this operator of the library.
+    fn opens(&mut self, name: &str) -> Result<(), &'static str> {
+        self.of_the_library(name)?;
+        self.out.push('(');
+        self.out.push_str(name);
+        Ok(())
+    }
+
+    fn record(&mut self, fields: &[(String, Value)], of: usize) -> Result<(), &'static str> {
+        let Parts::Record(types) = &self.scoped.types[of].parts else {
+            unreachable!("a record has the type of one")
+        };
+        self.opens_one_of_its(of, None)?;
+        self.records += 1;
+        for ((field, value), of) in fields.iter().zip(types) {
+            self.begins_the_field(field);
+            self.write(value, of)?;
+        }
+        self.records -= 1;
+        self.out.push(')');
+        Ok(())
+    }
+
+    fn case(&mut self, name: &str, payload: &[Value], of: usize) -> Result<(), &'static str> {
+        let types = &self.scoped.types[of];
+        let number = types.names.parts.iter().position(|part| part == name);
+        let (Parts::Enum(payloads), Some(number)) = (&types.parts, number) else {
+            unreachable!("a case has the type of its enum")
+        };
+        self.opens_one_of_its(of, Some(name))?;
+        self.records += 1;
+        for (value, of) in payload.iter().zip(&payloads[number]) {
+            self.out.push(' ');
+            self.write(value, of)?;
+        }
+        self.records -= 1;
+        self.out.push(')');
+        Ok(())
+    }
+
+    /// Begins a record of this type of the program, or this case of it.
+    fn opens_one_of_its(&mut self, of: usize, case: Option<&str>) -> Result<(), &'static str> {
+        let of = &self.scoped.types[of];
+        let name = case.unwrap_or(&of.names.name);
+        *self.out += &format!("({}", self.defined(of, name)?);
+        Ok(())
+    }
+
+    fn begins_the_field(&mut self, field: &str) {
+        *self.out += &format!(" :{field} ");
+    }
+
+    /// An `Option` or a `Result`.
+    fn held(&mut self, name: &str, payload: &[Value], of: &[Declared]) -> Result<(), &'static str> {
+        // What is in a `Some` or an `Ok` fixes the type (FAIL-29).
+        self.is_open |= matches!(name, "None" | "Err") && self.records == 0;
+        let of = if name == "Err" { &of[1] } else { &of[0] };
+        self.out.push('(');
+        self.out.push_str(name);
+        for value in payload {
+            self.out.push(' ');
+            self.write(value, of)?;
+        }
+        self.out.push(')');
+        Ok(())
+    }
+
+    fn map(&mut self, entries: &[(Value, Value)], of: &[Declared; 2]) -> Result<(), &'static str> {
+        self.is_open |= entries.is_empty() && self.records == 0;
+        self.out.push('{');
+        for (k, (key, value)) in entries.iter().enumerate() {
+            self.out.push_str(if k > 0 { " " } else { "" });
+            self.write(key, &of[0])?;
+            self.out.push(' ');
+            self.write(value, &of[1])?;
+        }
+        self.out.push('}');
+        Ok(())
+    }
+
+    fn pair(&mut self, parts: &[Value; 2], of: &[Declared; 2]) -> Result<(), &'static str> {
+        self.opens("pair")?;
+        for (part, of) in parts.iter().zip(of) {
+            self.out.push(' ');
+            self.write(part, of)?;
+        }
+        self.out.push(')');
+        Ok(())
+    }
+
+    /// A value in which no other one of a type of the program stands.
+    fn alone(&mut self, value: &Value, of: &Declared) -> Result<(), &'static str> {
         match (value, of) {
             (Value::Vector(channels), Declared::Vector(vector)) if vector.is_a_color() => {
                 self.color(channels)
             }
             (Value::Vector(numbers), Declared::Vector(vector)) => {
-                let name = vector.name().to_lowercase();
-                self.of_the_library(&name)?;
-                *self.out += &format!("({name}");
+                self.opens(&vector.name().to_lowercase())?;
                 numbers.iter().for_each(|number| {
                     self.out.push(' ');
                     self.out.push_str(&written(number));
@@ -462,75 +618,41 @@ impl Text<'_> {
                 self.out.push(')');
                 Ok(())
             }
-            (Value::Record { fields, .. }, Declared::Named(of)) => {
-                let of = &self.scoped.types[*of];
-                let Parts::Record(types) = &of.parts else {
-                    unreachable!("a record has the type of one")
-                };
-                *self.out += &format!("({}", self.defined(of, &of.names.name)?);
-                self.records += 1;
-                for ((field, value), of) in fields.iter().zip(types) {
-                    *self.out += &format!(" :{field} ");
-                    self.write(value, of)?;
-                }
-                self.records -= 1;
-                self.out.push(')');
-                Ok(())
-            }
-            (Value::Case { name, payload }, Declared::Named(of)) => {
-                let of = &self.scoped.types[*of];
-                let number = of.names.parts.iter().position(|part| part == name);
-                let (Parts::Enum(payloads), Some(number)) = (&of.parts, number) else {
-                    unreachable!("a case has the type of its enum")
-                };
-                *self.out += &format!("({}", self.defined(of, name)?);
-                self.records += 1;
-                for (value, of) in payload.iter().zip(&payloads[number]) {
-                    self.out.push(' ');
-                    self.write(value, of)?;
-                }
-                self.records -= 1;
-                self.out.push(')');
-                Ok(())
-            }
-            (Value::Case { name, payload }, Declared::Option(_) | Declared::Result(_)) => {
-                // What is in a `Some` or an `Ok` fixes the type (FAIL-29).
-                self.is_open |= matches!(name.as_str(), "None" | "Err") && self.records == 0;
-                let held = of.args();
-                let of = if name == "Err" { &held[1] } else { &held[0] };
-                *self.out += &format!("({name}");
-                for value in payload {
-                    self.out.push(' ');
-                    self.write(value, of)?;
+            (Value::Record { fields, .. }, Declared::Camera) => {
+                self.opens("camera")?;
+                for (field, value) in fields {
+                    self.begins_the_field(field);
+                    match value {
+                        Value::Vector(_) => self.alone(value, &Declared::Vector(Vector::VEC3))?,
+                        _ => self.out.push_str(&written(value)),
+                    }
                 }
                 self.out.push(')');
                 Ok(())
             }
-            (Value::Map(entries), Declared::Map(of)) => {
-                self.is_open |= entries.is_empty() && self.records == 0;
-                self.out.push('{');
-                for (k, (key, value)) in entries.iter().enumerate() {
-                    self.out.push_str(if k > 0 { " " } else { "" });
-                    self.write(key, &of[0])?;
-                    self.out.push(' ');
-                    self.write(value, &of[1])?;
-                }
-                self.out.push('}');
+            (Value::Stereo(both), _) => {
+                self.of_the_library("stereo")?;
+                let both: Vec<String> = both.iter().map(written).collect();
+                *self.out += &format!("(stereo {})", both.join(" "));
                 Ok(())
             }
-            (Value::List(values), Declared::List(of)) if values.is_empty() => {
-                self.of_the_library("list")?;
-                *self.out += &format!("(list {})", self.name(of)?);
+            (Value::OscMessage { address, arguments }, _) => {
+                self.of_the_library("osc")?;
+                let address = Value::String(address.clone());
+                let all = [&address].into_iter().chain(arguments);
+                let all: Vec<String> = all.map(written).collect();
+                *self.out += &format!("(osc {})", all.join(" "));
                 Ok(())
             }
-            (Value::List(values), Declared::List(of)) => {
-                let mut between = '[';
-                for value in values {
-                    self.out.push(between);
-                    self.write(value, of)?;
-                    between = ' ';
-                }
-                self.out.push(']');
+            (Value::ToWrite { name, content }, _) if matches!(**content, Value::String(_)) => {
+                self.of_the_library("WriteText")?;
+                let name = written(&Value::String(name.clone()));
+                *self.out += &format!("(WriteText {name} {})", written(content));
+                Ok(())
+            }
+            (&Value::Duration(units), _) => {
+                self.of_the_library("seconds")?;
+                *self.out += &time::written(units);
                 Ok(())
             }
             (&Value::Civil(Civil::WallTime, micros), _) => {
@@ -548,6 +670,22 @@ impl Text<'_> {
                 Ok(())
             }
         }
+    }
+
+    fn list(&mut self, values: &[Value], of: &Declared) -> Result<(), &'static str> {
+        if values.is_empty() {
+            self.of_the_library("list")?;
+            *self.out += &format!("(list {})", self.name(of)?);
+            return Ok(());
+        }
+        let mut between = '[';
+        for value in values {
+            self.out.push(between);
+            self.write(value, of)?;
+            between = ' ';
+        }
+        self.out.push(']');
+        Ok(())
     }
 
     /// A colour holds its channels multiplied with its opacity (RASTER-53), and `rgba` multiplies what it gets.
@@ -571,7 +709,7 @@ impl Text<'_> {
 
     /// Whether this name still means what the library calls by it.
     fn of_the_library(&self, name: &str) -> Result<(), &'static str> {
-        match self.modules.hides.contains(name) {
+        match !self.is_within && self.modules.hides.contains(name) {
             true => Err(HIDDEN),
             false => Ok(()),
         }
@@ -583,7 +721,11 @@ impl Text<'_> {
             self.of_the_library(name)?;
             return Ok(name);
         }
-        let word = self.modules.types.get(name).map(String::as_str);
+        let (tree, node) = self.of;
+        let word = match self.is_within {
+            true => self.modules.word_within(tree, node, name),
+            false => self.modules.word_for(tree, node, name),
+        };
         word.ok_or(UNSEEN)
     }
 
@@ -612,7 +754,20 @@ impl Text<'_> {
                 format!("(Result {} {})", self.name(&of[0])?, self.name(&of[1])?)
             }
             Declared::Map(of) => format!("(Map {} {})", self.name(&of[0])?, self.name(&of[1])?),
-            _ => unreachable!("no other type stands in a file or at an entry (FILE-48, DEVICE-08)"),
+            Declared::Pair(of) => format!("(Pair {} {})", self.name(&of[0])?, self.name(&of[1])?),
+            Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.name(of)?),
+            Declared::Keyword => "Keyword".to_string(),
+            Declared::Id => "Id".to_string(),
+            Declared::Duration => {
+                self.of_the_library("Duration")?;
+                "Duration".to_string()
+            }
+            Declared::OscMessage => {
+                self.of_the_library("OscMessage")?;
+                "OscMessage".to_string()
+            }
+            // None stands in a file or at an entry (FILE-48, DEVICE-08).
+            _ => return Err(NO_WORD),
         })
     }
 }

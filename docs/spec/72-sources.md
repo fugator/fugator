@@ -153,6 +153,8 @@ HEAD_PARTS.append(with_sources)
 
 ![[NR-222]]
 
+![[SRC-36]]
+
 ![[SRC-06]]
 
 ![[SRC-07]]
@@ -160,6 +162,8 @@ HEAD_PARTS.append(with_sources)
 ![[SRC-26]]
 
 ![[SRC-27]]
+
+![[SRC-37]]
 
 ## Was die Show an einen Eingang schickt
 
@@ -362,17 +366,18 @@ READ_THERE = []           # functions(places, facts) -> the places in such decla
 
 def by_itself(nodes, facts, computed=True):
     """These declarations beside the definitions and what is FIXED alone, each part of them all on a line of its own: what
-    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). Where
-    nothing in them is computed, they stand alone."""
+    else is wrong in the program or stops the checker there does not matter, not even in the same line (FIND-02). They
+    stand first, so that a name of theirs that one of the others has too is a finding there (PORT-02). Where nothing in
+    them is computed, they stand alone."""
     lines, given = itertools.count(), [t for t in facts.top if computed and (is_definition(t, facts.top) or is_call(t) and t.items[0].text in FIXED)]
-    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
-    return trees[len(given):], gather(trees)
+    trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(nodes + given))
+    return trees[:len(nodes)], gather(trees)
 
 
 def on_own_lines(node, lines):
     line = next(lines)
     if isinstance(node, Atom):
-        return type(node)(node.text, line)
+        return replace(node, line=line)
     return Seq(node.open, tuple(on_own_lines(item, lines) for item in node.items), line)
 
 
@@ -446,7 +451,7 @@ Was sie aufruft, rechnet das Modell mit:
 Was ein Startwert ist, der endlich sein muss, und welche Literale darin stehen, sagt [[FINITE-19]]; die Funktionen stehen hier, weil sie Köpfe, Leser und Controls lesen:
 
 ```python
-BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim'}    # what makes a value of the values one writes in it, beside records and enums
+BUILDERS = {'list', 'vec2', 'vec3', 'rgb', 'rgba', 'Some', 'Ok', 'Err', 'pair', 'pose', 'camera', 'curve', 'mesh', 'anim', 'clip', 'score', 'Insert', 'Remove', 'Replace'}    # what makes a value of the values one writes in it, beside records and enums
 
 
 def written_starts(facts):
@@ -494,7 +499,7 @@ Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus d
 ```python
 def of_type(islands, place, value):
     """Has the value the type the checker found at this place? None where the model does not know its values (PORT-17)."""
-    return holds(value, read(types_of(islands.trees)[place])[0], program_types(islands.trees))
+    return has_type(value, types_of(islands.trees)[place], islands.trees)
 
 
 def of_control(islands, default, value, start):
@@ -802,7 +807,9 @@ def content_line(k, n, word, tree, text, wrong):
         value = DEVICES[tree.items[0].text].content(written)
     except ValueError:
         raise wrong from None
-    return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else None, value)
+    if value is None or isinstance(value, type(written)):    # an expression: as it is written, or written out (870-models)
+        return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else value)
+    return ScriptLine(k, n, 'device', word, CONTENT, None, value)
 ```
 
 ```pycon
@@ -875,9 +882,16 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 ;; @ 1 b x 5
 ```
 
-Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
+Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt. Was der Wert selbst offen lässt, wie `(None)` und `[]`, sagt der Port, das `Stored`, das Control oder die Quelle, an die er geht (`place_of`); sonst hat er den Befund, den er in jedem Programm hätte, und das Werkzeug lehnt die Zeile ab:
 
-Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Werte vom Typ `PenEvent` kennt das Modell erst mit den Typen von [[SRC-04]] und hält an einer Zeile für den Stift an. Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
+```pycon
+>>> island_values('(defisland a :tick 60 :in [(s (Option Int) :init (None))] s)\n;; @ 1 a s (let [x (None)] (Some 1))', 'a', 1)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: (let [x (None)] (Some 1)) hat den Befund E-TYP-01 und ist kein Wert des Drehbuchs
+```
+
+Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Einen Strich liefert ein `Pen` auch, während es weg ist, denn dann zeichnet die Maus ([[SRC-35]]). Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
 
 ```python
 def begin_script(islands, text):
@@ -895,7 +909,7 @@ def begin_script(islands, text):
         if line.kind == 'control' and float_at(islands, line.word, line.written):
             line.value = finite_in_script(line, as_float(line.written))
         elif line.written is not None:
-            line.value = script_value(islands, line, own)
+            line.value = script_value(islands, line, own, place_of(islands, line))
         if line.kind in HOST_LINES:
             HOST_LINES[line.kind][1](islands, line)
         elif line.kind in SCRIPT_WORDS:
@@ -914,13 +928,18 @@ def begin_script(islands, text):
     islands.faders, islands.script = faders, [line for line in script if line.kind not in {*HOST_LINES, BEFORE}]
 
 
+def stored_there(trees, word):
+    """The Stored that finds what lay under this name: the one that has it, or else names it behind :was (STORE-34)."""
+    names = declarations(trees)
+    return word if word in names else next(name for name in names if word in sources(trees, name))
+
+
 def lay_there(islands, line):
     """A line that says what lay under a name for a Stored when the run began: a value of the type of the Stored that
     has the name, or names it behind :was (STORE-34)."""
-    names = declarations(islands.trees)
-    name = line.word if line.word in names else next(name for name in names if line.word in sources(islands.trees, name))
+    names, name = declarations(islands.trees), stored_there(islands.trees, line.word)
     typ, value = option(read_parts(names[name], 1)[1], ':type'), line.value
-    if text_of(typ) == 'Float' and is_number(line.written):
+    if text_of(typ) == 'Float' and is_number(line.written) and '.' not in line.written.text:
         value = finite_in_script(line, as_float(line.written))
     if holds(value, typ, program_types(islands.trees)) is not True:
         raise Unspecified('shapes', f'Zeile {line.line}: im Stored {name} lag {show_value(value)}, kein Wert vom Typ {text_of(typ)}')
@@ -963,7 +982,7 @@ def deliver(islands, line):
         for out, v in last:
             post_from(islands, g, line.k, out, v)
         return
-    if not there:
+    if not there and islands.heads.devices[g].items[0].text != 'Pen':     # the mouse draws without a tablet, too (SRC-35)
         raise ValueError(f'Zeile {line.line}: {g} ist nicht da und liefert nichts')
     entry = islands.heads.outside[(g, port)]
     known = () if entry.node is islands.heads.devices[g] else islands.trees        # its kind names types of the library
@@ -1008,7 +1027,33 @@ def post_from(islands, sender, k, port, value):
     islands.post(Letter(Message(sender, k, n, SHOW.time(k)), port, value, SHOW.moment(k)))
 
 
-def script_value(islands, line, own):
+ONLY_IN_SCRIPT = []       # the heads of values that a line of the script writes and no program (86-devices)
+
+
+def place_of(islands, line):
+    """function(typing) -> the type of what the value of this line goes to: an input of an island, an output of a device,
+    a file, a Stored or the fader of a Control (SRC-25); None for a line of another kind."""
+    if line.kind == 'control':
+        return lambda t: CONTROL_TYPES[0](line.word, t)
+    if line.kind == BEFORE:
+        tree = declarations(islands.trees)[stored_there(islands.trees, line.word)]
+        return lambda t: type_from(option(read_parts(tree, 1)[1], ':type'), t)
+    entry = {'device': lambda: islands.heads.outside.get((line.word, line.port)),
+             'island': lambda: next(e for e in entries(islands.heads[line.word], ':in') if e.name.text == line.port[1])}.get(line.kind, lambda: None)()
+    return None if entry is None else lambda t: value_type(entry, t)
+
+
+def said_by_its_place(t):
+    """What the value of a line of the script leaves open of its type, such as (None) and [], its place says, as for a
+    value that is sent (PORT-17). The run reads a number as the line writes it: no sentence says more (ADR-0146)."""
+    for path, place in t.facts.notes.get('place-of-a-line', []):
+        t.at_end.append(lambda: unify(t.types[path], place(t), t.trail))
+
+
+DECLARE.append(said_by_its_place)
+
+
+def script_value(islands, line, own, goes_to):
     """The value of a line, read as the module of its line reads it, checked as an expression of the program and computed
     like an :init (PORT-22): what reads, has state or acts, also in the body of an operator it calls, and what has a
     finding is no value of a script; what the checker leaves open in it, beyond what it leaves open in the program with a
@@ -1022,7 +1067,7 @@ def script_value(islands, line, own):
     for more in WHOLE:
         trees = more(trees)
     forced = trees.modules.forced
-    (facts, findings), value = checked(tuple(trees)), trees[-1].items[1]
+    (facts, findings), value = checked(tuple(trees), [(trees[-1].items[1].path, goes_to)] if goes_to else []), trees[-1].items[1]
     places = environment_places(facts)
     for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
         places.remove(p)
@@ -1032,7 +1077,7 @@ def script_value(islands, line, own):
     for code in unseen + [f.code for f in findings if f.line == line.line]:     # the line of a script is a comment of the program
         raise ValueError(f'{said} hat den Befund {code} und ist kein Wert des Drehbuchs')
     for open_ in [f'{LIBRARY}: {word} in Zeile {line.line}' for code, p, word, m in forced if code == LIBRARY] + facts.undetermined:
-        if open_ not in own:
+        if open_ not in own and open_ not in [f'{LIBRARY}: Operator {head} in Zeile {line.line}' for head in ONLY_IN_SCRIPT]:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
     for a in atoms(value):
@@ -1056,9 +1101,10 @@ def behind(trees, value):
     return placed(Seq('(', (Atom('do', value.line), value), value.line), (len(trees),))
 
 
-def checked(trees):
-    """The facts of the trees and the findings of every rule, as check in 90-program has them."""
-    facts = gather(trees)
+def checked(trees, places=()):
+    """The facts of the trees and the findings of every rule, as check in 90-program has them. places: (the path of the
+    value of a line, the type of its place) for said_by_its_place."""
+    facts = gather(trees, {'place-of-a-line': places})
     return facts, [f for rule in RULES.values() for f in rule(facts)]
 
 
@@ -1287,6 +1333,42 @@ NotModelled: library: c/glow in Zeile 6
 Traceback (most recent call last):
     ...
 ValueError: Zeile 6: (count x/pi) hat den Befund E-TYP-07 und ist kein Wert des Drehbuchs
+```
+
+Was ein Modul sieht, hängt nicht daran, ob das Programm es und seine Module erreicht ([[MOD-33]]). `zuletzt` benutzt `fern`, und `fern` hat kein `halb`; also liest das Modul des Controls den Namen, und nicht die Wurzel, in der auch eines steht:
+
+```fuga clean value=0.0,0.25
+(use technik)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+(control hell)
+;; ---
+(module technik :private [halb])
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+;; ---
+(module zuletzt)
+(use fern :as f)
+;; @ 1 hell (halb 1.0)
+```
+
+Hat `fern` eines, meint die Zeile dieses. Es gehört nicht zum Programm, und das Modell hält an:
+
+```fuga clean open=library
+(use technik)
+(control hell)
+;; ---
+(module technik)
+(Control hell :default 0.0)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+;; ---
+(module fern)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+;; ---
+(module zuletzt)
+(use fern)
+;; @ 1 hell (halb 1.0)
 ```
 
 ```pycon

@@ -103,6 +103,18 @@ Zwei Fehler, die beide immer da sind, stehen beide da:
   (mod d 2))
 ```
 
+Was in zwei Löchern steht, hängt nicht davon ab, ob daneben ein Name steht. Vor dem letzten Ausdruck darf nur ein `Unit` stehen ([[LET-12]]), und davon gibt `min` kein kleinstes:
+
+```fuga finding=E-TYP-12@1 unfinished=1,1
+(min _ _)
+1
+```
+
+```fuga finding=E-TYP-12@1 unfinished=1,1
+(let [a 1] (min _ _))
+1
+```
+
 Ein Loch, dessen Typ feststeht, macht nichts offen, was denselben Typ hat. Hier ist das Loch ein `Float`, ein Raster daraus oder ein `Vec2`:
 
 ```fuga finding=E-TYP-09@2 unfinished=1
@@ -1061,6 +1073,14 @@ Eine Zahl ist auch ein neuer Record nicht:
 ```fuga finding=E-TYP-11@2 unfinished=1
 (let [a _]
   (pair a.farbe (mod a 2)))
+```
+
+Ebenso ist ein Eckpunkt nie die Zahl, die `range` braucht, auch keiner von einem neuen Typ:
+
+```fuga finding=E-ZEICHNEN-01@2 unfinished=1
+(let [v _
+      c (curve [v])]
+  (range v))
 ```
 
 Eine Liste hat keine Instanz von `Lerp`, was auch immer in ihr liegt. Auch hier steht nur ein Befund, denn mit `[(vec2 1.0 2.0)]` für `a` wäre die Kurve richtig:

@@ -3,14 +3,15 @@
 //! DEVICE-93, DEVICE-99, MIDI-01). A note that began there ends at the latest when an island that sends to it has not
 //! computed for a second or has lacked a value for it so long (FALLBACK-13), and when the device closes.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use crate::Value;
 use crate::beside::{Beside, Devices, named, number};
 use crate::command::Told;
-use crate::media::{Instruments, Media, Midi, Synth};
+use crate::media::{Instruments, Media, Midi, NOTICED, Synth};
 use crate::message::written;
 use crate::play::{Computed, Incoming, Peripheral, Sent};
 
@@ -44,8 +45,17 @@ pub(crate) struct Played {
     on: Box<dyn Instruments>,
     /// The only channel that counts, if the program names one.
     channel: Option<u8>,
-    /// The notes that are held: each on which instrument, on which channel, and its number.
-    held: BTreeSet<(u32, u8, u8)>,
+    /// The notes that began and have not ended as often: each on which instrument, on which channel, and its number.
+    held: BTreeMap<(u32, u8, u8), Began>,
+}
+
+/// A note that began, of which an end is to come.
+#[derive(Clone, Copy, Default)]
+struct Began {
+    /// How often it began and did not end (PLUG-20).
+    times: u32,
+    /// Whether nothing ended it since it began last: only then the instrument lets go of it (DEVICE-42).
+    is_down: bool,
 }
 
 impl Beside for Played {
@@ -62,7 +72,7 @@ impl Beside for Played {
         Ok(Played {
             on: media.is_played_on(named(of)?.as_ref())?,
             channel: channel(of),
-            held: BTreeSet::new(),
+            held: BTreeMap::new(),
         })
     }
 
@@ -102,10 +112,11 @@ impl Played {
         says
     }
 
-    /// Ends the notes that are held on these instruments.
+    /// Ends the notes that are held on these instruments, each once however often it began.
     fn lets_go(&mut self, of: impl Fn(u32) -> bool) -> Vec<String> {
-        let held = self.held.extract_if(.., |held| of(held.0));
-        held.map(|(.., note)| delivered(note, None)).collect()
+        let held = self.held.extract_if(.., |held, _| of(held.0));
+        let held = held.filter(|(_, began)| began.is_down);
+        held.map(|((.., note), _)| delivered(note, None)).collect()
     }
 
     /// What the device delivers of a message; nothing of one that is neither a note nor a control, and of one on another
@@ -119,11 +130,22 @@ impl Played {
         match kind {
             // A note of strength 0 is one that ends (DEVICE-24).
             NOTE_ON if value > 0 => {
-                self.held.insert((from, on, number));
+                let began = self.held.entry((from, on, number)).or_default();
+                began.times += 1;
+                began.is_down = true;
                 Some(delivered(number, Some(value)))
             }
+            // One that is not held there does not end (PLUG-20).
             NOTE_ON | NOTE_OFF => {
-                self.held.remove(&(from, on, number));
+                let Entry::Occupied(mut held) = self.held.entry((from, on, number)) else {
+                    return None;
+                };
+                let began = held.get_mut();
+                began.times -= 1;
+                began.is_down = false;
+                if began.times == 0 {
+                    held.remove();
+                }
                 Some(delivered(number, None))
             }
             CONTROL => Some(format!(
@@ -228,16 +250,20 @@ impl Desks {
     }
 }
 
-/// A `MidiOut` that is open. Whoever keeps its notes has it too.
+/// A `MidiOut` that is open, or what is left of it while it is gone. Whoever keeps its notes has it too.
 pub(crate) struct Voices(Arc<Mutex<Ringing>>);
 
 /// What a `MidiOut` was given.
 struct Ringing {
-    /// None once it closes.
+    /// None once it closes, and while it is gone.
     synth: Option<Box<dyn Synth>>,
     channel: u8,
-    /// The notes that began and have not ended.
+    /// The notes that began there and have not ended.
     held: BTreeSet<u8>,
+    /// Those whose end went out so lately that it may not have arrived, each with when, the first one first.
+    ended: Vec<(u8, Instant)>,
+    /// The held ones whose end was lost, the first one first.
+    lost: Vec<u8>,
     /// The islands that have sent something to it.
     senders: HashMap<String, Sender>,
 }
@@ -286,6 +312,8 @@ impl Beside for Voices {
             synth: Some(media.plays_on(&device)?),
             channel: channel(of).unwrap_or(0),
             held: BTreeSet::new(),
+            ended: Vec::new(),
+            lost: Vec::new(),
             senders: HashMap::new(),
         }));
         // The notes also end where the program does not come to its next tick.
@@ -309,7 +337,47 @@ impl Beside for Voices {
     }
 
     fn problem(&mut self) -> Option<String> {
-        locked(&self.0).synth.as_mut()?.problem()
+        let mut ringing = locked(&self.0);
+        let problem = ringing.synth.as_mut()?.problem();
+        if problem.is_none() {
+            // It was still there so long ago.
+            let is_late = |(_, at): &(u8, Instant)| at.elapsed() < NOTICED;
+            ringing.ended.retain(is_late);
+        }
+        problem
+    }
+
+    /// Its notes: a synthesizer with a power supply of its own still sounds.
+    fn leaves(&mut self) -> Option<Voices> {
+        let mut ringing = locked(&self.0);
+        let closes = Ringing {
+            synth: ringing.synth.take(),
+            channel: ringing.channel,
+            held: BTreeSet::new(),
+            ended: Vec::new(),
+            lost: Vec::new(),
+            senders: HashMap::new(),
+        };
+        // It was gone already before anyone knew.
+        for (note, _) in std::mem::take(&mut ringing.ended) {
+            ringing.held.insert(note);
+            ringing.lost.push(note);
+        }
+        drop(ringing);
+        let closes = Voices(Arc::new(Mutex::new(closes)));
+        Some(std::mem::replace(self, closes))
+    }
+
+    /// First each note ends there whose end was lost, and one that is still held sounds on (PLUG-19).
+    fn goes_on(&mut self, left: Voices) {
+        let synth = locked(&self.0).synth.take();
+        let mut ringing = locked(&left.0);
+        ringing.synth = synth;
+        for note in std::mem::take(&mut ringing.lost) {
+            ringing.lets_go(note);
+        }
+        drop(ringing);
+        *self = left;
     }
 }
 
@@ -339,11 +407,26 @@ impl Ringing {
             return;
         };
         match kind {
-            NOTE_ON => _ = self.held.insert(number),
-            NOTE_OFF => _ = self.held.remove(&number),
+            NOTE_ON if self.synth.is_some() => {
+                self.held.insert(number);
+                self.ended.retain(|(note, _)| *note != number);
+            }
+            NOTE_OFF => return self.lets_go(number),
             _ => {}
         }
         self.passes_on([kind | self.channel, number, value]);
+    }
+
+    /// This note ends, or has to once the instrument is back.
+    fn lets_go(&mut self, note: u8) {
+        if self.synth.is_some() {
+            if self.held.remove(&note) {
+                self.ended.push((note, Instant::now()));
+            }
+            self.passes_on([NOTE_OFF | self.channel, note, 0]);
+        } else if self.held.contains(&note) && !self.lost.contains(&note) {
+            self.lost.push(note);
+        }
     }
 
     fn passes_on(&mut self, bytes: [u8; 3]) {
@@ -375,8 +458,8 @@ impl Ringing {
     }
 
     fn ends(&mut self) {
-        for note in std::mem::take(&mut self.held) {
-            self.passes_on([NOTE_OFF | self.channel, note, 0]);
+        for note in self.held.clone() {
+            self.lets_go(note);
         }
     }
 }
@@ -418,10 +501,11 @@ impl Synths {
         self.turns()
     }
 
-    /// Sends the messages to those of them that are there; what is for another one is lost (DEVICE-75).
+    /// Sends the messages to those of them that are there; what is for another one is lost (DEVICE-75), but one that was there
+    /// before still hears of the notes that have ended meanwhile (PLUG-19).
     pub(crate) fn sends(&mut self, sent: &[Sent]) {
         let now = Instant::now();
-        for (name, voices) in self.open() {
+        for (name, voices) in self.open_or_left() {
             let mut ringing = locked(&voices.0);
             for of in sent.iter().filter(|of| of.device == name) {
                 ringing.sends(&of.island, &of.message, now);
@@ -432,7 +516,7 @@ impl Synths {
     /// The islands have computed these ticks.
     pub(crate) fn compute(&mut self, ticks: &[Computed]) {
         let now = Instant::now();
-        for (name, voices) in self.open() {
+        for (name, voices) in self.open_or_left() {
             let mut ringing = locked(&voices.0);
             for of in ticks {
                 let lacks = of.lacks.iter().any(|device| device == name);

@@ -102,7 +102,7 @@ Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der 
 
 ```python
 def unseen_type(port, start, events, t):
-    """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
+    """The type of what a reader reads of main or a trigger,
     port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or what start gives where none is: for
     merge (73-library) that of its arguments."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
@@ -395,6 +395,19 @@ Das `:init` liest der Prüfer, wo der Leser steht, hier im Wert des Namens, an d
   v)
 ```
 
+Einen Leser, der nicht so geschrieben ist, liest das Modell nicht, auch wo sein Name `port` heißt oder jemand seine Events zählt:
+
+```fuga finding=E-KAUSAL-01@1 open=library
+(let [port (port x)] port)
+```
+
+```fuga open=signatures
+(Pen stift)
+(let [es (port stift pen 1)
+      s  (+ (prev s 0) (count es))]
+  s)
+```
+
 Von einer Deklaration `(Control name angaben…)` liest das Modell den Namen, `:default` ([[PORT-29]]) und die Angaben `:range`, `:slew` und `:owner` ([[72-sources]]); die Ausdrücke hinter `:default`, `:range` und `:slew` liest der Prüfer auf oberster Ebene. Liest einer, hat er Zustand oder wirkt er, meldet der Prüfer `E-FREI-01`, denn der Host wertet sie außerhalb eines Ticks aus ([[PORT-37]] bis [[PORT-39]]).
 
 ```python
@@ -444,9 +457,6 @@ def options_known(pairs, known, facts, what):
     if offset is not None and not is_number(offset):
         leave_open(facts, 'signatures', f':offset {text_of(offset)} an {what}')
     how_read(pairs, facts, what)
-
-
-UNTYPED = []              # the types a device delivers that the checker does not know (SRC-03)
 
 
 def reading_stops(facts):
@@ -923,6 +933,11 @@ DEVICES = {}              # name of a kind of device -> Kind (72-sources, 86-dev
 SOURCES = []              # functions(trees) -> {target: Sink} for what no device takes: the outputs for a picture (86-devices)
 
 
+def is_device(node):
+    """Does this declaration bring a device, not an Output of a Venue?"""
+    return node is not None and node.items[0].text in DEVICES
+
+
 def own_entries(tree):
     """The entries a declaration of a device names itself, under :out or :in; () for a kind that leaves none to it, None
     where they are missing (W5 in ADR-0124) or one is not written as an entry."""
@@ -987,7 +1002,7 @@ def of_known_kind(name, facts):
     found = declaration_of(name, facts)
     written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', [])
                                      or found.items[0].text in NO_PAIRS)
-    return written and len(found.path) == 1 and found.items[0].text in SCANNERS
+    return written and len(found.path) == 1 and found.items[0].text in SCANNERS and found.items[0].text not in LIBRARY_RECORDS.keys() - DEVICES.keys()
 
 
 def named_targets(facts):

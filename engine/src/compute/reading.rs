@@ -6,9 +6,11 @@
 //! and only the value of the program shows where it lies.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
+use super::collections::{mean_of, over_lists};
+use super::late::Late;
 use super::lifted::Texel;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Mask, Raster};
@@ -33,8 +35,15 @@ pub(super) struct Aggregates {
 /// What holds the texels of a raster, and what each aggregate gave over them: of a raster of records also
 /// over those of a field, which lie there too.
 struct Aggregated {
-    holder: Rc<Data>,
-    by: Vec<(Operation, *const Data, Data)>,
+    holder: Arc<Data>,
+    by: Vec<(Operation, *const Data, Given)>,
+}
+
+/// What an aggregate gave in one lane.
+#[derive(Clone)]
+enum Given {
+    Now(Data),
+    Late(Arc<Late>),
 }
 
 /// What a raster of one texel weighs beside its texel, about.
@@ -43,8 +52,8 @@ const RASTER: usize = 32;
 const LEFT: usize = 1 << 20;
 
 impl Aggregates {
-    fn of(&self, of: Operation, raster: &Raster) -> Option<&Data> {
-        let given = self.given.get(&Rc::as_ptr(raster.holder()))?;
+    fn of(&self, of: Operation, raster: &Raster) -> Option<&Given> {
+        let given = self.given.get(&Arc::as_ptr(raster.holder()))?;
         let texels: *const Data = raster.texels();
         let mut given = given.by.iter();
         given
@@ -52,20 +61,20 @@ impl Aggregates {
             .map(|(_, _, data)| data)
     }
 
-    fn keep(&mut self, of: Operation, raster: &Raster, data: Data) {
+    fn keep(&mut self, of: Operation, raster: &Raster, data: Given) {
         let weight = |texels: &Data| texels.len().saturating_mul(texels.size()) + RASTER;
         // A raster that arises for a single texel is gone with that.
         if self.holds > self.held + LEFT {
-            let is_there = |of: &Aggregated| Rc::strong_count(&of.holder) > 1;
+            let is_there = |of: &Aggregated| Arc::strong_count(&of.holder) > 1;
             self.given.retain(|_, of| is_there(of));
             self.holds = self.given.values().map(|of| weight(&of.holder)).sum();
             self.held = self.holds;
         }
         let holder = raster.holder();
-        let given = self.given.entry(Rc::as_ptr(holder)).or_insert_with(|| {
+        let given = self.given.entry(Arc::as_ptr(holder)).or_insert_with(|| {
             self.holds += weight(holder);
             Aggregated {
-                holder: Rc::clone(holder),
+                holder: Arc::clone(holder),
                 by: Vec::new(),
             }
         });
@@ -86,6 +95,11 @@ impl Walk<'_, '_, '_> {
         parts: &[usize],
         active: Mask,
     ) -> Result<Column, &'static str> {
+        let nodes = parts.iter().map(|&part| (instance, part));
+        let gives = move |parts: &[&Column]| vector(of, parts, [true].into()).data;
+        if let Some(late) = self.of_late_ones(nodes, gives) {
+            return Ok(late);
+        }
         if let Some(rasters) = self.over_rasters(&Texel::Vector(of), (instance, parts), &active)? {
             return Ok(rasters);
         }
@@ -118,35 +132,30 @@ impl Walk<'_, '_, '_> {
         let lanes = active.iter().enumerate();
         let of_lanes = lanes.map(|(lane, &a)| &rasters[if a { lane } else { first }]);
         let of_lanes: Vec<&Raster> = of_lanes.collect();
+        if let Some(raster) = the_same(&of_lanes) {
+            // Numbers can lie there until someone needs them.
+            let is_late = active.len() == 1 && raster.texels().is_of_numbers();
+            match self.some_texels(raster, place, how, is_late)? {
+                Some(there) if is_late => {
+                    let gives = |there: &Data| in_format(there.as_the_cpu_has_it(), &[true]);
+                    let late = self.late.late(there, gives);
+                    return Ok(self.comes_late(late));
+                }
+                Some(data) => return Ok(Column::new(in_format(data, &active), active)),
+                None if is_late && raster.texels().is_away() => {
+                    let (raster, place) = (raster.clone(), place.to_vec());
+                    let late = self.late.late(raster.texels().clone(), move |_| {
+                        texels_at(&[&raster], &place, how, &[true])
+                    });
+                    return Ok(self.comes_late(late));
+                }
+                None => {}
+            }
+        }
         for raster in &of_lanes {
             raster.texels().bring()?;
         }
-        let texels: Vec<&Data> = of_lanes.iter().map(|raster| raster.texels()).collect();
-        let mut at = vec![None; active.len()];
-        let mut corners = vec![Corner::default(); active.len()];
-        for lane in (0..active.len()).filter(|&lane| active[lane]) {
-            let raster = of_lanes[lane];
-            let index = match how.filter {
-                Filter::None => index(raster, place, lane),
-                Filter::Nearest => nearest(raster, place, lane),
-                Filter::Linear => {
-                    corners[lane] = corner(raster, place, lane);
-                    corners[lane].0
-                }
-            };
-            at[lane] = texel(index, raster.size.sides(), how.edge);
-        }
-        if how.filter != Filter::Linear {
-            let data = in_format(Data::texels_at(&texels, &at), &active);
-            return Ok(Column::new(data, active));
-        }
-        let mixed = |lane: usize, texels: &[f32]| {
-            if !active[lane] {
-                return 0.0;
-            }
-            filtered(of_lanes[lane], texels, corners[lane], how.edge)
-        };
-        let data = in_format(each_float(&texels, &at, &mixed), &active);
+        let data = texels_at(&of_lanes, place, how, &active);
         Ok(Column::new(data, active))
     }
 
@@ -159,13 +168,21 @@ impl Walk<'_, '_, '_> {
         rasters: &[Raster],
         active: Mask,
     ) -> Result<Column, &'static str> {
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            let texels = rasters[lane].texels();
+            let is_new = self.aggregates.borrow().of(of, &rasters[lane]).is_none();
+            if is_new && !self.is_gathered(texels) {
+                self.more_steps(texels.len())?;
+            }
+        }
+        if let [raster] = rasters
+            && let Given::Late(late) = self.aggregated(id, of, raster)?
+        {
+            return Ok(self.comes_late(late));
+        }
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
-            let raster = &rasters[lane];
-            if self.aggregates.borrow().of(of, raster).is_none() {
-                self.more_steps(raster.texels().len())?;
-            }
-            values[lane] = Some(self.aggregate_of_texels(id, of, raster)?);
+            values[lane] = Some(self.aggregate_of_texels(id, of, &rasters[lane])?);
         }
         let some = values.iter().flatten().next().expect("one lane computes");
         let pieces = values
@@ -183,17 +200,84 @@ impl Walk<'_, '_, '_> {
         of: Operation,
         raster: &Raster,
     ) -> Result<Data, &'static str> {
+        match self.aggregated(id, of, raster)? {
+            Given::Now(data) => Ok(data),
+            Given::Late(late) => late.data().cloned(),
+        }
+    }
+
+    /// The same, which a device may have.
+    fn aggregated(&self, id: usize, of: Operation, raster: &Raster) -> Result<Given, &'static str> {
         if let Some(given) = self.aggregates.borrow().of(of, raster) {
             return Ok(given.clone());
         }
         let texels = raster.texels();
-        texels.bring()?;
-        let all = [(0, texels.len())];
-        let given = self.aggregate(id, of, (&all, texels), &[true])?;
-        let given = in_format(given, &[true]);
+        let late = |there: &Data, of: Operation, many: Option<usize>| {
+            let kinds = self.kinds_of(id, of, there)?;
+            Ok(Given::Late(self.late.late(there.clone(), move |there| {
+                let all = &[(0, there.len())];
+                let given = over_lists(of, (all, there), &[true], kinds);
+                let given = match many {
+                    Some(many) => mean_of(given, |_| many),
+                    None => given,
+                };
+                in_format(given, &[true])
+            })))
+        };
+        let given = match (self.gathered(of, raster)?, of) {
+            (Some(few), Operation::Mean) => late(&few, Operation::Sum, Some(texels.len()))?,
+            (Some(few), _) => late(&few, of, None)?,
+            // How many there are does not hang on what they are.
+            (None, _) if of != Operation::Count && texels.is_away() && texels.is_of_numbers() => {
+                late(texels, of, None)?
+            }
+            (None, _) => {
+                if of != Operation::Count {
+                    texels.bring()?;
+                }
+                let given = self.aggregate(id, of, (&[(0, texels.len())], texels), &[true])?;
+                Given::Now(in_format(given, &[true]))
+            }
+        };
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)
     }
+}
+
+/// What a `texel` or a `sample` reads in each of these lanes, of a raster whose texels the CPU has.
+fn texels_at(of_lanes: &[&Raster], place: &[Data], how: Reading, active: &[bool]) -> Data {
+    let texels: Vec<&Data> = of_lanes.iter().map(|raster| raster.texels()).collect();
+    let mut at = vec![None; active.len()];
+    let mut corners = vec![Corner::default(); active.len()];
+    for lane in (0..active.len()).filter(|&lane| active[lane]) {
+        let raster = of_lanes[lane];
+        let index = match how.filter {
+            Filter::None => index(raster, place, lane),
+            Filter::Nearest => nearest(raster, place, lane),
+            Filter::Linear => {
+                corners[lane] = corner(raster, place, lane);
+                corners[lane].0
+            }
+        };
+        at[lane] = texel(index, raster.size.sides(), how.edge);
+    }
+    if how.filter != Filter::Linear {
+        return in_format(Data::texels_at(&texels, &at), active);
+    }
+    let mixed = |lane: usize, texels: &[f32]| {
+        if !active[lane] {
+            return 0.0;
+        }
+        filtered(of_lanes[lane], texels, corners[lane], how.edge)
+    };
+    in_format(each_float(&texels, &at, &mixed), active)
+}
+
+/// The raster of all lanes, where they have one.
+fn the_same<'r>(of_lanes: &[&'r Raster]) -> Option<&'r Raster> {
+    let (first, others) = of_lanes.split_first()?;
+    let is_it = |of: &&Raster| of.is_one_with(first);
+    others.iter().all(is_it).then_some(first)
 }
 
 /// The vector of these components, or of this one number for all of them, in each lane.

@@ -54,8 +54,9 @@ pub(crate) fn place(of: &Value, units: i128) -> i64 {
     time::bounded(time::later(at.into(), units, speed))
 }
 
-/// How much later than it was heard sound comes at most, in units of time.
-const LATE: i128 = SECOND / 10;
+/// How much later than it was heard sound comes at most, in units of time, also where what comes in goes some ticks ahead
+/// ([`AHEAD`](crate::together::AHEAD)).
+const LATE: i128 = SECOND * 3 / 20;
 
 /// Each `Timecode` of the program that plays.
 pub(crate) struct Timecodes {

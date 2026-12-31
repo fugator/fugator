@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Side;
 use crate::leaf::{self, Kind};
@@ -24,7 +24,7 @@ pub(super) struct Codes {
 
 /// A code that outlasts the swap in whose numbers it is written: what it is made of, each part behind its own parts.
 #[derive(Clone, Debug)]
-pub(in crate::compute) struct Lasting(Rc<[Part]>);
+pub(in crate::compute) struct Lasting(Arc<[Part]>);
 
 #[derive(Clone, Debug)]
 enum Part {

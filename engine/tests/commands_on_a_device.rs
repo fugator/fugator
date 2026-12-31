@@ -6,10 +6,14 @@ mod device;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
+use std::thread::{available_parallelism, sleep};
+use std::time::Duration;
 
 use device::StepByStep;
 use fugator::Size;
-use fugator::command::{Answer, Opened, Performance, Rehearsal, Told, in_short, perform, rehearse};
+use fugator::command::{
+    Answer, Changed, Opened, Performance, Rehearsal, Told, in_short, perform, rehearse,
+};
 use fugator::json::Json;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::mcp::Server;
@@ -60,28 +64,35 @@ fn what_a_device_does_not_draw_the_cpu_draws() {
     }
 }
 
-/// What is told of a performance, but for how late a tick was.
-fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Told> {
+/// What is told of a performance, but for how late a tick was and how long it has computed, and whether none was late or
+/// took long.
+fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> (Vec<Told>, bool) {
     let (_, lines) = channel();
     let performance = Performance {
         size: SIZE,
+        keeps_up: false,
         ticks: Some(3),
         lines: &lines,
         writes: false,
         confirm: false,
         changes: None,
     };
-    let mut told = Vec::new();
+    let (mut told, mut is_on_time) = (Vec::new(), true);
     let mut hear = |mut of: Told| {
-        if let Told::Tick { late, .. } = &mut of {
-            *late = None;
+        match &mut of {
+            Told::Lasted { .. } => {
+                is_on_time = false;
+                return Ok(());
+            }
+            Told::Tick { late, .. } => is_on_time &= late.take().is_none(),
+            _ => {}
         }
         told.push(of);
         Ok(())
     };
     let project = project(text);
     perform(&project, &performance, device, in_short, None, &mut hear).unwrap();
-    told
+    (told, is_on_time)
 }
 
 /// Both commands give on a device what they give without one, and leave it every raster.
@@ -94,8 +105,88 @@ fn a_command_computes_on_its_device() {
         assert_eq!((answer.ticks.len(), answer.stops), (3, None), "{text}");
         let computed = device.kernels.len();
         assert!(computed >= 3, "{text}: {computed}");
-        assert_eq!(performed(text, Some(&mut device)), performed(text, None));
-        assert_eq!(device.kernels.len(), 2 * computed, "{text}");
+        let (told, is_on_time) = performed(text, Some(&mut device));
+        assert_eq!(told, performed(text, None).0);
+        let again = device.kernels.len() - computed;
+        // Where a tick takes long, the one behind the last can have begun, which nobody hears of.
+        assert!(
+            again == computed || !is_on_time && again > computed,
+            "{text}: {again}"
+        );
+    }
+}
+
+/// A device on which a picture takes longer than several ticks.
+struct Slow;
+
+impl Device for Slow {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        sleep(Duration::from_millis(60));
+        StepByStep::default().texels(kernel, sides, outside)
+    }
+}
+
+/// A performance that does not keep up with the time computes each tick, however long the one before has taken, also where
+/// another version comes meanwhile. One that does leaves out some then (LAG-08).
+#[test]
+fn what_does_not_keep_up_leaves_out_no_tick() {
+    let [text, next] = ["0.0", "0.5"].map(|more| {
+        format!("(let [n (+ (prev n 0) 1)] (generate (pixels 2 1) (fn [p] (+ (float n) {more}))))")
+    });
+    for keeps_up in [false, true] {
+        let (_, lines) = channel();
+        let (change, changes) = channel();
+        let performance = Performance {
+            size: SIZE,
+            keeps_up,
+            ticks: Some(12),
+            lines: &lines,
+            writes: false,
+            confirm: false,
+            changes: Some(&changes),
+        };
+        let (mut ticks, mut from, mut lasted) = (0, None, 0);
+        let mut hear = |of: Told| {
+            match of {
+                Told::Tick { .. } => {
+                    ticks += 1;
+                    if ticks == 1 {
+                        let version = Changed::Version {
+                            project: Ok(project(&next)),
+                            confirm: false,
+                        };
+                        change.send(version).unwrap();
+                    }
+                }
+                Told::Swapped { from: at, .. } => from = Some((at, ticks + 1)),
+                Told::Lasted { .. } => lasted += 1,
+                _ => {}
+            }
+            Ok(())
+        };
+        let project = project(&text);
+        perform(
+            &project,
+            &performance,
+            Some(&mut Slow),
+            in_short,
+            None,
+            &mut hear,
+        )
+        .unwrap();
+        let (from, next) = from.expect("the version came");
+        // With one processor all others wait for the picture.
+        let is_alone = available_parallelism().is_ok_and(|of| of.get() < 2);
+        assert_eq!(
+            [from > next, lasted > 0],
+            [keeps_up, keeps_up && !is_alone],
+            "{from} {next} {lasted}"
+        );
     }
 }
 
@@ -220,13 +311,61 @@ fn a_device_that_goes_leaves_the_ticks_before() {
             assert_eq!(answer.ticks, all.ticks[..done], "{text}");
             assert_eq!(goes.asked, after + 1, "{text}");
             // One that plays says the same, and that at the end.
-            let mut told = performed(text, None);
+            let mut told = performed(text, None).0;
             told.truncate(told.len() - (all.ticks.len() - done));
             told.push(Told::Stops("lost GPU".into()));
-            assert_eq!(performed(text, Some(&mut Goes::after(after))), told);
+            assert_eq!(performed(text, Some(&mut Goes::after(after))).0, told);
         }
         let mut goes = Goes::after(device.kernels.len() - 1);
         assert!(!rehearsed(text, Some(&mut goes)).ticks.is_empty(), "{text}");
+    }
+}
+
+/// Computes like the CPU, counts the ticks that ended, and is gone at the end of the one after so many.
+#[derive(Default)]
+struct Ends {
+    device: StepByStep,
+    ended: usize,
+    after: Option<usize>,
+}
+
+impl Device for Ends {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.device.texels(kernel, sides, outside)
+    }
+
+    fn end_a_tick(&mut self) -> Result<(), String> {
+        if self.after == Some(self.ended) {
+            return Err("the driver broke down".to_string());
+        }
+        self.ended += 1;
+        Ok(())
+    }
+}
+
+/// ADR-0054 sentence 2: a device learns once of the end of each tick. One that does its work only then and is gone
+/// ends the program there: that tick is not given.
+#[test]
+fn a_device_learns_that_a_tick_has_ended() {
+    for text in PROGRAMS {
+        let all = rehearsed(text, None);
+        let mut ends = Ends::default();
+        assert_eq!(rehearsed(text, Some(&mut ends)), all, "{text}");
+        assert_eq!(ends.ended, all.ticks.len(), "{text}");
+        for after in 0..all.ticks.len() {
+            let mut ends = Ends {
+                after: Some(after),
+                ..Ends::default()
+            };
+            let answer = rehearsed(text, Some(&mut ends));
+            assert_eq!(answer.stops, Some("lost GPU".into()), "{text}");
+            assert_eq!(answer.ticks, all.ticks[..after], "{text}");
+        }
     }
 }
 

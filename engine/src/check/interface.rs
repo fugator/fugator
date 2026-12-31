@@ -9,9 +9,6 @@ use crate::part::LIBRARY;
 use crate::scope::{Common, Declared, Dimensions};
 use std::sync::Arc;
 
-/// The question what an instance needs for a further type variable of its method (`59-interfaces`).
-const OF_A_METHOD: &str = "NR-249";
-
 impl Checker<'_, '_> {
     /// `<` needs a type with `Ord`, never two functions (FN-27); of two vectors or two ids no table of the
     /// library has it (LIB-35, ID-01), and any other type lacks it (IFACE-22).
@@ -171,14 +168,15 @@ impl Checker<'_, '_> {
     }
 
     /// The definition lacks an interface in its `:where` (IFACE-03); one that is not written as such has
-    /// its finding already (IFACE-06). An instance has no `:where`, and what holds there no rule says (NR-249).
+    /// its finding already (IFACE-06). An instance has no `:where`: there it is found at the method (IFACE-43).
     fn lacks_an_interface(&mut self, variable: usize, node: usize) {
         let of = &self.scoped.variables[variable];
         if of.bounded {
             // It says something of the head of the definition, not of the form that needs the interface (TYPE-22).
             self.find_in((self.line(of.definition), "E-TYP-13"), None);
-        } else {
-            self.leave_open_at(node, OF_A_METHOD);
+        } else if let Some(method) = self.scoped.defop_around(node) {
+            let method = self.scoped.defops[method].node;
+            self.find_in((self.line(method), "E-TYP-13"), None);
         }
     }
 

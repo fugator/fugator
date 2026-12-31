@@ -976,6 +976,59 @@ impl Input {
     }
 }
 
+/// A record of what stands in a model file (MODEL-08 to MODEL-11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Figured {
+    /// All of it.
+    Model,
+    Joint,
+    Motion,
+    /// The triangles of one material.
+    Part,
+    /// A corner of the skin.
+    Corner,
+}
+
+impl Figured {
+    /// All of them, in the order of their numbers.
+    pub(crate) const ALL: [Figured; 5] = [
+        Figured::Model,
+        Figured::Joint,
+        Figured::Motion,
+        Figured::Part,
+        Figured::Corner,
+    ];
+
+    /// The one of this name.
+    pub(crate) fn named(name: &str) -> Option<Figured> {
+        Self::ALL.into_iter().find(|of| of.name() == name)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Figured::Model => "Model",
+            Figured::Joint => "Joint",
+            Figured::Motion => "Motion",
+            Figured::Part => "Part",
+            Figured::Corner => "Corner",
+        }
+    }
+
+    /// The names that its values are held with.
+    pub(crate) fn names(self) -> Names {
+        let parts: &[&str] = match self {
+            Figured::Model => &["joints", "motions", "parts", "images"],
+            Figured::Joint => &["name", "parent", "rest"],
+            Figured::Motion => &["name", "step", "poses"],
+            Figured::Part => &["mesh", "bind", "color", "image"],
+            Figured::Corner => &[
+                "pos", "normal", "uv", "j0", "j1", "j2", "j3", "w0", "w1", "w2", "w3",
+            ],
+        };
+        names_of(self.name(), parts)
+    }
+}
+
 /// The names that the values of an `Option` are held with, the cases in the order of their numbers.
 pub(crate) fn names_of_an_option() -> Names {
     names_of("Option", &["Some", "None"])

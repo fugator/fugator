@@ -20,6 +20,8 @@ Die Umschreibung `:inactive :reset` aus kern 1.2 steht an `xfade` für `(reset-w
 
 ![[RESET-01]]
 
+![[RESET-07]]
+
 ## Neubeginn
 
 ![[RESET-02]]

@@ -236,6 +236,12 @@ def in_branch(node, pair, value, env, run):
 Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]); eine für das Raster selbst geht vor ([[FADE-18]]).
 
 ```python
+def mixed_over_texels(node, parts, result, t):
+    """Over rasters a form that mixes these parts does it texel by texel (FADE-52)."""
+    t.soon(lambda: any(interface == 'Lerp' and may_name(name, result) for interface, name in t.facts.notes['instance-of'])
+           or t.lifts.append((node, parts)), lambda: not open_vars(result))
+
+
 @typer('xfade')
 def type_xfade(node, t):
     weights, options, branches = xfade_parts(node)
@@ -250,9 +256,7 @@ def type_xfade(node, t):
     t.known(got, lambda: fading(node, got, cases, branches, t))
     result = t.together(given, 'die Zweige des xfade')
     lerped(result, node, t)
-    t.soon(lambda: any(interface == 'Lerp' and may_name(name, result) for interface, name in t.facts.notes['instance-of'])
-           or t.lifts.append((node, [pair.items[1] for pair in branches])),      # over rasters it mixes texel by texel (FADE-52)
-           lambda: not open_vars(result))
+    mixed_over_texels(node, [pair.items[1] for pair in branches], result, t)
     return no_function(result, node, t)
 ```
 
@@ -337,7 +341,7 @@ Ein Raster in einem Zweig neben einem Wert der CPU im anderen sind zwei Typen, w
 
 Zwei Fallen eines Cues zeigt `check` mit einem Hinweis: wo die Bedingung eines `every-when` im Körper eines `reset-when` Zustand dieses Körpers liest ([[RESET-05]]), und wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen von außerhalb dieses Körpers liest ([[EVERY-15]]). Beides gilt auch für die Umschreibungen: für `(every n k)`, dessen Bedingung `(pulse-every n)` zählt ([[EVERY-14]]), und für einen Zweig unter `:inactive :reset`, der für `(reset-when (entered?) k)` steht ([[FADE-25]]). Den Code trägt dieses Kapitel, weil er dafür den Aufrufen eines `defop` und einer Funktion folgt und die Zweige eines `xfade` kennt.
 
-Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
+Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Ruft die Bedingung selbst eine Funktion auf, liest sie deren Text und die Argumente dieses Aufrufs, nicht die eines anderen; ebenso liest sie an einem Operator der Bibliothek, der eine Funktion bekommt, etwa `fold` oder `track` über einem `Clip`, der rechnet ([[LINE-41]]), was in seinem Aufruf steht. Geht eine Funktion auf einem anderen Weg zu ihrem Aufruf, etwa als Argument des Aufrufs eines Parameters, im Payload eines Falls oder an einen Operator der Bibliothek, weiß das Modell nicht, zu welchem Körper sie gehört: Stehen im Programm ein `every-when` und ein Reset und gehört eines davon zu ihr, hält es an (Kasten `fn-flow`). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
 
 ```python
 def goes_to(fn, facts, outer=()):
@@ -387,11 +391,6 @@ def calls_of_fn(fn, facts):
     return None if elsewhere else found
 
 
-def lost_fn(facts):
-    """A fn that comes to its calls in none of the ways calls_of_fn follows, or None."""
-    return next((fn for fn, owner in facts.notes.get('fns', []) if calls_of_fn(fn, facts) is None), None)
-
-
 def belonging(places, facts):
     """These places as reached (52-defop) and each fn, defop and method called there, with what it reaches, also through those."""
     calls = [(fn, [c for c, args in calls_of_fn(fn, facts) or []]) for fn, owner in facts.notes.get('fns', [])]
@@ -413,8 +412,8 @@ def matched_later(b, facts):
 
 
 def value_places(b, inside, facts):
-    """Where the value of a name bound in these parts comes from (see the text above). The model stops before any fn
-    goes to its calls in another way (lost_fn)."""
+    """Where the value of a name bound in these parts comes from (see the text above). The model stops before a condition
+    reads a parameter of a fn that goes to its calls in another way (flow_unknown)."""
     node = node_at(facts, b.place)
     head = node.items[0].text if is_call(node) else None
     if head == 'let':
@@ -434,7 +433,8 @@ def value_places(b, inside, facts):
 
 def read_by(places, inside, facts):
     """What an expression at these places reads: the places whose values it reads, itself or through names bound in these
-    parts, and the uses there of names bound elsewhere."""
+    parts, and the uses there of names bound elsewhere. A name that such a place binds itself gets its value there, or at
+    the call of its fn that the expression reads too."""
     todo, seen, outer = list(places), list(places), []
     while todo:
         p = todo.pop()
@@ -443,7 +443,7 @@ def read_by(places, inside, facts):
                 continue
             if not any(lies_in(u.binding.place, i) for i in inside):
                 outer.append(u)
-            elif not u.in_prev:                          # prev reads the cell of the name, not its value
+            elif not u.in_prev and not lies_in(u.binding.place, p):    # prev reads the cell of the name, not its value
                 for more in value_places(u.binding, inside, facts):
                     if more not in seen:
                         seen.append(more)
@@ -486,12 +486,16 @@ def reset_bodies(facts):
 
 
 def flow_unknown(facts):
-    """Where a fn goes to its calls in another way, the model does not know which body it belongs to or what a condition
-    reads; with an every-when and a reset in the program, a hint could hang on it (box fn-flow)."""
-    lost = lost_fn(facts) if facts.notes.get('every-whens') and reset_bodies(facts) else None
-    if lost is not None:
-        leave_open(facts, 'fn-flow', f'die Funktion in Zeile {lost.line} geht auf einem Weg zu ihrem Aufruf, dem das Modell nicht folgt')
-    return lost is not None
+    """Where a fn goes to its calls in another way, the model does not know which body it belongs to; with an every-when and a
+    reset in the program, a hint could hang on one of them that belongs to it (box fn-flow)."""
+    beats = [(w.line, w.path) for w in facts.notes.get('every-whens', [])]
+    cues = [(line, path) for line, body in reset_bodies(facts) for path in body]
+    lost = [fn.path for fn, owner in facts.notes.get('fns', []) if beats and cues and calls_of_fn(fn, facts) is None]
+    inside = belonging(lost, facts)
+    line = next((line for line, path in beats + cues if any(lies_in(path, i) for i in inside)), None)
+    if line is not None:
+        leave_open(facts, 'fn-flow', f'was in Zeile {line} steht, gehört zu einer Funktion, die auf einem Weg zu ihrem Aufruf geht, dem das Modell nicht folgt')
+    return line is not None
 
 
 @rule('RESET-05')
@@ -829,6 +833,111 @@ Die Funktion hinter `:key` ruft `retain` auf; auch sie hält das Modell nicht an
 (let [t (+ (prev t 0) 1)] (every-when true (retain [t] :key (fn [x] (reset-when (< x 2) x)) :for 1.0)))
 ```
 
+Eine Funktion, zu der weder ein Cue noch ein Schlag gehört, hält das Modell nicht an, auch wo ein Operator der Bibliothek sie bekommt. Ein Bild darf also neben einem Cue und einem Schlag stehen:
+
+```fuga clean value=2x1[2.0;2.0],2x1[4.0;4.0],2x1[3.0;3.0],2x1[6.0;6.0]
+(let [t (+ (prev t 0) 1)
+      n (reset-when (= t 3) (let [z (+ (prev z 0) 1)] z))
+      m (every-when (= (mod t 2) 0) t)]
+  (generate (pixels 2 1) (fn [p] (float (+ n m)))))
+```
+
+Ebenso eine Spur, deren `Clip` rechnet:
+
+```fuga clean value=2.0,3.0,3.0,3.0
+(Timeline stueck (Track licht (Clip (fn [x] 1.0) 0:00)))
+(let [t (+ (prev t 0) 1)
+      n (reset-when (= t 3) (let [z (+ (prev z 0) 1)] z))]
+  (every-when (= (mod t 2) 0) (+ (float n) (track stueck.licht (seconds 1.0) :else 0.0))))
+```
+
+Was ein solcher Operator seiner Funktion gibt, macht er aus dem, was in seinem Aufruf steht. Hier liest die Bedingung über `summe` die Funktion und die Liste, und in der Liste steht `t` von außerhalb des `every-when`:
+
+```fuga finding=W-HINWEIS-14@4 value=1,1,1,1
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (let [summe (fold 0 [t 2] (fn [a b] (+ a b)))]
+      (reset-when (= summe 4) 1))))
+```
+
+Ohne `t` in der Liste liest sie nichts von außerhalb:
+
+```fuga clean value=1,1,1,1
+(let [t (+ (prev t 0) 1)]
+  (every-when (= (mod t 2) 0)
+    (let [summe (fold 0 [1 2] (fn [a b] (+ a b)))]
+      (reset-when (= summe 4) 1))))
+```
+
+In einem Reset geht ebenso der Zustand von `u` über `fold` in die Bedingung ein:
+
+```fuga finding=W-HINWEIS-13@5 value=1,1,1,1
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 6)
+    (let [u (+ (prev u 0) 1)
+          summe (fold u [1 2] (fn [a b] (+ a b)))]
+      (every-when (= (mod summe 2) 0) 1))))
+```
+
+Auch an einer Spur, deren `Clip` rechnet, liest die Bedingung, was in ihrem Aufruf steht, hier `t` in der Zeit:
+
+```fuga finding=W-HINWEIS-14@4 value=1,1,1,1
+(Timeline stueck (Track licht (Clip (fn [x] (seconds x)) 0:00)))
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (reset-when (> (track stueck.licht (seconds t) :else 0.0) 2.0) 1)))
+```
+
+Ruft die Bedingung eine Funktion auf, zählen die Argumente dieses Aufrufs. Hier liest sie nur die 1; `t` bekommt `gross` daneben, in `filter` und in `y`:
+
+```fuga clean value=0,1,1,1
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (let [gross (fn [b] (> b 1))
+          y (gross t)
+          viele (count (filter [t] gross))]
+      (reset-when (gross 1) viele))))
+```
+
+Steht `t` im Aufruf der Bedingung, liest sie es:
+
+```fuga finding=W-HINWEIS-14@5 value=1,1,1,1
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (let [gross (fn [b] (> b 1))
+          y (gross 1)]
+      (reset-when (gross t) 1))))
+```
+
+Ebenso der Schlag in einem Reset: Hier liest seine Bedingung keinen Zustand, `u` bekommt `gross` nur daneben:
+
+```fuga clean value=0,1,2,3,4,0,1,2
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 6)
+    (let [u (+ (prev u 0) 1)
+          gross (fn [b] (> b 1))
+          viele (count (filter [u] gross))]
+      (every-when (not (gross 1)) (+ u (- viele viele) -1)))))
+```
+
+Steht die Bedingung in der Funktion, deren Parameter sie liest, zählt jeder ihrer Aufrufe im Körper; der zweite gibt `t`:
+
+```fuga finding=W-HINWEIS-14@3 value=2,2,2,2
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (let [f (fn [b] (reset-when (= b 3) 1))]
+      (+ (f 1) (f t)))))
+```
+
+Welche Funktion hinter `f` steht, muss das Modell für die Bedingung nicht wissen; sie liest den Wert, den das Muster trifft, und die 1:
+
+```fuga clean value=1,1,1,1
+(every-when true
+  (match (Some (fn [x] (= x 2)))
+    ((Some f) (reset-when (f 1) 1))
+    ((None) 0)))
+```
+
 Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr folgt der Prüfer nicht. Ebenso wenig einer Funktion, die eine Funktion gibt, der er selbst nicht folgt, hier als Argument des Aufrufs des Parameters `k`:
 
 ```pycon
@@ -843,7 +952,7 @@ Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr fo
 ## Was das Modell noch nicht enthält
 
 > [!missing] fn-flow
-> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Für die Frage, ob an einem Aufruf eine `Seq` ankommt ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]), verfolgt es außerdem nicht, was eine Methode eines Interface bekommt und gibt, noch eine Funktion, die ein Operator bei jedem Aufruf seiner selbst neu um die alte baut, noch weiter, als dort steht: derselben `fn` höchstens fünfmal in sich selbst, einem Wert, der eine von mehr als zwanzig Funktionen sein kann, gar nicht, und im ganzen Programm höchstens 20 000 Aufrufen; hängt eine Meldung daran, hält es dort an. Im ersten Beispiel läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
+> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa als Argument des Aufrufs eines Parameters, im Payload eines Falls oder durch einen Operator der Bibliothek. Gehört zu einer solchen Funktion ein `every-when` oder ein Reset und steht im Programm auch das andere, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört. Für die Frage, ob an einem Aufruf eine `Seq` ankommt ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]), verfolgt es außerdem nicht, was eine Methode eines Interface bekommt und gibt, noch eine Funktion, die ein Operator bei jedem Aufruf seiner selbst neu um die alte baut, noch weiter, als dort steht: derselben `fn` höchstens fünfmal in sich selbst, einem Wert, der eine von mehr als zwanzig Funktionen sein kann, gar nicht, und im ganzen Programm höchstens 20 000 Aufrufen; hängt eine Meldung daran, hält es dort an. Welche Funktion ein Muster aus einem Payload nimmt, verfolgt es auch für einen GPU-Körper nicht und hält dort an ([[GPU-20]]). Im ersten Beispiel läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
 
 ```fuga open=fn-flow
 (defop ap [(k (Fn [(Fn [Bool] Int)] Int))] -> Int (k (fn [c] (reset-when c 1))))
@@ -851,12 +960,26 @@ Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr fo
   (every-when (= (mod t 2) 0) (ap (fn [h] (h (= t 3))))))
 ```
 
-Das Modell hält auch an, wo kein Hinweis an der Funktion hängt; hier stehen ein Reset und ein `every-when` daneben:
+Bei einer Funktion, die ein Operator der Bibliothek aufruft und zu der ein Cue gehört, hält das Modell auch an, wo sich die Antwort denken ließe:
 
 ```fuga open=fn-flow
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (fold 0 [1 t] (fn [a b] (reset-when (= b 2) (+ a b))))))
+```
+
+Gehört weder ein `every-when` noch ein Reset zu der Funktion, rechnet das Modell; hier stehen beide daneben:
+
+```fuga clean value=1,1,1,1
 (defop ap [(k (Fn [(Fn [Bool] Int)] Int))] -> Int (k (fn [c] (if c 1 0))))
 (let [t (+ (prev t 0) 1)]
   (reset-when (= t 3) (every-when true 1)))
+```
+
+Ebenso, wo im ganzen Programm nur das eine steht:
+
+```fuga clean value=3
+(fold 0 [1 2] (fn [a b] (reset-when (= b 2) (+ a b))))
 ```
 
 > [!missing] show-engine

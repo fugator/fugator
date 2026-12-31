@@ -98,6 +98,30 @@ Ein Port trägt jeden Typ, den das Modell kennt: ein Enum ([[56-records]]), ein 
 (seconds (port a d))
 ```
 
+Was ein Wert von seinem Typ offen lässt, sagt der Port, auch wo `show` ihn schickt, also in einer Zeile des Drehbuchs ([[72-sources]]). `(None)` ist hier ein `(Option Float)`, `(Err 4)` ein `(Result Float Int)`, und in Tick 2 ist keine Taste mehr unten:
+
+```fuga clean value=1,1,0
+(defisland a :tick 60 :in [(s (Option Float) :init (Some 0.0))] :out [(n Int :init 1)]
+  (send (match s ((Some x) 1) ((None) 0)) -> n))
+(port a n)
+;; @ 1 a s (None)
+```
+
+```fuga clean value=0,0,4
+(defisland a :tick 60 :in [(s (Result Float Int) :init (Ok 1.0))] :out [(n Int :init 0)]
+  (send (match s ((Ok x) 0) ((Err e) e)) -> n))
+(port a n)
+;; @ 1 a s (Err 4)
+```
+
+```fuga clean value=0,1,0
+(use input)
+(Keyboard tasten)
+(count (port tasten held))
+;; @ 1 tasten held ["a"]
+;; @ 2 tasten held []
+```
+
 `:all` gibt Events vom Typ des Ports; `count` zählt sie (Z4):
 
 ```fuga clean value=0,2,2
@@ -196,7 +220,7 @@ Sendet `main` ein Loch, trägt der Port einen Typ, den noch nichts festlegt; dan
 
 ## Modell
 
-Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, mit `:read :all` als `(Events T)`; der Name eines Eingangs hat ebenso den Typ, den sein eigener Eintrag nennt, denn das ist der des Ports ([[PORT-20]], [[PORT-42]], [[SRC-08]]); wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports ([[PORT-43]]); was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). In einem Programm, das Events liest, wartet die Prüfung der Zelle eines `prev`, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat, denn über Events meldet [[PREV-13]] das `prev`. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an. Ein Control hat den Typ seines `:default` ([[SRC-25]]). Was `port` von einem Gerät liest, hat den Typ, den dessen Art oder dessen Eintrag nennt ([[86-devices]]), außer `PenEvent`, den der Prüfer nicht kennt ([[SRC-03]]). Das und was `port` von `main` oder einem Trigger liest, hat für ihn jeden Typ, und das `:init` an einem solchen Leser prüft er wie jeden Ausdruck. Sind es Events, weiß er das, nur nicht, wovon; ein `for-each` darüber gibt also wieder Events ([[EACH-03]]), hier neben den Events eines Ports:
+Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, mit `:read :all` als `(Events T)`; der Name eines Eingangs hat ebenso den Typ, den sein eigener Eintrag nennt, denn das ist der des Ports ([[PORT-20]], [[PORT-42]], [[SRC-08]]); wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports ([[PORT-43]]); was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). In einem Programm, das Events liest, wartet die Prüfung der Zelle eines `prev`, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat, denn über Events meldet [[PREV-13]] das `prev`. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an. Ein Control hat den Typ seines `:default` ([[SRC-25]]). Was `port` von einem Gerät liest, hat den Typ, den dessen Art oder dessen Eintrag nennt ([[86-devices]]). Was `port` von `main` oder einem Trigger liest, hat für ihn jeden Typ, und das `:init` an einem solchen Leser prüft er wie jeden Ausdruck. Sind es Events, weiß er das, nur nicht, wovon; ein `for-each` darüber gibt also wieder Events ([[EACH-03]]), hier neben den Events eines Ports:
 
 ```fuga clean value=0,0,1,1
 (Trigger los)
@@ -272,9 +296,8 @@ def island_output(names, t):
 
 
 def device_output(device, name, t):
-    """The entry of the output of a device; None where the checker does not know the type of its values."""
-    entry = output_of(heads_of(t), device, name) if device in heads_of(t).devices else None
-    return None if entry is None or text_of(carried(entry)) in UNTYPED else entry
+    """The entry of the output of a device; None where it has none of this name."""
+    return output_of(heads_of(t), device, name) if device in heads_of(t).devices else None
 
 
 def own_output(head, name):
@@ -306,20 +329,9 @@ def type_entries(t):
             entry_init(port_type(e, t), e, t)
     for b, e in t.facts.notes.get('inputs', []):
         source = input_source(heads_of(t), island_head(tree_at(t.facts, b.place)).name.text, e)
-        if from_device(source, e, t):
-            t.own[b] = SOME_EVENTS
-        else:
-            port = port_type(e, t) if type_of_source(source, e, t) else ANY    # after a finding neither the name nor the :init says more
-            t.own[b] = read_type(port, e.options)
-            entry_init(port, e, t)
-
-
-def from_device(source, e, t):
-    """Does the input read events of a device whose type the checker does not know (UNTYPED), and names it as the device
-    does, or a port the device does not have (E-PORT-03)?"""
-    sender, port, entry = source
-    return (sender in heads_of(t).devices and text_of(carried(e)) in UNTYPED and not any(named(text_of(carried(e)), t) for named in NAMED)
-            and (entry is None or text_of(entry.type) == text_of(e.type)))
+        port = port_type(e, t) if type_of_source(source, e, t) else ANY    # after a finding neither the name nor the :init says more
+        t.own[b] = read_type(port, e.options)
+        entry_init(port, e, t)
 
 
 def entry_init(port, e, t):
@@ -436,7 +448,24 @@ def holds(value, typ, found):
 
 def has_type(value, text, trees):
     """Has the value the type that is shown so? None where the model does not know the type."""
-    return holds(value, read(text)[0], program_types(trees))
+    return holds(value, type_shown(text), program_types(trees))
+
+
+def type_shown(text):
+    """The form of a type that is shown so (show_type). A name in it may carry the braces with its module (70-modules), at
+    which the reader would end the name."""
+    forms = [('', [])]
+    for bracket in '()[]':
+        text = text.replace(bracket, f' {bracket} ')
+    for word in text.split():
+        if word in CLOSING:
+            forms.append((word, []))
+        elif word in CLOSING.values():
+            opened, items = forms.pop()
+            forms[-1][1].append(Seq(opened, tuple(items), None))
+        else:
+            forms[-1][1].append(Atom(word, None))
+    return forms[0][1][0]
 
 
 def type_of_value(value, trees):

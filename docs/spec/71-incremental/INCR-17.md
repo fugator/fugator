@@ -72,5 +72,6 @@ Laufen sie in jedem Tick, gibt `check` den Hinweis an ihnen wie an der Liste ([[
 OVER_COLLECTION = [*OPERATIONS,                          # what runs over a collection or builds one: chapter 64, 85,
     'take', 'take-last', 'drop-last', 'find', 'find-last', 'remove-where', 'update-where', 'flatten',     # chapter 73,
     'merge', 'retain', 'curve', 'fit-curve', 'mesh', 'draw', 'draw-strokes', 'anim', 'fit-anim']      # EACH-33, chapters 63, 77 and 81
+ONCE = []                 # what calls a function that stands in it, at most once where it stands (chapter 95)
 LOOPS = ['for-each', 'generate', *OVER_COLLECTION]       # small only where their work on the GPU is fixed (INCR-15); chapter 82 adds what runs over a text
 ```

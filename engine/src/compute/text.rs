@@ -1,7 +1,7 @@
 //! What the functions over text and `format` give (`82-text`), lane by lane.
 
 use std::borrow::Cow;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use crate::civil::{self, Civil};
@@ -218,7 +218,7 @@ pub(super) fn strings(
     active: &[bool],
     text: impl Fn(usize) -> Result<String, &'static str>,
 ) -> Result<Data, &'static str> {
-    each(active, Rc::from(""), |lane| Ok(text(lane)?.into())).map(Data::String)
+    each(active, Arc::from(""), |lane| Ok(text(lane)?.into())).map(Data::String)
 }
 
 fn lists<'s>(
