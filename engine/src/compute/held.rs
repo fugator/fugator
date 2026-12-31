@@ -11,6 +11,7 @@ use super::in_words::{are_of_a_time, of_parts};
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
+use super::picked::images_of;
 use super::taken::{as_a_start, is_finite, raster_in_place};
 use super::unrolled::Items;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
@@ -450,6 +451,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The one of these that has the number of this step.
     pub(super) fn chosen(&mut self, number: usize, of: &[Held]) -> Result<Held, &'static str> {
         self.more_parts(of.len())?;
+        // Most often one step reads the raster that is chosen, and takes the number alone.
+        let images = images_of(of);
+        let is_spare = std::mem::replace(&mut self.is_spare, images.is_some());
+        let held = self.one_after_the_other(number, of);
+        self.is_spare = is_spare;
+        Ok(match images {
+            Some(images) => self.as_a_pick(held?, number, images),
+            None => held?,
+        })
+    }
+
+    /// The same, chosen between two for each of them.
+    fn one_after_the_other(&mut self, number: usize, of: &[Held]) -> Result<Held, &'static str> {
         let (last, others) = of.split_last().expect("there is one");
         let mut held = last.clone();
         for (k, one) in others.iter().enumerate().rev() {
@@ -672,7 +686,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Step::Literal(_)
                         | Step::Outside(_)
                         | Step::Texel(_)
-                        | Step::Side(..)
+                        | Step::Side(_, _, None)
                         | Step::Place(..)
                         | Step::State(..)
                 )

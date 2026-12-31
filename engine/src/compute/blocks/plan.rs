@@ -391,11 +391,12 @@ fn is_the_same(step: &Step, same: &[bool]) -> bool {
     match step {
         Step::Literal(_)
         | Step::Outside(_)
-        | Step::Side(..)
+        | Step::Side(_, _, None)
         | Step::Mark
         | Step::Place(Field::Size, _) => true,
         Step::With(value, _) => same[*value],
-        Step::Call(..)
+        Step::Side(..)
+        | Step::Call(..)
         | Step::If(..)
         | Step::Hash(..)
         | Step::Same(..)
