@@ -12,7 +12,7 @@ use crate::row::Row;
 
 /// One channel of such a picture, a `Float` for each texel. Whoever does not know it reads it with
 /// [`There::read`].
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Channel {
     placed: Arc<Placed>,
     number: usize,

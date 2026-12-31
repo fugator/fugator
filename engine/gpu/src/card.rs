@@ -13,9 +13,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use fugator::Texels;
-use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed, narrowed, widened_in};
+use fugator::kernel::{Beyond, Channel, Meter, Parts, Slice, There, Timed, narrowed, widened_in};
 use wgpu::BufferUsages;
 
+use crate::beside::Beside;
 use crate::bound::{Bound, For, Wish};
 use crate::doubts::Doubts;
 use crate::gpu::{Error, wait};
@@ -100,8 +101,16 @@ struct Waiting {
     /// How many passes these are, and how many bytes the buffers have that the queue fills before any of them begins.
     passes: usize,
     filled: u64,
+    /// What other threads write for them: it goes before them.
+    written: Vec<InWriting>,
     /// What passes say, also those of work that went already, for the next time that the CPU waits.
     said: Vec<Told>,
+}
+
+/// Words that another thread writes, and whose they are: nobody else gets their buffer before they have gone there.
+struct InWriting {
+    there: Beside<wgpu::QueueWriteBufferView>,
+    _whose: Arc<Words>,
 }
 
 /// Where a pass says something for all lanes together, and who is told.
@@ -877,6 +886,38 @@ impl Card {
         self.has_travelled(bytes, 0);
     }
 
+    /// The same as [`Card::write_halves`] for two channels of a picture. Where they are many, another thread writes them, and
+    /// the work that waits goes to the device only once that has ended.
+    pub(crate) fn write_channels(
+        &self,
+        to: &Arc<Words>,
+        first: usize,
+        picture: &Channel,
+        numbers: [usize; 2],
+    ) -> Result<(), Error> {
+        let (buffer, words) = (to.buffer()?, picture.len());
+        if words < WORTH_A_THREAD {
+            self.write_halves(buffer, first, numbers.map(|number| picture.halves(number)));
+            return Ok(());
+        }
+        let bytes = 4 * words as u64;
+        let size = wgpu::BufferSize::new(bytes).expect("these are many");
+        let there = self.queue.write_buffer_with(buffer, 4 * first as u64, size);
+        let mut there = there.expect("the buffer takes them");
+        self.has_travelled(bytes, 0);
+        let picture = picture.clone();
+        let there = Beside::new(move || {
+            let two = numbers.map(|number| picture.halves(number));
+            copy_two(two, |half| half, there.slice(..));
+            there
+        });
+        self.waiting().written.push(InWriting {
+            there,
+            _whose: Arc::clone(to),
+        });
+        Ok(())
+    }
+
     fn has_travelled(&self, up: u64, down: u64) {
         let so_far = &mut self.counts().travelled;
         so_far.up += up;
@@ -960,7 +1001,12 @@ impl Card {
             return;
         };
         (waiting.passes, waiting.filled) = (0, 0);
+        let written = std::mem::take(&mut waiting.written);
         drop(waiting);
+        for of in written {
+            // The queue takes them once they are let go.
+            drop(of.there.ends());
+        }
         self.takes_the_stamps(&mut work);
         self.queue.submit([work.finish()]);
         let counts = &mut *self.counts();
@@ -1329,6 +1375,9 @@ fn read<T>((bytes, from): (u64, &wgpu::Buffer), take: impl FnOnce(&[[u8; 4]]) ->
     from.unmap();
     taken
 }
+
+/// From so many words on it is worth that another thread writes them: this takes about a tenth of a millisecond.
+const WORTH_A_THREAD: usize = 1 << 18;
 
 /// Writes these there, each as a word.
 fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> u32, there: wgpu::WriteOnly<'_, [u8]>) {

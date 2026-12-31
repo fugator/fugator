@@ -303,6 +303,55 @@ fn a_large_picture_goes_up_too() {
     }
 }
 
+/// Pictures with so many texels that other threads write them for the GPU: each texel says in which picture it stands and where.
+struct Large(usize);
+
+impl Picture for Large {
+    fn size(&self) -> [u32; 2] {
+        [640, 480]
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        for (x, texel) in texels.iter_mut().enumerate() {
+            *texel = [x, y as usize, self.0, x + 7 * y as usize].map(|part| (part % 1024) as f32);
+        }
+    }
+}
+
+/// RASTER-50: many films go up in one tick, more than may wait for one handing over, and some of them for half of their
+/// channels. Each kernel reads the picture of its own tick, whole.
+#[test]
+fn many_films_go_up_in_one_tick() {
+    let film = || {
+        let film = Medium::film(
+            [640, 480],
+            [60, 1],
+            10_000,
+            Arc::new(Shows(|number| Box::new(Large(number)))),
+        );
+        film.expect("a film")
+    };
+    let names = |of: fn(usize) -> String| (0..24).map(of).collect::<String>();
+    let films = names(|k| {
+        let of = ["x", "y"][k % 2];
+        format!("\n v{k} (texture {of} (seconds (+ {k}.0 (/ (float n) 60.0))))")
+    });
+    let reads = names(|k| match k % 3 {
+        0 => format!("\n (texel v{k}.b p.px)"),
+        _ => format!("\n (let [c (texel v{k} p.px)] (+ c.r (+ (* 2.0 c.b) (* 3.0 (+ c.g c.a)))))"),
+    });
+    let text = format!(
+        "(Video x :file \"a.mp4\")\n(Video y :file \"b.mp4\")
+         (let [n (+ (prev n 0) 1){films}]
+           (generate (rel 1.0) (fn [p] (+{reads}))))"
+    );
+    let without = played_on([640, 480], &text, [film(), film()], None);
+    for mut gpu in gpus() {
+        let with = played_on([640, 480], &text, [film(), film()], Some(&mut gpu));
+        assert!(with == without, "{text}");
+    }
+}
+
 /// RASTER-50, GPU-09: a channel that came for one kernel does not go up again for another one, whether that reads it alone or
 /// others with it. To these the card copies it, once.
 #[test]
