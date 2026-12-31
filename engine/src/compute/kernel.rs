@@ -29,7 +29,7 @@ use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::mixing::Way;
-use super::outside::{Image, Shape, Type};
+use super::outside::{Image, Shape, Type, numbers_of};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
 use super::samples::Fed;
@@ -128,6 +128,26 @@ impl Ready {
         let rasters = self.rasters.iter().map(|of| kernel::Raster {
             sides: of.size.sides(),
             texels: of.texels().slice(),
+        });
+        rasters.collect()
+    }
+
+    /// Brings those that lie on a device to the CPU, where the walk would do so.
+    pub(super) fn bring(&mut self) -> Result<(), &'static str> {
+        for raster in &mut self.rasters {
+            raster.texels().bring()?;
+            if let Some(cases) = raster.texels().here().cases() {
+                *raster = Raster::new(raster.size, Rc::new(numbers_of(cases)));
+            }
+        }
+        Ok(())
+    }
+
+    /// The same for the CPU: what it has of a device it reads here.
+    pub(super) fn rasters_here(&self) -> Vec<kernel::Raster<'_>> {
+        let rasters = self.rasters.iter().map(|of| kernel::Raster {
+            sides: of.size.sides(),
+            texels: of.texels().slice_here(),
         });
         rasters.collect()
     }
