@@ -5,7 +5,7 @@
 //! the picture and for each row; a kernel reads them.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::composed::{Lanes, Steps};
@@ -60,7 +60,7 @@ fn places(size: Extent, scale: f32) -> [Raster; 2] {
             (twice / (2.0 * f64::from(high))) as f32
         };
         let places: Row<f32> = (0..side).map(place).collect();
-        Raster::new(Extent::of(&[side, 1]), Rc::new(Data::Float(places)))
+        Raster::new(Extent::of(&[side, 1]), Arc::new(Data::Float(places)))
     };
     [of(wide), of(high)]
 }
@@ -120,6 +120,7 @@ impl Builder<'_, '_, '_, '_> {
             };
             at.push(self.push(Step::Read(Read {
                 raster,
+                chosen: None,
                 edge: Edge::Clamp,
                 at: vec![(along, false), (first, false)],
             }))?);

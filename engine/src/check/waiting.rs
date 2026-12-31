@@ -244,6 +244,12 @@ pub(super) enum Later<'a> {
         either: Type,
         node: usize,
     },
+    /// What stands in a hole says it ([`Checker::one_says_it`]).
+    OneSays {
+        want: Type,
+        either: Type,
+        node: usize,
+    },
     /// What a size says of a raster, or a raster of a size.
     ByRaster {
         what: ByRaster,
@@ -379,6 +385,8 @@ pub(super) enum Later<'a> {
     Listed(Type, Type),
     /// What nothing says anything of is like a hole in the end.
     GivenUp(Type),
+    /// What a hole that reads it may still fix, but not what a number in the text is (FIND-17).
+    BesideAHole(Type),
     /// What a `prev` writes into its cell.
     Cell {
         cell: Type,
@@ -630,6 +638,13 @@ impl<'a> Checker<'_, 'a> {
                     false => self.open_shapes(&[*want, *either]),
                 }
             }
+            Later::OneSays { want, either, .. } => {
+                let open = [*want, *either].map(|of| self.types.root(of));
+                match open.contains(&None) {
+                    true => Vec::new(),
+                    false => open.into_iter().flatten().collect(),
+                }
+            }
             Later::Held { got, .. } | Later::HeldInStates { of: got, .. } => {
                 match self.types.is_open(*got) || !self.types.has_function(*got) {
                     true => self.types.open(*got),
@@ -677,6 +692,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::MayEnd { .. }
             | Later::Listed(..)
             | Later::GivenUp(_)
+            | Later::BesideAHole(_)
             | Later::AsTheName { .. }
             | Later::OneWay { .. }
             | Later::EndOfAnEach(_) => Vec::new(),
@@ -705,7 +721,7 @@ impl<'a> Checker<'_, 'a> {
         } else {
             // What a name takes as it is comes before anything else that waits for its type.
             let number = match check {
-                Later::Images { .. } => {
+                Later::Images { .. } | Later::OneSays { .. } => {
                     self.waiting.first -= 1;
                     self.waiting.first
                 }
@@ -1018,6 +1034,10 @@ impl<'a> Checker<'_, 'a> {
             Later::OverEither { of, node, out, .. } => self.over_either(of, node, out),
             Later::Raised { of, given, out } => self.is_raised(of, given, out),
             Later::GivenUp(of) => self.give_up(&[of]),
+            Later::BesideAHole(of) => {
+                let open = self.types.open_but_numbers(of).into_iter();
+                self.holes.extend(open.map(Type::Var));
+            }
             Later::Listed(of, element) => {
                 let list = self.types.list(element);
                 self.types.unify(of, list);
@@ -1091,11 +1111,8 @@ impl<'a> Checker<'_, 'a> {
                 out,
             } => self.which_method(interface, &values, node, out),
             Later::Images { want, either, node } => self.is_an_image(want, either, node),
-            Later::AsTheName { want, either, node } => {
-                if self.types.has_open(want) {
-                    self.expect(either, want, node, MISFIT);
-                }
-            }
+            Later::AsTheName { want, either, node } => self.no_other_says_it(want, either, node),
+            Later::OneSays { want, either, node } => self.one_says_it(want, either, node),
             Later::ByRaster {
                 what,
                 got,

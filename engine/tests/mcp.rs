@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fugator::command::{Rehearsal, Taken, in_short, rehearse};
 use fugator::json::Json;
@@ -264,12 +264,13 @@ fn a_line_names_what_is_in_a_module() {
     for (tool, of) in [("play", "viertel"), ("swap", "teil")] {
         let (data, _) = given(&mut server, tool, program(of));
         assert!(data.get("kept").is_none(), "{data}");
-        let lines = [format!("k (b-c/{of})"), format!("k ({of})")];
+        // The module of the Control sees it, and `achtel` nobody (ADR-0186).
+        let lines = [&format!("b-c/{of}"), of, "achtel"].map(|name| format!("k ({name})"));
         let lines = lines.each_ref().map(String::as_str);
         let (data, _) = given(&mut server, "send", Json::object([("lines", list(&lines))]));
         let answers = data.get("lines").and_then(Json::items).unwrap();
         let took = answers.iter().map(|of| of.get("took").is_some());
-        assert_eq!(took.collect::<Vec<_>>(), [true, false], "{data}");
+        assert_eq!(took.collect::<Vec<_>>(), [true, true, false], "{data}");
     }
     given(&mut server, "stop", Json::object([]));
 }
@@ -348,6 +349,32 @@ fn a_picture_belongs_to_its_tick() {
         assert!(data.get("value").is_some());
         assert_eq!(data.get("no_picture").is_some(), is_a_raster, "{data}");
     }
+}
+
+/// CUE-49: as long as Panic is on, the picture is black, whatever its tick gives.
+#[test]
+fn panic_makes_the_picture_black() {
+    let mut server = Server::default();
+    let play = [("program", text(PICTURES)), ("size", text("5x3"))];
+    given(&mut server, "play", Json::object(play));
+    let mut seen = Vec::new();
+    for is_on in [true, false, true] {
+        let panic = Json::object([("lines", list(&["(Panic)"]))]);
+        given(&mut server, "send", panic);
+        let ends = Instant::now() + Duration::from_secs(60);
+        let (data, images) = loop {
+            let (data, images) = given(&mut server, "look", Json::object([]));
+            assert!(data.get("plays").is_some(), "{data}");
+            if data.get("dark").is_some() == is_on {
+                break (data, images);
+            }
+            assert!(Instant::now() < ends, "{data}");
+        };
+        assert_eq!(data.get("picture").and_then(Json::text), Some("image 1"));
+        seen.push(images);
+    }
+    assert_eq!(seen[0], seen[2]);
+    assert_ne!(seen[0], seen[1]);
 }
 
 /// A program with an error, or one that the engine cannot go on with, plays no more, and says why; then
@@ -480,7 +507,10 @@ fn files_lie_in_the_folder_of_the_server() {
     let ticks = again.get("ticks").and_then(Json::items).unwrap();
     assert_eq!(ticks.last().unwrap().get("value"), last.get("value"));
     let written = std::fs::read_to_string(show.join("lib/new.fuga")).unwrap();
-    assert_eq!(Recording::of_block(&written, 0).inputs().len(), 1);
+    // On a busy computer it also has a line for each time in which that has stood still.
+    let lines = written.lines().filter(|line| line.starts_with(";; @ "));
+    let of_the_client = lines.filter(|line| !line.contains(" :stands "));
+    assert_eq!(of_the_client.count(), 1, "{written}");
     assert!(!folder.join("new.fuga").exists());
 
     // Without a folder there are no files.
@@ -601,8 +631,9 @@ fn a_schema_says_what_a_tool_takes() {
         assert_eq!(required, Some(&needs), "{tool_name}");
         for (name, schema) in properties {
             let is = |schema: &Json, kind: &str| schema.get("type") == Some(&text(kind));
+            let one_of = schema.get("enum").and_then(Json::items);
             let of = |schema: &Json| match is(schema, "string") {
-                true => text("1"),
+                true => one_of.map_or(text("1"), |of| of[0].clone()),
                 false if is(schema, "boolean") => Json::Bool(true),
                 false => Json::Int(1),
             };
@@ -619,7 +650,7 @@ fn a_schema_says_what_a_tool_takes() {
                 Json::Null,
             ];
             let refused = format!("\"{name}\" is ");
-            for other in others {
+            for other in others.into_iter().chain([value.clone()]) {
                 let given = Json::object([(name.as_str(), other.clone())]);
                 let (_, data, _) = called(&mut server, tool_name, given);
                 let is_refused = data.text().is_some_and(|of| of.starts_with(&refused));
@@ -883,7 +914,7 @@ fn it_speaks_the_protocol() {
         .collect();
     assert_eq!(
         names,
-        ["run", "play", "swap", "send", "look", "stop"].map(Some)
+        ["run", "play", "swap", "send", "look", "nodes", "stop"].map(Some)
     );
     for tool in tools {
         let schema = tool.get("inputSchema").unwrap();

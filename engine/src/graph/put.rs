@@ -76,12 +76,12 @@ impl Written<'_> {
 }
 
 /// The space before this place of the text.
-fn before(text: &str, at: usize) -> &str {
+pub(crate) fn before(text: &str, at: usize) -> &str {
     &text[text[..at].trim_end().len()..at]
 }
 
 /// Puts a form behind another one, so far apart. A comment beside that one stays there.
-fn behind(text: &str, last: &Range<usize>, apart: &str, form: &str) -> Splice {
+pub(crate) fn behind(text: &str, last: &Range<usize>, apart: &str, form: &str) -> Splice {
     let next = pieces(&text[last.end..]).into_iter().next();
     let is_beside = |(of, sort): &(Range<usize>, Sort)| {
         *sort == Sort::Comment && !text[last.end..last.end + of.start].contains('\n')
@@ -134,7 +134,7 @@ fn among(text: &str, track: &Track, place: usize, form: &str) -> Option<Splice> 
 
 /// Takes these bytes out of the text, with the space before them: but not the end of a comment where nothing else ends its
 /// line, and no space that holds two words apart.
-pub(super) fn without(text: &str, range: Range<usize>) -> Splice {
+pub(crate) fn without(text: &str, range: Range<usize>) -> Splice {
     let before = pieces(&text[..range.start]).pop();
     let behind = text[range.end..].trim_start_matches(' ');
     let ends_a_line = behind.starts_with(['\r', '\n']);

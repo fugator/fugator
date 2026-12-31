@@ -690,6 +690,8 @@ ON_A_LINE = {'(Go': lambda islands, line, k: go_to(islands, *line.value, k), '(P
 
 ![[CUE-49]]
 
+![[NDI-17]]
+
 ![[CUE-50]]
 
 ## Swap

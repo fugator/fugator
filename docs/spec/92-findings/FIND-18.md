@@ -67,7 +67,7 @@ Am Kopf eines Aufrufs steht auch kein `prev`, das einen späteren Namen lesen d�
 (let [a (_ a 0)] a)
 ```
 
-Ein Ausgang für ein Bild entsteht nur in einer `Venue`, und der, den das Loch dort noch bringt, macht aus `q` keinen:
+Ein Ausgang für ein Bild entsteht nur in einer `Venue` oder mit einem `NdiOut` ([[NDI-09]]), und der, den das Loch dort noch bringt, macht aus `q` keinen:
 
 ```fuga finding=E-PORT-04@2 unfinished=1
 (do (send 1 -> q) _)
@@ -78,6 +78,19 @@ Ein Ausgang für ein Bild entsteht nur in einer `Venue`, und der, den das Loch d
 (Venue Foyer _)
 (OscOut q :address "10.0.0.5" :port 53000)
 (output q 0.5)
+```
+
+Ein `OscOut` nimmt keinen Ton, wie er auch heißt, und einen Namen, den schon eine andere Deklaration hat, kann es nicht bekommen ([[PORT-49]]):
+
+```fuga finding=E-PORT-04@2 open=holes unfinished=1
+(OscOut _ :address "10.0.0.5" :port 53000)
+(output ton 0.5)
+```
+
+```fuga finding=E-PORT-04@3 open=holes unfinished=1
+(AudioOut _)
+(OscOut ton :address "10.0.0.5" :port 53000)
+(output ton 0.5)
 ```
 
 Was hinter `:read` auch steht, es kommt ein `Int` heraus oder Ereignisse mit einem, nie ein `Bool`; und `bpm` ist mit jedem `:range` ein `Int` oder ein `Float`:

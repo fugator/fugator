@@ -7,16 +7,19 @@
 pub mod areas;
 mod beamers;
 mod canvas;
+pub mod cues;
 pub mod desk;
 mod fonts;
 pub mod kept;
 pub mod keys;
+pub mod learning;
 pub mod light;
 mod listed;
 mod log;
 pub mod mapping;
 pub mod paint;
 pub mod performer;
+pub mod press;
 pub mod projector;
 pub mod report;
 pub mod sheet;
@@ -26,6 +29,7 @@ pub mod text;
 pub mod texts;
 pub mod thrown;
 pub mod touch;
+pub mod versions;
 
 pub use fonts::of_this_computer;
 pub use performer::Parts;

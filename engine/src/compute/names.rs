@@ -37,15 +37,22 @@ impl Walk<'_, '_, '_> {
 
     /// The value of a name, or for a field path that of the field at its end (LET-07, REC-04).
     pub(super) fn compute_name(
-        &self,
+        &mut self,
         (instance, id): Key,
         used: usize,
         active: Mask,
     ) -> Result<Column, &'static str> {
         let expression = self.expression(used);
         let (owner, lanes) = self.owner(instance, expression);
-        let of = &self.computed((owner, expression)).data;
         let path = self.tree.fields(id);
+        if lanes.is_none() && active.len() == 1 && !path.is_empty() {
+            let path = path.to_string();
+            let gives = move |of: &[&Column]| of_a_path(&of[0].data, &path).into_owned();
+            if let Some(late) = self.of_late_ones([(owner, expression)].into_iter(), gives) {
+                return Ok(late);
+            }
+        }
+        let of = &self.computed((owner, expression)).data;
         if path.is_empty() {
             if lanes.is_some() {
                 has_room(of, active.len())?;
@@ -76,7 +83,7 @@ impl Walk<'_, '_, '_> {
         };
         let is_stateless = self.frames[&instance].is_stateless();
         if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
-            let column = self.shows(at, column.clone().into())?;
+            let column = self.shows(at, column.clone().into());
             self.write((instance, name), column);
         }
         Ok(column)
@@ -125,7 +132,8 @@ impl Walk<'_, '_, '_> {
         bound: &'n [usize],
         body: &'n [usize],
     ) -> impl Iterator<Item = usize> + 'n {
-        let eager = bound.iter().filter(|&&k| self.scoped.eager[k]);
+        let eager = bound.iter();
+        let eager = eager.filter(|&&k| self.scoped.eager[k] && !self.is_ahead(k));
         eager.chain(body).copied()
     }
 
@@ -144,7 +152,9 @@ impl Walk<'_, '_, '_> {
     /// Writes down what the names of these bindings hold once the tick has ended.
     pub(super) fn write_bound(&mut self, instance: usize, bound: &[usize]) {
         for &expression in bound {
-            if let Some(name) = self.scoped.cell_of(expression) {
+            if let Some(name) = self.scoped.cell_of(expression)
+                && !self.is_ahead(expression)
+            {
                 self.write_the_value((instance, name), (instance, expression));
             }
         }

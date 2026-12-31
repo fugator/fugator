@@ -17,7 +17,7 @@ use crate::kernel::By;
 const STEPS: usize = 1 << 18;
 
 /// How many elements there are at least for each texel from which on a raster comes in blocks.
-const ELEMENTS: usize = 4;
+pub(super) const ELEMENTS: usize = 4;
 
 /// In how many lanes around it a `for-each` with state is at most: each has a kernel of its own, and what that gives
 /// is written down for the elements of all.
@@ -76,7 +76,7 @@ impl Walk<'_, '_, '_> {
         if self.at_any_price() {
             return true;
         }
-        let has_state = self.scoped.state_of_elements[id] || self.cells.keeps;
+        let has_state = self.scoped.elements_hold(id) || self.cells.keeps;
         if elements / kernels < ELEMENTS.saturating_mul(blocks.from)
             || has_state && kernels > MOST_KERNELS
         {

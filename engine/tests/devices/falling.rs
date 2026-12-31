@@ -102,6 +102,7 @@ fn swapped(first: &str, ticks: usize, versions: &[(usize, String)], mut hears: i
     let (change, changing) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
@@ -515,4 +516,42 @@ fn the_light_ends_with_the_window() {
         performed_as(&project, 5, Vec::new(), |_| {});
     });
     assert_eq!(packets.iter().filter(|of| of.is_last).count(), 3);
+}
+
+/// FALLBACK-05: where nothing has come yet, it counts from the begin of the show, also while its first tick is still on its
+/// way. Each step stands here for longer than a machine that has much to do may be late.
+#[test]
+fn a_lamp_falls_back_before_the_first_tick_is_there() {
+    let mut told = None;
+    let packets = lit(|| {
+        let (send, lines) = channel();
+        send.send(Ok("no line".to_string())).unwrap();
+        let performance = Performance {
+            size: Size::Unknown,
+            keeps_up: false,
+            ticks: Some(3),
+            lines: &lines,
+            writes: false,
+            confirm: false,
+            changes: None,
+        };
+        let mut hear = |of: Told| {
+            // What came in is told before anything that the first tick gives.
+            if told.is_none() && matches!(of, Told::Took { .. } | Told::Refused { .. }) {
+                std::thread::sleep(Duration::from_millis(1700));
+                told = Some(Instant::now());
+            }
+            Ok(())
+        };
+        let slower = LAMPS.replace("hold 0.3", "hold 0.7");
+        let slower = slower.replace("(value 5) 0.2", "(value 5) 0.5");
+        let project = project(&format!("{slower}1"));
+        perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+    });
+    let told = told.expect("the line is told");
+    let early: Vec<Packet> = packets.into_iter().filter(|of| of.at < told).collect();
+    let shown = ["", "(output s.a 4)"];
+    assert_eq!(levels(&runs(&early, 0..1)), stand(0..1, &shown));
+    let shown = ["", "(output s.b 5)", "(output s.b 6)"];
+    assert_eq!(levels(&runs(&early, 1..2)), stand(1..2, &shown));
 }

@@ -18,7 +18,7 @@ use fugator::kept;
 use fugator::play::{Change, Host, Incoming, New, Sent, Snapshot, play};
 use fugator::project::{File, Project};
 use fugator::typeface::{Face, Joined, Measures, Outline, Run, Typeface};
-use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run};
+use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
 
 const SIZE: Size = Size::Of(5, 3);
 
@@ -461,34 +461,53 @@ fn what_goes_out_goes_by_the_run() {
     assert!(!done.is_empty());
 }
 
-/// STORE-21: where an island that begins anew has its ticks then no sentence says, unless one begins with `main`. The show
-/// goes on at the next such time if it is near, and the islands begin anew if not.
+/// STORE-33: an island that begins anew has its first tick with the first of its clock from the start on. So it ticks with
+/// one of the same clock that goes on, whatever clock that is.
 #[test]
-fn the_others_begin_together_with_main_or_none_goes_on() {
-    let of = |tick: &str| {
-        let rest = counts("n", 1, "");
-        format!("(defisland b :tick {tick} :out [(o Int :init 0)] (send 1 -> o))\n{rest}")
-    };
-    for (tick, goes_on) in [
-        ("20", true),
-        ("1", true),
-        ("(block 512 :of 48000)", true),
-        ("(block 512 :of 44100)", false),
+fn one_that_begins_anew_ticks_with_one_that_goes_on() {
+    for clock in [
+        "60",
+        "20",
+        "1",
+        "144",
+        "(block 512 :of 48000)",
+        "(block 512 :of 44100)",
     ] {
-        let text = &of(tick);
-        let (first, outcome) = runs(text, SIZE, 5, Runs::default());
+        let sends = ":out [(at_ Float :init -1.0)] (send (seconds now) -> at_)";
+        let text = &format!(
+            "(defisland a :tick {clock} :resume true {sends})\n(defisland b :tick {clock} {sends})\n\
+             [(port a at_) (port b at_)]"
+        );
+        let first = runs(text, SIZE, 5, Runs::default()).0;
+        let (next, outcome) = runs(text, SIZE, 70, first);
         assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
-        let next = runs(text, SIZE, 5, first).0;
-        let told: Vec<_> = next.forgets.iter().map(|(island, _)| &**island).collect();
-        match (goes_on, &next.from) {
-            (true, Some((islands, at))) => {
-                assert_eq!((&islands[..], told), (&["a".to_string()][..], vec![]));
-                let ended = Duration::from_secs(1) / 12;
-                assert!(*at >= ended && *at < ended + Duration::from_secs(2));
-            }
-            // What was left before that is no better.
-            (false, None) => assert_eq!((told, next.asked), (vec!["a"], 1)),
-            (_, from) => panic!("{tick}: {from:?} {told:?}"),
+        let Some((islands, at)) = &next.from else {
+            panic!("{clock}: {:?}", next.forgets)
+        };
+        assert_eq!(
+            (&islands[..], next.forgets.len()),
+            (&["a".to_string()][..], 0)
+        );
+        // The time of the show goes on where it was, with the next tick of `main` (STORE-23).
+        assert!(
+            at.abs_diff(Duration::from_secs(5) / 60) < Duration::from_nanos(10),
+            "{at:?}"
+        );
+        let both = next.ticks.iter().map(|tick| match &tick.value {
+            Some(Value::List(both)) => (&both[0], &both[1]),
+            value => panic!("{value:?}"),
+        });
+        let both: Vec<(&Value, &Value)> = both.collect();
+        let begun = both.iter().position(|(goes_on, begins)| goes_on == begins);
+        assert!(begun.is_some(), "{clock}: {both:?}");
+        for (k, (goes_on, begins)) in both.iter().enumerate() {
+            let is_there = Some(k) >= begun;
+            let expected = if is_there {
+                goes_on
+            } else {
+                &&Value::Float(-1.0)
+            };
+            assert_eq!(begins, expected, "{clock}: {both:?}");
         }
     }
 }
@@ -696,6 +715,7 @@ fn performed_in(
     let (change, changes) = channel();
     let performance = Performance {
         size,
+        keeps_up: false,
         ticks: Some(ticks),
         lines: &lines,
         writes,
@@ -784,6 +804,35 @@ fn a_performance_goes_on_after_the_one_before() {
     let told = performed(&project(counts), 3, [true, false], |_, _| {});
     let gone = |of: &&Told| matches!(of, Told::Device { name, state: State::Gone(_) } if name.contains("snapshots"));
     assert_eq!(told.iter().filter(gone).count(), 1, "{told:?}");
+}
+
+/// STORE-23, ISLAND-04: islands that compute beside each other go on after a restart as those that compute one after the
+/// other: each tick here takes long enough for a thread of its own, and reads what the others have sent.
+#[test]
+fn islands_beside_each_other_go_on() {
+    let mut text = "(Stored z :type Int :else 0)\n".to_string();
+    for (name, other, saves) in [
+        ("a", "b", ""),
+        ("b", "c", "(Save z (+ n (stored z)))"),
+        ("c", "a", ""),
+    ] {
+        text += &format!(
+            "(defisland {name} :tick 60 :resume true :out [(o Int :init 0)]\n\
+             \u{20} (let [n (fold (+ (prev n 0) (port {other} o) (int (* 100.0 (random)))) (range 9000)\n\
+             \u{20}            (fn [a k] (mod (+ (* a 7) k) 1009)))]\n\
+             \u{20}   (send n -> o) {saves}))\n"
+        );
+    }
+    text += "[(port a o) (port b o) (port c o) (stored z)]";
+    let folder = Folder::new("beside-each-other");
+    let mut all = Vec::new();
+    for k in 0..4 {
+        let told = folder.performed(&text, 30);
+        let islands: &[&str] = if k == 0 { &[] } else { &["a", "b", "c"] };
+        assert_eq!(goes_on(&told), (islands.to_vec(), vec![]), "{told:?}");
+        all.extend(values(&told));
+    }
+    assert_eq!(all, values_of(&[&*text; 4], 30));
 }
 
 /// RASTER-16: a start with another size can do nothing with what is left, and takes nothing away from the next one that

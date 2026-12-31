@@ -3,9 +3,9 @@
 //! tick of the new version that it reaches.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::island::Clock;
+use crate::island::{Clock, Moment};
 
 /// The box of the model where an island has read the same events with more than one `:offset`, and reads them with yet
 /// another one after a swap.
@@ -14,7 +14,7 @@ const OFFSETS: &str = "offsets";
 const FAR: &str = "later events than the engine counts";
 
 /// When a message was sent, and when it left.
-pub(crate) type Times = (i128, i128);
+pub(crate) type Times = (i128, Moment);
 
 /// Which messages: those at this port of an island, a device or `show`.
 #[derive(Clone, Copy, Debug)]
@@ -40,7 +40,7 @@ impl Mail<'_> {
 /// An island that reads.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Reader<'r> {
-    pub(crate) clock: Clock,
+    pub(crate) clock: &'r Clock,
     /// It computes on the sample clock: only there events have an `:offset` (PORT-23).
     pub(crate) samples: bool,
     pub(crate) before: &'r Before,
@@ -53,9 +53,10 @@ pub(crate) enum Before {
     #[default]
     Nothing,
     /// It went on over a swap.
-    Swap(Rc<Earlier>),
-    /// The same, and what left before this time it has read long ago: of each port one message is left of that at most.
-    Read(i128),
+    Swap(Arc<Earlier>),
+    /// The same, and what left before this time it has read long ago: of each port one message is left of that at most. The
+    /// rest its first tick after that swap reads, or a later one.
+    Read(i128, u64),
 }
 
 /// An island in the version before a swap that it went on over.
@@ -91,9 +92,9 @@ impl Reader<'_> {
         let clock = match mail.is_own {
             true => Clock {
                 block: 1,
-                ..self.clock
+                ..self.clock.clone()
             },
-            false => self.clock,
+            false => self.clock.clone(),
         };
         // On the sample clock events come a block later, or as many samples as `:offset` says (ISLAND-33).
         let offset = match mail.offset {
@@ -124,32 +125,37 @@ impl Reader<'_> {
         at.expect("no offset is asked for")
     }
 
-    /// The tick that reads it, where by the clock of this version it is `at`, and in the version before `there`.
+    /// The tick that reads it, where by the clock of this version it is `at`, and in the version before `there`. A tick that
+    /// is left out reads nothing (LAG-05), and no tick of the version before reads what one of this version sends.
     fn over_a_swap(
         &self,
         at: u64,
         (_, leaves): Times,
         there: &dyn Fn(&Earlier) -> Result<i128, &'static str>,
     ) -> Result<i128, &'static str> {
-        Ok(match self.before {
-            Before::Swap(of) if leaves < of.at => {
-                let back = i128::from(of.next) - there(of)?;
-                match back > 0 {
-                    true => i128::from(of.first) - back,
-                    false => i128::from(at.max(of.first)),
+        let first = match self.before {
+            Before::Swap(of) => {
+                if leaves.due < of.at {
+                    let back = i128::from(of.next) - there(of)?;
+                    if back > 0 {
+                        return Ok(i128::from(of.first) - back);
+                    }
                 }
+                of.first
             }
-            Before::Read(until) if leaves < *until => i128::MIN / 2,
-            _ => at.into(),
-        })
+            Before::Read(until, _) if leaves.due < *until => return Ok(i128::MIN / 2),
+            Before::Read(_, first) => *first,
+            Before::Nothing => 0,
+        };
+        Ok(self.clock.next_run(at.max(first)).into())
     }
 
     /// Whether a message with these times left before the last swap that the island went on over.
     pub(crate) fn was_before(&self, (_, leaves): Times) -> bool {
         match self.before {
             Before::Nothing => false,
-            Before::Swap(of) => leaves < of.at,
-            Before::Read(until) => leaves < *until,
+            Before::Swap(of) => leaves.due < of.at,
+            Before::Read(until, _) => leaves.due < *until,
         }
     }
 }
@@ -157,7 +163,7 @@ impl Reader<'_> {
 impl Earlier {
     fn reader(&self) -> Reader<'_> {
         Reader {
-            clock: self.clock,
+            clock: &self.clock,
             samples: self.samples,
             before: &self.before,
         }
@@ -200,7 +206,7 @@ impl Reads {
     /// Whether a message with these times reaches a tick that has begun, under every `:offset` up to this one.
     pub(crate) fn has_behind(&self, times: Times, latest: u64) -> bool {
         let reader = Reader {
-            clock: self.clock,
+            clock: &self.clock,
             samples: self.samples,
             before: &self.before,
         };

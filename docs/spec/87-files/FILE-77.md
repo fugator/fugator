@@ -35,6 +35,20 @@ time,nummer,ort,dauer
 (ok? protokoll)
 ```
 
+Eine Nachricht mit einer Zahl, die nicht endlich ist, wird auch einem `CsvLog` nicht gesendet ([[DEVICE-99]]); für sie steht keine Zeile da. `x` ist in Tick 2 Unendlich:
+
+```pycon
+>>> programm = '''(defrecord Wert (x Float))
+... (CsvLog buch :file "werte.csv" :type Wert)
+... (let [t (+ (prev t 0) 1)]
+...   (when true (send (Wert :x (if (= t 2) (/ 1.0 0.0) (float t))) -> buch)))
+... ;; @ 0 wall-clock 2026-12-22T18:00:03+01:00'''
+>>> print(log_file(programm, 3, 'buch')['werte.csv'], end='')
+time,x
+2026-12-22 18:00:03,1.0
+2026-12-22 18:00:03,3.0
+```
+
 Es nimmt nur Records seines Typs, und ohne `:type` weiß es nicht, welche:
 
 ```fuga finding=E-TYP-09@4

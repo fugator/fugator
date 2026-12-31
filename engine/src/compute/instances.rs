@@ -19,15 +19,17 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
 use super::function::Applied;
 use super::lacking::Lacks;
+use super::late::{Arg, Late};
 use super::literal::literal;
 use super::{Task, Walk, either};
 use crate::column::{Column, Data, Mask};
+use crate::island::Lapse;
 use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
@@ -36,7 +38,7 @@ use crate::scope::{Declared, Role};
 pub(super) const TOP: usize = 0;
 
 /// The first number of an instance without state.
-const STATELESS: usize = usize::MAX / 2 + 1;
+pub(super) const STATELESS: usize = usize::MAX / 2 + 1;
 
 /// Whether an instance has its number for longer than a tick.
 pub(super) fn lasts(instance: usize) -> bool {
@@ -44,7 +46,7 @@ pub(super) fn lasts(instance: usize) -> bool {
 }
 
 /// For each lane of an instance, the lane of another one that it reads.
-pub(super) type Lanes = Rc<[usize]>;
+pub(super) type Lanes = Arc<[usize]>;
 
 /// A context of `(entered?)` or of `tick-dt`: a branch or an `every-when` with its instance, and the
 /// lanes there.
@@ -86,7 +88,11 @@ pub(super) struct Frame {
     /// How many instances lie around it in this way.
     outward: usize,
     /// A column for each node of its code that has been computed.
-    columns: Vec<Option<Rc<Column>>>,
+    columns: Vec<Option<Arc<Column>>>,
+    /// The places of those, some of them more than once: a program has far more nodes than most ticks compute.
+    filled: Vec<usize>,
+    /// For a node without one whose value a device computes that.
+    late: Notes<Arc<Late>>,
     /// For a node that is computed and has no value in some lanes, why (FAIL-01).
     lacks: Notes<Lacks>,
     /// For each call of a `defop` in it and each `for-each` that has begun, the instance it computes in.
@@ -105,6 +111,8 @@ pub(super) struct Frame {
     /// The call of an operator that computes it; none for the top level, a `fn` and the elements of
     /// a `for-each`.
     call: Option<Key>,
+    /// The call of a function that computes it.
+    from: Option<Key>,
     /// The bare name of an operator that it computes, which stands in the instance around.
     name: Option<usize>,
     /// Its parameters that its call gives no value and whose defaults it computes itself, before its body.
@@ -113,6 +121,24 @@ pub(super) struct Frame {
     step: Option<(usize, usize)>,
     /// For the elements of a `for-each` without state which one each lane is, where a `new-id` asks for it.
     pub(super) for_ids: Vec<Element>,
+}
+
+impl Frame {
+    /// Whether this node belongs to its code. The node of its code itself stands around it, but a step is that node.
+    pub(super) fn holds(&self, node: usize) -> bool {
+        let first = self.base + usize::from(self.step.is_none());
+        node >= first && node - self.base < self.columns.len()
+    }
+
+    /// Where its code or its call stands, as a place of another instance with the lane there for each lane here: that of a
+    /// `fn`, the elements of a `for-each` and a step in the code around it, that of an operator in the branch around its
+    /// call, and none where no branch is there.
+    pub(super) fn stands_at(&self) -> Option<(Key, &Lanes)> {
+        match &self.around {
+            Some((around, lanes)) => Some(((*around, self.name.unwrap_or(self.base)), lanes)),
+            None => self.branch.as_ref().map(|(branch, lanes)| (*branch, lanes)),
+        }
+    }
 }
 
 /// Something at some of the nodes of an instance, in their order.
@@ -169,6 +195,8 @@ impl Frame {
             around: None,
             outward: 0,
             columns: Vec::new(),
+            filled: Vec::new(),
+            late: Notes::default(),
             lacks: Notes::default(),
             called: Notes::default(),
             begun: Notes::default(),
@@ -177,6 +205,7 @@ impl Frame {
             reader: None,
             slower: None,
             call: None,
+            from: None,
             name: None,
             owed: Vec::new(),
             step: None,
@@ -188,6 +217,8 @@ impl Frame {
     fn becomes(&mut self, frame: Frame, nodes: usize) {
         *self = Frame {
             columns: std::mem::take(&mut self.columns),
+            filled: std::mem::take(&mut self.filled),
+            late: std::mem::take(&mut self.late),
             lacks: std::mem::take(&mut self.lacks),
             called: std::mem::take(&mut self.called),
             begun: std::mem::take(&mut self.begun),
@@ -202,7 +233,10 @@ impl Frame {
 
     /// Nothing is left of it but its memory.
     fn empty(&mut self) {
-        self.columns.clear();
+        for place in self.filled.drain(..) {
+            self.columns[place] = None;
+        }
+        self.late.0.clear();
         self.lacks.0.clear();
         self.called.0.clear();
         self.begun.0.clear();
@@ -251,6 +285,11 @@ impl Frame {
         self.step
     }
 
+    /// Where the function is called that it computes, if it computes one.
+    pub(super) fn from(&self) -> Option<Key> {
+        self.from
+    }
+
     pub(super) fn base(&self) -> usize {
         self.base
     }
@@ -270,6 +309,35 @@ impl Frame {
     /// Whether something can stand in it by itself (INCR-19, INCR-21).
     pub(super) fn lets_stand(&self) -> bool {
         !self.stateless && self.deep == 0
+    }
+
+    /// Whether it computes on the GPU, as for each texel (GPU-01).
+    pub(super) fn computes_on_the_gpu(&self) -> bool {
+        self.on_the_gpu
+    }
+
+    /// The nodes of its code.
+    pub(super) fn nodes(&self) -> Range<usize> {
+        self.base..self.base + self.columns.len()
+    }
+
+    /// Each node of its code that has a value in some lane, or none and why.
+    pub(super) fn all_computed(
+        &self,
+    ) -> impl Iterator<Item = (usize, Option<&Arc<Column>>, Option<&Lacks>)> {
+        let columns = self.columns.iter().enumerate();
+        columns.filter_map(|(k, column)| {
+            let node = self.base + k;
+            let lacks = match self.lacks.0.is_empty() {
+                true => None,
+                false => self.lacks.get(node),
+            };
+            let column = column.as_ref().or_else(|| match self.late.0.is_empty() {
+                true => None,
+                false => self.late.get(node).map(|late| late.column()),
+            });
+            (column.is_some() || lacks.is_some()).then_some((node, column, lacks))
+        })
     }
 
     pub(super) fn made_for(&self) -> usize {
@@ -312,8 +380,36 @@ impl Frame {
         self.name
     }
 
+    /// The column of a node of its code, if it has been computed in any lane. For one that comes late the CPU waits.
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
-        self.columns[node - self.base].as_deref()
+        match &self.columns[node - self.base] {
+            Some(column) => Some(column),
+            None => self.late.get(node).map(|late| &**late.column()),
+        }
+    }
+
+    /// The lanes in which a node of its code has been computed, if there are any.
+    pub(super) fn computed(&self, node: usize) -> Option<&[bool]> {
+        match &self.columns[node - self.base] {
+            Some(column) => Some(&column.active),
+            None => self.late.get(node).map(|_| &[true][..]),
+        }
+    }
+
+    /// The value of a node of its code for which the CPU would have to wait.
+    pub(super) fn late(&self, node: usize) -> Option<&Arc<Late>> {
+        self.late.get(node).filter(|late| late.waits())
+    }
+
+    /// This value of a node of its code comes late. It has one lane.
+    pub(super) fn comes_late(&mut self, node: usize, late: Arc<Late>) {
+        self.late.insert(node, late);
+    }
+
+    /// Nothing is computed any more for these nodes.
+    pub(super) fn forget(&mut self, nodes: Range<usize>) {
+        self.columns[nodes.start - self.base..nodes.end - self.base].fill(None);
+        self.late.0.retain(|(node, _)| !nodes.contains(node));
     }
 
     /// So many lanes, of which the new ones have computed nothing and see nothing yet.
@@ -328,8 +424,12 @@ impl Frame {
         grow(&mut self.branch, lanes);
         grow(&mut self.reader, lanes);
         grow(&mut self.slower, lanes);
+        for (node, late) in std::mem::take(&mut self.late).0 {
+            self.columns[node - self.base] = Some(Arc::clone(late.column()));
+            self.filled.push(node - self.base);
+        }
         for column in self.columns.iter_mut().flatten() {
-            Rc::make_mut(column).grow(lanes);
+            Arc::make_mut(column).grow(lanes);
         }
         for (_, lacks) in &mut self.lacks.0 {
             lacks.resize(lanes, None);
@@ -342,26 +442,34 @@ impl Frame {
     }
 
     /// The column takes over the lanes in which this one is computed.
-    pub(super) fn set(&mut self, node: usize, column: impl Into<Rc<Column>>) {
+    pub(super) fn set(&mut self, node: usize, column: impl Into<Arc<Column>>) {
         let column = column.into();
         match &mut self.columns[node - self.base] {
-            place @ None => *place = Some(column),
+            place @ None => {
+                *place = Some(column);
+                self.filled.push(node - self.base);
+            }
             place => {
-                let mut old = place.take().map(Rc::unwrap_or_clone);
-                Column::keep(&mut old, Rc::unwrap_or_clone(column));
-                *place = old.map(Rc::new);
+                let mut old = place.take().map(Arc::unwrap_or_clone);
+                Column::keep(&mut old, Arc::unwrap_or_clone(column));
+                *place = old.map(Arc::new);
             }
         }
     }
 
     /// The column that a node of its code shares with another one.
-    pub(super) fn shared(&self, node: usize) -> Option<&Rc<Column>> {
-        self.columns[node - self.base].as_ref()
+    pub(super) fn shared(&self, node: usize) -> Option<&Arc<Column>> {
+        let column = self.columns[node - self.base].as_ref();
+        column.or_else(|| self.late.get(node).map(|late| late.column()))
     }
 
     /// A node that has not been computed takes the column of another one.
-    pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
+    pub(super) fn share(&mut self, node: usize, column: Arc<Column>) {
+        if !self.late.0.is_empty() {
+            self.late.remove(node);
+        }
         self.columns[node - self.base] = Some(column);
+        self.filled.push(node - self.base);
     }
 
     /// Why this node has no value, in each lane in which it is computed and has none.
@@ -395,7 +503,7 @@ impl Frame {
             let (Some((_, seen)), Some((_, more))) = (seen, more) else {
                 return;
             };
-            let seen = Rc::make_mut(seen);
+            let seen = Arc::make_mut(seen);
             for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
                 seen[lane] = more[lane];
             }
@@ -467,6 +575,18 @@ impl Frames {
     /// Whether this tick has made the instance.
     pub(super) fn has(&self, instance: usize) -> bool {
         self.place(instance).is_some()
+    }
+
+    /// All that this tick has made and somebody may still read.
+    pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Frame)> {
+        let numbers = self.places.iter().zip([0, STATELESS]);
+        let numbers = numbers.flat_map(|(of, first)| {
+            of.iter()
+                .enumerate()
+                .map(move |(k, &place)| (first + k, place))
+        });
+        let made = numbers.filter(|&(_, place)| place != NOWHERE);
+        made.map(|(instance, place)| (instance, &self.all[place]))
     }
 
     pub(super) fn get_mut(&mut self, instance: &usize) -> Option<&mut Frame> {
@@ -573,14 +693,12 @@ impl<'t> Walk<'t, '_, '_> {
         let mut seen: Option<Lanes> = None;
         loop {
             let frame = &self.frames[&instance];
-            // The node of its code itself stands around it, but a step is that node.
-            let first = frame.base + usize::from(frame.step.is_none());
-            let inside = node >= first && node - frame.base < frame.columns.len();
+            let inside = frame.holds(node);
             match &frame.around {
                 Some((around, _)) if !inside && frame.step.is_some() => instance = *around,
                 Some((around, lanes)) if !inside => {
                     seen = Some(match seen {
-                        None => Rc::clone(lanes),
+                        None => lanes.clone(),
                         Some(seen) => seen.iter().map(|&lane| lanes[lane]).collect(),
                     });
                     instance = *around;
@@ -619,16 +737,20 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The values of these arguments of a call, in its lanes.
-    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Rc<Column>> {
+    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Arg> {
+        let frame = &self.frames[&instance];
         let given = args.iter().map(|&arg| match self.default(arg, active) {
             Some(default) => default.into(),
-            None => match self.frames[&instance].shared(arg) {
-                Some(column) => Column::in_lanes(column, active),
-                // That of a parameter `_` needs no value.
-                None => {
-                    let nothing = Data::Unit(vec![(); active.len()]);
-                    Column::new(nothing, Rc::clone(active)).into()
-                }
+            None => match (frame.late(arg), &active[..]) {
+                (Some(late), [true]) => Arg::Late(Arc::clone(late)),
+                _ => match frame.shared(arg) {
+                    Some(column) => Column::in_lanes(column, active).into(),
+                    // That of a parameter `_` needs no value.
+                    None => {
+                        let nothing = Data::Unit(vec![(); active.len()]);
+                        Column::new(nothing, active.clone()).into()
+                    }
+                },
             },
         });
         given.collect()
@@ -640,7 +762,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Callee,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arg>>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
         let callee = match self.called(at) {
@@ -683,7 +805,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn give(
         &mut self,
         callee: usize,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arg>>,
     ) -> Result<(), &'static str> {
         let params = self.params(self.frames[&callee].base).into_owned();
         let is_stateless = self.frames[&callee].stateless;
@@ -693,12 +815,27 @@ impl<'t> Walk<'t, '_, '_> {
             {
                 continue;
             }
-            let mut column: Rc<Column> = column.into();
+            let cell = self.scoped.cell_of(param).filter(|_| !is_stateless);
+            let mut column = match column.into() {
+                Arg::Now(column) => column,
+                // It shows what its cell holds after the tick, and that hangs on the numbers.
+                Arg::Late(late) if !is_stateless && self.shows_a_cell((callee, param)) => {
+                    Arc::clone(late.column())
+                }
+                Arg::Late(late) => {
+                    if let Some(name) = cell {
+                        self.written_late.push(((callee, name), Arc::clone(&late)));
+                    }
+                    let frame = self.frames.get_mut(&callee).expect("it computes");
+                    frame.comes_late(param, late);
+                    continue;
+                }
+            };
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
-            if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
-                column = self.shows((callee, param), column)?;
-                self.write((callee, name), Rc::clone(&column));
+            if let Some(name) = cell {
+                column = self.shows((callee, param), column);
+                self.write((callee, name), Arc::clone(&column));
             }
             let frame = self.frames.get_mut(&callee).expect("it computes");
             frame.set(param, column);
@@ -768,6 +905,7 @@ impl<'t> Walk<'t, '_, '_> {
         inside.extend(self.applied.remove(&at).into_iter().flat_map(callees));
         let mut elements = 0;
         while let Some(instance) = inside.pop() {
+            self.looks_at(instance);
             if let Some(frame) = self.frames.get_mut(&instance) {
                 self.places -= weight(frame.columns.len(), frame.lanes);
                 elements += frame.elements;
@@ -787,7 +925,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.lost, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
-            clear(&mut self.lengths, instance);
+            clear(&mut self.lapses, instance);
             clear(&mut self.drawn, instance);
         }
         elements
@@ -832,8 +970,8 @@ impl<'t> Walk<'t, '_, '_> {
             for mask in self.taken.range_mut(range.clone()).flat_map(|(_, t)| t) {
                 mask.1.resize(lanes, false);
             }
-            for lengths in self.lengths.range_mut(range.clone()) {
-                lengths.1.resize(lanes, 0);
+            for lapses in self.lapses.range_mut(range.clone()) {
+                lapses.1.resize(lanes, Lapse::default());
             }
             for part in self.applied.range_mut(range.clone()).flat_map(|(_, p)| p) {
                 part.lanes.resize(lanes, false);
@@ -876,10 +1014,10 @@ impl<'t> Walk<'t, '_, '_> {
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let nodes = scoped.ends[base] - base;
         self.more_steps(4 * EXPRESSION + 16 * nodes)?;
-        self.places += weight(nodes, lanes);
-        if self.frames.len() >= self.most.instances || self.places > self.most.places {
+        if self.frames.len() >= self.most.instances || !self.has_room_for(base, lanes) {
             return Err(INSTANCES);
         }
+        self.places += weight(nodes, lanes);
         if deep > MOST_DEEP {
             if self.typed.counted.is_unsaid() {
                 return Err(FAULT);
@@ -887,6 +1025,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.reaches_the_limit = true;
         }
         let is_called = of.name.is_none() && matches!(scoped.roles[base], Role::Defop(_));
+        let is_function = of.name.is_some() || matches!(scoped.roles[base], Role::Fn { .. });
         let callee = if stateless {
             self.stateless += 1;
             STATELESS + self.stateless
@@ -907,11 +1046,13 @@ impl<'t> Walk<'t, '_, '_> {
             reader: of.reader,
             slower: of.slower,
             call: is_called.then_some(at),
+            from: is_function.then_some(at),
             name: of.name,
             owed: of.owed,
             ..Frame::top()
         };
         self.frames.insert(callee, frame, nodes);
+        self.is_made_for(callee, base, at);
         Ok(callee)
     }
 

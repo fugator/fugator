@@ -1,0 +1,20 @@
+; Zeigt fx.look: Wolken und Karos wie auf einem alten Film oder Fernseher
+(use fx.look fx.blend fx.pattern)
+(Control schaerfe  :default 0.0 :range [0.0 2.0])
+(Control koernung  :default 0.3 :range [0.0 1.0])
+(Control farben    :default 0.3 :range [0.0 1.0] :slew 0.2)
+(Control zeilen    :default 0.3 :range [0.0 1.0])
+(Control ecken     :default 0.6 :range [0.0 1.0])
+(Control stoerung  :default 0.0 :range [0.0 1.0])
+(Control umrisse   :default 0 :range [0 1])
+
+(let [bild (screen (clouds (rgb 0.02 0.02 0.05) (rgb 0.6 0.4 0.3))
+                   (checker (rgb 0.0 0.0 0.0) (rgb 0.1 0.2 0.3) 6.0) 1.0)
+      teil (if (= (control umrisse) 1) (outlines bild 1.0) bild)]
+  (|> teil
+      (sharpen (control schaerfe))
+      (glitch (control stoerung))
+      (split-colors (control farben))
+      (scanlines (control zeilen) :count 90.0)
+      (grain (control koernung))
+      (vignette (control ecken))))

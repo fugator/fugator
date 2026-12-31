@@ -5,7 +5,9 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
+use super::code::Code;
 use super::forms::{Version, VersionOf};
 use super::guide::{Reads, Seen, WHOLE};
 use super::hints::{Into, Start};
@@ -18,6 +20,9 @@ type Near = [Option<Seen>; 2];
 
 /// Where a value is computed, and the binding of a name that has none.
 type End = ((usize, usize), Option<usize>);
+
+/// The code of a version for each set of names that hints give in a run of an operator.
+pub(super) type OfRuns = HashMap<(usize, Vec<(usize, String)>), Arc<Code>>;
 
 /// The numbers of some hints: two have the same one where in one of the two versions the same value lies behind both.
 struct Numbered {
@@ -34,13 +39,7 @@ impl<'v> Swap<'v, '_> {
             return self.plain.clone();
         }
         let of = Rc::clone(&self.guides.parts[part]);
-        let homes = [OLD, NEW].map(|side| {
-            let innermost = self.ways[side].calls.innermost(of.calls[side]);
-            innermost.map_or(self.guides.island[side], |(call, _)| {
-                let defop = self.versions[side].side.operator_at(call);
-                Start::Defop(defop.expect("the calls are those of operators"))
-            })
-        });
+        let homes = self.homes_of(part);
         let key = (of.context, homes);
         if let Some(known) = self.guides.read.get(&key) {
             return known.clone();
@@ -77,6 +76,18 @@ impl<'v> Swap<'v, '_> {
         };
         self.guides.read.insert(key, reads.clone());
         reads
+    }
+
+    /// Where the texts of the two bodies stand in which this part lies.
+    fn homes_of(&self, part: usize) -> [Start; 2] {
+        let of = &self.guides.parts[part];
+        [OLD, NEW].map(|side| {
+            let innermost = self.ways[side].calls.innermost(of.calls[side]);
+            innermost.map_or(self.guides.island[side], |(call, _)| {
+                let defop = self.versions[side].side.operator_at(call);
+                Start::Defop(defop.expect("the calls are those of operators"))
+            })
+        })
     }
 
     fn told_as(
@@ -330,31 +341,58 @@ impl<'v> Swap<'v, '_> {
         let mut told = HashMap::new();
         let version = self.versions[side].side;
         let calls = self.ways[side].calls.seen_from_outside(calls);
-        let operators = calls.iter().map(|&call| version.operator_at(call));
-        let operators: Vec<Option<usize>> = operators.collect();
-        let Some(&Some(home)) = operators.last() else {
-            return told;
-        };
-        if !self.apart[side].contains(&home) {
-            return told;
+        let home = calls.last().and_then(|&call| version.operator_at(call));
+        if let Some(home) = home.filter(|home| self.apart[side].contains(home)) {
+            self.tells_a_run(side, WHOLE, (home, &calls), &mut told);
         }
-        let near = self.guides.contexts[self.guides.parts[WHOLE].context]
+        told
+    }
+
+    /// The code of a version, as it is seen from this part of a body where these calls lead from there to a run of this
+    /// operator: for the text of that alone. Runs in which hints give the same names have the same code.
+    pub(super) fn code_of_a_run(
+        &mut self,
+        side: usize,
+        part: usize,
+        run: (usize, &[usize]),
+        known: &mut OfRuns,
+    ) -> Arc<Code> {
+        let mut told = HashMap::new();
+        self.tells_a_run(side, part, run, &mut told);
+        let mut names: Vec<_> = told.clone().into_iter().collect();
+        names.sort_unstable();
+        let of = known.entry((side, names)).or_insert_with(|| {
+            self.tells_the_operators(side, &mut told, &Left::default());
+            self.plain.versions[side].code_with(self.codes, &told)
+        });
+        Arc::clone(of)
+    }
+
+    /// Notes the names that hints give in this operator, where these calls lead from this part of a body to a run of it.
+    fn tells_a_run(
+        &mut self,
+        side: usize,
+        part: usize,
+        (defop, calls): (usize, &[usize]),
+        told: &mut HashMap<usize, String>,
+    ) {
+        let version = self.versions[side].side;
+        let near = self.guides.contexts[self.guides.parts[part].context]
             .near
             .clone();
-        let numbered = self.all_numbered(self.guides.island, &near);
+        let numbered = self.all_numbered(self.homes_of(part), &near);
         let others = self.names_without_hints(NEW - side, &near);
-        let (whole, begun) = numbered.split_first().expect("those of the island");
-        let home = Start::Defop(home);
-        self.tells(side, home, (&whole.1, &calls), &others, &mut told);
-        for (k, defop) in operators.iter().enumerate() {
-            let begins = defop.map(Start::Defop);
+        let (whole, begun) = numbered.split_first().expect("those of the body");
+        let home = Start::Defop(defop);
+        self.tells(side, home, (&whole.1, calls), &others, told);
+        for (k, &call) in calls.iter().enumerate() {
+            let begins = version.operator_at(call).map(Start::Defop);
             for (_, of) in begun
                 .iter()
                 .filter(|(starts, _)| Some(starts[side]) == begins)
             {
-                self.tells(side, home, (of, &calls[k + 1..]), &others, &mut told);
+                self.tells(side, home, (of, &calls[k + 1..]), &others, told);
             }
         }
-        told
     }
 }

@@ -264,7 +264,8 @@ pub(crate) struct Defop {
     pub(super) pure: bool,
     /// It is a method of an instance: it reads nothing and has no state (PURE-22).
     pub(crate) free: bool,
-    /// It is an own sign: this operator, for the types of its parameters (SIGN-01).
+    /// It is an own sign: this operator, for the types of its parameters (SIGN-01), also where only the repair shows for
+    /// which types that is (FIND-12).
     pub(crate) sign: Option<Op>,
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
@@ -594,12 +595,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             is_typed,
             pure: options.pure,
-            sign: self
-                .definitions
-                .signs
-                .get(&top)
-                .and_then(|sign| sign.as_ref())
-                .map(|sign| sign.op),
+            sign: match self.definitions.signs.contains_key(&top) {
+                true => self.leaf(children[1]).and_then(Op::of_a_sign),
+                false => None,
+            },
             ..Defop::new(
                 top,
                 parameters.iter().map(|of| of.name).collect(),
@@ -959,6 +958,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Meaning::Unread,
                 _,
             ) => {
+                let place = self.place(node);
+                self.out.effects.of_holes.push((place, word));
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {

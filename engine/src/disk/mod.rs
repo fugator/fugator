@@ -5,11 +5,13 @@
 //! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20), and in a third
 //! one what the islands leave that go on over a restart (STORE-24).
 
-mod media;
+pub(crate) mod media;
 mod snapshots;
 mod stored;
 mod watch;
 mod writer;
+
+pub(crate) use snapshots::sum;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -29,6 +31,7 @@ use crate::picture::Picture;
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Snapshot, Unreadable};
 use crate::project::Project;
 use crate::shown::shown_value;
+use crate::together::Together;
 use crate::typeface::Face;
 use crate::{Size, Value};
 use media::{Reader, Shown};
@@ -62,6 +65,10 @@ pub(crate) struct Disk {
     /// Whether anything is written.
     writes: bool,
     mode: Mode,
+    /// Whether other computers read the same files, which are to be held against theirs.
+    is_together: bool,
+    /// Whether all else lies at the one that leads.
+    has_only_media: bool,
     /// What reads pictures, films, sounds and fonts, if there is something, and how large the picture of the program
     /// is.
     media: Option<Arc<dyn Media>>,
@@ -302,6 +309,8 @@ impl Disk {
             is_confined: project.is_confined(),
             writes,
             mode: project.mode(),
+            is_together: project.together().is_some(),
+            has_only_media: matches!(project.together(), Some(Together::Follows(_))),
             media: project.media().cloned(),
             size,
             show: Show::default(),
@@ -366,6 +375,9 @@ impl Disk {
         let of = &source.of;
         if media::is_one(of.kind) {
             return self.can_read_medium(of);
+        }
+        if self.has_only_media {
+            return true;
         }
         if !self.has(of) {
             return false;
@@ -447,12 +459,11 @@ impl Disk {
         let place = self.place(of)?;
         let media = self.media.as_ref();
         let media = media.ok_or("this program reads no pictures, films, sounds and fonts")?;
-        Ok(Reader::of(
-            of,
-            place,
-            media,
-            (self.size, &self.show, self.mode),
-        ))
+        let reader = Reader::of(of, place, media, (self.size, &self.show, self.mode));
+        Ok(match self.is_together {
+            true => reader.with_sums(),
+            false => reader,
+        })
     }
 
     /// Where a file of the program lies in which it writes.
@@ -1380,5 +1391,79 @@ mod tests {
         let read = read(&mut disk, &before[..1]);
         assert_eq!(read, [("f".to_string(), b"31".to_vec())]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn shown(name: &str, kind: &'static str, options: &[(&str, &str)]) -> Peripheral {
+        Peripheral {
+            name: name.to_string(),
+            kind,
+            options: (options.iter())
+                .map(|(option, word)| (option.to_string(), word.to_string()))
+                .collect(),
+            is_set_up: true,
+            fields: Vec::new(),
+            has_a_wall_time: false,
+            goes_by_the_clock: false,
+        }
+    }
+
+    /// SWAP-14: nothing comes any more of what was read for a version that stays out.
+    #[test]
+    fn a_version_that_stays_out_brings_no_file() {
+        let folder = std::env::temp_dir().join(format!("fugator-{}-out", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.json"), "1").unwrap();
+        let program = crate::project::File {
+            name: "a.fuga".to_string(),
+            text: String::new(),
+        };
+        let project = Project::new(program, Vec::new()).unwrap();
+        let mut disk = Disk::of(&project.in_folder(&folder), Size::Unknown, false);
+        let source = [shown("f", "File", &[(":file", "\"a.json\"")])];
+        for has_come in [true, false] {
+            disk.loads(&source);
+            if has_come {
+                assert_eq!(disk.loaded(true).unwrap().len(), 1);
+            }
+            disk.stays();
+            assert!(disk.coming.is_empty() && disk.loaded(true).unwrap().is_empty());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// FILE-63: a picture, a film or a folder is looked at often enough to see when it rests, and not without a pause between
+    /// two looks. What could not be read before is something new only once it can be read.
+    #[test]
+    fn a_source_is_looked_at_with_pauses() {
+        let media: Arc<dyn Media> = Arc::new(Films::default());
+        for (kind, option) in [
+            ("Image", ":file"),
+            ("Images", ":folder"),
+            ("Video", ":file"),
+        ] {
+            let of = shown("k", kind, &[(option, "\"a\"")]);
+            let place = Place {
+                folder: PathBuf::new(),
+                path: "a".to_string(),
+                is_confined: false,
+            };
+            let known = (Size::Unknown, &Show::default(), Mode::Develop);
+            let mut reader = Reader::of(&of, place, &media, known);
+            let every = reader.every();
+            assert!(!every.is_zero() && 2 * every < Duration::from_millis(500));
+            let opened = Opened {
+                medium: Medium::film([4, 2], [25, 1], 10, Arc::new(Nothing)).unwrap(),
+                unreadable: Vec::new(),
+            };
+            for (read, is_as_before) in [
+                (Some(&opened), true),
+                (None, false),
+                (None, true),
+                (Some(&opened), false),
+                (Some(&opened), true),
+            ] {
+                assert_eq!(reader.is_as_before(read), is_as_before, "{kind}");
+            }
+        }
     }
 }

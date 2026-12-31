@@ -228,6 +228,8 @@ pub(super) struct Following<'c, 'a> {
     units: HashSet<usize>,
     /// The bindings, by their expressions or the leaves that stand for them.
     bound: HashMap<usize, usize>,
+    /// The operators that names stand for which are like holes ([`Scoped::first_operators`]).
+    loose: HashMap<usize, usize>,
     /// The ways: each the one before, and its last call.
     ways: Vec<(Way, usize)>,
     numbers: HashMap<(Way, usize), Way>,
@@ -258,9 +260,6 @@ pub(super) struct Following<'c, 'a> {
     is_large: bool,
     /// The model finds no end ([`Following::left_out`]).
     is_misread: bool,
-    /// It follows also the name of a definition that is like a hole, as the model does
-    /// ([`Scoped::followed_by_the_model`]).
-    as_the_model: bool,
 }
 
 impl<'c, 'a> Following<'c, 'a> {
@@ -270,6 +269,7 @@ impl<'c, 'a> Following<'c, 'a> {
             tree,
             scoped,
             units,
+            loose: scoped.first_operators(tree),
             bound: bound.map(|(k, of)| (of.expression, k)).collect(),
             ways: vec![(0, 0)],
             numbers: HashMap::new(),
@@ -290,7 +290,6 @@ impl<'c, 'a> Following<'c, 'a> {
             nested: 0,
             is_large: false,
             is_misread: false,
-            as_the_model: false,
         }
     }
 
@@ -422,9 +421,6 @@ impl<'c, 'a> Following<'c, 'a> {
             | Role::Hole {
                 of: Hole::Method, ..
             } => self.a_call(node, items, names, way),
-            Role::Hole { .. } if self.of_a_hole(node).is_some() => {
-                self.a_call(node, items, names, way)
-            }
             // Of one that is not written as it must be the checker looks at some parts, and what it gives nobody heard of
             // (FIND-12).
             Role::Apart(parts) => {
@@ -435,6 +431,9 @@ impl<'c, 'a> Following<'c, 'a> {
             Role::Hole { .. } if scoped.is_a_written_hole(tree, node) => {
                 self.each(&items[1..], names, way);
                 Shape::of(Is::UNHEARD)
+            }
+            Role::Hole { .. } if self.loose.contains_key(&node) => {
+                self.a_call(node, items, names, way)
             }
             // The name of a definition that is like a hole means no function.
             Role::Hole { .. } if scoped.is_of_a_definition(node) => {
@@ -474,24 +473,13 @@ impl<'c, 'a> Following<'c, 'a> {
         let called = match scoped.roles[node] {
             Role::Apply(used) => self.used(used, names),
             Role::Call { defop, .. } => self.operator(defop),
-            Role::Hole { .. } => {
-                let of = self.of_a_hole(node);
-                of.unwrap_or_else(|| Shape::function(None))
-            }
+            Role::Hole { .. } => match self.loose.get(&node) {
+                Some(&defop) => self.operator(defop),
+                None => Shape::function(None),
+            },
             _ => Shape::parameter(node),
         };
         self.call(&called, &given, (node, way), true)
-    }
-
-    /// The function that the name of a definition means which is like a hole, where it follows one: a `defop`, or a method,
-    /// which nobody follows.
-    fn of_a_hole(&self, node: usize) -> Option<Shape> {
-        match *self.scoped.followed_by_the_model(node) {
-            _ if !self.as_the_model => None,
-            [] => None,
-            [defop] if !self.scoped.defops[defop].free => Some(self.operator(defop)),
-            _ => Some(Shape::function(None)),
-        }
     }
 
     /// What a form or an operator of the language gives.
@@ -630,11 +618,9 @@ impl<'c, 'a> Following<'c, 'a> {
                 of: Hole::Method, ..
             } => Shape::function(None),
             Role::BareBuilder => Shape::parameter(node),
+            _ if self.loose.contains_key(&node) => self.operator(self.loose[&node]),
             _ if self.scoped.is_a_written_hole(self.tree, node) => Shape::of(Is::UNHEARD),
-            _ => {
-                let of = self.of_a_hole(node);
-                of.unwrap_or_else(|| Shape::of(Is::NONE))
-            }
+            _ => Shape::of(Is::NONE),
         }
     }
 
@@ -1108,15 +1094,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             (found, is_open)
         };
         let (by_the_rules, is_open) = found(following);
-        if scoped.is_one_followed_by_the_model() {
-            let mut following = Following::new(tree, scoped, self.each_of_units());
-            following.as_the_model = true;
-            following.through();
-            let (by_the_model, _) = found(&following);
-            if following.is_large || by_the_model != by_the_rules {
-                self.unstated.get_or_insert(FAULT);
-            }
-        }
         if is_open {
             self.leave_open(FLOW);
         }

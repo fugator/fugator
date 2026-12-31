@@ -98,10 +98,16 @@ def no_status(facts):
     devices = heads_in(facts).devices
     for node in facts.notes.get('status-reads', []):
         head, name = node.items[0].text, node.items[1].text
-        declared_ = declaration_of(name, facts)
+        if head not in STATUS:                            # TC-10
+            continue
         if name in devices:
             if head != 'ok?' and DEVICES[devices[name].items[0].text].delivers is delivers_nothing:
                 yield Finding('E-GERAET-03', node.line, f'{name} liefert nichts; {head} gibt es nur an einem Gerät, das etwas liefert')
-        elif (declared_ is None and not (head == 'ok?' and venue_unfinished(facts)) or of_known_kind(name, facts)) and not from_outside(node, name, facts) and not (head == 'ok?' and is_shown_on(name, facts)):
+        elif names_no_device(node, name, facts, head == 'ok?' and venue_unfinished(facts)) and not (head == 'ok?' and is_shown_on(name, facts)):
             yield Finding('E-GERAET-03', node.line, f'{name} ist kein Gerät')
+
+
+def names_no_device(node, name, facts, unfinished=False):
+    """Does this name, which no device has, surely mean none? unfinished: a declaration could still bring it."""
+    return (declaration_of(name, facts) is None and not unfinished or of_known_kind(name, facts)) and not from_outside(node, name, facts)
 ```

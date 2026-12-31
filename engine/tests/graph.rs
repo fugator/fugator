@@ -9,8 +9,8 @@ use std::process::{Command, Output};
 
 use fugator::edit::Change;
 use fugator::graph::{
-    Carries, End, Entry, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside, json,
-    of_text, page, rename, same, svg, wrong,
+    Carries, End, Entry, Field, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside,
+    json, of_text, page, same, svg, wrong,
 };
 use fugator::json::Json;
 use fugator::{Outcome, Program, Recording, Value, run};
@@ -270,6 +270,35 @@ fn with_each(mut hold: impl FnMut(&str, &Graph)) -> usize {
         }
     }
     read
+}
+
+/// What is said of a node is what it holds, each in a line of its own: the names of its value, that it keeps state, what
+/// it reads and its effect; and nothing of what it has not.
+#[test]
+fn a_node_says_what_it_holds() {
+    let mut met = [0; 4];
+    with_each(|text, graph| {
+        for (k, node) in graph.nodes.iter().enumerate() {
+            let said = graph.says(k);
+            let number = node.effect.map(|number| number.to_string());
+            let held = [
+                !node.names.is_empty(),
+                node.state,
+                !node.reads.is_empty(),
+                number.is_some(),
+            ];
+            let count = held.iter().filter(|&&of| of).count();
+            assert_eq!(said.len(), count, "{said:?} of {node:?} in\n{text}");
+            for word in node.names.iter().chain(&node.reads).chain(&number) {
+                let is_there = said.iter().any(|line| line.contains(word.as_str()));
+                assert!(is_there, "{said:?} lacks {word} in\n{text}");
+            }
+            for (count, held) in met.iter_mut().zip(held) {
+                *count += usize::from(held);
+            }
+        }
+    });
+    assert!(met.iter().all(|&count| count > 0), "{met:?}");
 }
 
 /// The wires that end at an end.
@@ -2769,7 +2798,8 @@ fn another_name_leaves_a_node_where_it_was_put() {
         let by = Point { x: 130.0, y: 90.0 };
         let (places, _) = put(graph, &Places::default(), node, by);
         let layout = Opened::of(graph, &places);
-        let Ok(change) = rename(text, &graph.nodes[node].named_at[0], "z") else {
+        let name = Field::Name(graph.nodes[node].named_at[0].clone());
+        let Ok((change, _)) = name.types(text, "z") else {
             continue;
         };
         let new = of_text(&change.text).expect("a text");
@@ -2778,7 +2808,7 @@ fn another_name_leaves_a_node_where_it_was_put() {
         let now =
             now.unwrap_or_else(|| panic!("no {:?} in\n{text}\n{}", graph.nodes[node], change.text));
         assert!(new.nodes[now].names.iter().any(|name| name == "z"));
-        let after = Opened::of(&new, &places.follow((graph, &layout), &new, &same, None));
+        let after = Opened::of(&new, &places.follow((graph, &layout), &new, &same, &[]));
         let in_its_region = |graph: &Graph, layout: &Opened, node: usize| {
             let (at, ground) = (layout.seen.boxes[node], layout.ground(graph, node));
             [at.x - ground.x, at.y - ground.y]

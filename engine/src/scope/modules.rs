@@ -173,7 +173,7 @@ impl Walk<'_, '_> {
                 (&self.out.roles[node], self.tree.call_of(node))
             {
                 let head = self.tree.leaf(head);
-                let is_one = matches!(head, Some("defop" | "defnative" | "defrecord"));
+                let is_one = matches!(head, Some("defop" | "defrecord"));
                 let is_a_call = !self.is_no_call(node);
                 if is_one && is_a_call && self.tree.name(name).is_some() {
                     hidden[node + 1..ends[node]].fill(true);

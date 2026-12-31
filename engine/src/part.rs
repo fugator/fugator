@@ -29,8 +29,9 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// The foreign code of an operator that a `defnative` declares, which nobody knows (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
-/// What a `Keep` tells a swap, or a `Moved` where the engine does not follow it (`69-swap`, SWAP-42, SWAP-46, SWAP-67).
+/// What a `Keep` tells a swap, or two `Moved` that lead one expression of two elements to one name (`69-swap`, SWAP-72).
 pub(crate) const HINTS: &str = "hint for a swap";
+
 /// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
 /// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -43,6 +44,10 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
+
+/// The reason to stop at a `repeat` that can go round without a waiting step on its way, which only the model takes for one
+/// that waits: once the sequence goes there, its tick has no end (STEP-25).
+pub(crate) const NEVER_WAITS: &str = "a repeat that never waits";
 
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
@@ -71,3 +76,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         _ => UNKNOWN,
     }
 }
+
+/// Too much has a name that two definitions have to look at each repair (TYPE-36).
+pub(crate) const LARGE_REPAIRS: &str = "names with two definitions in a large program";

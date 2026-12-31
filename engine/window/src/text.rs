@@ -30,6 +30,7 @@ use fugator::project::Project;
 
 use crate::texts::in_a_line;
 pub use find::{ALL, BEFORE, BY, EVERYWHERE, FINDS, FINDS_ALL, NEXT, ONE, SOUGHT, WHOLE};
+pub use lines::{Other, others};
 pub use list::ASKS;
 pub use naming::{GIVES, GONE, NEW_NAME, RENAME, RENAMES};
 pub use page::{BOTH, TORN, is_the_same};
@@ -551,7 +552,8 @@ impl Text {
         }
         let typed = |&k: &usize| Some((k, self.pages[k].typed_over()?));
         let (which, typed): (Vec<usize>, Vec<Rewritten>) = which.iter().filter_map(typed).unzip();
-        if let Err(problem) = put_all_back(&typed) {
+        let can_change = self.project.as_ref().map_or(Ok(()), Project::can_change);
+        if let Err(problem) = can_change.and_then(|()| put_all_back(&typed)) {
             self.problem = Some(problem);
             return;
         }

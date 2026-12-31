@@ -9,11 +9,15 @@ use std::thread::JoinHandle;
 use super::request::Given;
 use super::{in_brief, named};
 use crate::Size;
-use crate::command::{Changed, Keep, Opened, Performance, State, Taken, Told, computes, perform};
+use crate::command::{
+    Changed, Keep, Opened, Performance, State, Taken, Told, Watches, computes, perform_and_look,
+};
 use crate::files::{Record, as_recorded};
 use crate::json::Json;
 use crate::picture::Picture;
+use crate::play::Seen;
 use crate::project::Project;
+use crate::sight::{Question, Sight};
 
 /// What has been told of it, as far as someone may still ask for it.
 #[derive(Debug, Default)]
@@ -26,10 +30,14 @@ struct Known {
     tick: Option<Told>,
     /// The picture of that tick.
     picture: Option<Picture>,
+    /// Whether Panic is on: that counts for the picture that is to be seen, too (CUE-49).
+    is_put_out: bool,
     /// How it is with each device that is open or gone, in the order they came.
     devices: Vec<Told>,
     /// The islands that go on where a run before has left them.
     resumed: Vec<Told>,
+    /// The islands that leave out ticks, the last message of each.
+    behind: Vec<Told>,
     /// The messages that no device took.
     missed: Vec<Told>,
     /// What can no longer be written.
@@ -87,6 +95,8 @@ pub(super) struct Performing {
     /// Where the recording goes.
     record: Option<PathBuf>,
     shared: Arc<Shared>,
+    /// What there is to see of its expressions, once someone asks.
+    sight: Arc<Sight>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -102,10 +112,13 @@ impl Performing {
         let recorded = record.as_ref().map(|record| record.to().to_path_buf());
         let shared = Arc::new(Shared::default());
         let ending = Ending(Arc::clone(&shared));
+        let sight = Arc::new(Sight::default());
+        let seen = Arc::clone(&sight);
         let thread = std::thread::spawn(move || {
             let shared = &ending.0;
             let performance = Performance {
                 size,
+                keeps_up: true,
                 ticks: None,
                 lines: &lines,
                 writes: false,
@@ -115,7 +128,7 @@ impl Performing {
             // It is there before its tick is told.
             let next = Cell::new(None);
             let mut keep = |_, picture: Taken| {
-                next.set(Some(picture.seen()));
+                next.set(Some(picture.given()));
                 Ok(None)
             };
             let mut hear = |mut of: Told| {
@@ -123,6 +136,11 @@ impl Performing {
                 let lost = lost.transpose()?.flatten();
                 if let Told::Tick { shown, .. } = &mut of {
                     shown.hide_no_raster();
+                }
+                match &of {
+                    Told::Begins => seen.has(Some(&project)),
+                    Told::Swapped { project, .. } => seen.has(Some(project)),
+                    _ => {}
                 }
                 let mut is_to_end = false;
                 shared.change(|known| {
@@ -133,12 +151,19 @@ impl Performing {
                         Told::Device { name, state } => known.is_with_a_device(name, state),
                         Told::Missed { .. } | Told::Dropped { .. } => known.missed.push(of),
                         Told::Resumed { .. } => known.resumed.push(of),
+                        Told::Behind(ref behind) => {
+                            known.keeps_up(&behind.island);
+                            known.behind.push(of);
+                        }
+                        Told::KeepsUp { island } => known.keeps_up(&island),
                         Told::Lost { .. } => known.lost.push(of),
                         Told::Begins
                         | Told::Found { .. }
                         | Told::Left { .. }
                         | Told::Heard { .. }
+                        | Told::Lasted { .. }
                         | Told::Moved { .. } => {}
+                        Told::PutOut { is_dark } => known.is_put_out = is_dark,
                         Told::Swapped { .. } | Told::Kept { .. } => known.changed = Some(of),
                         Told::Tick { .. } => {
                             known.tick = Some(of);
@@ -154,8 +179,18 @@ impl Performing {
                 }
             };
             let device = computes(&mut device);
-            let keep = Some(&mut keep as Keep<'_>);
-            let ended = perform(&project, &performance, device, in_brief, keep, &mut hear);
+            let mut look = |of: Seen| seen.sees(&of);
+            let watches = Watches {
+                keep: Some(&mut keep as Keep<'_>),
+                look: Some(&mut look),
+                values: Some(seen.values()),
+                costs: Some(seen.costs()),
+                rests: true,
+                ..Watches::default()
+            };
+            let ended =
+                perform_and_look(&project, &performance, device, in_brief, watches, &mut hear);
+            seen.has(None);
             shared.change(|known| {
                 let ended = if known.is_to_end { Ok(()) } else { ended };
                 known.ended = Some(ended);
@@ -166,6 +201,7 @@ impl Performing {
             changes,
             record: recorded,
             shared,
+            sight,
             thread: Some(thread),
         }
     }
@@ -226,14 +262,29 @@ impl Performing {
 
     /// Its last tick, with the picture.
     pub(super) fn looked_at(&self) -> Given {
-        let known = self.shared.known();
+        let mut known = self.shared.known();
+        let is_put_out = known.is_put_out;
+        if let Some(Told::Tick { shown, .. }) = &mut known.tick {
+            shown.is_dark = is_put_out;
+        }
         let mut entries = known.tick.as_ref().map(Told::entries).unwrap_or_default();
         let mut pictures = Vec::new();
-        let picture = known.picture.as_ref();
+        let black = known.picture.as_ref().filter(|_| is_put_out);
+        let black = black.map(|of| Picture::black(of.size()));
+        let picture = black.as_ref().or(known.picture.as_ref());
         entries.extend(picture.map(|of| ("picture", Json::Text(named(&mut pictures, of)))));
         entries.extend(known.beside_the_ticks());
         let given = known.given(entries);
         Given { pictures, ..given }
+    }
+
+    /// What its expressions give and what they cost.
+    pub(super) fn asked(&self, question: &Question) -> Result<Given, String> {
+        let data = self.sight.asked(question)?;
+        Ok(Given {
+            data,
+            pictures: Vec::new(),
+        })
     }
 
     pub(super) fn stop(&mut self) {
@@ -266,10 +317,17 @@ impl Known {
         }
     }
 
-    /// The devices, where the program has one, what they missed, and what can no longer be written.
+    /// There is nothing to say of this island any more.
+    fn keeps_up(&mut self, island: &str) {
+        let is_of_it = |of: &Told| matches!(of, Told::Behind(of) if of.island == island);
+        self.behind.retain(|of| !is_of_it(of));
+    }
+
+    /// The devices, where the program has one, which islands do not keep up, what the devices missed, and what can no longer be written.
     fn beside_the_ticks(&self) -> impl Iterator<Item = (&'static str, Json)> {
         let of = [
             ("devices", &self.devices),
+            ("behind", &self.behind),
             ("missed", &self.missed),
             ("lost", &self.lost),
         ];
@@ -293,7 +351,7 @@ impl Known {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Ending, Performing, Project, Shared, Size};
+    use super::{Arc, Ending, Known, Performing, Project, Shared, Size, State, Told};
     use crate::project::File;
 
     #[test]
@@ -311,11 +369,63 @@ mod tests {
         assert_eq!(shared.known().ended, Some(Ok(())));
     }
 
+    /// CUE-49: Panic counts for the picture that is there, not only for the next one, and takes nothing from it.
+    #[test]
+    fn panic_counts_for_the_last_picture() {
+        let file = File {
+            name: String::new(),
+            text: "(generate (rel 1.0) (fn [p] 0.5))".to_string(),
+        };
+        let project = Project::new(file, Vec::new()).unwrap();
+        let mut performing = Performing::begin(project, Size::Of(2, 1), None, None);
+        performing.begun();
+        performing.sent(vec!["(Panic)".to_string()]).unwrap();
+        // The last one has come while it was on.
+        let is_dark = |of: &Told| matches!(of, Told::Tick { shown, .. } if shown.is_dark);
+        let comes = |known: &Known| known.tick.as_ref().is_some_and(is_dark);
+        assert!(comes(&performing.shared.wait(comes)));
+        performing.stop();
+        let mut looks = |is_put_out| {
+            performing
+                .shared
+                .change(|known| known.is_put_out = is_put_out);
+            let given = performing.looked_at();
+            assert_eq!(given.data.get("dark").is_some(), is_put_out);
+            assert_eq!(given.pictures.len(), 1);
+            given.pictures
+        };
+        let [bright, dark, again] = [false, true, false].map(&mut looks);
+        assert_ne!(bright, dark);
+        assert_eq!(bright, again);
+    }
+
     #[test]
     fn nobody_waits_for_a_performance_that_broke_down() {
         let shared = Arc::new(Shared::default());
         drop(Ending(Arc::clone(&shared)));
         let known = shared.wait(|known| known.tick.is_some());
         assert!(known.ended.as_ref().unwrap().is_err());
+    }
+
+    /// Of each device it says once how it is now, where it stood before, and of one that the program has no more nothing.
+    #[test]
+    fn a_device_is_as_it_was_told_last() {
+        let mut known = Known::default();
+        let mut is = |name: &str, state: State| {
+            known.is_with_a_device(name.to_string(), state);
+            let told = known.devices.iter().map(|of| match of {
+                Told::Device { name, state } => (name.clone(), state.clone()),
+                _ => panic!("{of:?}"),
+            });
+            told.collect::<Vec<_>>()
+        };
+        let open = || State::Open("it is there".to_string());
+        let gone = || State::Gone("it is gone".to_string());
+        let of = |name: &str, state: State| (name.to_string(), state);
+        assert_eq!(is("a", open()), [of("a", open())]);
+        assert_eq!(is("b", gone()), [of("a", open()), of("b", gone())]);
+        assert_eq!(is("a", gone()), [of("a", gone()), of("b", gone())]);
+        assert_eq!(is("a", State::Closed), [of("b", gone())]);
+        assert_eq!(is("b", State::Closed), []);
     }
 }

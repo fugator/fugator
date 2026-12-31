@@ -5,7 +5,7 @@ title: "Was ein Loch noch heilen kann"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read`, `takes_any` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists`, `one_way`, `not_known`, `alternatives`, `may_put_there`, `only_holes` und `typed_from_beside` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen`, `only_written` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown`, `givens` und `failing` in [[88-failure]], `stands_in` in [[INCR-18]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read`, `takes_any` und `venue_unfinished` in [[61-ports]], `healed_by_a_hole` in [[90-program]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` und `from_a_hole` in [[64-collections]], `bounded_lists`, `one_way`, `not_known`, `alternatives`, `may_put_there`, `only_holes` und `typed_from_beside` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen`, `only_written` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown`, `givens` und `failing` in [[88-failure]], `stands_in` in [[INCR-18]]"
 ---
 # FIND-17 Was ein Loch noch heilen kann
 
@@ -120,6 +120,29 @@ Ebenso, wo der Ausgang noch keinen Namen hat:
 ```fuga clean open=holes unfinished=1
 (Venue Foyer (Output _ :display 1))
 (output wand 0.5)
+```
+
+So kann auch jedes Gerät, jede Quelle und jedes `Control` ohne Namen noch heißen, wie das Programm eines nennt ([[PORT-49]], [[PORT-19]], [[DEVICE-49]], [[SRC-23]]):
+
+```fuga clean open=holes unfinished=1
+(AudioOut _)
+(defisland quelle :tick 48000 :block 256 (output ton 0.5))
+```
+
+```fuga clean open=holes unfinished=1
+(DmxOut _ :universe 1 :in [(wand Color :at 1)])
+(output licht.wand (rgb 1.0 0.5 0.2))
+```
+
+```fuga clean open=holes unfinished=1
+(OscIn _ :port 9000 :out [(x Float :init 0.0)])
+[(port s x) (if (ok? s) 1.0 0.0)]
+```
+
+```fuga clean open=holes unfinished=1
+(Control _ :default 1)
+(Control breit :default 2)
+(+ (control breit) (control hoch))
 ```
 
 In einer `Timeline` kann das Loch noch die Spur `licht` oder der `Marker` `sturm` werden, und ein `Track` ohne Namen noch `licht` heißen ([[LINE-28]]). Hinter dem `Clip` kann noch einer stehen, und dann hat der erste ein Ende ([[LINE-20]]):

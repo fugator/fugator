@@ -185,7 +185,7 @@ def scan(node, scope, owner, facts):
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
-        if len(node.path) == 1 and is_declaration(node) and (head.binding is not None or any(text in names for names in LIBRARY_VALUES)):
+        if len(node.path) == 1 and is_declaration(node) and (head.binding is not None or a_library_value(node)):
             return unread(node, scope, facts)            # a declaration the model does not know: REC-15 says so, of the name of a defop DEFOP-12
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return unread(node, scope, facts)            # a rule or a box says why
@@ -218,8 +218,13 @@ def scan(node, scope, owner, facts):
         unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
+BOTH = []                 # functions(node): is this, whose head is a name of LIBRARY_VALUES, a declaration of the library all the same (870-models)
 LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54), its records (chapter 56) and what a program writes into a file (FILE-88)
 LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
+
+
+def a_library_value(node):
+    return any(node.items[0].text in names for names in LIBRARY_VALUES) and not any(declares(node) for declares in BOTH)
 
 
 def leaf_written(node):
@@ -285,6 +290,7 @@ def scanned(trees):
     around = ()
     for top in AROUND:
         around = top(trees) + around
+    facts.notes['around'] = around
     for tree in trees:
         scan(tree, around, None, facts)
     found = {id(b) for b in facts.bindings}
@@ -1015,6 +1021,11 @@ def behind(part, node, env):
     return node.items[k + 1:]
 
 
+def of_a_hole(node):
+    """Is this a hole, or a call with one at its head, which may give anything as well (HOLE-03)?"""
+    return is_blank(node) or is_call(node) and is_blank(node.items[0])
+
+
 def value_at(node, env, run):
     if is_number(node):
         if '.' in node.text:
@@ -1029,7 +1040,7 @@ def value_at(node, env, run):
         return Keyword(node.text)
     if leaf_written(node) is not None:
         return leaf_written(node)[1]
-    if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
+    if of_a_hole(node):                                  # never a value (HOLE-01, HOLE-03)
         raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
     if head in IN_TEXT and not is_bound(node.items[0], env) and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)

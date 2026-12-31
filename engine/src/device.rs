@@ -240,7 +240,7 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 22] = [
+static KINDS: [Kind; 23] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -393,6 +393,7 @@ static KINDS: [Kind; 22] = [
         &[":file"],
     ),
     Kind::of_a_file("Font", &[":file", ":watch", ":preload"], &[":file"]),
+    Kind::of_a_file("Model", &[":file", ":watch", ":preload"], &[":file"]),
     Kind::of_a_file("File", &[":file", ":type", ":else", ":watch"], &[":file"]),
     Kind {
         left_out: &[(":separator", "\",\""), (":time", "true")],
@@ -694,6 +695,8 @@ pub(crate) struct Sink {
     pub(crate) shows: Shows,
     /// What stands behind `:fallback` at a picture or a lamp.
     pub(crate) fallback: Option<usize>,
+    /// What stands behind `:rate` at a picture (LAG-22).
+    pub(crate) rate: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

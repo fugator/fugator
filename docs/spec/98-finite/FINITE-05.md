@@ -40,6 +40,17 @@ So nimmt auch ein `prev` an, das keinen Namen liest, und ein `every-when` ([[EVE
   (every-when (= 1 (mod t 2)) x))
 ```
 
+Auch ein Name im Muster eines `states` hat eine Zelle, wenn hinter der Gruppe ein `prev` auf ihn steht. In Tick 2 wäre `x` Unendlich; die Zelle nimmt es nicht an, und so ist `(prev x 5.0)` in Tick 3 nicht größer als 100.0:
+
+```fuga clean value=0,1,1,1
+(defenum Z (Zu) (Auf Float))
+(let [n (+ (prev n 0) 1)]
+  (match (states (Zu)
+           ((Zu) (to (Auf (/ 1.0 0.0)) :when (= n 2)))
+           ((Auf x) (to (Zu) :when (> (prev x 5.0) 100.0))))
+    ((Zu) 0) ((Auf y) 1)))
+```
+
 Was `:nan-guard false` ändert, sagt [[ISLAND-43]].
 
 ## Modell
@@ -58,8 +69,12 @@ def is_guarded(run):
 
 def is_finite(value):
     """Is every number in the value finite? What was never held is not."""
-    return all(not isinstance(v, Unheld) and all(not isinstance(c, float) or math.isfinite(c) for c in components(v) or (v,))
-               for v in singles(value))
+    return all(not isinstance(v, Unheld) and all(not isinstance(c, float) or math.isfinite(c) for c in inner_of(v)) for v in singles(value))
+
+
+def inner_of(single):
+    """What stands in a single: the directions of a vector or a colour, the arguments of a message for OscOut (NR-254), else the value itself."""
+    return single.arguments if isinstance(single, OscMessage) else components(single) or (single,)
 
 
 def cell_takes(new, old):
@@ -67,6 +82,8 @@ def cell_takes(new, old):
     def leaf(part, before):
         if is_finite(part):
             return part
+        if isinstance(part, OscMessage):
+            open_question('NR-254', f'eine Zelle soll {part} annehmen')
         return before if before is not None else part if isinstance(part, Unheld) else Unheld(by_parts(lambda c: 0.0, part))
     return part_by_part(new, old, leaf)
 

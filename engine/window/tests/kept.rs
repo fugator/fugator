@@ -6,7 +6,8 @@ use egui::Context;
 use fugator_window::areas::Areas;
 use fugator_window::kept::{Kept, on_this_computer};
 
-const MOVED: &str = "(above 0.6 (tabs 1 picture mapping) 0.4 (tabs 1 controls graph text log))";
+const MOVED: &str =
+    "(above 0.6 (tabs 1 picture mapping) 0.4 (tabs 1 controls graph text versions cues log))";
 
 fn folder(name: &str) -> PathBuf {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -45,6 +46,28 @@ fn the_log_comes_behind_the_controls() {
     let before = MOVED.replace(" log", "");
     let read = Areas::read(&before).unwrap().text();
     assert_eq!(read.as_deref(), Some(MOVED));
+}
+
+/// A window before this one had no cues. They lie behind the Controls, too, and before the log.
+#[test]
+fn the_cues_come_behind_the_controls() {
+    for gone in [" cues", " cues log"] {
+        let read = Areas::read(&MOVED.replace(gone, "")).unwrap().text();
+        let read = read.unwrap();
+        let others = |of: &str| of.replace(" cues", "").replace(" log", "");
+        assert_eq!(others(&read), others(MOVED));
+        assert!(
+            read.contains("controls graph text") && read.contains("cues") && read.contains("log")
+        );
+    }
+}
+
+/// A window before this one had no versions of the program. They lie behind the Controls, too, as the last ones.
+#[test]
+fn the_versions_come_behind_the_controls() {
+    let before = MOVED.replace(" versions", "");
+    let read = Areas::read(&before).unwrap().text();
+    assert_eq!(read, Some(before.replace(" log", " log versions")));
 }
 
 /// A file that nobody can read, and a computer without a place for it, give the areas as at first.

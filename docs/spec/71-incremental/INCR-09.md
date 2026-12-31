@@ -366,7 +366,7 @@ Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als 
 
 ```python
 # What reads what no name of the program holds (RAND-07); count reads how many pictures a folder has (FILE-30).
-READING = ['port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'duration', 'ended?', 'count',
+READING = ['port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'position', 'texture', 'audio', 'file', 'duration', 'ended?', 'count',
            'entered?', 'random', 'random2', 'random3', 'new-id']    # a list: 94-states and 95-timeline add their own
 READS_BEHIND = []                                        # the keywords behind which a form names a declaration it reads (chapter 96)
 READ_NAMES = ('now', 'wall-clock', 'tick-dt', 'tick-rate')             # names the island gives, read where they stand

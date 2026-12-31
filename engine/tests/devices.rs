@@ -602,8 +602,8 @@ fn a_type_with_a_name_of_the_library_comes_in() {
     }
 }
 
-/// The recording stands behind the last module of the text, which reads it (MOD-01, `72-sources`): a value with a
-/// type of the program comes in where that module sees the type.
+/// The recording stands behind the last module of the text, which reads it, and what that one does not see the module of
+/// the device (ADR-0186): a value with a type of the program comes in unless the last module means another one by its name.
 #[test]
 fn the_last_module_reads_what_comes_in() {
     let of = |behind: &str| {
@@ -631,11 +631,11 @@ fn the_last_module_reads_what_comes_in() {
         // Behind a prefix, and where nobody uses `haupt`, its `rgb` hides none of the library, with which a colour is
         // written.
         ("\n;; ---\n(module entwurf)\n(use haupt :as h)", 6),
-        ("\n;; ---\n(module entwurf)", 3),
+        ("\n;; ---\n(module entwurf)", 6),
         ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 3),
         (
             "\n;; ---\n(module entwurf)\n(defop vec2 [(x Float)] -> Float x)",
-            2,
+            5,
         ),
         // What a module sees that no other uses is not known beside a `use` of one that is not there.
         ("\n;; ---\n(module entwurf)\n(use haupt fehlt)", 2),
@@ -649,7 +649,8 @@ fn the_last_module_reads_what_comes_in() {
 }
 
 /// A device, its entries and their types can stand in a module of their own (MOD-13 to MOD-15): what comes in
-/// from it gives the same in the recording, where the last module sees the types, also behind a prefix (MOD-21).
+/// from it gives the same in the recording, where the last module sees the types, also behind a prefix (MOD-21), and where
+/// it sees nothing of that name (ADR-0186).
 #[test]
 fn a_device_in_a_module_takes_what_comes_in() {
     let first = |uses: &str| {
@@ -682,9 +683,14 @@ fn a_device_in_a_module_takes_what_comes_in() {
         (
             "(use bild :as b)\n",
             "\n;; ---\n(module bild)\n(use technik :only [An Zu Wahl])",
+            6,
+        ),
+        ("(use bild)\n", "\n;; ---\n(module bild)", 6),
+        (
+            "(use bild)\n",
+            "\n;; ---\n(module bild)\n(defrecord Ort (y Int))",
             3,
         ),
-        ("(use bild)\n", "\n;; ---\n(module bild)", 2),
     ] {
         let text = [&first(uses), devices, last].concat();
         let host = played(&text, 3, come.clone());
@@ -724,7 +730,13 @@ fn no_module_has_to_see_what_comes_in() {
             "(module haupt)\n(use {technik})\n(use {bild})\n(send (port s ort) -> a)\n(send (port s orte) -> b)\n\
              ;; ---\n(module {technik})\n{devices}\n;; ---\n(module {bild}){behind}"
         );
-        assert_eq!(played(&block, 3, come.clone()).refused.len(), 2, "{block}");
+        // Without that module those are lost for whose type `bild` has another meaning.
+        let lost = if behind.is_empty() { 0 } else { 2 };
+        assert_eq!(
+            played(&block, 3, come.clone()).refused.len(),
+            lost,
+            "{block}"
+        );
         let text = project(&block).performing().text().to_string();
         let host = played(&text, 3, come.clone());
         // An `Int` is no `Float` (DEVICE-13).
@@ -734,36 +746,63 @@ fn no_module_has_to_see_what_comes_in() {
     }
 }
 
-/// A line has no name for a type that its module keeps to itself (MOD-26), nor for one of a root without a name, which
-/// no `use` can name (MOD-46). What comes in with it is lost until #804, and the host hears of it.
+/// A type that its module keeps to itself (MOD-26), or one of a root without a name, which no `use` can name (MOD-46), has
+/// the name in a line that it has where the device stands (ADR-0186). So its value comes in, and it does in the recording,
+/// too (ZS-10).
+#[test]
+fn what_only_the_module_of_a_device_sees_comes_in() {
+    let devices = "(defrecord Ort (x Int))\n(defenum Person (Gast) (Kind (alter Int)))\n\
+                   (OscIn s :port 9000 :out [(ort (Events Ort)) (wer (Events Person)) (n (Events Int))])";
+    let reads = "(send (port s ort) -> a)\n(send (port s wer) -> b)\n(send (port s n) -> c)";
+    let come = [
+        message("/wer/Kind", &[Argument::Whole(3)]),
+        message("/wer/Gast", &[]),
+        message("/n", &[Argument::Whole(4)]),
+        message("/ort", &[Argument::Whole(5)]),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for block in [
+        format!(
+            "(module a)\n(use b)\n{reads}\n;; ---\n(module b :private [Ort Person])\n{devices}"
+        ),
+        format!("(use b)\n{devices}\n{reads}\n;; ---\n(module b)"),
+        // Anyone may name these.
+        format!("(module a)\n(use b)\n{reads}\n;; ---\n(module b)\n{devices}"),
+        format!("(module a)\n(use b)\n{devices}\n{reads}\n;; ---\n(module b)"),
+    ] {
+        let text = project(&block).performing().text().to_string();
+        let host = played(&text, 4, come.clone());
+        assert!(host.refused.is_empty(), "{text}: {:?}", host.refused);
+        assert_eq!(host.taken.lines().count(), come.len(), "{text}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{text}");
+    }
+}
+
+/// What a third module keeps to itself, neither the last module sees nor the one where the device stands. So no line can
+/// name it, and the host hears of it.
 #[test]
 fn what_no_line_can_name_does_not_come_in() {
-    let devices =
-        "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort (Events Ort)) (n (Events Int))])";
-    let whole = |n| [Argument::Whole(n)];
-    let come = vec![
-        (1, message("/ort", &whole(3))),
-        (1, message("/n", &whole(4))),
+    let block = "(module a)\n(use b)\n(OscIn s :port 9000 :out [(paar (Events Paar)) (n (Events Int))])\n1\n\
+                 ;; ---\n(module b)\n(defrecord Ort (x Int))\n(defrecord Paar (von Ort))";
+    let come = [
+        message("/paar", &[Argument::Whole(3)]),
+        message("/n", &[Argument::Whole(4)]),
     ];
+    let come = come.map(|of| (1, of)).to_vec();
     for (block, comes_in) in [
-        (
-            format!("(module a)\n(use b)\n1\n;; ---\n(module b)\n{devices}"),
-            2,
-        ),
-        (
-            format!("(module a)\n(use b)\n1\n;; ---\n(module b :private [Ort])\n{devices}"),
-            1,
-        ),
-        (
-            format!("(module a)\n(use b)\n{devices}\n1\n;; ---\n(module b)"),
-            2,
-        ),
-        (format!("(use b)\n{devices}\n1\n;; ---\n(module b)"), 1),
+        (block.to_string(), 2),
+        (block.replace("(module b)", "(module b :private [Ort])"), 1),
     ] {
         let text = project(&block).performing().text().to_string();
         let host = played(&text, 3, come.clone());
-        assert_eq!(host.taken.lines().count(), comes_in, "{text}");
+        assert_eq!(
+            host.taken.lines().count(),
+            comes_in,
+            "{text}: {:?}",
+            host.refused
+        );
         assert_eq!(host.refused.len(), 2 - comes_in, "{text}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{text}");
     }
 }
 
@@ -1324,6 +1363,7 @@ fn each_output_gives_its_pictures() {
             lines: &lines,
             writes: false,
             confirm: false,
+            keeps_up: false,
             changes: None,
         };
         let mut pictures = Vec::new();
@@ -1333,6 +1373,9 @@ fn each_output_gives_its_pictures() {
                 pictures.push((output.to_string(), picture));
             }),
             look: None,
+            values: None,
+            costs: None,
+            rests: false,
         };
         let mut hear = |_| Ok(());
         perform_and_look(
@@ -1377,6 +1420,7 @@ fn performed_as(
     changes.into_iter().for_each(|of| change.send(of).unwrap());
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(if is_read { ticks + LONG } else { ticks }),
         lines: &lines,
         writes: false,
@@ -1413,6 +1457,7 @@ fn performed_once_told(text: &str, ticks: usize) -> Vec<Told> {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
@@ -1445,6 +1490,7 @@ fn a_line_ends_the_performance() {
     let (send, lines) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,
@@ -1505,6 +1551,21 @@ fn states(told: &[Told]) -> Vec<&State> {
         _ => None,
     });
     states.collect()
+}
+
+/// The lines of a script that give this evening again (ZS-10): what has come in, and how long ticks have computed beside others
+/// (LAG-34), which is told only when they have ended.
+fn script_of(told: &[Told]) -> String {
+    let lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    let mut lines: Vec<_> = lines.collect();
+    lines.sort_by_key(|of| of.0);
+    let lines = lines.into_iter();
+    lines
+        .filter_map(|(at, line)| Some(script_line(at, line)? + "\n"))
+        .collect()
 }
 
 /// The lines that were heard of the devices.
@@ -1705,6 +1766,42 @@ fn messages_go_out_over_the_network() {
     let missed: Vec<usize> = missed.collect();
     assert!(matches!(missed[..], [length] if length < 300), "{told:?}");
     assert!(arrived(&receiver).len() >= 10);
+}
+
+/// ISLAND-04, ISLAND-22: islands whose ticks begin at one time send in the order of their names, each all of its block, also
+/// where they compute beside each other: each tick here takes long enough for a thread of its own. The others do not go on
+/// beside one with so many ticks a second, so none of these leaves before another one has ended (LAG-29).
+#[test]
+fn islands_beside_each_other_send_one_after_the_other() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = receiver.local_addr().unwrap().port();
+    let wait = Duration::from_millis(100);
+    receiver.set_read_timeout(Some(wait)).unwrap();
+    for (clock, block) in [("240", 1), ("240 :block 4", 4)] {
+        let mut text = format!("(OscOut q :address \"127.0.0.1\" :port {port})\n");
+        for name in ["c", "a", "b"] {
+            text += &format!(
+                "(defisland {name} :tick {clock} :out [(o (Events OscMessage) :to q)]\n\
+                 \u{20} (let [n (+ (prev n -1) 1)\n\
+                 \u{20}       x (fold n (range 9000) (fn [a k] (mod (+ (* a 7) k) 1009)))]\n\
+                 \u{20}   (send (osc \"/{name}\" n x) -> o)))\n"
+            );
+        }
+        performed(&text, 10, Vec::new(), |_| {});
+        let messages = arrived(&receiver);
+        let of_one = |of: &Message| (of.address.clone(), of.arguments[0].clone());
+        let sent: Vec<_> = messages.iter().map(of_one).collect();
+        let blocks = sent.len() / (3 * block);
+        assert!(blocks >= 9, "{sent:?}");
+        let expected = (0..blocks).flat_map(|k| {
+            let ticks = move |name: &'static str| {
+                (k * block..(k + 1) * block)
+                    .map(move |n| (name.to_string(), Argument::Whole(n as i64)))
+            };
+            ["/a", "/b", "/c"].into_iter().flat_map(ticks)
+        });
+        assert_eq!(sent, expected.collect::<Vec<_>>());
+    }
 }
 
 /// DEVICE-75: a message to a device that is not there is lost, and the program goes on.

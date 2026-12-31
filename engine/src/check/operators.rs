@@ -449,8 +449,12 @@ impl Checker<'_, '_> {
             What::Pair(..) => self.is_computed_with(of) || self.is_in_a_sign(call, k),
             What::Bounds(_) => self.is_computed_with(of),
             What::Negation | What::One(_) | What::Seconds => true,
-            // FINITE-04. The others say what is wrong once their argument is known.
-            What::OfFloats(head) => head != Head::Finite || self.is_of_floats(of),
+            // FINITE-04, and NUM-08 for a number that nothing has fixed. The others say what is wrong once their argument
+            // is known.
+            What::OfFloats(head) => {
+                let is_open = || self.types.now(of) != INT && self.types.is_number(of);
+                head != Head::Finite || self.is_of_floats(of) || is_open()
+            }
             What::Whole(head) => match self.types.name(of) {
                 // LIB-36; over an `IVec2` a `length` would be the root of an `Int` (LIB-37).
                 Some(Name::Vector(of)) => of.is_a_vector() && !(of.of_int && head != Head::Dot),

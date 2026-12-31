@@ -3,23 +3,32 @@
 //! for numbers and `Bool`; that a value is made of others, only the text of the program says, the
 //! same for all texels. So an `if` over two records is one over each of their fields.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::composed::Steps;
+use super::in_words::{are_of_a_time, of_parts};
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
-use super::taken::is_finite;
+use super::picked::images_of;
+use super::taken::{as_a_start, is_finite, raster_in_place};
+use super::unrolled::Items;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
-use crate::column::{Counts, Data, Names, Of};
+use crate::column::{Counts, Data, Names, Of, Raster};
 use crate::kernel::{Field, Scalar, Step};
-use crate::library::{Head, Vector};
+use crate::library::Vector;
 use crate::op::Op;
 
 /// Between how many rasters, or values that no kernel computes with, a loop chooses at most: each is read
 /// or computed for every texel.
 const MOST_OPTIONS: usize = 32;
+
+/// A raster that a kernel reads in the place of what a cell holds, if it holds one, and a start value.
+pub(super) struct InPlace {
+    held: Option<Raster>,
+    start: Raster,
+    read: Raster,
+}
 
 /// What a node gives.
 #[derive(Clone)]
@@ -40,24 +49,26 @@ pub(super) enum What {
     /// The place `p`, in a raster of so many directions.
     Place(usize),
     /// A record or a vector.
-    Record(Rc<Record>),
+    Record(Arc<Record>),
     /// A value of an enum.
-    Case(Rc<Case>),
+    Case(Arc<Case>),
     /// A raster from outside, by the number of its image ([`super::outside::Image`]).
     Raster(usize),
     /// One of two rasters, or of two values that no kernel computes with: the first one where this
     /// step holds.
-    Either(usize, Rc<[Held; 2]>),
+    Either(usize, Arc<[Held; 2]>),
     Function(Callee),
     /// A list, or a `Seq`: how each of its elements is computed.
-    List(Rc<List>),
+    List(Arc<List>),
+    /// A list in the kernel of a sample: each of its elements.
+    Items(Arc<Items>),
     /// What no kernel computes with and all texels have alike, such as a time or a size: a column of
     /// one lane. The CPU computes what comes of it.
-    Same(Rc<Data>),
+    Same(Arc<Data>),
     /// The one of these that has the number which the step gives: rasters, or values that no kernel
     /// computes with. Only what a loop keeps from round to round is said so ([`Builder::choices`]), and
     /// beside them in how many rounds others can still join them.
-    OneOf(usize, Rc<[Held]>, u64),
+    OneOf(usize, Arc<[Held]>, u64),
     /// Something else that no kernel computes with.
     Other,
     /// Something from outside that is not computed yet, or that hangs on it.
@@ -91,7 +102,28 @@ pub(super) struct Case {
     extent: Extent,
 }
 
+impl Record {
+    /// The same with these fields, which are as large.
+    pub(super) fn with(&self, fields: Vec<Held>) -> What {
+        What::Record(Arc::new(Record {
+            names: Arc::clone(&self.names),
+            fields,
+            extent: self.extent,
+        }))
+    }
+}
+
 impl Case {
+    /// The same with these payloads, which are as large.
+    pub(super) fn with(&self, payloads: Vec<(usize, Vec<Held>)>) -> What {
+        What::Case(Arc::new(Case {
+            names: Arc::clone(&self.names),
+            case: self.case,
+            payloads,
+            extent: self.extent,
+        }))
+    }
+
     /// The payloads lie by the numbers of their cases, however the value comes about: so two of one type
     /// with the same cases have their leaves in one order, such as the value so far of a loop and the
     /// next one.
@@ -102,7 +134,7 @@ impl Case {
     ) -> Result<What, &'static str> {
         payloads.sort_by_key(|&(case, _)| case);
         let extent = Extent::around(payloads.iter().flat_map(|(_, payload)| payload))?;
-        Ok(What::Case(Rc::new(Self {
+        Ok(What::Case(Arc::new(Self {
             names: Arc::clone(names),
             case,
             payloads,
@@ -152,7 +184,7 @@ impl From<What> for Held {
 impl Held {
     /// A value that no kernel computes with and all texels have alike.
     pub(super) fn the_same(data: Data) -> Held {
-        What::Same(Rc::new(data)).into()
+        What::Same(Arc::new(data)).into()
     }
 
     pub(super) fn of_step(step: usize) -> Held {
@@ -160,6 +192,31 @@ impl Held {
             what: What::Value,
             step: Some(step),
         }
+    }
+
+    /// Where among its leaves the channels of each colour begin that is no part of a payload.
+    pub(super) fn colors_among(&self, leaves: &[usize]) -> Vec<usize> {
+        let (mut colors, mut next) = (Vec::new(), 0);
+        let mut todo = vec![self];
+        while let Some(held) = todo.pop() {
+            let What::Record(of) = &held.what else {
+                continue;
+            };
+            if of.names != Vector::COLOR.names() {
+                todo.extend(of.fields.iter().rev());
+                continue;
+            }
+            let channels: Option<Vec<usize>> =
+                of.fields.iter().map(|channel| channel.step).collect();
+            let channels = channels.unwrap_or_default();
+            let behind = leaves[next..].windows(4).position(|of| *of == channels[..]);
+            debug_assert!(behind.is_some(), "a colour is given channel by channel");
+            if let Some(behind) = behind {
+                colors.push(next + behind);
+                next += behind + 4;
+            }
+        }
+        colors
     }
 
     /// Of how many values it is made ([`crate::column::Data::size`]).
@@ -196,6 +253,7 @@ impl Held {
                 What::Value | What::Keyword | What::Same(_) => {}
                 What::Record(of) => todo.extend(&of.fields),
                 What::Case(of) => todo.extend(of.payloads.iter().flat_map(|(_, payload)| payload)),
+                What::Items(of) => todo.extend(&of.elements),
                 _ => return false,
             }
         }
@@ -320,6 +378,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     }
                     todo.extend(parts.into_iter().rev());
                 }
+                What::Items(of) => {
+                    let elements = of.elements.iter().rev();
+                    todo.extend(elements.map(|element| (element, condition)));
+                }
                 What::OneOf(number, of, _) if of.len() > 1 => {
                     leaves.push(self.only_where(condition, *number, Scalar::Int(0))?);
                 }
@@ -380,7 +442,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             What::Record(of) => {
                 let fields = of.fields.iter().map(|field| self.of_leaves(field, leaves));
-                What::Record(Rc::new(Record {
+                What::Record(Arc::new(Record {
                     names: Arc::clone(&of.names),
                     fields: fields.collect::<Result<_, _>>()?,
                     extent: of.extent,
@@ -393,7 +455,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let parts = payload.iter().map(|part| self.of_leaves(part, leaves));
                     payloads.push((*number, parts.collect::<Result<_, _>>()?));
                 }
-                What::Case(Rc::new(Case {
+                What::Case(Arc::new(Case {
                     names: Arc::clone(&of.names),
                     case,
                     payloads,
@@ -413,6 +475,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The one of these that has the number of this step.
     pub(super) fn chosen(&mut self, number: usize, of: &[Held]) -> Result<Held, &'static str> {
         self.more_parts(of.len())?;
+        // Most often one step reads the raster that is chosen, and takes the number alone.
+        let images = images_of(of);
+        let is_spare = std::mem::replace(&mut self.is_spare, images.is_some());
+        let held = self.one_after_the_other(number, of);
+        self.is_spare = is_spare;
+        Ok(match images {
+            Some(images) => self.as_a_pick(held?, number, images),
+            None => held?,
+        })
+    }
+
+    /// The same, chosen between two for each of them.
+    fn one_after_the_other(&mut self, number: usize, of: &[Held]) -> Result<Held, &'static str> {
         let (last, others) = of.split_last().expect("there is one");
         let mut held = last.clone();
         for (k, one) in others.iter().enumerate().rev() {
@@ -442,7 +517,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     }) => Some(&like.fields[..]),
                     _ => None,
                 };
-                What::Record(Rc::new(Record {
+                What::Record(Arc::new(Record {
                     names: Arc::clone(&of.names),
                     fields: all(self, &of.fields, like)?,
                     extent: of.extent,
@@ -460,7 +535,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     };
                     payloads.push((*case, all(self, payload, like)?));
                 }
-                What::Case(Rc::new(Case {
+                What::Case(Arc::new(Case {
                     names: Arc::clone(&of.names),
                     case: of.case,
                     payloads,
@@ -473,7 +548,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Among::Those(Held {
                         what: What::OneOf(_, of, left),
                         ..
-                    }) => (Rc::clone(of), *left),
+                    }) => (Arc::clone(of), *left),
                     Among::Its(rounds) => (self.options(held)?.into(), rounds),
                     _ => (self.options(held)?.into(), 0),
                 };
@@ -516,7 +591,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         match (&one.what, &other.what) {
             (What::Raster(a), What::Raster(b)) => {
                 let [a, b] = [a, b].map(|&of| &self.images[of].raster);
-                a.size == b.size && std::ptr::eq(a.texels(), b.texels())
+                are_one(a, b)
             }
             // No kernel reads any of them.
             (What::Other, What::Other) => true,
@@ -568,7 +643,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     fields,
                     extent,
                 };
-                (What::Record(Rc::new(record)), changed)
+                (What::Record(Arc::new(record)), changed)
             }
             (What::Case(a), What::Case(b)) => {
                 let (mut payloads, mut changed) = (Vec::new(), false);
@@ -635,7 +710,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Step::Literal(_)
                         | Step::Outside(_)
                         | Step::Texel(_)
-                        | Step::Side(..)
+                        | Step::Side(_, _, None)
                         | Step::Place(..)
                         | Step::State(..)
                 )
@@ -664,7 +739,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.more_parts(fields.len())?;
         let steps: Vec<usize> = fields.iter().filter_map(|field| field.step).collect();
         let extent = Extent::around(fields.iter())?;
-        let of = What::Record(Rc::new(Record {
+        let of = What::Record(Arc::new(Record {
             names,
             fields,
             extent,
@@ -768,7 +843,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             What::Either(condition, two) => {
                 let [a, b] = [&two[0], &two[1]].map(|of| self.field_of_a_raster(of, path));
-                What::Either(*condition, Rc::new([a?, b?]))
+                What::Either(*condition, Arc::new([a?, b?]))
             }
             _ => return Err(NO_KERNEL),
         };
@@ -794,6 +869,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         b: &Held,
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
+        if let Some([x, y]) = self.both_in_words(a, b)? {
+            return self.either(condition, &x, &y);
+        }
         let what = match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => What::Unknown,
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -808,7 +886,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let fields = x.fields.iter().zip(&y.fields);
                 let fields = fields.map(|(x, y)| self.either(condition, x, y));
                 let fields = fields.collect::<Result<_, _>>()?;
-                What::Record(Rc::new(Record {
+                What::Record(Arc::new(Record {
                     names: Arc::clone(&x.names),
                     fields,
                     extent: x.extent,
@@ -816,13 +894,22 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             (What::Case(x), What::Case(y)) => self.either_case(condition, x, y)?,
             _ if a.is_a_raster() && b.is_a_raster() => {
-                What::Either(condition, Rc::new([a.clone(), b.clone()]))
+                What::Either(condition, Arc::new([a.clone(), b.clone()]))
             }
             (What::List(x), What::List(y)) => self.either_list(condition, x, y)?,
+            (What::Items(x), What::Items(y)) if x.elements.len() != y.elements.len() => {
+                return self.the_one_taken(condition, a, b);
+            }
+            (What::Items(x), What::Items(y)) => {
+                let elements = x.elements.iter().zip(&y.elements);
+                let elements = elements.map(|(x, y)| self.either(condition, x, y));
+                let elements = elements.collect::<Result<_, _>>()?;
+                What::Items(Arc::new(Items { elements }))
+            }
             // Whether they are equal in this tick is no question here: the kernel would hang on it.
-            (What::Same(x), What::Same(y)) if Rc::ptr_eq(x, y) => a.what.clone(),
+            (What::Same(x), What::Same(y)) if Arc::ptr_eq(x, y) => a.what.clone(),
             _ if a.is_the_same() && b.is_the_same() => {
-                What::Either(condition, Rc::new([a.clone(), b.clone()]))
+                What::Either(condition, Arc::new([a.clone(), b.clone()]))
             }
             // No program chooses between two functions (FN-05), and no kernel computes with what is
             // left.
@@ -880,6 +967,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether the two agree in this way.
     pub(super) fn agree(&mut self, a: &Held, b: &Held, how: Agree) -> Result<usize, &'static str> {
         self.more_parts(1)?;
+        if let Some([a, b]) = self.both_in_words(a, b)? {
+            return self.agree(&a, &b, how);
+        }
         match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => Ok(0),
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -902,6 +992,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.number(&agree)
             }
             (What::Record(a), What::Record(b)) => self.all_agree(&a.fields, &b.fields, how),
+            (What::Items(a), What::Items(b)) => match a.elements.len() == b.elements.len() {
+                true => self.all_agree(&a.elements, &b.elements, how),
+                false => self.push(Step::Literal(Scalar::Bool(false))),
+            },
             (What::Case(a), What::Case(b)) => {
                 // Only where both have one case is there anything in both payloads.
                 let mut all = vec![self.push(Step::Call(Op::Equal, vec![a.case, b.case]))?];
@@ -946,8 +1040,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15). On a device the
-    /// engine still stops at such a number (#657).
+    /// This start value as the guard has it: the neutral value for each part that is not finite (FINITE-15).
     pub(super) fn as_the_guard_has_it(&mut self, start: &Held) -> Result<Held, &'static str> {
         match self.walk.is_guarded {
             true => self.as_a_start(start),
@@ -955,11 +1048,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    /// The same where the island has no guard, as at a port (FINITE-18).
+    /// The same where the island has no guard, as at a port (FINITE-18). For the CPU there is no kernel over a list or a
+    /// raster here: the walk computes it.
     pub(super) fn as_a_start(&mut self, start: &Held) -> Result<Held, &'static str> {
-        if self.for_a_device {
-            return Ok(start.clone());
-        }
         self.more_parts(1)?;
         let all = |builder: &mut Self, parts: &[Held]| {
             let parts = parts.iter().map(|part| builder.as_a_start(part));
@@ -967,29 +1058,38 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let what = match &start.what {
             What::Value => return Ok(self.whole_or_none(&[start])?.remove(0)),
-            What::Record(of) => What::Record(Rc::new(Record {
-                names: Arc::clone(&of.names),
-                fields: match of.names.of {
-                    Of::Vector => self.whole_or_none(&of.fields.iter().collect::<Vec<_>>())?,
-                    _ => all(self, &of.fields)?,
-                },
-                extent: of.extent,
-            })),
+            What::Record(of) => of.with(match of.names.of {
+                Of::Vector => self.whole_or_none(&of.fields.iter().collect::<Vec<_>>())?,
+                _ => all(self, &of.fields)?,
+            }),
             What::Case(of) => {
                 let mut payloads = Vec::new();
                 for (case, payload) in &of.payloads {
                     payloads.push((*case, all(self, payload)?));
                 }
-                What::Case(Rc::new(Case {
-                    names: Arc::clone(&of.names),
-                    case: of.case,
-                    payloads,
-                    extent: of.extent,
-                }))
+                of.with(payloads)
             }
+            What::Items(of) => What::Items(Arc::new(Items {
+                elements: all(self, &of.elements)?,
+            })),
             What::Keyword | What::Place(_) | What::Unknown => return Ok(start.clone()),
             What::Same(of) if is_finite(of, &[true]) => return Ok(start.clone()),
-            _ => return Err(NO_KERNEL),
+            _ if !self.for_a_device => return Err(NO_KERNEL),
+            What::Same(of) => What::Same(Arc::new(as_a_start(of))),
+            What::Raster(image) => {
+                let raster = self.image_of(*image).raster.clone();
+                if is_finite(&Data::Raster(vec![raster.clone()]), &[true]) {
+                    return Ok(start.clone());
+                }
+                What::Raster(self.image_in_place(None, raster)?)
+            }
+            What::List(list) => What::List(Arc::new(self.list_as_a_start(list)?)),
+            What::Either(condition, two) => {
+                let two = [self.as_a_start(&two[0])?, self.as_a_start(&two[1])?];
+                What::Either(*condition, Arc::new(two))
+            }
+            What::OneOf(..) => return Err(NO_KERNEL),
+            What::Function(_) | What::Other => return Ok(start.clone()),
         };
         Ok(Held {
             what,
@@ -997,27 +1097,45 @@ impl<'t> Builder<'_, 't, '_, '_> {
         })
     }
 
-    /// These numbers, which count as a whole, and zeros where one of them is not finite.
-    fn whole_or_none(&mut self, parts: &[&Held]) -> Result<Vec<Held>, &'static str> {
-        let parts: Vec<Held> = parts.iter().map(|&part| part.clone()).collect();
-        let mut finite = Vec::new();
-        for part in &parts {
-            let step = part.step.expect("a value has a step");
-            let is_known = match self.steps[step] {
-                Step::Literal(Scalar::Float(x)) => x.is_finite(),
-                _ => !matches!(self.zero(step), Scalar::Float(_)),
+    /// The raster that a kernel reads in the place of what a cell holds, with this start value beside it, or of a start value
+    /// alone. A loop that is written again asks again, and then it is the same one.
+    pub(super) fn image_in_place(
+        &mut self,
+        held: Option<Raster>,
+        start: Raster,
+    ) -> Result<usize, &'static str> {
+        self.more_parts(1 + self.in_place.len())?;
+        let is_it = |of: &&InPlace| {
+            let holds_it = match (&of.held, &held) {
+                (Some(one), Some(other)) => are_one(one, other),
+                (one, other) => one.is_none() && other.is_none(),
             };
-            if !is_known {
-                let is_finite = self.name(Head::IsFinite, &[part])?;
-                finite.push(self.number(&is_finite)?);
+            holds_it && are_one(&of.start, &start)
+        };
+        let known = self.in_place.iter().find(is_it);
+        let read = match known {
+            Some(of) => of.read.clone(),
+            None => {
+                let read = raster_in_place(held.clone(), start.clone());
+                self.in_place.push(InPlace {
+                    held,
+                    start,
+                    read: read.clone(),
+                });
+                read
             }
-        }
-        if finite.is_empty() {
-            return Ok(parts);
-        }
-        let is_finite = self.all(finite)?;
+        };
+        self.image(read)
+    }
+
+    /// These numbers, which count as a whole, and zeros where one of them is not finite.
+    pub(super) fn whole_or_none(&mut self, parts: &[&Held]) -> Result<Vec<Held>, &'static str> {
+        let Some(is_finite) = self.are_finite(parts)? else {
+            return Ok(parts.iter().map(|&part| part.clone()).collect());
+        };
         let none = self.float(0.0)?;
-        let parts = parts.iter().map(|part| self.either(is_finite, part, &none));
+        let parts = parts.iter();
+        let parts = parts.map(|part| self.either(is_finite, part, &none));
         parts.collect()
     }
 
@@ -1034,7 +1152,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             parts.collect::<Result<Vec<_>, _>>()
         };
         let what = match &held.what {
-            What::Record(of) => What::Record(Rc::new(Record {
+            What::Record(of) => What::Record(Arc::new(Record {
                 names: Arc::clone(&of.names),
                 fields: all(self, &of.fields)?,
                 extent: of.extent,
@@ -1044,7 +1162,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 for (case, payload) in &of.payloads {
                     payloads.push((*case, all(self, payload)?));
                 }
-                What::Case(Rc::new(Case {
+                What::Case(Arc::new(Case {
                     names: Arc::clone(&of.names),
                     case: self.push(Step::With(of.case, vec![mark]))?,
                     payloads,
@@ -1052,7 +1170,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }))
             }
             What::Raster(image) => What::Raster(self.late_image(*image, mark)),
-            What::List(list) => What::List(Rc::new(self.late(list, mark)?)),
+            What::List(list) => What::List(Arc::new(self.late(list, mark)?)),
             // It is never one of several, and of what is left no kernel reads a part.
             what => what.clone(),
         };
@@ -1067,22 +1185,22 @@ impl Walk<'_, '_, '_> {
     pub(super) fn data_of(
         &self,
         held: &Held,
-        texels: &mut dyn Iterator<Item = Rc<Data>>,
+        texels: &mut dyn Iterator<Item = Arc<Data>>,
         lanes: usize,
     ) -> Data {
-        let numbers = |texels: Option<Rc<Data>>| {
+        let numbers = |texels: Option<Arc<Data>>| {
             let texels = texels.expect("the kernel gives it");
             texels.numbers_of_cases()
         };
         match &held.what {
             What::Value => {
                 let texels = texels.next().expect("the kernel gives it");
-                Rc::try_unwrap(texels).unwrap_or_else(|texels| Data::clone(&texels))
+                Arc::try_unwrap(texels).unwrap_or_else(|texels| Data::clone(&texels))
             }
             What::Keyword => {
                 let words = numbers(texels.next()).into_iter();
                 let words = words.map(|node| match node.checked_sub(self.tree.nodes().len()) {
-                    Some(stranger) => Rc::clone(&self.strangers.borrow()[stranger]),
+                    Some(stranger) => Arc::clone(&self.strangers.borrow()[stranger]),
                     None => self.tree.leaf(node).expect("a keyword is a leaf").into(),
                 });
                 Data::Keyword(words.collect())
@@ -1090,13 +1208,16 @@ impl Walk<'_, '_, '_> {
             What::Record(of) => {
                 let fields = of.fields.iter();
                 let fields = fields.map(|field| self.data_of(field, texels, lanes));
-                Data::record(&of.names, fields.collect(), lanes)
+                match are_of_a_time(&of.names) {
+                    true => of_parts(&of.names, fields.collect(), 1),
+                    false => Data::record(&of.names, fields.collect(), lanes),
+                }
             }
             What::Case(of) => {
                 let cases = texels.next().expect("the kernel gives it");
                 if let Data::Away(cases) = &*cases {
                     // Those of a texel have no payload (RASTER-90).
-                    return Data::Away(Rc::new(cases.of_an_enum(&of.names)));
+                    return Data::Away(Arc::new(cases.of_an_enum(&of.names)));
                 }
                 let cases = cases.numbers_of_cases();
                 let payloads = of.payloads.iter().map(|(case, payload)| {
@@ -1112,6 +1233,11 @@ impl Walk<'_, '_, '_> {
             _ => unreachable!("a kernel gives no such value"),
         }
     }
+}
+
+/// Whether these are the same raster, and not only two with the same texels.
+fn are_one(a: &Raster, b: &Raster) -> bool {
+    a.size == b.size && std::ptr::eq(a.texels(), b.texels())
 }
 
 /// The number of a case, or of a keyword, as a kernel holds it.

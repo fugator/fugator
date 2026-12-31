@@ -51,6 +51,13 @@ Für die Kausalität zählt es wie `prev`: Ein Kreis darf durch ein `readback` l
   bild)
 ```
 
+Der Kreis darf auch durch ein `fill` laufen, dessen Wert ein `readback` aus dem Bild davor ist. Die Summe über das Bild aus dem Tick davor ist in den Ticks 1 bis 3 gleich 2.0, 0.0 und 4.0, und jede kommt einen Tick später an:
+
+```fuga clean value=2x1[0.0;0.0],2x1[2.0;2.0],2x1[0.0;0.0],2x1[4.0;4.0] size=2x1
+(let [x (fill (pixels 2 1) (readback (sum (prev x (fill (pixels 2 1) 1.0))) 0.0))]
+  x)
+```
+
 Ohne das `readback` ist derselbe Kreis `E-KAUSAL-01` ([[CYCLE-01]]):
 
 ```fuga finding=E-KAUSAL-01@1

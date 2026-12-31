@@ -20,6 +20,9 @@ src/beamers.rs      all such windows, and which of them throws what
 src/canvas.rs       the GPU that draws into a window, and how another one takes its place
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
+src/cues.rs         the lists of cues, and the button for `Panic`
+src/learning.rs     which control of a MIDI device moves a Control, and how one says that with a click and a turn
+src/press.rs        a button that acts as soon as it is pressed, and one that only acts when it is held
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
 src/sheet/          the wires that one draws in it, the list of new nodes, the parts of a score that one moves, and the
                     text that all of them change
@@ -27,6 +30,7 @@ src/text.rs         the text of the program, in which one types
 src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one;
                     the list of words below the cursor, the line that finds and replaces, the ways from a name to its
                     definition and back, and the line that gives a name another one
+src/versions.rs     what the program was before, as pictures, and the way back to them
 src/log.rs          what was told of the program, in its order; src/log/view.rs shows it and chooses among it
 src/listed.rs       how a node stands in a list, in the graph and in the text
 src/mapping.rs      the surfaces that one lays on the picture and on the wall
@@ -42,6 +46,8 @@ src/light.rs        the light of a picture, made into the numbers of a screen by
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/learning.rs   a click beside a Control and a turn at a device, and the line for it in the file
+tests/versions.rs   versions that are kept, and a mouse that goes back to them
 tests/log.rs        what was told stands in the log, and one chooses among it
 tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet/        a mouse and a trackpad over the graph
@@ -83,11 +89,30 @@ With Windows it is a program without a console, so where nobody reads its standa
 did not begin, and where there is no window either, the editor opens with the reason (`src/report.rs`). What standard
 error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
 
-**What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: 60 ticks of
-`main` a second, and with what `fugator-media play` reads and plays. What a clock of the screen would be, the model
-does not know (box `display-clock` of `60-islands`), nor does any rule say that the picture grows with the window. So
-its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
-over black. A window that is slower than the program leaves pictures out, never a tick.
+**What performs** is what `fugator play` performs, tick by tick, and with what `fugator-media play` reads and plays. `main`
+computes a tick for each picture that the screen shows on which its first output is seen, at 144 pictures a second as at
+50, or as many as the program says behind `:rate` (LAG-21, LAG-22). That is the screen of the projector that throws this
+output, of several the one with its first part, and without a projector the one with the desk. The window asks the system for
+that once a second, so the rate follows it to another screen (LAG-26), and it is 60 where the system names none and while the
+window is minimized (LAG-25). The ticks follow the clock
+of the computer and not the signal of the screen itself, of which `wgpu` says nothing: where the two run apart by a tiny
+part, once in many seconds a picture is shown twice or left out. No rule says that the picture grows with the window. So its size
+comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves pictures out, never a tick.
+
+**On several computers** windows show the same at the same time: one is called with `--lead`, the others with
+`--follow` and the address of its computer (`../README.md`, "On several computers").
+
+```
+fugator-window show.fuga --mode show --lead
+fugator-window --follow 192.168.0.10 pictures/
+```
+
+A window that leads does so for whatever program performs in it, also for the next one, and says how many follow. One
+that follows waits for the leader, also before it is there, and shows its graph, its text and its Controls, too. A
+Control that one moves there moves everywhere, and so do `Go` and `PANIC`: they go to the leader and hold for all. The
+program changes only at the leader. It performs in the mode of the leader, so in a show its desk begins locked, too.
+Where its projectors throw the picture is its own: that is kept in `follower.mapping.json` in its folder. Keys, fingers
+and `take the new one all the same` count only at the leader.
 
 **When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
 someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the
@@ -131,8 +156,18 @@ below. A Control shows where its fader stands, also while a cue moves it, not wh
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
 counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
 whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
-on, the picture is black, and a line below says why (CUE-49). A control of a MIDI device that a `Bind` names moves its
-fader, too (CUE-39).
+on, the picture is black, and a line below says why, or in the view for the show a button (CUE-49).
+
+**A control of a MIDI device** that a `Bind` names moves its fader, too (CUE-39). Beside each Control for which that can
+be, a `Float` with a `:range` (CUE-44), stands which one that is, such as `MIDI 7`, or only `MIDI`. One clicks there and
+turns a control of any device: the line `(Bind (midi-cc 7) speed)` then stands in the text of the program, as a gesture
+in the graph would write it, and `undo` there takes it back. The two belong only to each other from then on. What the
+control has moved before it moves no more, and the desk says so. `×` takes it off. Where the two lines for that stand in
+two files, it is not written, as no gesture of the graph changes two at once, and the desk says that. As long as it
+waits, the line below says which devices it hears, or why there is none; a control counts as turned once it has gone two
+steps, so that one that trembles by itself is not taken. It waits until one clicks there once more, presses Escape, or
+no longer sees it, and only for so long it listens (`../src/learn.rs`). In the view for the show and at a window that
+follows another one there is nothing of it, as it changes the program.
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
@@ -144,6 +179,53 @@ files each has its part of the graph, and above those behind the first stands th
 lights it with the wires at it, and below stand its line, with the name of its file where there are several, what it
 keeps, reads and does, and its text. When a file is saved, the graph follows as soon as the new version performs, and a
 sheet that was moved stays where it is.
+
+With Shift a click takes one more node to those that are chosen, or one away from them, and a frame that one draws with
+the mouse takes all that it touches in the region in which it begins; from beside the graph these are the definitions
+and declarations on the sheet, or where it touches none, the nodes in `main`. Whoever moves one of several nodes that
+are chosen moves all of them. A click beside the nodes and Escape let all go.
+
+Delete or Backspace over the graph, or the button "delete" below it, takes what is chosen out of the text, and a hole
+`_` stays where it was read. What stood in a node without a name of its own, and is not chosen, stays as a node that
+nobody reads; what lies in a region goes with it, and so do an effect, a `fn` and the steps of a `sequence` that stand
+in it. With Ctrl, or the button "take out", what comes in at the first wire of a node goes on to where the node was
+read; an effect gives nothing, and only goes, as a step of a `sequence` does. A definition or a declaration goes only
+where nothing in the program needs it any more, else the line below says what is read, or which error the program would
+have. A branch of a `match` and a method are parts of their form and go only with it. In an open `states` or `Timeline`
+the keys take away only the part that is chosen there, and the node itself once one has chosen it by its head.
+
+Ctrl+C copies what is chosen, or the button "copy", and Ctrl+X takes it out besides. Ctrl+V puts it in where the pointer
+is, into the region that lies there, and the button "paste" in the middle of what one sees; Ctrl+D puts a copy beside at
+once. Copies lie to each other as the nodes did, a little farther off where something lies already, and they are chosen,
+so that one can move them on. They are joined to each other like the nodes. A wire from elsewhere comes along by its
+name: it comes from what is called so where the copy lies, which can be another node, and leaves a hole `_` where
+nothing is. A copy of a definition gets a name of its own. Calls that were copied with it call the copy, all others go
+on calling the first one. By Ctrl+D it goes into the file of the one it was copied from, of several into that of the
+first, and by Ctrl+V into that of the definition nearest to the pointer. The line below says why something does not go
+in, as a step of a `sequence` by itself, what a program can hold only once, or a call of a definition that this program
+does not have. The clipboard of the computer gets the same words, for the text area or another program. Once that holds
+something else, Ctrl+V over the graph says so and puts nothing in.
+
+Ctrl+G, or the button "group", puts the nodes that are chosen into a definition of their own, `(defop group1 …)`, and a
+call of it where the last of them lay, with a field in which one types a better name at once. What they read from
+outside becomes the parameters, with the types that the checker knows; what stands in one of them and is not chosen gets
+a name and goes in as one, too. They need one result: where two of them are read elsewhere, nothing is written, and the
+line below says which. Ctrl+Shift+G, or the button "dissolve", puts what a definition does in place of the call that
+is chosen; the definition stays for other calls. Both leave what the program gives as it is, but in four things, and
+then the line below says so: the numbers of `random` hang on the names around it; what a tick sends or saves comes in
+the order of the text, which can be another one then; a name that a `prev` looks back at holds its last value in place
+of a number that is not finite; and a definition rests as a whole in a tick in which a value is missing that goes into
+it, also where it would not need it. Of one thing it says nothing: an operator that calls itself very often comes to
+the limit of that sooner, as the new definition is one call more.
+
+Two clicks on a value in a node, on an open input `_`, or on a node that is itself a value open a field over it, in which
+one types something else: a number, a name, or a whole expression. It goes into the text with Enter, or as soon as one
+presses something else, and Escape leaves it as it was; a field that one leaves empty gives a hole. What is no
+expression is red, and nothing is written. In the same way two clicks on the name of a node, or on the head of a
+definition, an island or a declaration, open a field for another name, which then stands wherever the file reads it.
+Where another file of the program reads it, too, nothing is written, and the line below says so: "rename" in the text
+area writes several files at once. What goes over several lines is typed in the text, and so is a comment and all that
+stands in a declaration.
 
 One draws a wire from a pin to another one, in either direction, or lets go of it on a value that stands in a node, or
 on the node itself, where it goes to the first input that is open or is one more, as with `+`. Where a wire goes in
@@ -188,6 +270,29 @@ the arrow of the line that led there is bright for a moment. On an open `Timelin
 each `playhead` does. Where such a form runs in several contexts, as in a `for-each`, each of them lights its own box,
 with their number behind the time, and each head has a line; a closed `states` says what the first of them holds and in
 how many it is so, as in `Rot  1.2 s 3/4`. What is seen is always that of the version whose graph one sees.
+
+Beside the output of each other node stands what it gives just now, ten times in a second: a number with four digits, a
+colour as a small field, the size of a list and its first elements, the name of a record, `none` where there is no
+value. An event is bright for a moment and then stays with its value. A `Bool` that was true only between two of these
+times says `true` in the same way for a second. What several calls or elements compute says how many there are, and
+between which numbers they lie, `×8 0.1…0.9`; `×8+` says that there may be more places, of which nothing is known. A
+node that has given something and that nobody has needed for a second since then, as in a branch that runs no more, says
+`off`. One of a branch that nobody has seen run says nothing. The word takes no place from the graph: it is short where
+the next node is near, and none is there where the graph is shown so small that one could not read it. Whoever rests the
+mouse on a node sees more of the value beside it: all digits, up to sixteen fields, why there is none, for how long it
+has not been computed. The button "values" below the graph hides all of that, and then the engine does not gather it. In
+`--mode show` and `installation` one sees the graph only in an unlocked window, and nothing is computed for it, so fewer
+nodes say something (`../README.md`).
+
+The button "times" beside it shows instead what each node costs, to find out where the time of a tick goes: how long it
+takes itself with what it calls, `gpu` before it where the graphics card takes longer and `waits` where the processor
+waits longest for that, and behind it the data that it hands on, from 0.1 MB in a tick on. A `~` before a time says that
+it is an estimate: the part of the node in what is computed at once for many. A region, such as a `generate` or a
+definition, says what all in it takes. The more of the time of a tick that is, the more it stands out: from 1 % on
+green, from 5 % yellow, from 20 % red. Beside the button stands what the whole tick takes, and how much of that is in no
+node. Whoever rests the mouse on a node sees all its times with their part of the tick, the data in a second, and what
+goes to the graphics card and back. The program measures only while this is on; at first it is off. An assistant sees
+the same over MCP (`../README.md`, "For a language model").
 
 In an open `Timeline` one takes a Key, a Clip, a loop or a marker with the mouse and moves it along the scale, a Key
 also up and down by its value, where that is a number in the text. The end of a Clip that has one of its own, and
@@ -237,13 +342,14 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the text, the picture, the mapping, the Controls and the log** are areas that one moves (ADR-0163). One takes an area by
-its tab, or all that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that
-it lies beside it, above or below, or in its middle or among its tabs, so that both lie over each other and a click
-brings each to the front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as
-the Controls of a program without any, is not seen meanwhile and comes back where it was, in front if it was there. A
-window begins with the graph above the text in its left half and the picture above the Controls in the right one, and
-the mapping lies behind the picture and the log behind the Controls; when the window becomes larger, each area grows with it.
+**The graph, the text, the versions, the picture, the mapping, the Controls, the cues and the log** are areas that one
+moves (ADR-0163). One takes an area by its tab, or all that lie over each other by the bar beside their tabs, and lets
+go at an edge of another area, so that it lies beside it, above or below, or in its middle or among its tabs, so that
+both lie over each other and a click brings each to the front. The line between two areas moves, too. No area can be
+closed. One that has nothing to show, as the Controls of a program without any, is not seen meanwhile and comes back
+where it was, in front if it was there. A window begins with the graph above the text in its left half and the picture
+above the Controls in the right one, and the mapping lies behind the picture, and the cues, the log and the versions
+behind the Controls; when the window becomes larger, each area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also after
 a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system has the
@@ -251,8 +357,32 @@ settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` 
 `~/.config`). The button "areas as at first" in the lowest line, which is there once something was moved, brings back
 the beginning and removes the file. A file that this window does not understand counts as none and stays as it is until
 something is moved, as a later version may have written it. In one from before there was a graph, the graph comes to the
-left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies behind the
-picture, and where there was no log, that lies behind the Controls.
+left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies
+behind the picture, and where there were no cues, no log or no versions, those lie behind the Controls.
+
+**The cues** stand below each other as in the text, each with its name, its title and how long it fades. The active one is
+marked "now", and a bar says how much of its fade is over since the `Go`; what a new version changes about the active cue
+moves in the time of its `:update-fade`, and no bar says so. "next" marks the cue that the next `Go` brings (CUE-14,
+CUE-15), also after a new version has taken a cue away (CUE-54). The big button above says that one, too, and sends
+`(Go l)` as soon as it is pressed, not when it is let go of. Behind the last cue it does nothing (CUE-17). To reach another
+cue (CUE-16), one clicks it and then the button that comes below the list, such as "go to 4  Morning now", so a click on the
+list alone changes nothing. What stands there comes from the tick whose picture one sees.
+
+**PANIC** makes the picture black and the sound silent at the first press (CUE-46, CUE-47), in every program, also in one
+without `Bindings`. As a second `(Panic)` would end it (CUE-48), the button then has other words and has to be held for 0.8
+seconds. The next tick takes it, as it takes every line: in a program that hangs nothing happens until it goes on, and the
+button says so and sends no second one meanwhile, however often one presses.
+
+**The view for the show**, behind the button "lock for a show" in the lowest line, holds only what one plays with: the
+picture, the Controls below it, and at the right the cues and PANIC, which nothing that is said moves away. The window is
+locked then. There is no graph, no text and no mapping, no way to another program, and below stands only what is broken or
+gone. A file that is dropped on it is not taken; F11, Escape and closing do nothing to a projector; and the window itself
+closes only when one wants it a second time, between one and six seconds after the first. A line below says what was not
+done. Where the picture fills the screen, F11 leaves that and nothing else does. The areas are as before when one leaves
+that view, for which one holds "hold to unlock" just as long. With `--mode show` and `--mode installation` the window
+begins in it, and the lowest line says the mode in every one. The lock is one of this window: a new version from an editor
+and a line from elsewhere are taken as before, and with macOS Cmd+Q ends everything unasked. While one finger moves a
+Control, a second one presses nothing, as egui hears only the first.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too, unless the program takes that key. There the picture lies as the mapping says,
@@ -392,6 +522,29 @@ What is typed and not sent stays when another program takes the place of this on
 program until it is sent. It is none of its files, so "all files" and "send all" leave it out. When one closes the
 window, that says first what would be lost, and closes with the next time.
 
+**The versions** of the program stand under a tab behind the Controls, as pictures with their times, the newest first: what
+the program was before. Each is kept that has performed for three seconds, once another one takes its place, in
+whichever way it came, so not each stop of a slider, and the last one when the window lets the program go. A program
+that nobody changes leaves nothing behind. The picture is what the program gave last. A click on one shows the lines
+that would be other ones in the files, and the button "go back to it" writes them, all files at once, like any other
+change: the program goes on as that version, with what it holds, as with one that is saved (`../src/versions.rs`). What
+stands in the files until then is kept before, also where it has an error and does not perform, or was there only for a
+moment. So nothing gets lost, and one goes on again in the same way. A picture never goes back by itself, however often
+one clicks on it: the lines that open below move the pictures, and the next click could come to another one. The same
+text is kept once, however often it comes back, and the one that performs is marked. What is typed in the text area and
+not sent stays there.
+
+They lie beside the program in the hidden folder `.fugator/versions`, which has a folder for each program by the name of
+its file, and there in a folder for each version, such as `2026-12-30 18-05-59 0123456789abcdef`: its files as they
+stood and `picture.png`, at most 192 texels wide and high. One can take a file from there with any other program. The
+time is that at which the version began, by the clocks of the computer, and the last word is a sum of its files: where
+someone has changed one of them, the window says so and does not go back to it. It takes none away. Only what lies in
+the folder of the program belongs to a version: a module from elsewhere, as from `my-nodes` or behind a link, stays as
+it is, and so do pictures, films, what is `Stored`, the places of the nodes and the mapping. All of it is read and
+written beside the window, so neither that nor the show waits for a disk; only when the window lets the program go, it
+waits for the last version, for two seconds at most. Where nothing can be written, the area says why. In the view for
+the show there is nothing of it, and neither at a window that follows another one.
+
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
 five seconds it takes the first that draws into it, be it one made of software, and stays with that.
@@ -468,11 +621,11 @@ In the text: changing several places at once, and pasting what comes from anothe
 point (`ball.pos`) leads to what the name before it means, as only types say of which record it is; for that reason a field
 that the program reads in this way gets no other name. One step back goes only up to the last change that came from outside.
 
-In the graph: deleting a node, and typing its values and any name. In the list of nodes: effects such as `send` and
+In the graph: typing what a declaration holds, and the names of parameters. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the
 edge of a region, and the first node of a file that has none. Of a program that the engine does not know as a whole the
-list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, a
-window of its own for an area other than the picture, and a view of a list of cues that says which one is active.
+list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, and
+a window of its own for an area other than the picture.
 
 In every window: `:fit` of an `Output` (DEVICE-71, #1167), as each picture is shown as large as it fits.
 

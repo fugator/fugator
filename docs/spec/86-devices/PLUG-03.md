@@ -38,12 +38,12 @@ Antwort 1 auf [[NR-243]] ([[ADR-0176]]), für `OscIn` und `OscOut` wie [[LIGHT-0
 ```python
 @rule('PLUG-03')
 def port_not_there(facts):
-    return number_off(facts, ':port', 65535)
+    return number_off(facts.notes.get('devices', []), ':port', 65535)
 
 
-def number_off(facts, word, last):
-    """E-GERAET-02 where a device has something else behind this option than a whole number from 1 to the last one."""
-    for d in facts.notes.get('devices', []):
+def number_off(devices, word, last):
+    """E-GERAET-02 where one of these devices has something else behind this option than a whole number from 1 to the last one."""
+    for d in devices:
         number = option(read_parts(d, 1)[1], word) if word in DEVICES[d.items[0].text].options else None
         if number is not None and not is_blank(number) and not (is_whole(number) and integer(number.text) in range(1, last + 1)):
             yield Finding('E-GERAET-02', number.line, f'hinter {word} steht eine ganze Zahl von 1 bis {last}, nicht {text_of(number)}')

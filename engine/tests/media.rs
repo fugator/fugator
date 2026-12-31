@@ -3,6 +3,10 @@
 //! held against a rehearsal of the recording (ZS-10), or against one in which a line of a script says what stands in the
 //! file. A picture here is the grey that such a line stands for.
 
+#[path = "shared/device.rs"]
+mod device;
+
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -11,22 +15,26 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use device::StepByStep;
+
 use fugator::Size;
 use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
+use fugator::figure::{Corner, Figure, Joint, Lie, Motion, Part};
+use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::media::{
     Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
     SECOND, Samples, Sight, Sounding, Speaker, Stretch, Synth,
 };
-use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
 use fugator::play::script_line;
 use fugator::project::{File, Project};
 
 /// Reads files of one line, such as `Image 4 2`, `Video 4 2 25 100` with the pictures in a second and their count, and
 /// `Sound 1.5` in seconds. Behind a picture or a film, `late` says that most of it is not unpacked in time, and `takes 20`
-/// that it takes so many milliseconds to open it.
+/// that it takes so many milliseconds to open it. `Model 3` has so many joints.
 #[derive(Debug, Default)]
 struct Lines {
     opened: AtomicUsize,
@@ -135,6 +143,47 @@ fn number<T: std::str::FromStr>(words: &[&str], k: usize) -> Result<T, String> {
     word.parse().map_err(|_| format!("{word} is no number"))
 }
 
+/// A figure with a chain of so many joints, a motion that has a posture for each of them, a triangle and a picture.
+fn figure(joints: usize) -> Figure {
+    let lie = |k: usize| Lie {
+        pos: [0.1 * k as f32, -0.0, 1.0e-9],
+        rot: [0.6, 0.0, -0.8, 0.0],
+        scale: 1.0 / 3.0,
+    };
+    let chain = (0..joints).map(|k| Joint {
+        name: format!("of \"{k}\""),
+        parent: k as i32 - 1,
+        rest: if k == 0 { Lie::NONE } else { lie(k) },
+    });
+    let corner = |x: f32, y: f32| Corner {
+        pos: [x, y, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        uv: [x, y],
+        joints: [0; 4],
+        weights: [1.0, 0.0, 0.0, 0.0],
+    };
+    let onto = Onto {
+        size: [2, 1],
+        fit: Fit::Contain,
+    };
+    let grey = Placed::of(&Grey(0, onto.size), onto, 1);
+    Figure {
+        joints: chain.collect(),
+        motions: vec![Motion {
+            name: "goes".to_string(),
+            postures: joints,
+            poses: (0..joints * joints).map(lie).collect(),
+        }],
+        parts: vec![Part {
+            corners: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
+            bind: (0..joints).map(lie).collect(),
+            color: [0.1, 0.2, 0.3, 1.0],
+            image: 0,
+        }],
+        images: vec![Arc::new(grey)],
+    }
+}
+
 impl Lines {
     fn medium(&self, kind: &str, line: &str) -> Result<Medium, String> {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -159,6 +208,7 @@ impl Lines {
                     Medium::film(size()?, [number(&words, 3)?, 1], number(&words, 4)?, inside);
                 film.ok_or("it has no picture".to_string())
             }
+            "Model" => Ok(Medium::figure(Arc::new(figure(number(&words, 1)?)))),
             _ => {
                 let units = number::<f64>(&words, 1)? * 254_016_000_000.0;
                 Ok(Medium::sound(
@@ -386,12 +436,24 @@ impl Folder {
         &self,
         text: &str,
         ticks: usize,
+        hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
+    ) -> Vec<Told> {
+        self.performed_by(None, text, ticks, hears)
+    }
+
+    /// The same where this device computes the rasters.
+    fn performed_by(
+        &self,
+        device: Option<&mut (dyn Device + 'static)>,
+        text: &str,
+        ticks: usize,
         mut hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
     ) -> Vec<Told> {
         let (send, lines) = channel();
         let (change, changes) = channel();
         let performance = Performance {
             size: SIZE,
+            keeps_up: false,
             ticks: Some(ticks),
             lines: &lines,
             writes: false,
@@ -411,7 +473,7 @@ impl Folder {
         perform(
             &self.project(text),
             &performance,
-            None,
+            device,
             in_short,
             None,
             &mut hear,
@@ -497,11 +559,16 @@ fn hints(told: &[Told]) -> Vec<Vec<u32>> {
 /// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
 fn is_as_recorded(text: &str, told: &[Told]) {
     let mut recording = text.to_string();
-    for of in told {
-        if let Told::Heard { at, line, .. } = of {
-            recording += "\n";
-            recording += &script_line(*at, line).unwrap();
-        }
+    let lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    let mut lines: Vec<_> = lines.collect();
+    // How long a tick has taken is told when it has ended.
+    lines.sort_by_key(|of| of.0);
+    for (at, line) in lines {
+        recording += "\n";
+        recording += &script_line(at, line).unwrap();
     }
     assert_eq!(
         rehearsed(&recording, values(told).len()),
@@ -614,6 +681,7 @@ fn a_file_that_no_one_can_read_is_told() {
                 let (_send, lines) = channel();
                 let performance = Performance {
                     size: SIZE,
+                    keeps_up: false,
                     ticks: Some(2),
                     lines: &lines,
                     writes: false,
@@ -637,6 +705,78 @@ fn a_file_that_no_one_can_read_is_told() {
         );
         // Without someone who reads it no one knows whether it can be read.
         assert_eq!(hints(&told), [if media { vec![1] } else { vec![] }]);
+    }
+}
+
+/// Reads what a program can say of a figure.
+const OF_A_FIGURE: &str = "(Model x :file \"a.glb\" :watch true)
+(let [m (model x)]
+  [(for-each [j m.joints] (str j.name j.parent))
+   (for-each [b m.motions] (str b.name (seconds b.step) (count b.poses)))
+   (for-each [p m.parts] (str p.image (count p.bind)))
+   [(str (count m.images))]])";
+
+/// MODEL-01, MODEL-03, MODEL-04: what stands in a model file is there in the first tick; a file that changes is read anew,
+/// and while no one can read it the figure stays. ZS-10: a recording gives the same.
+#[test]
+fn a_figure_stays_until_the_next_can_be_read() {
+    let folder = Folder::new("figure");
+    folder.write("a.glb", "Model 3");
+    let mut stage = 0;
+    let told = folder.performed_with(OF_A_FIGURE, LONG, |told, lines, _| {
+        let Some(Told::Tick { .. }) = told.last() else {
+            return;
+        };
+        match (stage, states(told, "x").last()) {
+            (0, Some(State::Open(_))) => folder.write("a.glb", "no figure"),
+            (1, Some(State::Gone(_))) => folder.write("a.glb", "Model 12"),
+            (2, Some(State::Open(_))) => fs::remove_file(folder.path.join("a.glb")).unwrap(),
+            (3, Some(State::Gone(_))) => lines.send(Ok(END.to_string())).unwrap(),
+            _ => return,
+        }
+        stage += 1;
+    });
+    assert_eq!(stage, 4);
+    let mut each = values(&told);
+    is_as_recorded(OF_A_FIGURE, &told);
+    each.dedup();
+    assert_eq!(each.len(), 2, "{each:?}");
+    assert_ne!(each[0], rehearsed(OF_A_FIGURE, 1)[0]);
+}
+
+/// ZS-10, MODEL-12: the line of a recording says every number of a figure.
+#[test]
+fn a_recording_has_every_number_of_a_figure() {
+    let folder = Folder::new("numbers");
+    folder.write("a.glb", "Model 4");
+    let numbers =
+        "(for-each [p ps] [p.pos.x p.pos.y p.pos.z p.rot.w p.rot.x p.rot.y p.rot.z p.scale])";
+    for poses in [
+        "(for-each [j m.joints] j.rest)",
+        "(or-else (at (for-each [p m.parts] p.bind) 0) (list Pose))",
+        "(or-else (at (or-else (at (for-each [b m.motions] b.poses) 0) (list (List Pose))) 2) (list Pose))",
+    ] {
+        let text = format!("(Model x :file \"a.glb\")\n(let [m (model x) ps {poses}] {numbers})");
+        let told = folder.performed(&text, 2);
+        assert_ne!(values(&told), rehearsed(&text, 2), "{poses}");
+        is_as_recorded(&text, &told);
+    }
+    let text = "(Model x :file \"a.glb\")\n(for-each [p (let [m (model x)] m.parts)] (let [c p.color] [c.r c.g c.b c.a]))";
+    is_as_recorded(text, &folder.performed(text, 2));
+    let text = "(Model x :file \"a.glb\")\n(for-each [i (let [m (model x)] m.images)] (size-of i))";
+    let told = folder.performed(text, 2);
+    is_as_recorded(text, &told);
+    // A line that someone has touched is read as every value of a script, and says the same.
+    let mut lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } => script_line(*at, line),
+        _ => None,
+    });
+    let line = lines.next_back().unwrap();
+    let touched = line.replace("(mesh (list Corner))", "(mesh  (list Corner))");
+    assert_ne!(line, touched);
+    for reads in [text, OF_A_FIGURE] {
+        let [a, b] = [&line, &touched].map(|line| rehearsed(&format!("{reads}\n{line}"), 1));
+        assert_eq!(a, b);
     }
 }
 
@@ -821,6 +961,39 @@ fn what_a_version_brings_is_there_in_its_first_tick() {
     }
 }
 
+/// FILE-34: a wall of which each texel chooses its picture of a folder shows the same after a swap as in a program that
+/// begins so, whether the version before had all pictures there, one of them or none.
+#[test]
+fn a_wall_of_pictures_goes_on_over_a_swap() {
+    let folder = Folder::new("wall");
+    for name in ["a.png", "b.png", "c.png"] {
+        folder.write(&format!("fotos/{name}"), "Image 4 2");
+    }
+    let wall = |place: &str| {
+        format!(
+            "(Images x :folder \"fotos/\" :size :original)
+             [(mean (generate (pixels 24 16) (fn [p] (let [c (sample (texture x {place}) p.uv)] (* c.r p.uv.y)))) :else 0.0)]"
+        )
+    };
+    let places = ["p.px.x", "(+ 1 (/ p.px.y 6))", "2", "(* p.px.x p.px.y)"];
+    let mut versions = places.map(wall).to_vec();
+    versions.push("[1]".to_string());
+    versions.push(wall("p.px.x"));
+    let told = performed_over(&folder, &versions);
+    let is_a_swap = |of: &Told| matches!(of, Told::Swapped { .. });
+    let of_each: Vec<Vec<&str>> = told.split(is_a_swap).map(values).collect();
+    assert_eq!(of_each.len(), versions.len(), "{told:?}");
+    let script = "\n;; @ 0 x (Images :size 4 2 :names \"a.png\" \"b.png\" \"c.png\")";
+    for (version, values) in versions.iter().zip(&of_each) {
+        let script = script.repeat(version.matches("(Images").count());
+        let as_scripted = rehearsed(&format!("{version}{script}"), values.len());
+        assert_eq!(*values, as_scripted, "{version}");
+    }
+    let mut first: Vec<_> = of_each.iter().map(|of| of[0]).collect();
+    first.dedup();
+    assert_eq!(first.len(), versions.len(), "{first:?}");
+}
+
 /// MEDIA-01: over a swap a voice goes on as long as its file is the same one, and another one under the same name ends it.
 #[test]
 fn a_voice_ends_with_its_file() {
@@ -843,6 +1016,43 @@ fn a_voice_ends_with_its_file() {
         panic!("{voices:?}");
     };
     assert!(first == second && second != third, "{voices:?}");
+}
+
+/// MEDIA-01: over a swap a voice goes on in the element with the same key, also where a function gives it there, and one
+/// whose key is new goes on with the one that is left.
+#[test]
+fn a_voice_finds_its_element_in_another_version() {
+    let folder = Folder::new("elements");
+    folder.write("a.wav", "Sound 30.0");
+    let sound = "(* (* 0.125 (float e)) (audio x))";
+    let versions = [("[1 2 3]", sound), ("[3 4 2]", sound), ("[2 5 3]", "(f e)")].map(|(keys, of)| {
+        format!(
+            "(Sound x :file \"a.wav\")\n(AudioOut boxen :channels 1)\n\
+             (let [f (fn [e] {sound})]\n  (output boxen (fold (silence) (for-each [e {keys} :key e] {of}) \
+             (fn [a b] (+ a b)))))"
+        )
+    });
+    performed_over(&folder, &versions);
+    let played = folder.media.played.lock().unwrap();
+    let voices = played.iter().map(|tick| {
+        let voices = tick
+            .voices
+            .iter()
+            .map(|of| ((8.0 * of.factor[1]) as u8, of.voice));
+        voices.collect::<BTreeMap<u8, u64>>()
+    });
+    let mut voices: Vec<_> = voices.collect();
+    voices.dedup();
+    let [first, second, third] = &voices[..] else {
+        panic!("{voices:?}");
+    };
+    assert_eq!(first.len(), 3);
+    for (before, after, [gone, new]) in [(first, second, [1, 4]), (second, third, [4, 5])] {
+        for key in [2, 3] {
+            assert_eq!(before[&key], after[&key], "{voices:?}");
+        }
+        assert_eq!(before[&gone], after[&new], "{voices:?}");
+    }
 }
 
 /// MEDIA-05, ZS-10: a picture that is not there in time is held by a line of the recording, and with it the rehearsal
@@ -868,6 +1078,82 @@ fn a_recording_says_which_pictures_were_late() {
         assert!(late.into_iter().any(|of| of.ends_with(line)), "{told:?}");
         is_as_recorded(text, &told);
     }
+}
+
+/// A device that takes long for each raster.
+struct Slow;
+
+impl Device for Slow {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        std::thread::sleep(Duration::from_millis(12));
+        StepByStep::default().texels(kernel, sides, outside)
+    }
+}
+
+/// FILE-40, MEDIA-05, ZS-10: also where each picture takes so long that `show` goes on beside it. What it asks a file for is
+/// loaded, and the recording holds which pictures of a film were not there.
+#[test]
+fn a_long_picture_says_what_it_asks_the_files_for() {
+    let folder = Folder::new("long");
+    folder.write("a.mp4", "Video 2 2 25 100 late");
+    folder.write("b.wav", "Sound 1.5");
+    // Its ticks lie beside those of `main`, so someone notices how long these take.
+    let wall = "(defisland i :tick 240 :out [(o Int :init 0)] (send 1 -> o))\n\
+                (Venue F (Output wall :display 1))\n\
+                (output wall (generate (pixels 2 1) (fn [p] (rgb p.uv.x 0.0 0.0))))\n";
+    let has_gone_on = |told: &[Told]| told.iter().any(|of| matches!(of, Told::Lasted { .. }));
+    let text = format!("(Video x :file \"a.mp4\")\n{wall}[(texture x)]");
+    let late = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains(":late"));
+    // A version that takes longer to read may come while the picture before it still computes.
+    for lines_more in [0, 5, 10, 20, 40, 80, 160, 320] {
+        let more: String = (0..lines_more)
+            .map(|k| format!("(defop a{k} [(x Int)] -> Int (+ x {k}))\n"))
+            .collect();
+        let next = more + &text.replace("0.0 0.0", "0.0 1.0");
+        let told = folder.performed_by(Some(&mut Slow), &text, LONG, |told, lines, changes| {
+            if let Some(Told::Tick { .. }) = told.last() {
+                let is_new = |of: &Told| matches!(of, Told::Swapped { .. });
+                match told.iter().position(is_new) {
+                    None if values(told).len() == 10 => {
+                        changes.send(folder.version(&next)).unwrap();
+                    }
+                    Some(from) if values(&told[from..]).len() == 3 => {
+                        lines.send(Ok(END.to_string())).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        });
+        assert!(has_gone_on(&told) && told.iter().any(late), "{told:?}");
+        // The last picture of the first version is over when the next one comes, and all that it has said is told by then.
+        let mut of_each = told.split(|of| matches!(of, Told::Swapped { .. }));
+        is_as_recorded(&text, of_each.next().unwrap());
+        assert!(of_each.next().is_some(), "{told:?}");
+    }
+    let text = format!(
+        "(Control an :default 0.0)\n(Sound y :file \"b.wav\" :preload :on-use)\n{wall}\
+         (if (< (control an) 0.5) (seconds 9.0) (duration y))"
+    );
+    let told = folder.performed_by(Some(&mut Slow), &text, LONG, |told, lines, _| {
+        if let Some(Told::Tick { .. }) = told.last() {
+            match (values(told).len(), states(told, "y").len()) {
+                (5, _) => lines.send(Ok("an 1.0".to_string())).unwrap(),
+                (_, 2) => {
+                    let _ = lines.send(Ok(END.to_string()));
+                }
+                _ => {}
+            }
+        }
+    });
+    assert!(
+        has_gone_on(&told) && states(&told, "y").len() == 2,
+        "{told:?}"
+    );
 }
 
 /// MEDIA-05: such a line is read as each expression is, whatever stands between its words. While the program plays, no one
