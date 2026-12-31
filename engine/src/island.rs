@@ -635,6 +635,12 @@ impl Pulse {
         (self.begun < next).then(|| self.clock.begins(next - 1))
     }
 
+    /// Whether the island still computes the last tick, or the last block of them, that it knows of before this time.
+    pub(crate) fn computes_the_last_before(&self, end: i128) -> bool {
+        let last = self.clock.first_known(end).checked_sub(self.clock.block);
+        last.is_some_and(|last| self.begun <= last && self.clock.next_run(last) == last)
+    }
+
     /// The version of the program ends then, and behind that the first tick of the island is due at the second time, if there
     /// is one.
     pub(crate) fn ends(&mut self, end: i128, first: Option<i128>) {
@@ -949,6 +955,24 @@ mod tests {
                     ..of.tick
                 };
             }
+        }
+    }
+
+    /// LAG-02, LAG-08, LAG-12: the last tick before the end of a version is computed, however old it is, but where the next
+    /// version has one of its own by then. This is so also for an island that still computes one from before the standstill.
+    #[test]
+    fn the_last_tick_before_an_end_is_one_of_its_own() {
+        let clock = Clock::raster(60);
+        let stands = vec![(clock.due(1) + 1, clock.due(20))];
+        let clock = clock.standing(stands, SECOND / 20);
+        let end = clock.due(14);
+        for begun in 0..3 {
+            let mut pulse = Pulse::new(clock.clone(), begun);
+            assert!(!pulse.computes_the_last_before(end));
+            pulse.ends(end, None);
+            assert!(pulse.computes_the_last_before(end));
+            pulse.ends(end, Some(end));
+            assert!(!pulse.computes_the_last_before(end));
         }
     }
 

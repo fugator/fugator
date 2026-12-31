@@ -336,6 +336,12 @@ impl Computer {
         Rc::make_mut(&mut self.says).push(Host::Stands(who, from, to));
     }
 
+    /// Whether it has stood still, or one of its islands has, at this time or behind it.
+    pub(crate) fn has_stood_since(&self, time: i128) -> bool {
+        let mut says = self.says.iter();
+        says.any(|of| matches!(of, Host::Stands(_, _, to) if *to >= time))
+    }
+
     /// This tick of the island of this name has computed until then, as someone has measured who plays.
     pub(crate) fn has_computed(&mut self, name: &str, tick: Moment, ends: i128) {
         let busy = Rc::make_mut(&mut self.busy);

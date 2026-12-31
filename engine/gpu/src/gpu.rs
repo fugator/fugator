@@ -771,7 +771,7 @@ fn a_program_that_finds_no_memory_stops() {
 pub(crate) struct Then<D, F>(pub(crate) D, pub(crate) F);
 
 #[cfg(test)]
-impl<D: Device, F: FnMut(&mut D, Kept) -> Option<Kept>> Device for Then<D, F> {
+impl<D: Device, F: FnMut(&mut D, Kept) -> Option<Kept> + Send> Device for Then<D, F> {
     fn texels(
         &mut self,
         kernel: &kernel::Kernel,
@@ -826,14 +826,13 @@ const DIVIDES: &str = "(let [t (+ (prev t 0) 1)
 /// it is computed.
 #[test]
 fn work_that_finds_no_memory_gives_nothing() {
-    use std::cell::Cell;
-    use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     for gpu in Gpu::all() {
-        let kernels = Rc::new(Cell::new(0));
-        let asked = Rc::clone(&kernels);
+        let kernels = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::clone(&kernels);
         let forgets = move |gpu: &mut Gpu, kept: Kept| {
             // The second one reads what the first one gives.
-            if asked.replace(asked.get() + 1) % 2 == 1 {
+            if asked.fetch_add(1, Ordering::Relaxed) % 2 == 1 {
                 return Some(kept);
             }
             finds_no_memory(gpu);
@@ -844,7 +843,7 @@ fn work_that_finds_no_memory_gives_nothing() {
             None
         };
         let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), forgets));
-        assert_eq!((given, kernels.get()), (expected, 6));
+        assert_eq!((given, kernels.load(Ordering::Relaxed)), (expected, 6));
     }
 }
 
@@ -881,15 +880,14 @@ fn a_tick_stops_that_finds_no_memory() {
 /// work has gone to the device already.
 #[test]
 fn each_pass_speaks_for_itself() {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::Mutex;
 
     use fugator::kernel::Beyond;
     for gpu in Gpu::all() {
-        let said = Rc::new(RefCell::new(Vec::new()));
-        let hears = Rc::clone(&said);
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let hears = Arc::clone(&said);
         let listens = move |gpu: &mut Gpu, kept: Kept| {
-            let mut heard = hears.borrow_mut();
+            let mut heard = hears.lock().unwrap();
             if heard.len() % 2 == 1 {
                 gpu.card.hand_over();
             }
@@ -898,7 +896,7 @@ fn each_pass_speaks_for_itself() {
         };
         let [given, expected] = ticks(3, DIVIDES, &mut Then(gpu.unwrap(), listens));
         assert_eq!(given, expected);
-        let said = said.borrow();
+        let said = said.lock().unwrap();
         let (first, others) = said.split_at(2);
         assert_eq!(first, [Beyond::Some; 2]);
         assert_eq!(others, [Beyond::Nothing; 4]);
@@ -909,15 +907,14 @@ fn each_pass_speaks_for_itself() {
 /// hears what they say. Each step of this one takes two passes.
 #[test]
 fn many_passes_do_not_wait_together() {
-    use std::cell::Cell;
-    use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
                      (sum (fold r (range 2100) (fn [a i] (+ (* a 0.5) (float i))))))";
     for gpu in Gpu::all() {
-        let most = Rc::new(Cell::new(0));
-        let sees = Rc::clone(&most);
+        let most = Arc::new(AtomicUsize::new(0));
+        let sees = Arc::clone(&most);
         let looks = move |gpu: &mut Gpu, kept: Kept| {
-            sees.set(sees.get().max(gpu.card.unheard()));
+            sees.fetch_max(gpu.card.unheard(), Ordering::Relaxed);
             Some(kept)
         };
         let mut gpu = Then(gpu.unwrap(), looks);
@@ -926,6 +923,7 @@ fn many_passes_do_not_wait_together() {
         assert_eq!(given, expected);
         let handed_over = gpu.0.handed_over() - before;
         assert!((16..20).contains(&handed_over), "{handed_over} times");
-        assert!((4000..4100).contains(&most.get()), "{most:?} are unheard");
+        let most = most.load(Ordering::Relaxed);
+        assert!((4000..4100).contains(&most), "{most} are unheard");
     }
 }

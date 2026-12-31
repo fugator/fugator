@@ -288,6 +288,12 @@ impl Bind {
             Does::Else(_) => None,
         }
     }
+
+    /// Whether it turns `Panic` on and off.
+    pub(crate) fn is_for_panic(&self) -> bool {
+        self.action()
+            .is_some_and(|of| matches!(of.what, What::Panic))
+    }
 }
 
 /// What stands in a call with this head behind it.

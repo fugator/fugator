@@ -742,7 +742,9 @@ pub enum Refusal {
 ///
 /// NaN and infinity are numbers for it like others (NUM-22), and where it gives the bits of a NaN, they are those of
 /// `f32::NAN` (NUM-24).
-pub trait Device {
+///
+/// It goes with the ticks of `main`, which compute on another thread where they take long and a program plays.
+pub trait Device: Send {
     /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
         &mut self,
@@ -854,7 +856,8 @@ pub struct Blocks {
     /// time (ISLAND-04).
     pub beside: Duration,
     /// From how long a tick of an island on it goes on while the others compute what comes behind it, where a program plays:
-    /// then the show does not wait for it, and a recording says how long it took (LAG-29, LAG-34).
+    /// then the show does not wait for it, and a recording says how long it took (LAG-29, LAG-34). One of `main` does so from
+    /// four times as long: that is about a tick of `show`, and nobody is late for a picture that takes less.
     pub apart: Duration,
 }
 

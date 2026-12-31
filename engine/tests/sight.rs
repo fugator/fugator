@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use fugator::command::{Performance, Told, Watches, in_short, perform_and_look};
 use fugator::json::Json;
@@ -81,10 +82,15 @@ fn a_client_learns_what_takes_long() {
             let mut all = nodes(given).iter();
             all.position(|of| text(of, "text") == expression)
         };
-        place("(slow n 4000)")
-            .is_some_and(|long| long <= 2 && place("(slow n 3)").is_none_or(|short| long < short))
+        // What it costs can be known before the first look at what it gives.
+        let is_seen = |k: usize| !text(&nodes(given)[k], "gives").is_empty();
+        place("(slow n 4000)").is_some_and(|long| {
+            long <= 2 && is_seen(long) && place("(slow n 3)").is_none_or(|short| long < short)
+        })
     };
-    let given = all_given.take(8).find(is_first).expect("it takes long");
+    let all_given = all_given.inspect(|_| std::thread::sleep(Duration::from_millis(20)));
+    let given = all_given.take(3000).find(is_first);
+    let given = given.expect("it takes long");
     let tick = given.get("tick").expect("a tick");
     assert!((number(tick, "may_take_ms") - 1000.0 / 60.0).abs() < 0.01);
     assert!(number(tick, "cpu_ms") > 0.0);

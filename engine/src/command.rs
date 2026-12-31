@@ -1178,6 +1178,12 @@ impl Host for Stage<'_, '_, '_, '_> {
         }
     }
 
+    fn has_time(&mut self, k: u64) -> Option<Duration> {
+        let begins = self.begun? + begins_at(k);
+        let left = begins.saturating_duration_since(Instant::now());
+        (left > Duration::ZERO).then_some(left)
+    }
+
     fn shows(&mut self, output: &str) -> Option<String> {
         self.project.refresh()?.says(output)
     }

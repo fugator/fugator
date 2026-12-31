@@ -266,10 +266,13 @@ fn is_as_recorded(text: &str, told: &[Told]) {
 fn is_as_with(text: &str, told: &[Told], says: impl Fn(usize, &str) -> String) {
     let mut recording = text.to_string();
     let heard = told.iter().filter_map(|of| match of {
-        Told::Heard { at, line, .. } => Some((*at, line)),
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
         _ => None,
     });
-    for (k, (at, line)) in heard.enumerate() {
+    let mut heard: Vec<_> = heard.collect();
+    // How long a tick has computed is told when it has ended (LAG-34).
+    heard.sort_by_key(|of| of.0);
+    for (k, (at, line)) in heard.into_iter().enumerate() {
         recording += "\n";
         recording += &script_line(at, &says(k, line)).unwrap();
     }

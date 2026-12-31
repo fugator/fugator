@@ -804,8 +804,8 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
             });
             return Some(self.with_what_lies_here(loaded.unwrap_or_default(), false));
         }
-        let is_now = self.takes_its_place(self.now);
-        // Once the others go on it is waited for.
+        // This is asked before anything comes in for the next tick, and once the others go on with that it is waited for.
+        let is_now = self.takes_its_place(self.now + 1);
         if !self.is_read
             && let Some(here) = self.stage.loaded(is_now)
         {

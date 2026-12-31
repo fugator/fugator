@@ -661,9 +661,10 @@ impl Post {
     }
 
     /// What there is to read for the next tick of this island, which goes on while others compute what comes behind it: of
-    /// each output the last message that a tick of it before has read, and those behind that. A picture it does not show
-    /// (box `island-rasters`), and it hears no microphone, as it does not compute in the clock of samples.
-    pub(crate) fn for_a_tick(&self, island: &Reads) -> Post {
+    /// each output the last message that a tick of it before has read, and those behind that. It hears no microphone, as it
+    /// does not compute in the clock of samples. What there is to show pictures goes with `main`, which alone does so (box
+    /// `island-rasters`), until [`Post::takes_back`].
+    pub(crate) fn for_a_tick(&mut self, owner: Owner, island: &Reads) -> Post {
         let to_read = |letters: &VecDeque<Letter>, is_mixed: bool| {
             let has_read = |letter: &Letter| island.has_behind(letter.times(), self.latest);
             let read = match is_mixed {
@@ -675,23 +676,43 @@ impl Post {
         let letters = self.letters.iter().enumerate();
         let letters = letters.map(|(k, of)| to_read(of, self.mixed.contains(&k)));
         let weights = self.weights.iter();
+        let weights = weights.map(|(&k, of)| (k, to_read(of, false))).collect();
+        let shows = (owner == Owner::Main).then(|| {
+            let pictures = std::mem::take(self.pictures.get_mut().unwrap());
+            let texels = std::mem::take(self.texels.get_mut().unwrap());
+            (
+                pictures,
+                texels,
+                self.stands.get_mut().unwrap().go_with_a_tick(),
+            )
+        });
+        let (pictures, texels, stands) = shows.unwrap_or_default();
         Post {
             letters: letters.collect(),
-            weights: weights.map(|(&k, of)| (k, to_read(of, false))).collect(),
+            weights,
             mixed: self.mixed.clone(),
             opened: self.opened.clone(),
             store: self.store.clone(),
             clock: self.clock.clone(),
             went: self.went.clone(),
             latest: self.latest,
+            pictures: Mutex::new(pictures),
+            texels: Mutex::new(texels),
+            stands: Mutex::new(stands),
             ..Post::default()
         }
     }
 
-    /// The sources that this tick has asked for something while nothing stood in them.
-    pub(crate) fn takes_back(&mut self, of: Post) {
+    /// That tick of this island is over: the sources that it has asked for something while nothing stood in them, and what
+    /// has gone with `main`.
+    pub(crate) fn takes_back(&mut self, owner: Owner, of: Post) {
         let asked = of.asked.into_inner().unwrap();
         self.asked.get_mut().unwrap().extend(asked);
+        if owner == Owner::Main {
+            (self.pictures, self.texels) = (of.pictures, of.texels);
+            let stands = of.stands.into_inner().unwrap();
+            self.stands.get_mut().unwrap().come_back(stands);
+        }
     }
 
     /// A tick of an island begins: it counts what it sends (ISLAND-08).
