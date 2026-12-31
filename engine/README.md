@@ -494,7 +494,9 @@ stay with the others however long they take:
   would take that one;
 - a tick with which others would go on after a standstill while this island has more to catch up with (box `lag-order`).
 
-A swap and the end of the program wait until all of them have ended.
+A swap and the end of the program wait until all of them have ended. At the end an island that was busy until then still has
+its ticks that are due before it, as a rehearsal has them, but nobody waits for one that has much to catch up with: after a
+tenth of a second none begins any more (`waits_at_the_end` of `Host`), and only a rehearsal has the rest.
 
 **Pictures that take long.** `main` goes on beside the others, too, and the device with it: however long a picture takes, the
 sound goes on (LAG-10). That begins once a tick of `main` has taken eight milliseconds, about a tick of `show`: nobody is late

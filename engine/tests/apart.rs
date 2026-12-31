@@ -42,6 +42,9 @@ struct Evening {
     /// So many ticks of `show`, and more until so many ticks have gone on beside others ([`MORE`]).
     until: u64,
     until_took: usize,
+    /// So many ticks of `main` it wants, and for how long it waits at the end for what is due before that.
+    wants: usize,
+    lasts: Duration,
     /// The versions to come, each with the tick of `show` behind which it does, and whether someone has said yes to it.
     versions: Vec<(u64, String, bool)>,
     coming: Option<(String, bool)>,
@@ -89,8 +92,9 @@ struct Evening {
     watches: bool,
     looked: usize,
     known: BTreeSet<usize>,
-    /// When each message left that has gone to a device, and what it is.
+    /// When each message left that has gone to a device, and what it is, and how many had when the end came.
     left: Vec<(Duration, Value)>,
+    left_before: usize,
     /// Someone presses Panic for this tick of `show` for sure.
     panics_at: Option<u64>,
     /// How often someone has, whether the pictures are black, and how often that has changed while the device computed one.
@@ -105,6 +109,8 @@ impl Evening {
             seed,
             until,
             until_took: 0,
+            wants: usize::MAX,
+            lasts: Duration::MAX,
             versions: Vec::new(),
             coming: None,
             tells_time: false,
@@ -136,6 +142,7 @@ impl Evening {
             looked: 0,
             known: BTreeSet::new(),
             left: Vec::new(),
+            left_before: 0,
             panics_at: None,
             panics: 0,
             is_put_out: false,
@@ -231,6 +238,10 @@ impl Host for Evening {
         self.late
     }
 
+    fn waits_at_the_end(&self) -> Duration {
+        self.lasts
+    }
+
     fn has_time(&mut self, _: u64) -> Option<Duration> {
         self.at_once = 0;
         let has_time = self.waits && next(&mut self.seed, 3) > 0;
@@ -282,6 +293,7 @@ impl Host for Evening {
             .then(|| Incoming::Clock("wall-clock 2026-12-24T18:29:59+01:00".to_string()));
         let come = time.into_iter().chain(come.map(Incoming::Line));
         let goes_on = k < self.until || self.took < self.until_took && k < MORE * self.until;
+        self.left_before = self.left.len();
         goes_on.then(|| come.collect())
     }
 
@@ -357,6 +369,9 @@ impl Host for Evening {
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        if self.ticks.len() == self.wants {
+            return ControlFlow::Break(());
+        }
         // Whoever shows it has heard of Panic before that, unless that is off again since the tick has ended.
         let is_off = self.panics.is_multiple_of(2);
         assert!(
@@ -798,44 +813,91 @@ fn also_where_an_island_stops_the_engine() {
     assert!(took > 100, "{took}");
 }
 
-/// ZS-10, LAG-29: an evening that ends while an island is busy has what this has yet to begin before the end, too. Here that
-/// stops the engine, in the evening as in the rehearsal of its recording.
+/// ZS-10, LAG-29: an evening that ends while an island is busy has what this has yet to begin before the end, too, and
+/// nothing behind that. Here such a tick stops the engine, in the evening as in the rehearsal of its recording.
 #[test]
 fn an_evening_ends_with_all_that_is_due_before() {
-    let (mut took, mut seed) = (0, 0);
-    while seed < 40 || took < 10 {
-        assert!(seed < 40 * MORE, "{took}");
-        // `main` has a tick in two of `show`, and the island one in each.
-        let ends = 2 + 2 * (seed % 4);
-        // With the last tick of the island before the end, and with the one behind that.
-        for stops_at in [ends, ends + 1] {
-            let text = format!(
-                "(Control regler :default 0)\n\
-                 (defisland a :tick 120 :out [(n Float :init 0.0)]\n  \
-                 (let [t (+ (prev t 0) 1) s (fold 0.0 (range 400) (fn [a k] (+ (* a 0.5) (sin (float k)))))]\n    \
-                 (send (+ s (float (count (range (if (< t {stops_at}) t 2000000000))))) -> n)))\n(port a n)"
-            );
-            let mut evening = Evening::of(&text, seed, ends);
+    // With a tick of `main` for two of `show`, or with two for one: then the end can be in the middle of one of `show`.
+    let shows = "(Venue F (Output wall :display 1 :rate 240))\n\
+                 (output wall (generate (pixels 2 1) (fn [p] (rgb p.uv.x 0.0 0.0))))\n";
+    for is_quick in [false, true] {
+        let (mut took, mut seed) = (0, 0);
+        while seed < 40 || took < 10 {
+            assert!(seed < 40 * MORE, "{took}");
+            let ends = 2 + 2 * (seed % 4);
+            let wants = match is_quick {
+                true => 2 * ends as usize - 1,
+                false => ends as usize / 2,
+            };
+            // With the last tick of the island before the end, and with the one behind that.
+            for stops_at in [ends, ends + 1] {
+                let text = format!(
+                    "(Control regler :default 0)\n{}\
+                     (defisland a :tick 120 :out [(n Float :init 0.0)]\n  \
+                     (let [t (+ (prev t 0) 1) s (fold 0.0 (range 400) (fn [a k] (+ (* a 0.5) (sin (float k)))))]\n    \
+                     (send (+ s (float (count (range (if (< t {stops_at}) t 2000000000))))) -> n)))\n(port a n)",
+                    if is_quick { shows } else { "" }
+                );
+                let mut evening = Evening {
+                    wants,
+                    in_one: 2,
+                    ..Evening::of(&text, seed, if is_quick { 2 * ends } else { ends })
+                };
+                let blocks = Blocks {
+                    threads: 3,
+                    apart: Duration::from_micros(20),
+                    ..Blocks::NONE
+                };
+                let played = play_in_blocks(&Program::new(&text), blocks, &mut evening);
+                evening.writes();
+                // Where a tick of `main` has taken long the next one is due behind the end, and a rehearsal goes on until then.
+                if evening.of_main > 0 {
+                    continue;
+                }
+                let record = &evening.record;
+                let rehearsed = run(&Program::new(record), &Recording::of_block(record, wants));
+                let [played, rehearsed] =
+                    [played, rehearsed].map(|of| matches!(of, Outcome::Stop { .. }));
+                assert_eq!(played, rehearsed, "{wants}\n{record}");
+                took += evening.took;
+            }
+            seed += 1;
+        }
+    }
+}
+
+/// Who ends a show does not wait for an island that has much to catch up with ([`Host::waits_at_the_end`]).
+#[test]
+fn the_end_waits_for_an_island_only_so_long() {
+    let work = "(fold 0.0 (range 400) (fn [a k] (+ (* a 0.5) (sin (float k)))))";
+    let text = format!(
+        "(Control regler :default 0)\n(OscOut q :address \"127.0.0.1\" :port 9000)\n\
+         (defisland a :tick 120 :max-catchup 1.0 :out [(o (Events OscMessage) :to q)]\n  \
+         (let [t (+ (prev t 0) 1)] (send (osc \"/a\" t {work}) -> o)))\n1"
+    );
+    // How many messages leave at the end: one of the tick that computes then, and those of the ticks behind it.
+    let mut seed = 0;
+    loop {
+        let [all, none] = [Duration::MAX, Duration::ZERO].map(|lasts| {
+            let mut evening = Evening {
+                lasts,
+                ..Evening::of(&text, seed, 60)
+            };
             let blocks = Blocks {
                 threads: 3,
-                apart: Duration::from_micros(20),
+                apart: Duration::ZERO,
                 ..Blocks::NONE
             };
             let played = play_in_blocks(&Program::new(&text), blocks, &mut evening);
-            evening.writes();
-            // Where a tick of `main` has taken long the next one is due behind the end, and a rehearsal goes on until then.
-            if evening.of_main > 0 {
-                continue;
-            }
-            let record = &evening.record;
-            let recording = Recording::of_block(record, ends as usize / 2);
-            let rehearsed = run(&Program::new(record), &recording);
-            let [played, rehearsed] =
-                [played, rehearsed].map(|of| matches!(of, Outcome::Stop { .. }));
-            assert_eq!(played, rehearsed, "{record}");
-            took += evening.took;
+            assert!(matches!(played, Outcome::Values { .. }), "{played:?}");
+            evening.left.len() - evening.left_before
+        });
+        assert!(none <= 2, "{none}");
+        if all > 2 {
+            break;
         }
         seed += 1;
+        assert!(seed < 40 * MORE, "{all}");
     }
 }
 

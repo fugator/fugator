@@ -698,7 +698,7 @@ fn performed_with(
         .for_each(|line| says.send(Ok(line.to_string())).unwrap());
     let (send, changes) = channel();
     // While a version is read, the ticks do not count: how many come, that depends on the computer.
-    let (mut is_read, mut counts) = (!first.is_empty(), 0);
+    let (mut is_read, mut counts, mut behind) = (!first.is_empty(), 0, 0);
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
@@ -716,8 +716,9 @@ fn performed_with(
             Told::Tick { number, .. } => {
                 ticks += 1;
                 assert_eq!(number, ticks);
-                // One more can be on its way before the end is heard.
-                if !is_read && counts < 20 {
+                if counts == 20 {
+                    behind += 1;
+                } else if !is_read {
                     counts += 1;
                     if counts == 20 {
                         // Where nobody hears it any more, the last one has been.
@@ -745,6 +746,8 @@ fn performed_with(
     let show = project(text);
     perform(&show, &performance, None, in_short, None, &mut hear).unwrap();
     assert_eq!(counts, 20);
+    // One more can be on its way before the end is heard.
+    assert!(behind <= 1, "{behind}");
     told
 }
 
