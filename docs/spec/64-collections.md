@@ -1322,7 +1322,7 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.heard = computing(facts)
+        self.heard, self.loose = computing(facts), {use.path for use in loose_uses(facts)}
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False
@@ -1424,6 +1424,8 @@ class Following:
     def name(self, node, names):
         """What a name is, or a field path that begins with it: what stands in a field or a payload is stored there."""
         b = self.meant[node.path]
+        if node.path in self.loose:                      # which definition it means shows only the repair (TYPE-33)
+            return UNHEARD
         if not is_name(node):
             return PLAIN
         if b.index is None and b.place in self.defops:
