@@ -94,7 +94,8 @@ impl Cells {
         let Some(instance) = instance else {
             return keys.is_empty();
         };
-        let there = self.elements.get(&instance).into_iter().flatten().flatten();
+        let there = self.elements.get(&instance).into_iter();
+        let there = there.flat_map(|of| of.iter()).flatten();
         there.filter(|of| of.around == around).count() == keys.len()
             && !self.came.contains_key(&instance)
             && keys
@@ -109,7 +110,7 @@ fn items_of(held: &Held) -> Result<Option<Arc<Items>>, &'static str> {
     match &held.what {
         What::Items(items) => Ok(Some(Arc::clone(items))),
         What::Unknown => Ok(None),
-        What::Same(data) => match &**data {
+        What::Same(data) => match &**data.read() {
             Data::Events(of) if of.iter().all(|of| of.values.is_empty()) => {
                 let elements = Vec::new();
                 Ok(Some(Arc::new(Items { elements })))
@@ -278,7 +279,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether the cells know the elements of this `for-each`.
     fn has_state_in_elements(&self, (body, node): At) -> bool {
         self.bodies[body].state.is_some()
-            && (self.walk.scoped.state_of_elements[node] || self.walk.cells.keeps)
+            && (self.walk.scoped.state_of_elements[node] || self.walk.now().cells.keeps)
     }
 
     /// Whether nothing in this expression can fail or lack something, as far as that is easy to see.
@@ -313,8 +314,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let step = self.number(held)?;
                 Ok((ElementKey::Int(self.int_now(step)?), Some(step)))
             }
-            What::Same(data) if matches!(**data, Data::String(_) | Data::Id(_)) => {
-                Ok((keys_of(data).remove(0), None))
+            What::Same(data) if matches!(**data.read(), Data::String(_) | Data::Id(_)) => {
+                Ok((keys_of(data.read()).remove(0), None))
             }
             _ => Err(NO_KERNEL),
         }
@@ -351,7 +352,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             also.extend(self.as_now(&steps)?);
             let state = around.expect("its elements have state");
-            let cells = &self.walk.cells;
+            let cells = &self.walk.now().cells;
             inner = state.instance.and_then(|of| cells.called_at((of, node)));
             let are_there = state.is_there && cells.has_these(inner, state.lane, &all);
             if !are_there {
@@ -392,7 +393,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let lane = match (&lies, inner) {
                     (Lies::Element(key, rank), Some(inner)) => {
                         let key = (key.clone(), *rank);
-                        self.walk.cells.lane_of(inner, around.lane, &key)
+                        self.walk.now().cells.lane_of(inner, around.lane, &key)
                     }
                     _ => None,
                 };

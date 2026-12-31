@@ -841,7 +841,7 @@ impl<'v> Swap<'v, '_> {
         {
             return Ok(true);
         }
-        let same = self.same_type(nodes, pair.varied);
+        let same = self.same_type(nodes, pair.calls);
         if let (Err(SHAPES), true) = (same, side != Side::Here) {
             let sides = self.versions.each_ref().map(|of| of.side);
             if super::are_called_alike(sides, nodes) || super::is_one_open(sides, nodes) {
@@ -854,7 +854,7 @@ impl<'v> Swap<'v, '_> {
         }
         same?;
         if is_unnamed {
-            let same = self.same_type_of_the_rest(nodes, pair.varied);
+            let same = self.same_type_of_the_rest(nodes, pair.calls);
             // The model asks only for the type that the form gives.
             same.map_err(|reason| match side {
                 Side::Here => reason,

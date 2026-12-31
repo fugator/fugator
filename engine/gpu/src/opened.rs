@@ -113,6 +113,18 @@ impl Device for Told {
         self.gpu.takes_channels()
     }
 
+    fn draws(&self) -> bool {
+        self.gpu.draws()
+    }
+
+    fn begins_a_tick(&mut self, can_begin_again: bool) {
+        self.gpu.begins_a_tick(can_begin_again);
+    }
+
+    fn was_wrong(&mut self) -> bool {
+        self.gpu.was_wrong()
+    }
+
     fn end_a_tick(&mut self) -> Result<(), String> {
         let ended = self.gpu.end_a_tick();
         ended.inspect_err(|why| self.teller.lost(why))
@@ -164,6 +176,10 @@ impl There for ToldThere {
         self.there.beyond()
     }
 
+    fn are_known_as_finite(&self) -> bool {
+        self.there.are_known_as_finite()
+    }
+
     fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         let settled = self.there.settled(parts)?;
         let settled = settled.inspect_err(|why| self.teller.lost(why));
@@ -207,7 +223,8 @@ fn it_tells_why_a_gpu_is_gone() {
             assert!(!lines.is_empty() && lines.iter().all(is_told), "{lines:?}");
         }
     };
-    let texels = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    // With a loop, so that it does not wait for whoever reads it ([`crate::light`]).
+    let texels = "(generate (rel 1.0) (fn [p] (fold p.uv.x (range 2) (fn [s i] (* 0.5 s)))))";
     ends(texels, finds_no_memory);
     let nobody_reads = format!("(let [r {texels}] (size-of r))");
     ends(&nobody_reads, Gpu::destroy);

@@ -14,7 +14,6 @@ use crate::carried;
 use crate::earlier::{Mail, Times};
 use crate::island::Moment;
 use crate::module::Modules;
-use crate::part::FAULT;
 use crate::port::{Load, Turn, read_by_all};
 use crate::read::Tree;
 use crate::scope::{Declared, Spelling};
@@ -85,8 +84,6 @@ struct Save {
 #[derive(Clone, Debug, Default)]
 struct Saves {
     all: Vec<Save>,
-    /// More than one island has saved: before a swap another one than after it.
-    mixed: bool,
     /// Whether something was saved since [`Store::news`] told it last.
     is_new: bool,
 }
@@ -94,27 +91,16 @@ struct Saves {
 impl Saves {
     /// The last of those that a tick of this island sees where `is_there` says which of another one: of its own the last
     /// one computed, of another island the last one sent, which is another one only where a swap has shortened a block
-    /// that was computed (STORE-03). The model takes the last in the order of ISLAND-06, which goes by the names of the
-    /// islands first; where that is another one, it says something else than STORE-03.
-    fn last(
-        &self,
-        reader: &str,
-        is_there: impl Fn(&Save) -> bool,
-    ) -> Result<Option<&Held>, &'static str> {
+    /// that was computed (STORE-03). Since a swap another island can save than before it (STORE-06).
+    fn last(&self, reader: &str, is_there: impl Fn(&Save) -> bool) -> Option<&Held> {
         let is_seen = |save: &&Save| save.sender == reader || is_there(save);
-        let Some(last) = self.all.iter().rfind(is_seen) else {
-            return Ok(None);
-        };
+        let last = self.all.iter().rfind(is_seen)?;
         if last.sender == reader {
-            return Ok(Some(&last.held));
+            return Some(&last.held);
         }
-        let seen = || self.all.iter().filter(is_seen);
-        if self.mixed && seen().any(|save| save.sender > last.sender) {
-            return Err(FAULT);
-        }
-        let of_its = seen().filter(|save| save.sender == last.sender);
-        let last = of_its.max_by_key(|save| save.sent);
-        Ok(last.map(|save| &save.held))
+        let seen = self.all.iter().filter(is_seen);
+        let of_its = seen.filter(|save| save.sender == last.sender);
+        of_its.max_by_key(|save| save.sent).map(|save| &save.held)
     }
 }
 
@@ -142,7 +128,6 @@ impl Store {
         let size = carried::load(value);
         self.held.take(size)?;
         let saves = self.saves.entry(into.name.clone()).or_default();
-        saves.mixed |= saves.all.last().is_some_and(|last| last.sender != sender);
         saves.all.push(Save {
             sender: sender.to_string(),
             sent,
@@ -171,10 +156,8 @@ impl Store {
             tick.is_ok_and(|tick| tick <= turn.k.into())
         };
         for name in [&stored.name].into_iter().chain(&stored.was) {
-            let saved = match self.saves.get(name) {
-                Some(saves) => saves.last(turn.name, is_there)?,
-                None => None,
-            };
+            let saves = self.saves.get(name);
+            let saved = saves.and_then(|saves| saves.last(turn.name, is_there));
             if let Some(held) = saved.or_else(|| self.kept.get(name)) {
                 // What a value is then whose type, or the definition of it, says something else, no rule
                 // says.

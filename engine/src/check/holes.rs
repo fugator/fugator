@@ -355,22 +355,6 @@ impl Checker<'_, '_> {
         text.parse::<i32>().is_err()
     }
 
-    /// The numbers that are open now, each with the variable that it stands for.
-    pub(super) fn open_literals(&self) -> Vec<(usize, Type, u32)> {
-        let open = |&(id, of): &(usize, Type)| Some((id, of, self.types.root(of)?));
-        self.literals.iter().filter_map(open).collect()
-    }
-
-    /// Whether one of these, which were open before, is a `Float` by now because a check that waited says so, and not because
-    /// it was the same as one that is too large for an `Int` (TYPE-39). The model asks no such check after it has looked at
-    /// what a `prev` beside a hole writes into its cell, and leaves an `Int` of the number (#1097).
-    pub(super) fn a_check_made_a_float(&self, open: &[(usize, Type, u32)]) -> bool {
-        let large = open.iter().filter(|&&(id, ..)| self.is_too_large(id));
-        let large: HashSet<u32> = large.map(|&(.., root)| root).collect();
-        let mut others = open.iter().filter(|&(.., root)| !large.contains(root));
-        others.any(|&(_, of, _)| self.types.now(of) == FLOAT)
-    }
-
     /// Of a value out of a GPU body a hole can leave open on which side it lies, though the type of its texel is known. What
     /// is wrong on both sides is wrong whatever stands in the hole (FIND-18), also where each side finds it at another
     /// place: the findings of the one with fewer. And a type that is the same on both, such as that of a number beside the
@@ -462,8 +446,6 @@ impl Checker<'_, '_> {
         self.run_waiting();
         let later = self.go_back(trial);
         let counts = self.counts_of_parameters();
-        // Those that the model leaves out, though the rule says them: beside a call with a hole at its head.
-        let mut left_out = Vec::new();
         for (v, hole) in open {
             let mut found: Vec<(FoundIn, Tries)> = Vec::new();
             let shapes = match self.choices.get(&hole) {
@@ -517,17 +499,9 @@ impl Checker<'_, '_> {
             if of_the_rule != fewest(Tries::Rule) {
                 self.unstated.get_or_insert(FAULT);
             }
-            let found = of_the_rule.cloned().unwrap_or_default();
-            if self.tree.leaf(hole).is_none() && !self.choices.contains_key(&hole) {
-                left_out.extend(found.into_keys());
-                continue;
-            }
-            for (at, form) in found {
+            for (at, form) in of_the_rule.cloned().unwrap_or_default() {
                 self.find_in(at, form);
             }
-        }
-        if !left_out.iter().all(|at| self.found.contains(at)) {
-            self.unstated.get_or_insert(FAULT);
         }
     }
 

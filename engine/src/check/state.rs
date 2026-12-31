@@ -94,9 +94,6 @@ impl Checker<'_, '_> {
                 self.meet(binding);
             }
         }
-        if let Some(listed) = &mut self.listed {
-            listed.alone.push(place);
-        }
         self.run_waiting_in(Some(place));
     }
 
@@ -151,6 +148,12 @@ impl Checker<'_, '_> {
         literals.retain(|&(_, of)| self.types.root(of).is_none_or(|v| !free.contains(&v)));
         let numbers: Vec<Type> = literals.iter().map(|&(_, of)| of).collect();
         self.are_ints(&numbers, Some(place));
+        // What a use that was wrong might have fixed (TYPE-20).
+        let mut spoiled = self.open_in(&self.spoiled.clone());
+        spoiled.retain(|v| !free.contains(v));
+        let spoiled: Vec<Type> = spoiled.into_iter().map(Type::Var).collect();
+        self.give_up(&spoiled);
+        self.run_waiting_in(Some(place));
         if self.types.has_open(of) && !self.types.has_function(of) {
             let left = self.types.left_open();
             for v in self.types.open(of) {

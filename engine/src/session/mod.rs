@@ -150,6 +150,8 @@ struct Running {
     /// The number of its next tick since the first one that it has computed in this run, over every swap (RAND-03). Those
     /// that are left out count, too.
     ticks: u64,
+    /// How many ticks it may still begin: `main` only as many as the host wants ([`Host::wants`](crate::play::Host::wants)).
+    rests: u64,
     /// It has gone on over a restart (STORE-23).
     resumed: bool,
     /// It lags, and its next tick says which expression takes longest (LAG-31).
@@ -474,6 +476,7 @@ impl Session {
             pulse: from_now(clock),
             last: None,
             ticks: 0,
+            rests: u64::MAX,
             resumed: false,
             lags: false,
             takes: Duration::ZERO,
@@ -508,6 +511,7 @@ impl Session {
                 pulse: from_now(clock),
                 last: None,
                 ticks: 0,
+                rests: u64::MAX,
                 resumed: false,
                 lags: false,
                 takes: Duration::ZERO,
@@ -603,6 +607,19 @@ impl Session {
         islands.all(|of| of.pulse.has_begun_none_from(time)) && self.show.has_begun_none_from(time)
     }
 
+    /// `main` begins only so many ticks from now on, where that is known.
+    fn is_to_have(&mut self, ticks: Option<usize>) {
+        let mut islands = self.running.iter_mut();
+        let main = islands.find(|island| island.owner == Owner::Main);
+        main.expect("main runs").rests = ticks.map_or(u64::MAX, |ticks| ticks as u64);
+    }
+
+    /// When the tick of `main` would begin that nobody wants any more, once those before it have been computed.
+    fn ends_before(&self) -> Option<Moment> {
+        let main = self.main();
+        (main.rests == 0).then(|| main.moment())
+    }
+
     /// When the next tick begins of those that are due before the end, if there is one.
     fn next_before(&self, end: Option<i128>) -> Option<Moment> {
         let islands = self.running.iter().map(Running::moment);
@@ -610,6 +627,7 @@ impl Session {
         moments
             .filter(|of| end.is_none_or(|end| of.due < end))
             .min()
+            .filter(|of| self.ends_before().is_none_or(|last| *of < last))
     }
 
     /// No island computes any more what was due before this time.
@@ -932,6 +950,7 @@ impl Running {
         post.book.begins(self.owner);
         let since = self.ticks;
         self.ticks += 1;
+        self.rests = self.rests.saturating_sub(1);
         Begun {
             k,
             begins,

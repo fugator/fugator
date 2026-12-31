@@ -642,9 +642,10 @@ pub(crate) enum Generic {
 pub(crate) const SOME: usize = 0;
 pub(crate) const NONE: usize = 1;
 
-/// The number of the case `Ok` of a `Result`, and that of `Err`.
-pub(crate) const OK: usize = 0;
-pub(crate) const ERR: usize = 1;
+/// The number of the case `Ok` of a `Result`, and that of `Err`. They are those of an `Option`: who asks whether something is
+/// held, and what, need not ask which of the two it is.
+pub(crate) const OK: usize = SOME;
+pub(crate) const ERR: usize = NONE;
 
 /// An enum that is built in, of which only the cases are the same for every type in it (LIB-44, FAIL-27).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -784,21 +785,6 @@ impl Generic {
         }
     }
 
-    /// Whether it gives an `Option`: a case that it builds, or an element that may not be there.
-    pub(crate) fn gives_an_option(self) -> bool {
-        matches!(
-            self,
-            Generic::Some
-                | Generic::None
-                | Generic::First
-                | Generic::Last
-                | Generic::Find
-                | Generic::FindLast
-                | Generic::Get
-                | Generic::At(_)
-        )
-    }
-
     /// Whether it is one over pairs or maps (`85-data`).
     pub(crate) fn is_of_pairs(self) -> bool {
         matches!(
@@ -910,18 +896,19 @@ pub(crate) fn names_of_a_weekday() -> Names {
     }
 }
 
-/// The cases of `NoteEvent`, in the order of their numbers (DEVICE-38).
-const NOTES: [&str; 2] = ["NoteOn", "NoteOff"];
-
-/// The number of the case of `NoteEvent` that has this name.
-pub(crate) fn case_of_a_note(name: &str) -> Option<usize> {
-    NOTES.iter().position(|case| *case == name)
+/// The enum of the module `input` that has a case of this name, and the number of the case.
+pub(crate) fn case_of_an_input(name: &str) -> Option<(Input, usize)> {
+    let mut enums = Input::ALL.into_iter().filter(|of| of.is_an_enum());
+    enums.find_map(|of| {
+        let case = of.parts().iter().position(|case| *case == name)?;
+        Some((of, case))
+    })
 }
 
 /// A type of the module `input` of the library, for what a device tells of or takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Input {
-    /// A key of a piano that goes down or up (DEVICE-38).
+    /// A key of a piano that goes down or up, a case for each (DEVICE-38).
     NoteEvent,
     /// A knob at another place (DEVICE-39).
     ControlChange,
@@ -929,15 +916,27 @@ pub(crate) enum Input {
     TouchPoint,
     /// A person that a tracker sees (TRACK-02).
     Body,
+    /// Where a clock from outside is, and how fast it goes on from there (TC-03).
+    ClockReading,
+    /// Where a pen is and how it stands there (SRC-04).
+    PenSample,
+    /// A piece of what a pen draws (SRC-04).
+    PenStroke,
+    /// What a pen delivers (SRC-04).
+    PenEvent,
 }
 
 impl Input {
     /// All of them, in the order of their numbers.
-    pub(crate) const ALL: [Input; 4] = [
+    pub(crate) const ALL: [Input; 8] = [
         Input::NoteEvent,
         Input::ControlChange,
         Input::TouchPoint,
         Input::Body,
+        Input::ClockReading,
+        Input::PenSample,
+        Input::PenStroke,
+        Input::PenEvent,
     ];
 
     /// The one of this name.
@@ -947,7 +946,11 @@ impl Input {
 
     /// The record of this name.
     pub(crate) fn record(name: &str) -> Option<Input> {
-        Self::named(name).filter(|&of| of != Input::NoteEvent)
+        Self::named(name).filter(|of| !of.is_an_enum())
+    }
+
+    fn is_an_enum(self) -> bool {
+        matches!(self, Input::NoteEvent | Input::PenEvent)
     }
 
     fn name(self) -> &'static str {
@@ -956,18 +959,30 @@ impl Input {
             Input::ControlChange => "ControlChange",
             Input::TouchPoint => "TouchPoint",
             Input::Body => "Body",
+            Input::ClockReading => "ClockReading",
+            Input::PenSample => "PenSample",
+            Input::PenStroke => "PenStroke",
+            Input::PenEvent => "PenEvent",
         }
     }
 
     /// The names that its values are held with.
     pub(crate) fn names(self) -> Names {
-        let parts: &[&str] = match self {
-            Input::NoteEvent => &NOTES,
+        names_of(self.name(), self.parts())
+    }
+
+    /// Its fields or its cases, in the order of their numbers.
+    fn parts(self) -> &'static [&'static str] {
+        match self {
+            Input::NoteEvent => &["NoteOn", "NoteOff"],
             Input::ControlChange => &["number", "value"],
             Input::TouchPoint => &["id", "pos"],
             Input::Body => &["id", "pos", "head", "hand-left", "hand-right"],
-        };
-        names_of(self.name(), parts)
+            Input::ClockReading => &["at", "speed"],
+            Input::PenSample => &["pos", "pressure", "tilt"],
+            Input::PenStroke => &["id", "curve", "width"],
+            Input::PenEvent => &["Committed"],
+        }
     }
 }
 

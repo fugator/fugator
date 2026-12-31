@@ -20,7 +20,7 @@ use plan::{Plan, Register};
 use queue::{Queue, Turn, Unsure};
 use registers::Registers;
 
-pub(super) use plan::{ALWAYS, Guard, guards};
+pub(super) use plan::{ALWAYS, Guard, guards, kinds};
 
 mod plan;
 mod queue;
@@ -48,6 +48,9 @@ pub(super) const MOST_STEPS: u64 = 1 << 34;
 
 /// How many of these steps it is to go past one that computes nothing for a block.
 const PASSING: u64 = 16;
+
+/// How many of these steps a round of a loop is at least: it goes past its beginning and its end.
+const A_ROUND: u64 = 2 * PASSING;
 
 /// How many of these steps one is worth that [`Kernel::trace`] makes.
 const TRACED: u64 = 16;
@@ -479,6 +482,15 @@ impl<'o> Shared<'o, '_> {
     fn make(&self, steps: u64) -> Result<(), Refused> {
         take(&self.left, steps)
     }
+
+    /// Whether so many steps that are still to come may be made. Where there are not as many, that is so now, as it would
+    /// be once they are gone.
+    fn has_room_for(&self, steps: u64) -> Result<(), Refused> {
+        match self.left.load(Ordering::Relaxed) >= steps {
+            true => Ok(()),
+            false => self.make(steps),
+        }
+    }
 }
 
 /// Takes so many steps from these, or all if there are not as many.
@@ -611,6 +623,9 @@ impl<'a> Block<'a> {
                         let value = *registers.row(plan.registers[value]);
                         registers.put(state, &value, &running);
                     }
+                    let rounds = plan.rounds[at].iter();
+                    let rounds = rounds.map(|&of| registers.most(plan.registers[of], &running));
+                    shared.has_room_for(rounds.max().unwrap_or(0) * A_ROUND)?;
                     loops.push(Open { running });
                     earlier = made;
                 }

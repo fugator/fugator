@@ -114,7 +114,11 @@ impl<'t> Checker<'t, '_> {
             }
         } else {
             for &arg in args {
-                self.expect(DURATION, self.typ(arg), arg, MISFIT);
+                let want = match reading.otherwise == Some(arg) {
+                    true => ANY,
+                    false => DURATION,
+                };
+                self.expect(want, self.typ(arg), arg, MISFIT);
             }
         }
         match (reading.by, named) {

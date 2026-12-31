@@ -67,6 +67,8 @@ pub(crate) struct TimelineRead {
     pub(crate) leave: Option<usize>,
     /// Whether they are those that it takes.
     pub(crate) fits: bool,
+    /// What stands behind the `:else` of a track that a hole may still make one of Clips (FIND-17).
+    pub(crate) otherwise: Option<usize>,
 }
 
 impl Walk<'_, '_> {
@@ -89,7 +91,8 @@ impl Walk<'_, '_> {
         let name = of.name.clone();
         let values = of.tracks.iter().flat_map(|track| &track.keys);
         let values: Vec<usize> = values.map(|key| key.value).collect();
-        let (faults, twice, is_beyond) = (of.faults.clone(), of.twice.clone(), of.is_beyond);
+        let (faults, twice) = (of.faults.clone(), of.twice.clone());
+        let (is_beyond, computed) = (of.is_beyond, of.computed);
         let clips = of.tracks.iter().flat_map(|track| &track.clips);
         let sources: Vec<usize> = clips.map(|clip| clip.source).collect();
         for fault in faults {
@@ -100,6 +103,9 @@ impl Walk<'_, '_> {
         }
         if is_beyond {
             self.unstated_at(node, LONG);
+        }
+        if let Some(clip) = computed {
+            self.unstated_at(clip, part::COMPUTED_CLIP);
         }
         for source in sources {
             self.source_of_a_clip(source);
@@ -179,7 +185,13 @@ impl Walk<'_, '_> {
             Reader::Playhead => self.options_of_a_playhead(given),
             _ => (has_no_place || given.len() == 1).then(Default::default),
         };
-        let fits = options.is_some();
+        let otherwise = match *given {
+            [_, word, value] if self.leaf(word) == Some(":else") => of
+                .filter(|&of| by == Reader::Track && self.may_be_of_clips(of))
+                .map(|_| value),
+            _ => None,
+        };
+        let fits = options.is_some() || otherwise.is_some();
         let args: Vec<usize> = match (by, options) {
             // A keyword that stands where a value does is one, which has the wrong type.
             (Reader::Playhead, Some(options)) if of.is_some() => {
@@ -203,6 +215,7 @@ impl Walk<'_, '_> {
             to,
             leave,
             fits,
+            otherwise,
         });
         if by.has_state() {
             self.site(node, context);
@@ -222,6 +235,14 @@ impl Walk<'_, '_> {
             }
         }
         Some(options)
+    }
+
+    /// Whether a hole in this track may become a `Clip`: no `Key` and no `Clip` stands in it yet.
+    fn may_be_of_clips(&self, (timeline, track): (usize, usize)) -> bool {
+        let track = &self.out.outside.timelines[timeline].tracks[track];
+        let entries = &self.tree.children(track.node)[2..];
+        let has_a_hole = entries.iter().any(|&entry| self.is_a_hole(entry));
+        !track.has_a_key && !track.has_a_clip && has_a_hole
     }
 
     /// The `Timeline` and the part of it that this form can read under this name (LINE-28).

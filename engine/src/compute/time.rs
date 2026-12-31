@@ -7,10 +7,12 @@
 
 use super::cells::Key;
 use super::instances::Context;
+use super::literal::literal;
 use super::{Walk, over, put};
 use crate::column::{Column, Data, Mask};
 use crate::island::{Lapse, SECOND};
 use crate::op::Op;
+use crate::scope::Role;
 use crate::time::{self, Moment, Timed};
 
 impl Walk<'_, '_, '_> {
@@ -131,6 +133,36 @@ impl Walk<'_, '_, '_> {
             Moment::Now => Ok(Data::ShowTime(vec![self.turn.clock.time(self.turn.k)])),
             Moment::WallClock => self.wall_clock(self.tree.fields(node), &[true]),
             _ => Ok(of_a_length(moment, &[lapse().dt], &[true])),
+        }
+    }
+
+    /// What this node gives where it computes with `now` and with nothing else but what stands there.
+    pub(super) fn by_the_clock(&self, node: usize) -> Option<Data> {
+        let (data, has_now) = self.with_the_clock(node)?;
+        has_now.then_some(data)
+    }
+
+    /// The same, also without `now`, and whether it is there.
+    fn with_the_clock(&self, node: usize) -> Option<(Data, bool)> {
+        match self.scoped.roles[node] {
+            Role::Moment(Moment::Now) => {
+                let now = self.one_moment(node, Moment::Now, None).ok()?;
+                Some((now, true))
+            }
+            Role::Literal => {
+                let is_a_float = self.typed.floats[node];
+                let literal = literal(self.tree.leaf(node)?, is_a_float, [true].into());
+                Some((literal.data, false))
+            }
+            Role::Timed(timed) => {
+                let args = self.arguments(node).iter();
+                let args = args.map(|&arg| self.with_the_clock(arg));
+                let args: Vec<(Data, bool)> = args.collect::<Option<_>>()?;
+                let has_now = args.iter().any(|&(_, has_now)| has_now);
+                let args: Vec<&Data> = args.iter().map(|(arg, _)| arg).collect();
+                Some((apply(timed, &args, &[true]), has_now))
+            }
+            _ => None,
         }
     }
 

@@ -6,6 +6,8 @@ use std::sync::Arc;
 use super::cells::Key;
 use super::figure;
 use super::held::{Held, What};
+use super::instances::TOP;
+use super::kept::Question;
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::{LARGE, MOST_TEXELS};
 use super::{Task, Walk};
@@ -118,29 +120,25 @@ pub(super) fn stereo(active: &Mask, sample: impl Fn(usize) -> [f32; 2]) -> Colum
     Column::new(Data::record(&names, sides.into(), lanes), active.clone())
 }
 
+/// A sample in each lane that computes in which nothing is heard.
+fn silent(active: &Mask) -> Column {
+    stereo(active, |_| [0.0; 2])
+}
+
 /// No voices in so many lanes.
 pub(super) fn silence(lanes: usize) -> Vec<Arc<[Voice]>> {
     (0..lanes).map(|_| Arc::default()).collect()
 }
 
 impl<'t> Walk<'t, '_, '_> {
-    /// `(silence)` (FILE-21). In the start value of an output it is of the type of that output. To the model it is a sound
-    /// there for whoever has no samples, also where the output has some.
+    /// `(silence)` (FILE-21): in the start value of a port what it is to the island in whose head that stands, whoever reads
+    /// it.
     pub(super) fn compute_silence(&self, id: usize, active: Mask) -> Result<Column, &'static str> {
-        if let Some(silent) = self.silent_sample(&active) {
-            return Ok(silent);
-        }
-        let clocks = self.scoped.outside.clocks.get(&id);
-        match clocks.is_some_and(|clocks| clocks.whole) {
-            true => Ok(Column::new(Data::Audio(silence(active.len())), active)),
-            false => Err(FAULT),
-        }
-    }
-
-    /// What an island on the sample clock reads of a sound where nothing is heard (FILE-19).
-    pub(super) fn silent_sample(&self, active: &Mask) -> Option<Column> {
-        let silent = |_| [0.0; 2];
-        self.turn.samples.then(|| stereo(active, silent))
+        let clocks = self.scoped.outside.clocks.get(&id).ok_or(FAULT)?;
+        Ok(match clocks.whole {
+            true => Column::new(Data::Audio(silence(active.len())), active),
+            false => silent(&active),
+        })
     }
 
     /// Whether this source begins again at its end.
@@ -518,12 +516,41 @@ impl<'t> Walk<'t, '_, '_> {
     }
 }
 
+impl Walk<'_, '_, '_> {
+    /// The picture that a source shows now to one who reads it in a GPU body; none where what is missing has another value.
+    pub(super) fn picture_now(&self, reads: Reads<'_>) -> Result<Option<Raster>, &'static str> {
+        let of = reads.of.expect("the checker saw the source");
+        let content = self.turn.reads_content(self.scoped, of);
+        if content.is_none() {
+            self.turn.post.asked.lock().unwrap().insert(of);
+        }
+        let content = content.as_ref();
+        let declared = &self.scoped.outside.sources.devices[of];
+        let which = match declared.kind.name {
+            "Image" => content.map_or(Which::Missing, |_| Which::Of(1)),
+            "Images" => return Err(NO_KERNEL),
+            _ => {
+                let loops = declared.says(self.tree, ":loop", "true");
+                let now = self.turn.clock.time(self.turn.k);
+                of_the_film(content, Some(now), loops)?
+            }
+        };
+        // Where the size of reference is not known, only the walk finds out whether any texel needs it.
+        let shown = self.shown(of, content, which);
+        let shown = shown.map_err(|_| NO_KERNEL)?;
+        if shown.is_missing && reads.otherwise.is_some() {
+            return Ok(None);
+        }
+        shown.onto.map_err(|_| NO_KERNEL)?;
+        self.picture(of, shown).map(Some)
+    }
+}
+
 impl Builder<'_, '_, '_, '_> {
     /// What a read of a source gives in a GPU body: the CPU finds it out before, as it is the same in all texels, or it
     /// brings all pictures of a folder there. Another time of a film in each texel has no kernel.
     pub(super) fn looked_at(&mut self, (body, node): At) -> Result<Held, &'static str> {
         let reads = self.walk.look(node);
-        let walk = self.walk;
         if self.fed.is_some() {
             return self.looked_at_in_a_sample((body, node), reads);
         }
@@ -531,6 +558,14 @@ impl Builder<'_, '_, '_, '_> {
         if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File | Look::Model) {
             return Err(NO_KERNEL);
         }
+        if matches!(reads.look, Look::Texture)
+            && reads.args.is_empty()
+            && let Some(picture) = self.ask(Question::picture(node), (TOP, 0))?
+        {
+            let otherwise = reads.otherwise.map(|of| self.given((body, of)));
+            return self.with(picture, otherwise.and_then(|otherwise| otherwise.step));
+        }
+        let walk = self.walk.now();
         let of = reads.of.expect("the checker saw the source");
         let content = walk.turn.reads_content(walk.scoped, of);
         if content.is_none() {
@@ -610,7 +645,7 @@ impl Builder<'_, '_, '_, '_> {
         place: &Held,
         otherwise: Option<&Held>,
     ) -> Result<Held, &'static str> {
-        let walk = self.walk;
+        let walk = self.walk.now();
         let declared = &walk.scoped.outside.sources.devices[of];
         let is_as_the_file = declared.says(walk.tree, ":size", ":original");
         let count = count(content)?;

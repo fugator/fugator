@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use egui::epaint::{Mesh, Vertex};
 use egui::{Color32, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
 use fugator::mapping::{Beam, Mapping, Point, Side, Surface, beside};
+use fugator::medium::Fit;
+use fugator::picture::Format;
 use fugator_window::mapping::{
     BESIDE, FLAT, FRONT, GONE, GRID, MIRRORS, Mapper, NEW, REPLACES, SOFT, SOFTENS, TURNS, UNDO,
     Wall,
 };
 use fugator_window::paint::PICTURE;
+use fugator_window::thrown::Thrown;
 
 const SIZE: Vec2 = Vec2::new(1200.0, 500.0);
 /// The picture of the program, in texels.
@@ -700,4 +703,25 @@ fn an_edge_is_as_soft_as_one_says() {
     table.presses(UNDO);
     assert_eq!(table.surfaces()[0].soft(), [0.0; 4]);
     assert_eq!(table.surfaces().len(), 1);
+}
+
+/// What one has measured on the wall stays there when the program says that the picture lies otherwise on its output, and so
+/// does the test grid.
+#[test]
+fn a_mapping_stays_where_the_picture_lies_otherwise() {
+    let place = Rect::from_min_size(Pos2::ZERO, SIZE);
+    let stands = |thrown: &Thrown, fit| {
+        let size = PICTURE_SIZE;
+        thrown.stands(Format { size, fit }, place, 1.0)
+    };
+    let bare = Thrown::default();
+    let whole = stands(&bare, Fit::Contain);
+    let surfaces = [Surface::whole("a".to_string())];
+    let mapped = Thrown::of("wand", &surfaces, false, None);
+    let grid = Thrown::of("wand", &[], true, None);
+    for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+        assert_eq!(stands(&mapped, fit), whole);
+        assert_eq!(stands(&grid, fit), whole);
+        assert_eq!(stands(&bare, fit) == whole, fit == Fit::Contain);
+    }
 }

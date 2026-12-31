@@ -21,9 +21,8 @@ enum Look {
     Plain,
     /// Rasters of any texels, what has points, events and cameras too.
     Whole,
-    /// As the model looks at a type that is written in the text: a value of a type that it does not know there has it
-    /// with `true`, and has it not without.
-    AsWritten(bool),
+    /// As the model looks at a type that is written in the text: a value of a type that it does not know there has it not.
+    AsWritten,
 }
 
 impl Declared {
@@ -95,12 +94,7 @@ impl Declared {
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
     /// know the types of keywords, ids, events and cameras there, nor that of a raster or the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
-        self.has_the_value(value, types, Look::AsWritten(false))
-    }
-
-    /// Whether this value has another type as far as the model knows, which lets it pass where it does not know the type.
-    pub(crate) fn is_known_as_another(&self, value: &Value, types: &[Defined]) -> bool {
-        !self.has_the_value(value, types, Look::AsWritten(true))
+        self.has_the_value(value, types, Look::AsWritten)
     }
 
     /// The type that a value says of itself, with [`Declared::Untyped`] for what it leaves open, such as the type of the
@@ -217,20 +211,19 @@ impl Declared {
 
     /// The walk is as deep as the value.
     fn has_the_value(&self, value: &Value, types: &[Defined], look: Look) -> bool {
-        if let Look::AsWritten(unknown) = look {
+        if look == Look::AsWritten {
             let is_unknown = match self {
                 Declared::Keyword
                 | Declared::Id
-                | Declared::StrokeId
                 | Declared::Camera
                 | Declared::Events(_)
-                | Declared::Raster(..)
-                | Declared::Geometry(..) => true,
+                | Declared::Raster(..) => true,
+                Declared::Geometry(of, _) => *of != Geometry::Curve,
                 Declared::Named(k) => !types[*k].is_as_written(),
                 _ => false,
             };
             if is_unknown {
-                return unknown;
+                return false;
             }
         }
         match (self, value) {
@@ -245,7 +238,7 @@ impl Declared {
             | (Declared::Audio, Value::Audio(_))
             | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
-            | (Declared::Id, Value::Id(_)) => true,
+            | (Declared::Id | Declared::StrokeId, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
                 *is_a_picture == matches!(**content, Value::Raster { .. })
             }
@@ -264,8 +257,11 @@ impl Declared {
                         .next()
                         .is_none_or(|texel| of.has_the_value(&texel, types, look))
             }
-            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points))
-            | (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
+            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points)) => {
+                let mut points = points.iter();
+                points.all(|point| of.has_the_value(point, types, look))
+            }
+            (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
             | (Declared::Geometry(Geometry::Anim, of), Value::Anim(points))
                 if look == Look::Whole =>
             {

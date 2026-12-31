@@ -188,19 +188,14 @@ impl Checker<'_, '_> {
         let Role::Read(read) = self.scoped.roles[entry.name] else {
             return;
         };
-        let of = match entry.is_of_a_pen {
-            true => self.events_of(ANY),
-            false => {
-                let named = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
-                let output = self.scoped.outside.reads[read].output;
-                let output = output.filter(|_| entry.from.is_some());
-                match output.is_none_or(|output| self.names_the_type_of(output, named, entry)) {
-                    true => named,
-                    false => ANY,
-                }
-            }
+        let named = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
+        let output = self.scoped.outside.reads[read].output;
+        let output = output.filter(|_| entry.from.is_some());
+        let of = match output.is_none_or(|output| self.names_the_type_of(output, named, entry)) {
+            true => named,
+            false => ANY,
         };
-        if let Some(init) = entry.init.filter(|_| !entry.is_of_a_pen) {
+        if let Some(init) = entry.init {
             self.start_of_a_port(of, init);
         }
         let of = match entry.options.how {
@@ -239,7 +234,7 @@ impl Checker<'_, '_> {
                 None => return true,
             },
             (Some(declared), _) => self.type_of_a_port(declared, of.events, of.is_unread),
-            // What a pen delivers is of no type of the program (SRC-03).
+            // The entry of the device names a type that nobody can tell.
             (None, _) => {
                 let fits = named == ANY
                     || self.types.name(named) == Some(Name::Events) && {
@@ -285,7 +280,7 @@ impl Checker<'_, '_> {
         self.types.made(Name::Events, &[of])
     }
 
-    /// What a reader reads of `main`, a trigger or a pen, or of what does not exist: any type, or events of any.
+    /// What a reader reads of `main` or a trigger, or of what does not exist: any type, or events of any.
     fn of_no_island(&mut self, read: &Read) -> Type {
         let known = self.known.clone().zip(read.output);
         let of = known.as_ref();
@@ -302,10 +297,16 @@ impl Checker<'_, '_> {
             }
             None => ANY,
         };
-        match read.seen {
+        match read.seen || self.is_all_of_a_control(read) {
             true => self.events_of(value),
             false => value,
         }
+    }
+
+    /// Whether it is a `(control c :read :all)`. It gives events of what it gives else (PORT-41), as `(port show c :read
+    /// :all)` gives those of any type.
+    fn is_all_of_a_control(&self, read: &Read) -> bool {
+        read.events && read.output.is_some() && self.tree.head(read.node) == Some("control")
     }
 
     /// Whether a word stands behind `:read` that no reader knows (DATA-47).
@@ -320,8 +321,10 @@ impl Checker<'_, '_> {
         let read = &self.scoped.outside.reads[read];
         let is_to_come = read.no_word.is_some_and(|word| self.tree.is_blank(word));
         let output = read.output.map(|k| &self.scoped.outside.outputs[k]);
+        let is_all_of_a_control = self.is_all_of_a_control(read);
         let of = match output.map(|output| (output.owner, &output.declared)) {
-            Some((Owner::Show, _)) if !read.events => {
+            // `control` with `:read :all` gives events of what it gives else (PORT-41), `port` those of any type.
+            Some((Owner::Show, _)) if !read.events || is_all_of_a_control => {
                 match self.type_of_the_control(read.output.expect("it is there")) {
                     Some(of) => of,
                     None if is_to_come => return self.hole(read.node),
@@ -564,7 +567,7 @@ impl Checker<'_, '_> {
     fn shown(&mut self, sink: usize, got: Type, node: usize) {
         let outside = &self.scoped.outside;
         match outside.sinks[sink].shows {
-            Shows::Picture => self.soon(Later::Presented { of: got, node }),
+            Shows::Picture | Shows::Sent(_) => self.soon(Later::Presented { of: got, node }),
             Shows::Sound(_) => self.soon(Later::Heard { of: got, node }),
             Shows::Messages(device) => self.soon(Later::Told {
                 of: got,

@@ -7,7 +7,9 @@
 //! loops, the lists and the rasters in them: [`fugator::run_on`] with a [`Gpu`] runs a program and
 //! leaves them to the GPU.
 
+mod beside;
 mod blocks;
+mod bound;
 mod brought;
 mod came;
 mod card;
@@ -15,9 +17,13 @@ mod card;
 mod coarse;
 mod compared;
 mod corners;
+mod doubts;
 mod gpu;
 mod kernel;
+mod known;
 mod lanes;
+mod lately;
+mod light;
 mod near;
 mod opened;
 mod own;

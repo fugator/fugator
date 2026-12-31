@@ -19,6 +19,7 @@ use super::collections::Loop;
 use super::function::APPLIED;
 use super::held::{Held, What};
 use super::instances::{Callee, TOP, Types};
+use super::kept::From;
 use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
 use super::lacking::{Lacks, first_of_each};
 use super::lifted::{LERP, Texel, common_size, like_lanes, one_of, texels_of};
@@ -506,7 +507,7 @@ pub(crate) fn mixed_alone(
             && !needed.is_empty()
         {
             walk.compute_these(needed.clone())?;
-            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1016).
+            // Where a fader stands whose `lerp` gives no value, no rule says, and the model fails (#1332).
             if !walk.are_there(&needed) {
                 return Err(FAULT);
             }
@@ -713,7 +714,7 @@ impl Walk<'_, '_, '_> {
                 _ => {
                     let (texel, args) = portions.texel(lane, way);
                     if self.turn.by.is_a_device() || matches!(way, Way::Library) {
-                        done[lane] = self.raster_over(&texel, &args, lane)?;
+                        done[lane] = self.raster_over(&texel, None, &args, lane)?;
                         continue;
                     }
                     let size = common_size(&args, lane);
@@ -941,6 +942,7 @@ impl Builder<'_, '_, '_, '_> {
                     entered: Entered::Inside,
                     slower: None,
                     call: None,
+                    from: From::Top,
                 };
                 let round = self.round;
                 self.within += 1;

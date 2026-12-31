@@ -22,22 +22,28 @@ and what comes back, the next section says.
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
+src/known.rs        the shader of each kernel that was there lately
+src/lately.rs       what is needed again when the same comes the next time, and when it goes
 src/draw.wgsl       the shader that draws
 src/exact.wgsl      its steps to an edge, a depth, a place on a stroke and a colour, each rounded as on the CPU
 src/steps.wgsl      the single ones of these, with places and directions, which the next two take as well
 src/corners.rs      triangles whose corners lie on the GPU: the shaders that make of them what the one that draws reads
 src/corners.wgsl    what a texel needs to know of each of these triangles, and in which tiles it can cover something
 src/order.wgsl      these in the order of the tiles, as one list for each
+src/doubts.rs       drawings of which nobody has asked yet whether the CPU has to do them
 src/watch.rs        where the shader looks what a texel needs that is not there
 src/pass.rs         one pass of a shader over its lanes, and what comes of it
+src/light.rs        light passes, which the pass that reads them computes itself
 src/own.rs          which rasters a shader reads where they lie
 src/parts.rs        what a cell takes of texels that lie on the device
 src/trial.rs        the program with NaN and infinity that a device has to compute first
 src/gpu.rs          the devices wgpu finds, and one kernel or one drawing run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/standing.rs     which buffers of passes stay as they are, as what these read stands
+src/bound.rs        which buffers a pass had in the ticks before, and what it is bound to
 src/brought.rs      rasters that lie otherwise than a shader reads them, made so
 src/came.rs         a picture of a file or a camera on its way to a device
+src/beside.rs       a few threads that do something for the tick while that goes on, such as writing such pictures
 src/blocks.rs       the same for one that came in blocks, as those of a film in HAP do
 src/blocks.wgsl     the shader that unpacks these
 src/lanes.rs        values of one type, one for each lane
@@ -50,10 +56,13 @@ tests/operators.rs  the same computations on the GPU and on the CPU, compared bi
 tests/rasters.rs    the same for whole programs with rasters
 tests/near.rs       the search for neighbours that the simulations in ../package/nodes rest on, against a look at every pair
 tests/drawings.rs   random drawings on the GPU and on the CPU, and what stays on the GPU of them
+tests/doubts.rs     that a drawing lets nobody wait, and what comes where the CPU has to do it after all
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
 tests/standing.rs   what the GPU copies, and that it is little
+tests/light.rs      how many passes light ones save
+tests/known.rs      how many shaders are written down, and that no kernel gets that of another one
 tests/pictures.rs   photos, films and cameras: what a GPU reads in them, and how much of them goes up
 tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
@@ -100,24 +109,42 @@ A raster stays on the GPU after its pass, and a later one reads it there, also i
 buffer in which the pass before has left it. Up go only the numbers from outside, a `sum` among them, the lists, the
 elements of a pool with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very
 many corners, twice at most as long as it stands, the probes that a text covers, and a raster that the CPU has
-computed, which only a `fill`, what the CPU draws and the clips of a `Timeline` that fade or lie over each other are,
-and the places of the noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each
-pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a pool, the
-last 256 numbers at most of an aggregate over a raster, the texels that the CPU reads alone, and a raster of which it needs
-them all (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
+computed, which only a `fill`, what the CPU draws and more than 32 clips of a `Timeline` over each other are, and the places of the noise that a `paper-grain` makes for the
+columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the shader says for
+all lanes together, what it gives for a pool, the last 256 numbers at most of an aggregate over a raster, the texels that
+the CPU reads alone, and a raster of which it needs them all (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`
 moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many back while each raster came to the
 CPU. `Gpu::travelled` counts them.
 
+An operator over whole rasters is a pass of its own, and often it costs more to write its texels down and to read them again
+than to compute them. So a light pass, one with few steps, no loop and no function of many steps, waits until something needs
+what it gives (`src/light.rs`). Where that is a pass over as many texels that reads of it only the texel at its own place,
+this one computes that texel itself, rounded as in a raster: `(+ (* 0.9 a) (* 0.1 b))` is one pass and not three, and so is a
+`(texel a p.px)` in a body. Where a texel is read elsewhere, by the CPU, by a cell, by a drawing or in the next tick, the pass
+runs as it is, and so does one that many others read. So a program never has more passes in all than without this, but one of
+them can come a tick later: a raster that is still kept when the next tick ends, as it stands or as a cell has it, is computed
+then, also where others have taken it in, since a pass that waits keeps all rasters that it reads. What only such ones keep is
+256 MiB at most; where it would be more, those run that keep some of it.
+Where the CPU has to wait for the GPU, that computes all light passes that nobody has taken in yet, too, so that the CPU does
+not wait for each of them.
+The shader of several passes in one is compiled beside the ticks once two of them have asked for it, and until it is there each
+of them is a pass of its own, so that no tick waits for it. So it stays where the compiler breaks down with that shader: nobody
+tries it again as long as the program asks for it. For whoever asks what an expression costs, those whose passes are
+one share the time of that, each by how many steps it has. `Gpu::passes` counts the passes.
+
 All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
 work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: what
-it needs of a raster itself, such as for a `sum` or a `texel`, what a pass for a pool gives, whether a drawing or a mark
-of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16). So a chain
-of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something reads, or a few times
-more where numbers in it are not finite. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64 MiB
-lie ready to go up for them, they go over without a wait, so that the next ones can have their buffers; only where more than
-4096 have said something that nobody has heard yet does the CPU wait for that. That the GPU went shows only when the CPU
-waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that
-reads the cell.
+it needs of a raster itself, such as for a `sum` or a `texel`, what a pass for a pool gives, whether a mark
+of the program needs the CPU, whether a drawing does ("A drawing lets nobody wait" says when), and whether a number is not finite in a cell whose name the tick reads (FINITE-16), as long as
+that cell holds one that is not, and for a cell that holds rasters in a list or in an enum such as `Option`. Else the shader
+itself gives what the cell holds where a number is not finite, or a pass more does it, where another form stands behind the
+name, such as an `if` or a call; what the CPU has heard already to be finite needs neither. So a chain of rasters goes over
+once in a tick, also with a `prev` whose name something reads, but once or a few times more in its first tick, or for each
+of them that has never been finite somewhere. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64
+MiB lie ready to go up for them, they go over without a wait, so that the next ones can have their buffers; only where more
+than 4096 have said something that nobody has heard yet does the CPU wait for that. That the GPU went shows only when the
+CPU waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick
+that reads the cell.
 
 Where the instances of a mesh are a raster on the GPU, or where a mesh has very many corners, its triangles need not come from
 the CPU or go to it; `../README.md` says when they
@@ -125,8 +152,21 @@ do. A kernel gives the vertices of all instances, and eight small shaders make o
 cuts each triangle to what the camera can see and says in which tiles of 8 × 8 texels it can cover something, which are those
 of the rectangle around it; the others sort these places by their tiles, four bits at a time, and those of one tile stay in the
 order in which the triangles are drawn. How many there are shows only then. So the GPU gets the room that they took in the last
-tick and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
+ticks and a quarter more, and where that was too little it makes the lists a second time. Of a thin triangle from corner to corner the
 rectangle is the whole target: of some thousand such ones there are too many places, and then the CPU draws.
+
+**A drawing lets nobody wait.** Whether the CPU has to draw after all, as a number is not finite or loses digits, the shader
+says only once the GPU has drawn, and so does how much room those lists needed. The answer is nearly always that the picture is
+right. So the tick goes on with it and hears of all its drawings together where the CPU waits anyway, at the latest at its end
+(`src/doubts.rs`). For that the engine keeps the state with which the tick began (`Device::draws`, `../src/compute/mod.rs`). Where a
+drawing was wrong, the tick begins again from that state, and what the first go gave is dropped: no effect has gone out by
+then. Until its end the first go computes on with the wrong picture, and no read fails for that, as zeros would stand for what it
+was to bring, also in that state. In the second go each drawing says at once whether the CPU has to do it, and all with the same shader
+do so for the next 64 ticks, and for as many again after each one that the CPU has to draw. Where that comes again and again
+with long pauses, they do so each time for twice as long, up to 16,384 ticks. How much room the lists of a drawing needed at
+the most is forgotten only slowly, over some ten seconds, so that one that beats does not need a second go at each beat. The CPU
+waits for each drawing as before in the first tick that draws, in a tick that a tool looks at, and with lists for which the
+ticks before had none. `Gpu::begun_again` counts the ticks that were computed twice.
 
 A colour takes 8 bytes for each texel, in a raster as in the field of a record: its channels are numbers of binary16
 (RASTER-50), and two of them share a word, first the reds and the greens of all texels and behind these the blues and the
@@ -148,7 +188,10 @@ its channels that a pass reads, red with green and blue with opacity. It goes up
 this tick or, with `prev` or because it stays, in a later one. So a picture of 1920 × 1080 texels takes 16.6 MB, where the
 CPU made `Float` of it first and 33 MB went up for every pass that read it. Where a driver in software stands in for the
 GPU, with four cores that other work shared, a pass over such a film took 31 to 34 ms in each tick before and takes 26 to
-28 now; no card was measured.
+28 now; no card was measured. Where it has more than some 260 000 texels, the thread of the tick only asks for the memory
+from which the card takes it. Up to four others write it there (`src/beside.rs`). Before the work of the tick goes over,
+the tick itself does what none of them has begun and waits for the rest. So eight films in Full HD cost the thread of the
+tick 4 ms for writing them where they took 15.
 
 So nothing is copied for a chain of effects, a feedback, or a drawing onto a picture. A shader has a buffer of its own for
 each raster that its kernel reads, with all numbers of its texels in it, such as the four of a colour, and which raster it
@@ -195,11 +238,13 @@ A tenth to a fifth of the time goes into rounding as the CPU does. No graphics c
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
 one of that size takes it, with whatever stands in it: a shader writes every word of what it gives, and gets
-no more of a buffer than that. Where a new buffer has to be made, the oldest free ones go until no more
-bytes are free than in use, and all of them where memory runs out. So a show that changes its sizes does not
-fill the card, but what it needed at one time can stay reserved until it needs something of another size. A
-raster in a cell takes its place on the card until the cell gets another one, and two of them at 3840 × 2160
-take 64 MiB, so memory can run out there earlier than it did.
+no more of a buffer than that. First of all it is the pass that had it in the ticks before (`src/bound.rs`): so the
+same buffers come together again and again, and wgpu and the driver have to hear of them only once, not in each
+tick. A pass that reads a picture some ticks old meets others for longer. Where a new buffer has to be made, the
+oldest free ones go until no more bytes are free than in use, and all of them where memory runs out. So a show that
+changes its sizes does not fill the card, but what it needed at one time can stay reserved until it needs something
+of another size. A raster in a cell takes its place on the card until the cell gets another one, and two of them at
+3840 × 2160 take 64 MiB, so memory can run out there earlier than it did.
 
 ## From a delegate to a shader
 
@@ -210,6 +255,9 @@ with them how long a list from outside is and which case a value of an enum has.
 the same while they change, and each shader is compiled once: one for a delegate, and with a `prev` in
 it another one for the first tick, and one for as long as a part of what it reads there was never finite. Compiling takes longer than a tick, so none should come up in the
 middle of a show; the `hash` of a keyword that comes in and does not stand in the program still makes one.
+To write the text of a shader down takes the CPU a while, too, so it is found by its kernel and by the types of what comes
+from outside (`src/known.rs`), and nobody writes it again. What no tick has asked for in the last 256 ticks goes once there
+is much of it (`src/lately.rs`).
 
 A lane is an element where the body belongs to a `for-each` over a pool, and there a shader gives
 several values for each: the parts of what the body gives, and what its state becomes, with a `Bool`

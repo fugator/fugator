@@ -327,7 +327,7 @@ impl Kept {
                     let why = of_another_type(name, &entry.of, &stored.on_disk);
                     return Err(unfit(ANOTHER_TYPE, path, why));
                 }
-                // No `Save` leaves a number that is not finite (STORE-32); in a message the model finds none (#1097).
+                // No `Save` leaves a number that is not finite (STORE-32).
                 let value = fitted(&entry.value, &stored.of, &version.scoped).filter(is_finite);
                 let Some(value) = value else {
                     let why = format!("{name} is no value of the type {}", entry.of.text);

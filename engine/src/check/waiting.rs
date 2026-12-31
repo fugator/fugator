@@ -15,6 +15,11 @@ use crate::scope::{Common, Dimensions, Geometry, Limited, Says};
 /// A check that may have to wait for a type.
 #[derive(Clone)]
 pub(super) enum Later<'a> {
+    /// What the place of a line of a script says of the type of its value.
+    Said {
+        of: Type,
+        value: usize,
+    },
     /// The field of a value, or of each texel of a raster.
     Field {
         of: Type,
@@ -564,7 +569,6 @@ impl<'a> Checker<'_, 'a> {
             | Later::Told { of, .. }
             | Later::Argument { of, .. }
             | Later::Kept { of, .. }
-            | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::States { of, .. }
             | Later::Word { of, .. }
@@ -598,6 +602,11 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu: Some(_),
                 ..
             } => self.open_in_the_built_in(*of),
+            // Of a value on the GPU that of its texel.
+            Later::With { of, .. } => {
+                let texel = self.types.off_the_gpu(*of);
+                root(&mut self.types, texel)
+            }
             // Of a value on the GPU also the one in it.
             Later::FixedSize { of, .. } => {
                 let texel = self.types.texel_view(*of);
@@ -695,6 +704,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::BesideAHole(_)
             | Later::AsTheName { .. }
             | Later::OneWay { .. }
+            | Later::Said { .. }
             | Later::EndOfAnEach(_) => Vec::new(),
         }
     }
@@ -1072,6 +1082,7 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::OneWay { node, out } => self.one_way(node, out),
+            Later::Said { of, value } => self.said_by_its_place(of, value),
             Later::Key { of, node } => self.key(of, node),
             Later::FixedSize {
                 of,

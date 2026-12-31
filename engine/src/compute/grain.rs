@@ -41,7 +41,8 @@ impl Walk<'_, '_, '_> {
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             let size = common_size(&[&args[0]], lane);
             let places = places(size, scales[lane]);
-            rasters[lane] = self.raster_over(&Texel::Grain(places), &[&args[0], &args[1]], lane)?;
+            rasters[lane] =
+                self.raster_over(&Texel::Grain(places), None, &[&args[0], &args[1]], lane)?;
         }
         Ok(Column::new(Data::Raster(rasters), active.to_vec()))
     }
@@ -115,7 +116,7 @@ impl Builder<'_, '_, '_, '_> {
         for (direction, places) in places.iter().enumerate() {
             let along = self.push(Step::Place(Field::Px, direction))?;
             let image = self.image(places.clone())?;
-            let Shape::Value(raster) = *self.images[image].shape else {
+            let Shape::Value(raster) = *self.shape_of_image(image) else {
                 unreachable!("a place is one Float")
             };
             at.push(self.push(Step::Read(Read {
