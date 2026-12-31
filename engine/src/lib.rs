@@ -921,6 +921,14 @@ struct Named {
     places: Vec<String>,
     /// In which order a tick reads what comes at once ([`scope::identity::of_senders`]).
     senders: Vec<usize>,
+    /// For each step of a call that an own sign computes, where in the text the call and the sign begin (SIGN-05).
+    signs: Vec<(usize, usize)>,
+}
+
+impl Named {
+    fn errors(&self) -> impl Iterator<Item = &Finding> {
+        self.findings.iter().filter(|of| of.is_error())
+    }
 }
 
 /// Says this of a program of one version, without computing anything; none where the engine cannot say all of it.
@@ -941,8 +949,13 @@ fn named(program: &Program<'_>) -> Option<Named> {
     let version = version(Given::new(*program), &tree, &written, None).ok()?;
     let places = scope::identity::of_random(&version.tree, &version.scoped);
     let is_open = version.checked.open.is_some() || version.scoped.leaves_a_lamp_open;
+    let nodes = version.tree.nodes();
+    let start = |of: &read::Node<'_>| of.range().start;
+    let signs = nodes.iter();
+    let signs = signs.filter_map(|of| Some((start(of), start(&nodes[of.sign()?]))));
     Some(Named {
         is_open,
+        signs: signs.collect(),
         places: places.into_iter().map(str::to_string).collect(),
         senders: scope::identity::of_senders(&version.tree, &version.scoped),
         findings: version.checked.findings,
