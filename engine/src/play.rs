@@ -485,6 +485,12 @@ pub trait Host {
     /// When the tick begins that is given next, counted from the begin of the run, and when the one behind it does.
     fn lies(&mut self, _at: Duration, _next: Duration) {}
 
+    /// How many ticks of `main` the run that begins now is to have, where that is known. It ends when the one behind them would
+    /// begin, as in a rehearsal, and no such tick is computed: what it saves and sends nobody is to get.
+    fn wants(&self) -> Option<usize> {
+        None
+    }
+
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.
     fn gives(&mut self, tick: Tick) -> ControlFlow<()>;
