@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Automaton, Cells, Computed, Element, ElementKey, Fading, Key, Retained};
 use super::instances::TOP;
@@ -19,7 +19,7 @@ pub(super) struct Alone {
     /// node of its `for-each` and so many more, to that with the second one through twice as many more.
     nodes: usize,
     /// None for one that no element can have.
-    keys: Rc<[Option<ElementKey>]>,
+    keys: Arc<[Option<ElementKey>]>,
     /// Of each such instance the number of its key, and in which lanes there is such an element.
     of: BTreeMap<usize, (usize, Vec<bool>)>,
 }
@@ -91,10 +91,10 @@ impl Link {
 }
 
 impl Alone {
-    pub(super) fn with(keys: &Rc<[Option<ElementKey>]>, nodes: usize) -> Alone {
+    pub(super) fn with(keys: &Arc<[Option<ElementKey>]>, nodes: usize) -> Alone {
         Alone {
             nodes,
-            keys: Rc::clone(keys),
+            keys: Arc::clone(keys),
             of: BTreeMap::new(),
         }
     }
@@ -112,7 +112,7 @@ impl Alone {
 
 impl Cells {
     /// The same with each element of a `for-each` alone that has one of these keys, in a program of so many nodes.
-    pub(super) fn with_these_alone(&self, keys: &Rc<[Option<ElementKey>]>, nodes: usize) -> Cells {
+    pub(super) fn with_these_alone(&self, keys: &Arc<[Option<ElementKey>]>, nodes: usize) -> Cells {
         let mut out = self.empty();
         out.alone = Some(Alone::with(keys, nodes));
         let mut links = vec![Link::of_the_top()];
@@ -362,7 +362,7 @@ impl Cells {
         for (link, at, column) in each(all, &other.values) {
             // Most stay as they are.
             if link.is_the_same() && !self.values.contains_key(&at) && !cells.contains_key(&at) {
-                self.values.insert(at, Rc::clone(column));
+                self.values.insert(at, Arc::clone(column));
                 continue;
             }
             let first = self.values.remove(&at).map(|of| Column::clone(&of));
@@ -370,7 +370,7 @@ impl Cells {
             link.joins(cell, column);
         }
         for (at, cell) in cells {
-            self.values.extend(cell.map(|cell| (at, Rc::new(cell))));
+            self.values.extend(cell.map(|cell| (at, Arc::new(cell))));
         }
         for (link, at, held) in each(all, &other.readbacks) {
             if !link.is_any(&held.lanes()) {

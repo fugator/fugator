@@ -109,6 +109,7 @@ pub(crate) struct Took {
     pub(crate) left_out: u64,
     /// Whether it is the first one of its block: without blocks each is.
     pub(crate) begins_a_block: bool,
+    /// How long it computed, without what it takes to send what it gives.
     pub(crate) time: Duration,
     /// The expression that took most of that, where that was measured.
     pub(crate) dearest: Option<(usize, Duration)>,

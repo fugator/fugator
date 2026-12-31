@@ -12,7 +12,6 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::ahead::{Ahead, Beside};
@@ -2379,15 +2378,15 @@ impl Cells {
         }
         let value = Column::new(value.pick(&vec![0; lanes.len()]), lanes.to_vec());
         let cell = match self.values.entry(at) {
-            Entry::Vacant(entry) => entry.insert(Rc::new(value)),
+            Entry::Vacant(entry) => entry.insert(Arc::new(value)),
             Entry::Occupied(entry) => {
                 let cell = entry.into_mut();
-                Column::keep_in(cell, Rc::new(value));
+                Column::keep_in(cell, Arc::new(value));
                 cell
             }
         };
         if !holds {
-            off(Rc::make_mut(cell).lanes_mut(), lanes);
+            off(Arc::make_mut(cell).lanes_mut(), lanes);
         }
     }
 
@@ -2398,7 +2397,7 @@ impl Cells {
             if row[of.holds as usize] != 0 {
                 self.leaves_in_a_cell(at, &of.held.data(row), (&[true], tick), true);
             } else if let Some(cell) = self.values.get_mut(&at) {
-                off(Rc::make_mut(cell).lanes_mut(), &[true]);
+                off(Arc::make_mut(cell).lanes_mut(), &[true]);
             }
         }
     }

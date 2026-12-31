@@ -19,7 +19,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
@@ -45,7 +45,7 @@ pub(super) fn lasts(instance: usize) -> bool {
 }
 
 /// For each lane of an instance, the lane of another one that it reads.
-pub(super) type Lanes = Rc<[usize]>;
+pub(super) type Lanes = Arc<[usize]>;
 
 /// A context of `(entered?)` or of `tick-dt`: a branch or an `every-when` with its instance, and the
 /// lanes there.
@@ -87,7 +87,7 @@ pub(super) struct Frame {
     /// How many instances lie around it in this way.
     outward: usize,
     /// A column for each node of its code that has been computed.
-    columns: Vec<Option<Rc<Column>>>,
+    columns: Vec<Option<Arc<Column>>>,
     /// The places of those, some of them more than once: a program has far more nodes than most ticks compute.
     filled: Vec<usize>,
     /// For a node that is computed and has no value in some lanes, why (FAIL-01).
@@ -318,7 +318,7 @@ impl Frame {
     /// Each node of its code that has a value in some lane, or none and why.
     pub(super) fn all_computed(
         &self,
-    ) -> impl Iterator<Item = (usize, Option<&Rc<Column>>, Option<&Lacks>)> {
+    ) -> impl Iterator<Item = (usize, Option<&Arc<Column>>, Option<&Lacks>)> {
         let columns = self.columns.iter().enumerate();
         columns.filter_map(|(k, column)| {
             let node = self.base + k;
@@ -392,7 +392,7 @@ impl Frame {
         grow(&mut self.reader, lanes);
         grow(&mut self.slower, lanes);
         for column in self.columns.iter_mut().flatten() {
-            Rc::make_mut(column).grow(lanes);
+            Arc::make_mut(column).grow(lanes);
         }
         for (_, lacks) in &mut self.lacks.0 {
             lacks.resize(lanes, None);
@@ -405,7 +405,7 @@ impl Frame {
     }
 
     /// The column takes over the lanes in which this one is computed.
-    pub(super) fn set(&mut self, node: usize, column: impl Into<Rc<Column>>) {
+    pub(super) fn set(&mut self, node: usize, column: impl Into<Arc<Column>>) {
         let column = column.into();
         match &mut self.columns[node - self.base] {
             place @ None => {
@@ -413,20 +413,20 @@ impl Frame {
                 self.filled.push(node - self.base);
             }
             place => {
-                let mut old = place.take().map(Rc::unwrap_or_clone);
-                Column::keep(&mut old, Rc::unwrap_or_clone(column));
-                *place = old.map(Rc::new);
+                let mut old = place.take().map(Arc::unwrap_or_clone);
+                Column::keep(&mut old, Arc::unwrap_or_clone(column));
+                *place = old.map(Arc::new);
             }
         }
     }
 
     /// The column that a node of its code shares with another one.
-    pub(super) fn shared(&self, node: usize) -> Option<&Rc<Column>> {
+    pub(super) fn shared(&self, node: usize) -> Option<&Arc<Column>> {
         self.columns[node - self.base].as_ref()
     }
 
     /// A node that has not been computed takes the column of another one.
-    pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
+    pub(super) fn share(&mut self, node: usize, column: Arc<Column>) {
         self.columns[node - self.base] = Some(column);
         self.filled.push(node - self.base);
     }
@@ -462,7 +462,7 @@ impl Frame {
             let (Some((_, seen)), Some((_, more))) = (seen, more) else {
                 return;
             };
-            let seen = Rc::make_mut(seen);
+            let seen = Arc::make_mut(seen);
             for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
                 seen[lane] = more[lane];
             }
@@ -657,7 +657,7 @@ impl<'t> Walk<'t, '_, '_> {
                 Some((around, _)) if !inside && frame.step.is_some() => instance = *around,
                 Some((around, lanes)) if !inside => {
                     seen = Some(match seen {
-                        None => Rc::clone(lanes),
+                        None => lanes.clone(),
                         Some(seen) => seen.iter().map(|&lane| lanes[lane]).collect(),
                     });
                     instance = *around;
@@ -696,7 +696,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The values of these arguments of a call, in its lanes.
-    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Rc<Column>> {
+    pub(super) fn given(&self, instance: usize, args: &[usize], active: &Mask) -> Vec<Arc<Column>> {
         let given = args.iter().map(|&arg| match self.default(arg, active) {
             Some(default) => default.into(),
             None => match self.frames[&instance].shared(arg) {
@@ -704,7 +704,7 @@ impl<'t> Walk<'t, '_, '_> {
                 // That of a parameter `_` needs no value.
                 None => {
                     let nothing = Data::Unit(vec![(); active.len()]);
-                    Column::new(nothing, Rc::clone(active)).into()
+                    Column::new(nothing, active.clone()).into()
                 }
             },
         });
@@ -717,7 +717,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Callee,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arc<Column>>>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
         let callee = match self.called(at) {
@@ -760,7 +760,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn give(
         &mut self,
         callee: usize,
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arc<Column>>>,
     ) -> Result<(), &'static str> {
         let params = self.params(self.frames[&callee].base).into_owned();
         let is_stateless = self.frames[&callee].stateless;
@@ -770,12 +770,12 @@ impl<'t> Walk<'t, '_, '_> {
             {
                 continue;
             }
-            let mut column: Rc<Column> = column.into();
+            let mut column: Arc<Column> = column.into();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
                 column = self.shows((callee, param), column);
-                self.write((callee, name), Rc::clone(&column));
+                self.write((callee, name), Arc::clone(&column));
             }
             let frame = self.frames.get_mut(&callee).expect("it computes");
             frame.set(param, column);

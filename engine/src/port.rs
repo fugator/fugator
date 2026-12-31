@@ -11,10 +11,8 @@
 //! stops where it reads a start value or a value of a script that the port does not carry
 //! ([`crate::carried`]).
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::bytes::in_bytes;
 use crate::carried;
@@ -577,6 +575,7 @@ pub(crate) type Sent = (i128, u64);
 
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
+#[derive(Default)]
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
     /// Of the Controls with an enum that a cue has moved, by their outputs, the messages with the weights of its
@@ -588,7 +587,7 @@ pub(crate) struct Post {
     /// How many were sent in this tick.
     sent: u64,
     /// The reads of events that have run on the sample clock, each with who computed it.
-    heard: RefCell<HashSet<(Owner, usize)>>,
+    heard: Mutex<HashSet<(Owner, usize)>>,
     /// What the microphones have heard for the ticks to come.
     pub(crate) microphones: Heard,
     /// The devices, as [`Sources::devices`] has them.
@@ -596,12 +595,12 @@ pub(crate) struct Post {
     /// What the `Stored` hold.
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
-    pub(crate) pictures: RefCell<Pictures>,
+    pub(crate) pictures: Mutex<Pictures>,
     /// Which of them were not there in this tick of `show`.
-    pub(crate) stands: RefCell<Stands>,
+    pub(crate) stands: Mutex<Stands>,
     /// For each output of a camera the texels of the last picture that a tick has read there, with its message: a tick
     /// after it reads them where they lie.
-    texels: RefCell<HashMap<usize, (Sent, Rc<Data>)>>,
+    texels: Mutex<HashMap<usize, (Sent, Arc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// What an output for values of an island that goes on over a restart has sent last before that (PORT-53).
@@ -610,7 +609,7 @@ pub(crate) struct Post {
     /// names of who sent them and of the output.
     gone: HashMap<(String, String), Gone>,
     /// The sources that were asked for something while nothing stood in them: these of the devices of the program.
-    pub(crate) asked: RefCell<HashSet<usize>>,
+    pub(crate) asked: Mutex<HashSet<usize>>,
     /// What the ticks of the islands read that go on over a restart.
     pub(crate) book: Book,
     /// The latest `:offset` of the program.
@@ -641,17 +640,17 @@ impl Post {
             weights: BTreeMap::new(),
             mixed: HashSet::new(),
             sent: 0,
-            heard: RefCell::default(),
+            heard: Mutex::default(),
             microphones: Heard::default(),
             opened: opened.collect(),
             store: Store::default(),
-            pictures: RefCell::default(),
-            texels: RefCell::default(),
-            stands: RefCell::default(),
+            pictures: Mutex::default(),
+            texels: Mutex::default(),
+            stands: Mutex::default(),
             clock: None,
             went: HashMap::new(),
             gone: HashMap::new(),
-            asked: RefCell::default(),
+            asked: Mutex::default(),
             book: Book::default(),
             latest,
             behind: None,
@@ -728,18 +727,18 @@ impl Post {
             _ => return None,
         };
         let of_this = (letter.sent, letter.number);
-        let mut last = self.texels.borrow_mut();
+        let mut last = self.texels.lock().unwrap();
         if let Some((of, texels)) = last.get(&output)
             && *of == of_this
         {
-            return Some(Raster::new(size, Rc::clone(texels)));
+            return Some(Raster::new(size, Arc::clone(texels)));
         }
         let texels = match &letter.value {
-            Value::Raster { texels, .. } => Rc::new(Data::of_texels(texels, &[])),
+            Value::Raster { texels, .. } => Arc::new(Data::of_texels(texels, &[])),
             Value::Medium(picture) => picture.texels(as_it_came)?,
             _ => return None,
         };
-        last.insert(output, (of_this, Rc::clone(&texels)));
+        last.insert(output, (of_this, Arc::clone(&texels)));
         Some(Raster::new(size, texels))
     }
 
@@ -1144,7 +1143,7 @@ impl Post {
     /// What stands behind the `:offset` of the reads of events that have run in an island, by whom they read.
     pub(crate) fn offsets(&self, tree: &Tree<'_>, outside: &Outside, by: Owner) -> Offsets {
         let mut out = Offsets::new();
-        let heard = self.heard.borrow();
+        let heard = self.heard.lock().unwrap();
         for read in &outside.reads {
             if let Some(output) = read.output
                 && heard.contains(&(by, read.node))
@@ -1293,7 +1292,7 @@ pub(crate) struct Turn<'r> {
     pub(crate) limit: Limit,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: &'r [Option<Declared>],
-    pub(crate) post: &'r mut Post,
+    pub(crate) post: &'r Post,
     pub(crate) by: By<'r>,
     /// Who looks at what the expressions give in this tick; none where nobody does.
     pub(crate) glances: Option<&'r mut Glances>,
@@ -1553,7 +1552,7 @@ impl Turn<'_> {
                 .output
                 .is_some_and(|of| scoped.outside.outputs[of].events)
         {
-            let mut heard = self.post.heard.borrow_mut();
+            let mut heard = self.post.heard.lock().unwrap();
             heard.insert((self.owner, read.node));
         }
     }
@@ -1564,7 +1563,12 @@ impl Turn<'_> {
             .output
             .is_some_and(|of| scoped.outside.outputs[of].events);
         !(self.samples && is_of_events)
-            || self.post.heard.borrow().contains(&(self.owner, read.node))
+            || self
+                .post
+                .heard
+                .lock()
+                .unwrap()
+                .contains(&(self.owner, read.node))
     }
 
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
@@ -1937,16 +1941,16 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         weights: BTreeMap::new(),
         mixed: HashSet::new(),
         sent: 0,
-        heard: RefCell::default(),
+        heard: Mutex::default(),
         microphones: Heard::default(),
         opened: Vec::new(),
         store: Store::default(),
-        pictures: RefCell::default(),
-        texels: RefCell::default(),
-        stands: RefCell::default(),
+        pictures: Mutex::default(),
+        texels: Mutex::default(),
+        stands: Mutex::default(),
         gone: HashMap::new(),
         went: HashMap::new(),
-        asked: RefCell::default(),
+        asked: Mutex::default(),
         book: Book::default(),
         latest: 0,
         behind: None,

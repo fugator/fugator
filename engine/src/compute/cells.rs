@@ -11,7 +11,6 @@ use std::collections::btree_map::Entry as At;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::again::Pictures;
@@ -121,7 +120,7 @@ impl Hasher for Mix {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ElementKey {
     Int(i32),
-    String(Rc<str>),
+    String(Arc<str>),
     Id(Id),
     /// A case and the keys in its payload (EACH-24).
     Case(CaseName, Vec<ElementKey>),
@@ -301,7 +300,7 @@ pub(crate) struct Cells {
     pub(super) arranged: BTreeMap<usize, Arranged>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
-    pub(super) values: BTreeMap<Key, Rc<Column>>,
+    pub(super) values: BTreeMap<Key, Arc<Column>>,
     /// What each `readback` holds beside the cell of what it reads (GPU-53).
     pub(super) readbacks: BTreeMap<Key, Held>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
@@ -356,7 +355,7 @@ pub(crate) struct Cells {
     /// The way that each `fold` goes whose steps the walk can make at once. It is no state either.
     pub(super) folds: BTreeMap<usize, ways::Way>,
     /// The value in one lane of each literal of the program that the ticks have read. It is no state either.
-    pub(super) literals: Vec<Option<Rc<Column>>>,
+    pub(super) literals: Vec<Option<Arc<Column>>>,
     /// The memory of the instances of the tick before.
     pub(super) frames: Frames,
     /// Which elements have an instance of their own: only while a swap looks at them.
@@ -628,7 +627,7 @@ impl Cells {
             match self.values.entry(at) {
                 At::Vacant(entry) => _ = entry.insert(column.clone()),
                 At::Occupied(mut entry) => {
-                    keep(Rc::make_mut(entry.get_mut()), Column::clone(column))
+                    keep(Arc::make_mut(entry.get_mut()), Column::clone(column))
                 }
             }
         }
@@ -859,7 +858,7 @@ impl Cells {
     /// Takes away what a name holds, or the rounds of a `repeat`, in these lanes.
     pub(super) fn forget(&mut self, at: Key, lanes: &[bool]) {
         if let Some(cell) = self.values.get_mut(&at) {
-            off(Rc::make_mut(cell).lanes_mut(), lanes);
+            off(Arc::make_mut(cell).lanes_mut(), lanes);
         }
         if let Some(rounds) = self.steps.get_mut(&at) {
             off(rounds, lanes);
@@ -1207,7 +1206,7 @@ impl Cells {
             // The lanes of a `for-each` in it are those of its own elements.
             inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
             for (_, column) in self.values.range_mut(range.clone()) {
-                Rc::make_mut(column).grow(lanes);
+                Arc::make_mut(column).grow(lanes);
             }
             for (_, held) in self.readbacks.range_mut(range.clone()) {
                 held.columns().for_each(|column| column.grow(lanes));
@@ -1268,7 +1267,7 @@ impl Cells {
             column.active.contains(&true)
         };
         clear(&mut self.values, range.clone(), |cell| {
-            rest(Rc::make_mut(cell))
+            rest(Arc::make_mut(cell))
         });
         clear(&mut self.readbacks, range.clone(), |held| {
             let mut some = false;

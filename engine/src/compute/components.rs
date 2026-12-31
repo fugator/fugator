@@ -6,7 +6,7 @@
 //! A vector and a colour are records of their components, so each step here runs over the values of one
 //! component in a row. In a kernel each component has steps of its own.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::held::{Held, What};
 use super::kernel::{Builder, NO_KERNEL};
@@ -77,7 +77,7 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
 }
 
 /// Each voice of a sound at this place, too (STEREO-52).
-fn put_at((voices, &place): (&Rc<[Voice]>, &f32)) -> Rc<[Voice]> {
+fn put_at((voices, &place): (&Arc<[Voice]>, &f32)) -> Arc<[Voice]> {
     let voices = voices.iter().map(|voice| {
         let mut voice = voice.clone();
         voice.places.push(pan::on_the_line(place));

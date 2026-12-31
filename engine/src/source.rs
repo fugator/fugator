@@ -1247,7 +1247,7 @@ impl Show {
     ) -> Result<(), Halt> {
         let until = (Clock::SHOW.first_from(now + 1) - 1).max(self.first);
         if self.seen.replace(until) != Some(until) {
-            post.stands.get_mut().begins();
+            post.stands.get_mut().unwrap().begins();
         }
         while let Some((k, of)) = self.comes.pop_front_if(|of| of.0 <= until) {
             match of {
@@ -1260,7 +1260,7 @@ impl Show {
                 Comes::Begins(device, is_there) => post.begins_with(device, is_there),
                 Comes::Loads(device, content) => post.begins_with_content(device, content),
                 Comes::Lacks(device, late) if k == until => {
-                    post.stands.get_mut().lacks(device, late);
+                    post.stands.get_mut().unwrap().lacks(device, late);
                 }
                 Comes::Lacks(..) => {}
             }

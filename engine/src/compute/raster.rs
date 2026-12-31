@@ -5,7 +5,7 @@
 //! raster that is large enough ([`Blocks`](crate::kernel::Blocks)).
 
 use std::cmp::Reverse;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::blocks::{How, Refused};
 use super::cells::Key;
@@ -143,9 +143,9 @@ pub(super) enum InBlocks<T = Data> {
 }
 
 /// What a kernel gives that the CPU computes, or which of what it misses it needs.
-fn in_blocks(ready: &Ready, given: Result<Vec<Data>, Refused>) -> InBlocks<Vec<Rc<Data>>> {
+fn in_blocks(ready: &Ready, given: Result<Vec<Data>, Refused>) -> InBlocks<Vec<Arc<Data>>> {
     match given {
-        Ok(given) => InBlocks::Computed(given.into_iter().map(Rc::new).collect()),
+        Ok(given) => InBlocks::Computed(given.into_iter().map(Arc::new).collect()),
         Err(Refused::Never) => InBlocks::Never,
         Err(Refused::Needs(marks)) => {
             // The marks of the readers come first. Where a texel needs what one of them does not give, the
@@ -365,10 +365,10 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Raster, &'static str> {
         // The CPU reads few of them, and the next kernel does so on the device.
         let texels = self.ask_the_device(&of.ready, size, true)?;
-        let mut leaves = texels.into_iter().map(Data::computed).map(Rc::new);
+        let mut leaves = texels.into_iter().map(Data::computed).map(Arc::new);
         let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
         // The kernel gives them in their format.
-        Ok(Raster::new(size, Rc::new(texels)))
+        Ok(Raster::new(size, Arc::new(texels)))
     }
 
     /// What the device computes with the kernel for a raster of this size: the texels, for each value
@@ -377,10 +377,10 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         ready: &Ready,
         size: Extent,
-    ) -> Result<Vec<Rc<Data>>, &'static str> {
+    ) -> Result<Vec<Arc<Data>>, &'static str> {
         let texels = self.ask_the_device(ready, size, false)?;
         let texels = texels.into_iter().map(|of| match of {
-            Computed::Here(texels) => Rc::new(Data::of_a_kernel(texels)),
+            Computed::Here(texels) => Arc::new(Data::of_a_kernel(texels)),
             Computed::There(_) => unreachable!("they were not to stay there"),
         });
         Ok(texels.collect())
@@ -489,7 +489,7 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         (traces_all, idle): (bool, Option<u64>),
         left: &mut u64,
-    ) -> InBlocks<Vec<Rc<Data>>> {
+    ) -> InBlocks<Vec<Arc<Data>>> {
         // Every texel needs what such a reader does not give.
         if ready.readers.iter().any(|reader| reader.always) {
             return InBlocks::Never;
@@ -629,7 +629,7 @@ impl<'t> Walk<'t, '_, '_> {
         if current.in_blocks {
             match self.in_blocks(at, of, &mut current)? {
                 InBlocks::Computed(texels) => {
-                    let raster = Raster::new(current.size, Rc::new(texels));
+                    let raster = Raster::new(current.size, Arc::new(texels));
                     generated.rasters[current.lane] = Some(raster);
                     return Ok(None);
                 }

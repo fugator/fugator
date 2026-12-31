@@ -2,7 +2,7 @@
 
 use super::cells::Key;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES, Types};
 use super::{Task, Walk, both};
@@ -82,10 +82,10 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         functions: &[Function],
-        given: Vec<impl Into<Rc<Column>>>,
+        given: Vec<impl Into<Arc<Column>>>,
         active: &[bool],
     ) -> Result<(), &'static str> {
-        let given: Vec<Rc<Column>> = given.into_iter().map(Into::into).collect();
+        let given: Vec<Arc<Column>> = given.into_iter().map(Into::into).collect();
         let mut parts = self.applied.remove(&at).unwrap_or_default();
         let done = self.apply_to(at, &mut parts, functions, &given, active);
         // Also what has begun when it comes to an end, so one can take it away.
@@ -98,7 +98,7 @@ impl Walk<'_, '_, '_> {
         at: Key,
         parts: &mut Vec<Applied>,
         functions: &[Function],
-        given: &[Rc<Column>],
+        given: &[Arc<Column>],
         active: &[bool],
     ) -> Result<(), &'static str> {
         let origins = parts.iter().map(|part| part.of).enumerate();
@@ -145,7 +145,7 @@ impl Walk<'_, '_, '_> {
             let defaults = defaults.into_iter();
             let defaults = defaults.filter_map(|default| self.default(default, &lanes));
             let given = given.iter().map(|column| Column::in_lanes(column, &mask));
-            let given = given.chain(defaults.map(Rc::new));
+            let given = given.chain(defaults.map(Arc::new));
             self.give(callee, given.collect::<Vec<_>>())?;
         }
         Ok(())

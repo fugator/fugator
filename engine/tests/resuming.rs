@@ -787,6 +787,35 @@ fn a_performance_goes_on_after_the_one_before() {
     assert_eq!(told.iter().filter(gone).count(), 1, "{told:?}");
 }
 
+/// STORE-23, ISLAND-04: islands that compute beside each other go on after a restart as those that compute one after the
+/// other: each tick here takes long enough for a thread of its own, and reads what the others have sent.
+#[test]
+fn islands_beside_each_other_go_on() {
+    let mut text = "(Stored z :type Int :else 0)\n".to_string();
+    for (name, other, saves) in [
+        ("a", "b", ""),
+        ("b", "c", "(Save z (+ n (stored z)))"),
+        ("c", "a", ""),
+    ] {
+        text += &format!(
+            "(defisland {name} :tick 60 :resume true :out [(o Int :init 0)]\n\
+             \u{20} (let [n (fold (+ (prev n 0) (port {other} o) (int (* 100.0 (random)))) (range 9000)\n\
+             \u{20}            (fn [a k] (mod (+ (* a 7) k) 1009)))]\n\
+             \u{20}   (send n -> o) {saves}))\n"
+        );
+    }
+    text += "[(port a o) (port b o) (port c o) (stored z)]";
+    let folder = Folder::new("beside-each-other");
+    let mut all = Vec::new();
+    for k in 0..4 {
+        let told = folder.performed(&text, 30);
+        let islands: &[&str] = if k == 0 { &[] } else { &["a", "b", "c"] };
+        assert_eq!(goes_on(&told), (islands.to_vec(), vec![]), "{told:?}");
+        all.extend(values(&told));
+    }
+    assert_eq!(all, values_of(&[&*text; 4], 30));
+}
+
 /// RASTER-16: a start with another size can do nothing with what is left, and takes nothing away from the next one that
 /// can.
 #[test]

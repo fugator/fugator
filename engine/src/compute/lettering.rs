@@ -1,7 +1,7 @@
 //! Text that is set (`96-lettering`) in a tick: `layout`, what `text` sets for itself, and `hud`, which draws one into a
 //! picture. What else draws a text stands with the drawings (`draw.rs`, `texts.rs`).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::cells::Key;
@@ -45,10 +45,10 @@ impl Walk<'_, '_, '_> {
             Some((value, choice, why))
         });
         let fails = self.chooses_none(instance, choices.collect(), &active);
-        let empty = Rc::new(Layout::empty());
+        let empty = Arc::new(Layout::empty());
         let mut texts = vec![empty; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane] && !fails[lane]) {
-            texts[lane] = Rc::new(self.set(instance, of, &fonts, lane)?);
+            texts[lane] = Arc::new(self.set(instance, of, &fonts, lane)?);
         }
         Ok(Column::new(Data::Layout(texts), active))
     }
@@ -75,7 +75,7 @@ impl Walk<'_, '_, '_> {
         lane: usize,
     ) -> Result<Layout, &'static str> {
         let string = |node: usize| match &self.computed((instance, node)).data {
-            Data::String(texts) | Data::Keyword(texts) => Rc::clone(&texts[lane]),
+            Data::String(texts) | Data::Keyword(texts) => Arc::clone(&texts[lane]),
             _ => unreachable!("the checker gives a String or a Keyword"),
         };
         let number = |node: usize| match &self.computed((instance, node)).data {
@@ -176,7 +176,7 @@ impl Walk<'_, '_, '_> {
         let Data::String(texts) = &self.computed((instance, text)).data else {
             unreachable!("the checker gives a String")
         };
-        let text = Rc::clone(&texts[lane]);
+        let text = Arc::clone(&texts[lane]);
         self.more_steps(text.len().saturating_mul(STEPS_OF_A_BYTE))?;
         let setting = Setting::default().with(ALIGN, ":left");
         let setting = setting.and_then(|setting| setting.with(ANCHOR, ":top"));

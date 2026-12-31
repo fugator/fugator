@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::{array, iter};
 
 use super::cells::Key;
@@ -179,7 +179,7 @@ fn pools_of(
     Pools {
         values,
         spans: one_after_the_other(lengths),
-        places: Rc::new(places),
+        places: Arc::new(places),
         kinds,
         pasts,
     }
@@ -503,11 +503,11 @@ impl Walk<'_, '_, '_> {
             }
             Data::List(_) => empty_lists(all.clone()),
             Data::String(first) => {
-                let none: Rc<str> = Rc::from("");
+                let none: Arc<str> = Arc::from("");
                 let steps = on().flat_map(|lane| (0..lists.length(lane)).map(move |k| (lane, k)));
                 let text = |(lane, k): (usize, usize)| match is_first(k) {
-                    true => Rc::clone(&first[lane]),
-                    false => Rc::clone(&none),
+                    true => Arc::clone(&first[lane]),
+                    false => Arc::clone(&none),
                 };
                 Column::new(Data::String(steps.map(text).collect()), all.clone())
             }
@@ -552,7 +552,7 @@ impl Walk<'_, '_, '_> {
         if !calls.contains(&true) {
             // The lanes with steps have no value.
             self.leave(at);
-            let active = Rc::clone(active);
+            let active = active.clone();
             let first = self.computed(first).clone();
             return Ok(Column { active, ..first });
         }
@@ -602,9 +602,9 @@ impl Walk<'_, '_, '_> {
                 Data::List(Lists::of_lengths(lengths, Data::joined(&pieces)))
             }
             (Data::String(first), Data::String(given)) => {
-                let size = |of: &[Rc<str>]| of.iter().map(|text| text.len()).sum::<usize>();
+                let size = |of: &[Arc<str>]| of.iter().map(|text| text.len()).sum::<usize>();
                 self.more_elements(size(first) + size(given))?;
-                let text = |(lane, calls): (usize, Range<usize>)| -> Rc<str> {
+                let text = |(lane, calls): (usize, Range<usize>)| -> Arc<str> {
                     let first = if adds_first(lane) { &*first[lane] } else { "" };
                     let behind = given[calls].iter().map(|text| &**text);
                     let whole: String = iter::once(first).chain(behind).collect();
@@ -614,7 +614,7 @@ impl Walk<'_, '_, '_> {
             }
             _ => unreachable!("a step gives what it was given"),
         };
-        Ok(Column::new(data, Rc::clone(active)))
+        Ok(Column::new(data, active.clone()))
     }
 
     fn begin_filter(
@@ -920,7 +920,7 @@ impl Walk<'_, '_, '_> {
                 let most = i32::try_from(most).expect("no Int is larger");
                 let lists = Lists {
                     spans: lengths.into_iter().map(|n| (0, n)).collect(),
-                    of: Rc::new(Data::Int((0..most).collect())),
+                    of: Arc::new(Data::Int((0..most).collect())),
                 };
                 Column::new(Data::List(lists), active)
             }
@@ -990,7 +990,7 @@ impl Walk<'_, '_, '_> {
                             unreachable!("it makes steps")
                         };
                         let value = self.compute_gathering(at, first, &gathering, &active)?;
-                        (value, Rc::clone(begun), None)
+                        (value, begun.clone(), None)
                     }
                 };
                 self.is_at_the_end(at, value.data.entries(false), begun == active);
