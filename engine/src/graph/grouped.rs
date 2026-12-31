@@ -52,12 +52,13 @@ impl Graph {
         let tops: Vec<usize> = nodes.iter().copied().filter(|of| !is_in_one(of)).collect();
         // A step of a `sequence` and an effect give nothing that could go in, and a Control in an `xfade` more than its value
         // (CUE-29): they go along.
+        // All that is in there stands in one module.
+        let first = nodes.iter().next().ok_or(Refusal::Place)?;
+        let within = module(program.text, &self.nodes[*first].range)?;
+        let own = within.own(program.text);
         let can_go_in = |node: &usize| {
-            let at = &self.nodes[*node].range;
-            module(program.text, at).and_then(|module| {
-                let place = module.place(at)?;
-                edit::can_have_a_name(&program.text[module.range.clone()], &place)
-            })
+            let place = within.place(&self.nodes[*node].range)?;
+            edit::can_have_a_name(&own, &place)
         };
         let mut apart = Vec::new();
         for node in 0..self.nodes.len() {
@@ -228,7 +229,7 @@ fn keep_their_types(
     change: &Change,
 ) -> Result<(), Refusal> {
     let (mut before, mut after) = (Vec::new(), Vec::new());
-    for at in module(program.text, call)?.expressions_around(call) {
+    for at in module(program.text, call)?.expressions_around(program.text, call) {
         if let Some(now) = change.place_of(&at) {
             before.push(at);
             after.push(now);
@@ -258,7 +259,7 @@ fn grouped(
     let by = module.range.start;
     let nodes = places.iter().map(|at| module.place(at));
     let nodes = nodes.collect::<Result<Vec<Place>, _>>()?;
-    let read = edit::read_by_these(&text[module.range.clone()], &nodes)?;
+    let read = edit::read_by_these(&module.own(text), &nodes)?;
     let (names, call) = (read.names, read.call);
     let mut probes = Probes::of(program);
     probes.stand(moved(&call.whole, by), names.clone());
@@ -422,7 +423,7 @@ fn moved(range: &Range<usize>, by: usize) -> Range<usize> {
 /// The call that stands at these bytes, in bytes of its module, and where that begins.
 fn called(text: &str, at: &Range<usize>) -> Result<(Called, usize), Refusal> {
     let module: Module<'_> = module(text, at)?;
-    let of = edit::called(&text[module.range.clone()], &module.place(at)?)?;
+    let of = edit::called(&module.own(text), &module.place(at)?)?;
     Ok((of, module.range.start))
 }
 

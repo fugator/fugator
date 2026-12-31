@@ -177,6 +177,39 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 .collect()
         };
         let of_the_program = named_at(&brought.of_the_program);
+        let given = of_the_program.iter().filter_map(|&of| tree.leaf(of));
+        let given = given.map(before_the_point);
+        Meanings::new(tree, given.collect(), named_at(&brought.of_the_library))
+    }
+
+    /// The same, where a `use` brings these words from other modules of the program.
+    pub(crate) fn among(tree: &'t Tree<'a>, brought: &HashSet<String>) -> Self {
+        let words = (0..tree.size()).filter(|_| !brought.is_empty());
+        let words = words.filter_map(|node| Some(before_the_point(tree.leaf(node)?)));
+        let given = words.filter(|word| brought.contains(*word)).collect();
+        Meanings::new(tree, given, HashSet::new())
+    }
+
+    /// Those of a text that comes into the module that these are of, seen from this node, or on the top level: what a word means
+    /// there it means in that text, too, but where that binds it itself.
+    pub(crate) fn coming_in<'n, 'b>(
+        &self,
+        tree: &'n Tree<'b>,
+        brought: &HashSet<String>,
+        from: Option<usize>,
+    ) -> Meanings<'n, 'b> {
+        let words = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        let is_bound = |word: &str| match from {
+            Some(node) => self.seen_from(node, word, false) != Meaning::Free,
+            None => self.definitions.contains_key(word),
+        };
+        let is_given =
+            |word: &&str| brought.contains(*word) || self.given.contains(word) || is_bound(word);
+        let given = words.map(before_the_point).filter(is_given).collect();
+        Meanings::new(tree, given, HashSet::new())
+    }
+
+    fn new(tree: &'t Tree<'a>, given: HashSet<&'a str>, of_the_library: HashSet<usize>) -> Self {
         let mut out = Meanings {
             tree,
             slots: vec![Slot::Value; tree.size()],
@@ -185,11 +218,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
             definitions: HashMap::new(),
             bound: HashSet::new(),
             // MOD-11
-            given: of_the_program
-                .iter()
-                .filter_map(|&of| Some(before_the_point(tree.leaf(of)?)))
-                .collect(),
-            of_the_library: named_at(&brought.of_the_library),
+            given,
+            of_the_library,
         };
         let names_derive = out.given.contains("derive") || module::names_derive(tree, tree.tops());
         for &top in tree.tops() {

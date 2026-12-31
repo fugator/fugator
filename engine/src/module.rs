@@ -850,24 +850,8 @@ pub(crate) struct Brought {
 
 /// Adds the places of a program. There are none where the block does not say which modules it has.
 pub(crate) fn brought_in(text: &str, tree: &Tree<'_>, out: &mut Brought) {
-    // NATIVE-23
-    let as_an_operator = |node: usize| (tree.leaf(node) == Some(DEFNATIVE)).then_some("defop");
-    let tree = &tree.of_these(tree.tops(), |node| (as_an_operator(node), Marks::default()));
-    let view = View { tree };
-    let mut block = view.pieces(text, tree.tops()).unwrap_or_default();
-    let many = block.len() > 1;
-    let signs = view.signs(&block.iter().collect::<Vec<_>>(), many);
-    without_signs(&mut block, &signs);
-    let all: Vec<&Module<'_>> = block.iter().collect();
-    let carried = all
-        .iter()
-        .flat_map(|m| m.carried.iter().map(move |of| (m, of)));
-    let cases = carried.filter(|(_, of)| of.sort == Sort::Case);
-    let cases: HashMap<String, usize> = cases
-        .map(|(m, of)| (in_program(m, of.name, of.sort, many), of.node))
-        .collect();
-    for m in &all {
-        let sight = view.sight(m, &all, many);
+    what_they_see(text, tree, |tree, (m, all), sight, cases| {
+        let view = View { tree };
         let holds_it = |prefix: &str, name: &str| {
             let library = sight.library.get(prefix);
             library.is_some_and(|&of| stands_in(1 << of, name)) && sight.chooses(prefix, name)
@@ -908,6 +892,59 @@ pub(crate) fn brought_in(text: &str, tree: &Tree<'_>, out: &mut Brought) {
                 out.cases.insert(at, names_of(tree, payload));
             }
         }
+    });
+}
+
+/// For each of these modules of a text the words that a `use` brings into it from others of the program, without a prefix.
+pub(crate) fn brought_to(text: &str, modules: &[Range<usize>]) -> Vec<HashSet<String>> {
+    let mut out = vec![HashSet::new(); modules.len()];
+    let can_use = |of: &Range<usize>| text[of.clone()].contains("use");
+    if crate::block::separators(text).is_empty() || !modules.iter().any(can_use) {
+        return out;
+    }
+    // Where another module cannot be read, nobody knows what comes from it.
+    if let Ok(tree) = read::read(text) {
+        what_they_see(text, &tree, |tree, (m, _), sight, _| {
+            let begin = m
+                .forms
+                .first()
+                .map(|&form| tree.nodes()[form].range().start);
+            let is_it = |of: &Range<usize>| begin.is_some_and(|at| of.contains(&at));
+            if let Some(k) = modules.iter().position(is_it) {
+                let brought = sight.brought.keys();
+                let brought = brought.filter(|&word| !sight.own.contains_key(word));
+                out[k].extend(brought.map(|word| word.to_string()));
+            }
+        });
+    }
+    out
+}
+
+/// Goes through the modules of a program with what each of them sees, and with where each case stands by its name in the
+/// program.
+fn what_they_see(
+    text: &str,
+    tree: &Tree<'_>,
+    mut of: impl FnMut(&Tree<'_>, (&Module<'_>, &[&Module<'_>]), &Sight<'_>, &HashMap<String, usize>),
+) {
+    // NATIVE-23
+    let as_an_operator = |node: usize| (tree.leaf(node) == Some(DEFNATIVE)).then_some("defop");
+    let tree = &tree.of_these(tree.tops(), |node| (as_an_operator(node), Marks::default()));
+    let view = View { tree };
+    let mut block = view.pieces(text, tree.tops()).unwrap_or_default();
+    let many = block.len() > 1;
+    let signs = view.signs(&block.iter().collect::<Vec<_>>(), many);
+    without_signs(&mut block, &signs);
+    let all: Vec<&Module<'_>> = block.iter().collect();
+    let carried = all
+        .iter()
+        .flat_map(|m| m.carried.iter().map(move |of| (m, of)));
+    let cases = carried.filter(|(_, of)| of.sort == Sort::Case);
+    let cases: HashMap<String, usize> = cases
+        .map(|(m, of)| (in_program(m, of.name, of.sort, many), of.node))
+        .collect();
+    for m in &all {
+        of(tree, (m, &all), &view.sight(m, &all, many), &cases);
     }
 }
 

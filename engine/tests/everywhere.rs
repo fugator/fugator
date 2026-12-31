@@ -3,8 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use fugator::edit::{Beside, Refusal, Renamed, Splice, everywhere, places};
-use fugator::graph::{Entry, Graph, of_text};
+use fugator::Program;
+use fugator::edit::{
+    Beside, Change, Gesture, Refusal, Renamed, Splice, change_at, everywhere, places,
+};
+use fugator::graph::{End, Entry, Graph, of_text};
 use specs::programs;
 
 #[path = "shared/specs.rs"]
@@ -438,60 +441,62 @@ fn the_reason_says_what_is_in_the_way() {
     assert!(!matches!(there, Err(Refusal::Taken(_))), "{there:?}");
 }
 
+/// Names of forms and operators of the library.
+const NAMES: [&str; 48] = [
+    "age",
+    "audio",
+    "cond",
+    "control",
+    "delay",
+    "derive",
+    "duration",
+    "emit",
+    "ended?",
+    "entered?",
+    "every",
+    "file",
+    "fired?",
+    "format",
+    "frame",
+    "hash",
+    "hold-when",
+    "layout",
+    "list",
+    "model",
+    "new-id",
+    "now",
+    "ok?",
+    "output",
+    "passed?",
+    "playhead",
+    "port",
+    "pulse-every",
+    "random",
+    "readback",
+    "ready?",
+    "rel",
+    "repeat",
+    "retain",
+    "rgb",
+    "send",
+    "smooth",
+    "stay",
+    "stored",
+    "text",
+    "texture",
+    "together",
+    "try",
+    "vec2",
+    "wait",
+    "wait-for",
+    "when",
+    "xfade",
+];
+
 /// LET-11, DEFOP-08, MOD-11, MOD-30: what the program names as the library names something of its own is drawn as that of the
 /// program, also where a `use` brings it. A type is, too, beside one of the library that is called with a prefix (MOD-21).
 #[test]
 fn a_name_of_the_library_is_no_other_one_in_the_program() {
-    let names = [
-        "age",
-        "audio",
-        "cond",
-        "control",
-        "delay",
-        "derive",
-        "duration",
-        "emit",
-        "ended?",
-        "entered?",
-        "every",
-        "file",
-        "fired?",
-        "format",
-        "frame",
-        "hash",
-        "hold-when",
-        "layout",
-        "list",
-        "model",
-        "new-id",
-        "now",
-        "ok?",
-        "output",
-        "passed?",
-        "playhead",
-        "port",
-        "pulse-every",
-        "random",
-        "readback",
-        "ready?",
-        "rel",
-        "repeat",
-        "retain",
-        "rgb",
-        "send",
-        "smooth",
-        "stay",
-        "stored",
-        "text",
-        "texture",
-        "together",
-        "try",
-        "vec2",
-        "wait",
-        "wait-for",
-        "when",
-        "xfade",
-    ];
     let operators = [
         "(defop NAME [(x Int)] -> Int x)\n(NAME 3)",
         "(defop NAME [(x Int)] -> Int x)\n(defop f [(x Int)] -> Int (+ (NAME x) 1))\n(f 3)",
@@ -521,7 +526,7 @@ fn a_name_of_the_library_is_no_other_one_in_the_program() {
             }
         }
     };
-    are_alike(&operators, &names, "zqx");
+    are_alike(&operators, &NAMES, "zqx");
     are_alike(&types, &["Model", "Save", "TouchPoint", "Video"], "Zqx");
 }
 
@@ -580,6 +585,153 @@ fn an_own_case_comes_before_one_of_another_module() {
             assert_eq!(there, inputs(&root, "Go"), "{root}");
         }
     }
+}
+
+/// What each of many gestures makes of a text, or why it does not go.
+fn what_gestures_do(text: &str, name: &str) -> Vec<String> {
+    let graph = of_text(text).unwrap();
+    let said = |of: Result<Change, Refusal>| of.map_or_else(|why| format!("{why:?}"), |of| of.text);
+    let mut out = Vec::new();
+    let ends = graph.nodes.iter().enumerate().flat_map(|(k, node)| {
+        let inputs = 0..node.inputs.len() + usize::from(node.takes_more);
+        std::iter::once(End::Output(k)).chain(inputs.map(move |input| End::Input(k, input)))
+    });
+    let ends: Vec<End> = ends.collect();
+    for &from in &ends {
+        out.push(said(graph.disconnect(text, from)));
+        out.extend(ends.iter().map(|&to| said(graph.connect(text, from, to))));
+    }
+    for (k, of) in graph.nodes.iter().enumerate() {
+        let node = || of.place.clone();
+        let gestures = [
+            Gesture::Delete {
+                node: node(),
+                through: None,
+            },
+            Gesture::Apart { node: node() },
+            Gesture::Copy { node: node() },
+            Gesture::Unname { node: node() },
+            Gesture::Name {
+                node: node(),
+                name: "neu".to_string(),
+            },
+            Gesture::Add {
+                at: node(),
+                name: None,
+                node: format!("({name} 1)"),
+            },
+            Gesture::Grow {
+                from: node(),
+                at: node(),
+                node: format!("({name} _)"),
+                hole: 0,
+            },
+        ];
+        let at = of.range.start;
+        out.extend(gestures.map(|gesture| said(change_at(text, at, &gesture))));
+        if !graph.is_one_to_choose(k) {
+            continue;
+        }
+        let copy = graph.copy(text, &[k]);
+        let body = (0..graph.nodes.len()).find(|&k| graph.has_a_body(k));
+        out.push(said(
+            copy.and_then(|(clip, _)| graph.paste(text, body, &clip)),
+        ));
+        let group = graph.group(&Program::new(text), &[k]);
+        out.push(said(group.map(|of| of.change)));
+    }
+    out
+}
+
+/// Holds what one can do in the graph with what the program names so against the same with another name, in each of these
+/// bodies and frames, and says how many gestures that were.
+fn is_as_with_another_name(name: &str, frames: &[&str], bodies: &[&str]) -> usize {
+    // As long as the name, so that all stands at the same places, and with the same digit or sign at its end, on which it
+    // depends what a new name looks like.
+    let word = name.trim_end_matches(|c: char| !c.is_alphabetic());
+    let begins = if word.starts_with(char::is_uppercase) {
+        "Z"
+    } else {
+        "z"
+    };
+    let of_other = format!("{begins}{}", "q".repeat(word.len() - 1));
+    let other = name.replace(word, &of_other);
+    let mut held = 0;
+    for frame in frames {
+        // What the body needs of the library keeps its name.
+        for body in bodies.iter().filter(|of| !of.contains(name)) {
+            let text = frame.replace("BODY", body);
+            let as_other = what_gestures_do(&text.replace("NAME", &other), &other);
+            let back = |of: String| {
+                let of = of.replace(&of_other, word);
+                of.replace(&of_other.to_lowercase(), &word.to_lowercase())
+            };
+            let as_other: Vec<_> = as_other.into_iter().map(back).collect();
+            let text = text.replace("NAME", name);
+            let as_it_is = what_gestures_do(&text, name);
+            for (is, should) in as_it_is.iter().zip(&as_other) {
+                assert_eq!(is, should, "of\n{text}");
+            }
+            assert_eq!(as_it_is.len(), as_other.len(), "{text}");
+            held += as_it_is.len();
+        }
+    }
+    held
+}
+
+const CALLS: [&str; 6] = [
+    "(NAME (+ 1 2))",
+    "(let [a (* 2 3)] (NAME (+ a 2)))",
+    "(let [a (+ 1 2) b (NAME (+ a 1))] (+ b a))",
+    "(let [a (NAME 3)] (+ a (NAME a)))",
+    "(|> (+ 1 2) (NAME) (+ 1))",
+    "(cond ((> 1 2) 1) ((> (NAME 3) 2) 5) :else 3)",
+];
+
+/// MOD-11: nor is it for what one does in the graph, such as drawing a wire, giving a name, setting apart and copying.
+#[test]
+fn what_one_does_with_it_is_the_same() {
+    let brought = "(use m)\nBODY\n;; ---\n(module m)\n(defop NAME [(x Int)] -> Int x)";
+    let others = [
+        "BODY\n(defop NAME [(x Int)] -> Int x)",
+        "(use m)\nBODY\n;; ---\n(module m)\n(defnative NAME [(x Int)] -> Int :crate \"a\" :symbol \"b\")",
+    ];
+    for (k, name) in NAMES.iter().enumerate() {
+        assert!(is_as_with_another_name(name, &[brought], &CALLS) > 300);
+        is_as_with_another_name(name, &others, &[CALLS[k % 5], CALLS[5]]);
+    }
+}
+
+/// LET-11: the same holds of a name that a `let` binds.
+#[test]
+fn what_one_does_with_a_bound_name_is_the_same() {
+    let frames = ["(let [NAME (fn [x] (+ x 1))] BODY)"];
+    for name in NAMES {
+        assert!(is_as_with_another_name(name, &frames, &CALLS) > 300);
+    }
+}
+
+/// MOD-30: and of a record and a case that have the name of an effect.
+#[test]
+fn what_one_does_with_a_record_is_the_same() {
+    let frames = [
+        "BODY\n(defrecord NAME (x Int))",
+        "(use m)\nBODY\n;; ---\n(module m)\n(defrecord NAME (x Int))",
+    ];
+    let bodies = [
+        "(let [a (NAME :x 3)] a.x)",
+        "(let [a (+ 1 2) b (NAME :x a) c (with b :x 2)] (+ c.x a))",
+    ];
+    assert!(is_as_with_another_name("Save", &frames, &bodies) > 300);
+    let frames = [
+        "BODY\n(defenum E (NAME Int) (B))",
+        "(use m)\nBODY\n;; ---\n(module m)\n(defenum E (NAME Int) (B))",
+    ];
+    let bodies = [
+        "(let [a (NAME 3)] (match a ((NAME x) x) (_ 1)))",
+        "(let [a (+ 1 2) b (NAME a)] (if (= b (NAME 3)) a 1))",
+    ];
+    assert!(is_as_with_another_name("Save", &frames, &bodies) > 300);
 }
 
 /// Over the programs of the specification, with another name for one of theirs: each place that meant it has it, every other
