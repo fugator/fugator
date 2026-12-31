@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 
 use device::StepByStep;
@@ -1106,7 +1107,10 @@ fn a_long_picture_says_what_it_asks_the_files_for() {
     let wall = "(defisland i :tick 240 :out [(o Int :init 0)] (send 1 -> o))\n\
                 (Venue F (Output wall :display 1))\n\
                 (output wall (generate (pixels 2 1) (fn [p] (rgb p.uv.x 0.0 0.0))))\n";
-    let has_gone_on = |told: &[Told]| told.iter().any(|of| matches!(of, Told::Lasted { .. }));
+    // With one processor everyone waits for the picture.
+    let waits = available_parallelism().is_ok_and(|of| of.get() < 2);
+    let has_gone_on =
+        |told: &[Told]| waits || told.iter().any(|of| matches!(of, Told::Lasted { .. }));
     let text = format!("(Video x :file \"a.mp4\")\n{wall}[(texture x)]");
     let late = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains(":late"));
     // A version that takes longer to read may come while the picture before it still computes.

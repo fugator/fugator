@@ -1446,19 +1446,38 @@ fn an_island_does_not_wait_for_a_picture_with_two_processors() {
     assert!(now.holds, "{} {:?}", now.ticks, now.took);
 }
 
+/// A sum whose steps are computed one after the other.
+const SUM: &str = "(fold 0.0 (range 30000) (fn [a k] (+ (* a (random)) (sin (float k)))))";
+
+/// Something that takes at least about this long here: how many of these sums that needs depends on the computer, and more
+/// on how the engine is built.
+fn something_for(time: Duration) -> String {
+    const TICKS: usize = 20;
+    let begun = Instant::now();
+    let ran = run(&Program::new(SUM), &Recording::ticks(TICKS));
+    assert!(matches!(ran, Outcome::Values { .. }), "{ran:?}");
+    let sums = (TICKS as f64 * time.as_secs_f64() / begun.elapsed().as_secs_f64()).ceil();
+    format!("(+ 0.0 {})", vec![SUM; sums as usize].join(" "))
+}
+
 /// LAG-10: also where a long picture begins in the tick of `show` in which a short one has begun.
 #[test]
 fn a_long_picture_behind_a_short_one_holds_up_nobody() {
-    let text = "(Venue F (Output wall :display 1 :rate 144))\n\
-                (defisland quick :tick 120 :out [(n Int :init 0)] (send (+ (prev (port quick n) 0) 1) -> n))\n\
-                (let [c (+ (prev c 0) 1)\n  \
-                h (if (= 0 (mod c 2)) (fold 0.0 (range 30000) (fn [a k] (+ (* a (random)) (sin (float k))))) 0.0)]\n  \
-                (output wall (generate (pixels 2 1) (fn [p] (rgb p.uv.x 0.0 0.0))))\n  [(int h) (port quick n)])";
+    // For one that takes less than four times `apart` the others wait.
+    let long = something_for(16 * Blocks::default().apart);
+    let text = format!(
+        "(Venue F (Output wall :display 1 :rate 144))
+(defisland quick :tick 120 :out [(n Int :init 0)] (send (+ (prev (port quick n) 0) 1) -> n))
+(let [c (+ (prev c 0) 1)
+  h (if (= 0 (mod c 2)) {long} 0.0)]
+  (output wall (generate (pixels 2 1) (fn [p] (rgb p.uv.x 0.0 0.0))))
+  [(int h) (port quick n)])"
+    );
     let mut now = Now::new(|now| {
         let pictures = now.long_ones("main");
         pictures > 10 && 3 * now.stood < pictures
     });
-    let played = play(&Program::new(text), None, &mut now);
+    let played = play(&Program::new(&text), None, &mut now);
     assert!(matches!(played, Outcome::Values { .. }), "{played:?}");
     assert!(now.holds, "{} {}", now.long_ones("main"), now.stood);
 }
