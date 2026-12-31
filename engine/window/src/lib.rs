@@ -12,6 +12,7 @@ pub mod desk;
 mod fonts;
 pub mod kept;
 pub mod keys;
+pub mod learning;
 pub mod light;
 mod listed;
 mod log;

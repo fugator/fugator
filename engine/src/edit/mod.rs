@@ -19,13 +19,15 @@
 //! or `;; ===`, and [`change_at`] changes the module that a place of such a text stands in. Where a
 //! definition is used in another module, that one is not changed with it, and a declaration, such as
 //! a `Control`, and a port of an island are not renamed: [`everywhere`] does both.
-//! A gesture deletes neither a definition nor a declaration: [`without`] does, where nothing reads it.
+//! A gesture deletes neither a definition nor a declaration: [`without`] does, where nothing reads it. Which control of MIDI
+//! moves a Control writes [`turned_by`].
 
 mod clip;
 mod draft;
 mod everywhere;
 mod gestures;
 mod series;
+mod turned;
 mod ways;
 mod without;
 
@@ -38,6 +40,7 @@ pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
 pub(crate) use gestures::declared;
 pub(crate) use gestures::{Called, called, can_have_a_name, read_by_these};
+pub use turned::turned_by;
 pub use without::without;
 pub(crate) use without::{declared_by_a_chain, new_error};
 
