@@ -7,7 +7,8 @@
 # with the whole list and what is new in it. Such a fault does not fail the run; it fails only where it could not
 # come to its end, and then the issue stays as it is. It starts two hours after the mutation run of the model,
 # which takes about that long. A night when engine/ and this file read the same as at the last
-# run that came to its end does not compute again; a run by hand always does.
+# run that came to its end does not compute again, also where docs/ changed, which a test may read; a run by hand
+# always does.
 name: engine mutation nightly
 
 on:
