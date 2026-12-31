@@ -117,11 +117,11 @@ An operator over whole rasters is a pass of its own, and often it costs more to 
 than to compute them. So a light pass, one with few steps, no loop and no function of many steps, waits until something needs
 what it gives (`src/light.rs`). Where that is a pass over as many texels that reads of it only the texel at its own place,
 this one computes that texel itself, rounded as in a raster: `(+ (* 0.9 a) (* 0.1 b))` is one pass and not three, and so is a
-`(texel a p.px)` in a body. Where a texel is read elsewhere, by the CPU, by a cell or by a drawing, the pass runs as it is, and
-so does one that many others read. So a program never has more passes in all than without this, but one of them can come a tick
-later: a raster that is still kept when the next tick ends, as it stands or as a cell has it, is computed then, also where
-others have taken it in, since a pass that waits keeps all rasters that it reads. What only such ones keep is 256 MiB at most;
-where it would be more, those run that keep some of it.
+`(texel a p.px)` in a body. Where a texel is read elsewhere, by the CPU, by a cell, by a drawing or in the next tick, the pass
+runs as it is, and so does one that many others read. So a program never has more passes in all than without this, but one of
+them can come a tick later: a raster that is still kept when the next tick ends, as it stands or as a cell has it, is computed
+then, also where others have taken it in, since a pass that waits keeps all rasters that it reads. What only such ones keep is
+256 MiB at most; where it would be more, those run that keep some of it.
 Where the CPU has to wait for the GPU, that computes all light passes that nobody has taken in yet, too, so that the CPU does
 not wait for each of them.
 The shader of several passes in one is compiled beside the ticks once two of them have asked for it, and until it is there each
@@ -132,9 +132,11 @@ one share the time of that, each by how many steps it has. `Gpu::passes` counts 
 All passes of a tick go to the GPU together, at the latest when the tick ends: the CPU loses time each time that it hands
 work over, and more each time that it waits. It waits earlier only where it has to know something before it can go on: what
 it needs of a raster itself, such as for a `sum` or a `texel`, what a pass for a pool gives, whether a drawing or a mark
-of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16). So a chain
-of rasters goes over once in a tick, and once more for each raster with a `prev` whose name something reads, or a few times
-more where numbers in it are not finite. `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64 MiB
+of the program needs the CPU, and whether a number is not finite in a cell whose name the tick reads (FINITE-16), as long as
+that cell holds one that is not. From then on the shader itself gives what the cell holds where a number is not finite. So a
+chain of rasters goes over once in a tick, also with a `prev` whose name something reads, but once or a few times more in its
+first tick, or for each of them that has never been finite somewhere, or behind whose name another form stands, such as an `if`
+or a call (#1378). `Gpu::handed_over` counts it. Where more than 256 passes wait, or more than 64 MiB
 lie ready to go up for them, they go over without a wait, so that the next ones can have their buffers; only where more than
 4096 have said something that nobody has heard yet does the CPU wait for that. That the GPU went shows only when the CPU
 waits, still in the same tick; so does it where there was no memory for a pass, but for what a cell takes in the tick that

@@ -101,6 +101,9 @@ pub(super) struct Stood {
     own: Option<u64>,
     /// How many ticks had been computed when it was, and not only in a few of its lanes.
     computed: u64,
+    /// Whether it hangs also on what the cell of its name held ([`super::settling`]), and so stands only as long as that holds
+    /// what it gives.
+    is_settled: bool,
 }
 
 /// What stands once the tick has ended: some of its values come late, and till then nothing is in their place.
@@ -458,8 +461,10 @@ impl Walk<'_, '_, '_> {
         numbers.push(around);
         drop(numbers);
         let stood = self.cells.stood.get(&at).map(|stood| {
-            let is_as_then = stood.of_the_tick.iter().all(|of| self.is_as_then(of));
-            (of_both(active, &stood.lanes), is_as_then)
+            let stands = of_both(active, &stood.lanes);
+            let is_as_then = stood.of_the_tick.iter().all(|of| self.is_as_then(of))
+                && (!stood.is_settled || self.is_still_held(at, &stood.value, &stands));
+            (stands, is_as_then)
         });
         let (stage, rests) = match stood.filter(|(stands, _)| stands.contains(&true)) {
             Some((stands, true)) => (Stage::Compares(0, stands, false), false),
@@ -810,6 +815,7 @@ impl Walk<'_, '_, '_> {
             steps,
             own,
             computed,
+            is_settled: self.settles.contains(&at),
         };
         let mut now = Coming {
             stood,
@@ -1062,6 +1068,7 @@ impl Stood {
     /// The same with what stood before in other lanes.
     fn beside(mut self, mut before: Stood) -> Stood {
         let stands = either(&self.lanes, &before.lanes);
+        let is_settled = self.is_settled || before.is_settled;
         // Both have found the same: what is there now.
         let mut of_the_tick = std::mem::take(&mut self.of_the_tick);
         before
@@ -1103,11 +1110,13 @@ impl Stood {
                 steps: self.steps,
                 own: self.own,
                 computed: self.computed,
+                is_settled,
             };
         }
         if before.read.len() > MOST_READ + self.read.len() {
             return Stood {
                 of_the_tick,
+                is_settled,
                 ..self
             };
         }
@@ -1131,6 +1140,7 @@ impl Stood {
             steps: self.steps,
             own: self.own,
             computed: self.computed,
+            is_settled,
         }
     }
 }

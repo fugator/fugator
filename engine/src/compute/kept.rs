@@ -1012,7 +1012,8 @@ pub(super) mod tests {
         pub(crate) static MADE: Cell<usize> = const { Cell::new(0) };
     }
 
-    struct OneByOne;
+    /// It gives all texels at once.
+    pub(crate) struct OneByOne;
 
     impl Device for OneByOne {
         fn texels(

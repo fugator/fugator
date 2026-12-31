@@ -423,7 +423,7 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
 
 /// The passes of a tick go to the GPU together, when the CPU reads the value or the tick ends. What the CPU needs before goes
 /// there with all that has come together until then: the texels of a raster, and whether a number is not finite of a cell
-/// whose name the tick reads.
+/// whose name the tick reads, as long as that holds something that is not (FINITE-16).
 #[test]
 fn the_passes_of_a_tick_go_to_the_gpu_together() {
     // How many times each tick goes there.
@@ -437,7 +437,11 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         ("(let [a (+ r 1.0)] (+ (* 2.0 a) (sum a)))", 2),
         (
             "(let [s (+ (prev s r) r)] (* 2.0 (- (* 2.0 (+ s r)) s)))",
-            2,
+            1,
+        ),
+        (
+            "(let [s (+ (prev s r) (/ r (- r r)))] (* 2.0 (- (* 2.0 (+ s r)) s)))",
+            6,
         ),
         // Two cells take what light passes give that nobody else reads.
         (
@@ -450,7 +454,17 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         ),
         (
             "(let [s (+ (prev s r) r) u (* 0.5 (+ s (prev u r)))] (- u s))",
-            3,
+            1,
+        ),
+        (
+            "(let [s (+ (* 0.5 (prev s r)) r) u (+ (* 0.5 (prev u r)) s) v (+ (* 0.5 (prev v r)) u) w (+ (* 0.5 (prev w r)) v)
+                   x (+ (* 0.5 (prev x r)) w) y (+ (* 0.5 (prev y r)) x)] (- y s))",
+            1,
+        ),
+        (
+            "(let [c (generate (rel 1.0) (fn [p] (rgba (texel r p.px) p.uv.x 0.5 1.0))) s (+ (* 0.5 (prev s c)) c)
+                   u (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev u c) p.px)) (texel s p.px))))] (+ u s))",
+            1,
         ),
     ];
     for mut gpu in gpus() {
@@ -466,8 +480,8 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
     }
 }
 
-/// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and a cell whose name the
-/// tick reads knows what it takes.
+/// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and nothing is left for
+/// the end of the tick.
 #[test]
 fn who_waits_for_a_drawing_waits_for_all() {
     let text = "(defrecord V (pos Vec2) (color Color))
@@ -488,7 +502,7 @@ fn who_waits_for_a_drawing_waits_for_all() {
             gpu.handed_over() - begun
         };
         let [four, five] = [in_ticks(4), in_ticks(5)];
-        assert_eq!(five - four, 2);
+        assert_eq!(five - four, 1);
     }
 }
 

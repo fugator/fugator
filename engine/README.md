@@ -68,7 +68,11 @@ hold such a part, so that it is looked for only there. In an island with `:nan-g
 with these numbers like the walk. One for the CPU knows nothing of what a cell takes: where one would get such a number or
 holds a part that was never finite, the walk computes the raster, the elements or the loop. One for a device knows it, as
 nothing takes its place there: `src/compute/filled.rs` puts into its steps what the start value has for such a part and
-what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`).
+what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`),
+once the device has said that some are not finite. Where a name shows what its cell holds, and that is finite everywhere, nobody
+has to wait for that: the kernel of its raster takes from the cell itself what is not finite in what it gives
+(`src/compute/settling.rs`). So far that is so where the name stands for the `generate`, the operator, the `select` or the `mix`
+itself, and not where an `if`, a `let`, a call or another form of state stands between them (#1378).
 
 **Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
 of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a
@@ -1177,7 +1181,8 @@ Beside them:
   tick at once.
 - `check/starts.rs` finds a start value that the text gives as an infinite number (FINITE-19).
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
-  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and
+  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, with
+  `compute/settling.rs` for kernels that do so themselves, and
   `compute/swap/` what another version takes over of it, in `steps.rs` where a sequence goes on there, in
   `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads that, in
   `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in

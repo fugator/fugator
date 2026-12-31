@@ -138,6 +138,7 @@ impl Builder<'_, '_, '_, '_> {
             wholes: Vec::new(),
             colors: Vec::new(),
             gives_colors: Vec::new(),
+            is_for_a_cell: false,
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
