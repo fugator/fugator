@@ -652,6 +652,9 @@ pub struct Blocks {
     pub stands: bool,
     /// Whether the ticks of an island in the clock of samples are computed as a kernel, many one after the other.
     pub samples: bool,
+    /// Whether a tick of `main` and of any other island computes the numbers in it ahead, all of them as one list of steps.
+    /// Beside a device it always does.
+    pub ahead: bool,
 }
 
 impl Blocks {
@@ -663,6 +666,7 @@ impl Blocks {
         rounds: usize::MAX,
         stands: false,
         samples: false,
+        ahead: false,
     };
 }
 
@@ -678,6 +682,7 @@ impl Default for Blocks {
             rounds: 16,
             stands: true,
             samples: true,
+            ahead: true,
         }
     }
 }

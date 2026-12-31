@@ -12,6 +12,7 @@ const WALKED: Blocks = Blocks {
     rounds: 16,
     stands: true,
     samples: false,
+    ahead: true,
 };
 
 const AT_ONCE: Blocks = Blocks {
