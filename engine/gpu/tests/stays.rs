@@ -422,7 +422,8 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
 }
 
 /// What passes read and write comes round after a few ticks. From then on none of them is bound to its buffers anew, neither
-/// where cells hold rasters nor where the CPU reads one in the middle of a tick.
+/// where cells hold rasters nor where work goes to the device in the middle of a tick, as the CPU reads something there or as
+/// there is so much of it.
 #[test]
 fn passes_are_bound_once() {
     let bodies = [
@@ -433,10 +434,15 @@ fn passes_are_bound_once() {
         "(let [m (mean (turned r 0.5) :else 0.0) s (+ (* m (prev s r)) (turned (+ r m) m))] (+ s (sum s)))",
         "(let [all (for-each [k (range 5)] (let [s (+ (* 0.5 (prev s r)) (turned r (float k)))] s))]
            (fold r all (fn [a of] (+ (* 0.5 a) (* 0.5 of)))))",
+        "(let [m (mean (fold r (for-each [k (range 2)] (layer r (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of)))) :else 0.0)]
+           (fold r (for-each [k (range 5)] (layer (+ r m) (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of)))))",
+        "(fold r (for-each [k (range 90)] (layer r (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of))))",
     ];
     for body in bodies {
         let text = format!(
             "(defop turned [(x Float) (by Float)] -> Float (fold x (range 2) (fn [s i] (- (* by s) 0.25))))
+             (defop layer [(r (Texture Float)) (k Float)] -> (Texture Float)
+               (let [s (+ (* 0.5 (prev s r)) (turned r k))] (turned s 0.5)))
              (let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h (* 0.5 p.uv.x))))] {body})"
         );
         let program = of_size(&text, [48, 32]);

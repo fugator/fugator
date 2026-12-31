@@ -2,8 +2,10 @@
 //! CPU needs them.
 
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -173,10 +175,15 @@ pub struct Travelled {
 /// The buffers that nobody has now, the one that is free the longest first.
 #[derive(Default)]
 struct Free {
-    /// Each with how many were free before it, and these numbers of those that each user had.
+    /// Each with how many became free before it, and these numbers of those of one form and of those that one user had.
     buffers: BTreeMap<u64, Idle>,
-    of: HashMap<For, VecDeque<u64>>,
+    forms: HashMap<Form, BTreeSet<u64>>,
+    users: HashMap<(For, Form), BTreeSet<u64>>,
+    /// Where one stands, by how many of its card were made before it.
+    places: HashMap<u64, u64>,
+    /// How many became free so far, and how many had when work went to the device the last time.
     before: u64,
+    handed_over: u64,
     /// How many were made so far.
     made: u64,
     /// How many bytes these have, and how many those that someone has.
@@ -184,14 +191,15 @@ struct Free {
     lent: u64,
 }
 
+/// What a buffer may be used for, and how many bytes it has.
+type Form = (BufferUsages, u64);
+
 /// A buffer that nobody has now.
 struct Idle {
     buffer: wgpu::Buffer,
     number: u64,
     /// Who had it.
     user: For,
-    /// How many times work had gone to the device when it became free.
-    since: u64,
 }
 
 /// A buffer that is free again once nobody has this any more.
@@ -211,15 +219,12 @@ impl Drop for Lent {
         let Some(card) = self.card.upgrade() else {
             return;
         };
-        let mut counts = card.counts();
-        let since = counts.handed_over;
-        let free = &mut counts.free;
+        let free = &mut card.counts().free;
         free.lent -= self.buffer.size();
         free.puts(Idle {
             buffer: self.buffer.clone(),
             number: self.number,
             user: self.user,
-            since,
         });
     }
 }
@@ -491,8 +496,7 @@ impl Card {
         drop(old);
         let kept = self.standing().kept();
         if is_less {
-            let gone = self.counts().free.too_many(0, kept);
-            self.is_gone(gone);
+            self.lets_go(|free| free.too_many(0, kept));
         }
         if kept == 0 || !self.has_grown(0) {
             return Ok(());
@@ -677,7 +681,7 @@ impl Card {
         usage: BufferUsages,
         bytes: u64,
     ) -> Result<Lent, Error> {
-        self.lend_one(wish, usage, bytes, |_, _| true)
+        self.lend_one(wish, usage, bytes, false)
     }
 
     /// The same for one that the queue fills. It does so before the work that waits begins, so that must not use it.
@@ -687,39 +691,27 @@ impl Card {
         usage: BufferUsages,
         bytes: u64,
     ) -> Result<Lent, Error> {
-        let none_waits = self.waiting().work.is_none();
-        self.lend_one(wish, usage, bytes, |since, now| none_waits || since < now)
+        let work_waits = self.waiting().work.is_some();
+        self.lend_one(wish, usage, bytes, work_waits)
     }
 
-    /// One that has become free at a time that will do: given how many times work had gone there then, and now.
+    /// The same for one that no work that waits uses, or for any.
     fn lend_one(
         self: &Arc<Card>,
         wish: Wish,
         usage: BufferUsages,
         bytes: u64,
-        will_do: impl Fn(u64, u64) -> bool,
+        must_rest: bool,
     ) -> Result<Lent, Error> {
         // Sizes that are near each other share their buffers.
         let part = (bytes.next_power_of_two() / 8).max(256);
         let size = bytes.next_multiple_of(part);
         let size = size.min(self.device.limits().max_buffer_size).max(bytes);
         let kept = self.standing().kept();
-        let (known, gone) = {
-            let mut counts = self.counts();
-            let now = counts.handed_over;
-            let fits = |of: &Idle| {
-                let Idle { buffer, since, .. } = of;
-                buffer.usage() == usage && buffer.size() == size && will_do(*since, now)
-            };
-            let free = &mut counts.free;
-            let known = free.takes(wish, fits);
-            let gone = match known {
-                Some(_) => Vec::new(),
-                None => free.too_many(size, kept),
-            };
-            (known, gone)
-        };
-        self.is_gone(gone);
+        let known = self.counts().free.takes(wish, (usage, size), must_rest);
+        if known.is_none() {
+            self.lets_go(|free| free.too_many(size, kept));
+        }
         let (buffer, number) = match known {
             Some(known) => (known.buffer, Some(known.number)),
             None => (self.new_buffer(usage, size)?, None),
@@ -736,8 +728,9 @@ impl Card {
         })
     }
 
-    /// Lets go of these buffers.
-    fn is_gone(&self, gone: Vec<Idle>) {
+    /// Lets go of these of the buffers that nobody has.
+    fn lets_go(&self, which: impl FnOnce(&mut Free) -> Vec<Idle>) {
+        let gone = which(&mut self.counts().free);
         self.bound().forgets(gone.into_iter().map(|of| of.buffer));
     }
 
@@ -802,12 +795,8 @@ impl Card {
             standing.give_up(others)
         };
         drop(gone);
-        let gone = {
-            let mut counts = self.counts();
-            counts.had_room = None;
-            counts.free.all()
-        };
-        self.is_gone(gone);
+        self.counts().had_room = None;
+        self.lets_go(Free::all);
         // Their memory is free once wgpu has seen that no work uses them.
         let seen = self.device.poll(wgpu::PollType::wait_indefinitely());
         seen.map(|_| ()).map_err(|e| Error::Lost(e.to_string()))
@@ -968,7 +957,9 @@ impl Card {
         drop(waiting);
         self.takes_the_stamps(&mut work);
         self.queue.submit([work.finish()]);
-        self.counts().handed_over += 1;
+        let counts = &mut *self.counts();
+        counts.handed_over += 1;
+        counts.free.handed_over = counts.free.before;
     }
 
     /// Lets the device do all work that waits and then gives what lies in these buffers from these words on, so many of
@@ -1158,8 +1149,8 @@ impl Card {
             let _ = catch_unwind(made);
         }
         if !matches!(done, Ok(Ok(_))) || no_memory.is_some() {
-            // One that is not whole, or that is still mapped, is used no more.
-            drop(self.counts().free.all());
+            // One that is not whole, or that is still mapped, is used no more, and nothing that was bound without memory.
+            self.lets_go(Free::all);
             self.bound().forgets_all();
         }
         match (self.lost.get(), no_memory, done) {
@@ -1255,44 +1246,67 @@ impl Free {
     /// All of them.
     fn all(&mut self) -> Vec<Idle> {
         self.bytes = 0;
-        self.of.clear();
+        self.forms.clear();
+        self.users.clear();
+        self.places.clear();
         std::mem::take(&mut self.buffers).into_values().collect()
     }
 
     /// One more, which nobody has any more.
     fn puts(&mut self, one: Idle) {
-        self.bytes += one.buffer.size();
-        self.of.entry(one.user).or_default().push_back(self.before);
-        self.buffers.insert(self.before, one);
+        let (form, place) = (one.form(), self.before);
         self.before += 1;
+        self.bytes += one.buffer.size();
+        self.places.insert(one.number, place);
+        self.forms.entry(form).or_default().insert(place);
+        let had = self.users.entry((one.user, form)).or_default();
+        had.insert(place);
+        self.buffers.insert(place, one);
     }
 
-    /// The one that is wished for, if it will do, or else the last one of this user that will. Where there is none, it is the
-    /// one that is free the longest, as somebody else may wish for the others.
-    fn takes(&mut self, wish: Wish, will_do: impl Fn(&Idle) -> bool) -> Option<Idle> {
-        let had = self.of.get(&wish.user).into_iter().flatten().rev().copied();
-        let had: Vec<u64> = had.filter(|place| will_do(&self.buffers[place])).collect();
-        let is_it = |place: &&u64| wish.had == Some(self.buffers[place].number);
-        let one = had.iter().find(is_it).or(had.first()).copied();
-        let any = || {
-            let mut all = self.buffers.iter();
-            all.find(|(_, of)| will_do(of)).map(|(&place, _)| place)
+    /// One of this form, which no work that waits uses where it must not. It is the one that is wished for, if that will do, or
+    /// else the last one of this user. Where there is none, it is the last one of all: the passes of a tick come in the same
+    /// order as before, so the others are wished for sooner.
+    fn takes(&mut self, wish: Wish, form: Form, must_rest: bool) -> Option<Idle> {
+        let end = if must_rest {
+            self.handed_over
+        } else {
+            self.before
         };
-        let place = one.or_else(any)?;
+        let wished = wish.had.and_then(|number| self.places.get(&number));
+        let wished = wished.filter(|place| **place < end && self.buffers[place].form() == form);
+        let last = |of: Option<&BTreeSet<u64>>| of?.range(..end).next_back().copied();
+        let own = || last(self.users.get(&(wish.user, form)));
+        let any = || last(self.forms.get(&form));
+        let place = wished.copied().or_else(own).or_else(any)?;
         self.leaves(place)
     }
 
-    /// The one with this number.
+    /// The one in this place.
     fn leaves(&mut self, place: u64) -> Option<Idle> {
         let one = self.buffers.remove(&place)?;
-        if let Some(of) = self.of.get_mut(&one.user) {
-            of.retain(|&other| other != place);
-            if of.is_empty() {
-                self.of.remove(&one.user);
-            }
-        }
+        let form = one.form();
+        self.places.remove(&one.number);
+        takes_out(&mut self.forms, form, place);
+        takes_out(&mut self.users, (one.user, form), place);
         self.bytes -= one.buffer.size();
         Some(one)
+    }
+}
+
+/// Takes this place out of those of this key, which go with the last one.
+fn takes_out<K: Eq + Hash>(places: &mut HashMap<K, BTreeSet<u64>>, of: K, place: u64) {
+    if let Entry::Occupied(mut there) = places.entry(of) {
+        there.get_mut().remove(&place);
+        if there.get().is_empty() {
+            there.remove();
+        }
+    }
+}
+
+impl Idle {
+    fn form(&self) -> Form {
+        (self.buffer.usage(), self.buffer.size())
     }
 }
 

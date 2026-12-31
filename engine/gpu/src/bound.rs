@@ -9,15 +9,16 @@ use crate::pass::{OF_EACH, Part};
 /// How many groups of buffers stay for one pass: its own and those of other passes that it reads come round in different
 /// numbers of ticks.
 const MOST: usize = 16;
-/// For how many ticks they stay where the pass does not come any more.
-const TICKS: u64 = 8;
+/// For how many ticks they stay where the pass does not come any more. The islands of a program have ticks of their own, which
+/// count, too.
+const TICKS: u64 = 60;
 
 /// The buffers that passes were bound to lately.
 #[derive(Default)]
 pub(crate) struct Bound {
     passes: HashMap<wgpu::ComputePipeline, Passes>,
     tick: u64,
-    /// How many passes and how many groups it has seen so far.
+    /// How many passes it has seen and how many groups it has made so far.
     seen: u64,
     made: u64,
 }
@@ -32,7 +33,10 @@ struct Passes {
 }
 
 struct Pass {
+    /// How many came before it.
     number: u64,
+    /// The last tick with it. One that comes earlier in its tick comes in each tick with this one, too.
+    tick: u64,
     /// The last one last.
     groups: Vec<Group>,
 }
@@ -92,11 +96,13 @@ impl Bound {
         if passes.of.len() == place {
             passes.of.push(Pass {
                 number: self.seen,
+                tick: self.tick,
                 groups: Vec::new(),
             });
             self.seen += 1;
         }
-        let pass = &passes.of[place];
+        let pass = &mut passes.of[place];
+        pass.tick = self.tick;
         let had = pass.groups.iter().rev().find(|of| of.reads(reads));
         Turn {
             pipeline: pipeline.clone(),
@@ -163,11 +169,9 @@ impl Bound {
     /// The passes that come now are those of another tick.
     pub(crate) fn end_a_tick(&mut self) {
         let tick = self.tick;
-        self.passes.retain(|_, of| {
-            if of.tick == tick {
-                of.of.truncate(of.came);
-            }
-            of.tick + TICKS > tick
+        self.passes.retain(|_, passes| {
+            while passes.of.pop_if(|last| last.tick + TICKS <= tick).is_some() {}
+            !passes.of.is_empty()
         });
         self.tick += 1;
     }
