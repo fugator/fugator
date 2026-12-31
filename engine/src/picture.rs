@@ -8,6 +8,7 @@
 //! this follows.
 
 use std::sync::{Arc, LazyLock};
+use std::thread::available_parallelism;
 
 use crate::medium::{self, Fit, Onto, Placed};
 use crate::{Texels, Value};
@@ -20,6 +21,35 @@ pub struct Picture {
     /// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the
     /// blues and the opacities. Whoever keeps the same picture for longer shares it.
     channels: Arc<Vec<Vec<f32>>>,
+    /// How it lies on an output of another size.
+    fit: Fit,
+}
+
+/// How large a picture is, in texels, and how it lies on an output of another size (RASTER-27, DEVICE-71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Format {
+    pub size: [u32; 2],
+    pub fit: Fit,
+}
+
+impl Format {
+    /// Whether a picture lies at every place where one of this other format does.
+    pub(crate) fn lies_as(self, other: Format) -> bool {
+        let [[width, height], [other_width, other_height]] =
+            [self.size, other.size].map(|of| of.map(u64::from));
+        let is_as_wide = width * other_height == other_width * height;
+        self.fit == other.fit && (is_as_wide || self.fit == Fit::Stretch)
+    }
+}
+
+/// How many texels it can have at least, at a place that is larger, while a picture fades into one that lies otherwise.
+const AT_LEAST: u64 = 1280 * 720;
+
+/// A place with so many texels at most, whose sides are in the same proportion.
+fn with_at_most(place: [u32; 2], most: u64) -> [u32; 2] {
+    let [width, height] = place.map(f64::from);
+    let share = (most as f64 / (width * height)).sqrt().min(1.0);
+    place.map(|side| ((f64::from(side) * share) as u32).max(1))
 }
 
 /// Why a value is no picture that is no raster, which the value shows by itself.
@@ -38,6 +68,18 @@ impl Picture {
         (self.width, self.height)
     }
 
+    pub fn format(&self) -> Format {
+        Format {
+            size: self.size().into(),
+            fit: self.fit,
+        }
+    }
+
+    /// The same picture, which lies so on an output of another size.
+    pub fn lying(self, fit: Fit) -> Picture {
+        Picture { fit, ..self }
+    }
+
     /// Its light row by row, as the raster holds it: the greys, or the reds, the greens, the blues and the
     /// opacities.
     pub fn light(&self) -> &[Vec<f32>] {
@@ -51,18 +93,32 @@ impl Picture {
             width,
             height,
             channels: Arc::new(vec![vec![0.0; texels]]),
+            fit: Fit::default(),
         }
     }
 
     /// What one sees while it goes over into another picture, of which there is so much already, from 0 to 1: the light
-    /// that a screen gives of both (DEVICE-68, DEVICE-70). It is as large as the other one, and lies there as a whole.
-    pub(crate) fn faded(&self, to: &Picture, share: f32) -> Picture {
-        let onto = Onto {
-            size: to.size().into(),
-            fit: Fit::Contain,
+    /// that a screen gives of both (DEVICE-68, DEVICE-70). It is as large as the other one, on which it lies as a whole. But
+    /// where both do not lie alike and one sees them at a place of so many pixels, each stands where it lies there by itself,
+    /// and what comes out fills that place.
+    pub(crate) fn faded(&self, to: &Picture, share: f32, place: Option<[u32; 2]>) -> Picture {
+        let is_alike = self.format().lies_as(to.format());
+        let place = place.filter(|_| !is_alike);
+        let texels = |of: &Picture| u64::from(of.width) * u64::from(of.height);
+        let most = texels(self).max(texels(to)).max(AT_LEAST);
+        let size = place.map_or(to.size().into(), |place| with_at_most(place, most));
+        let on_it = |of: &Picture| {
+            let is_by_itself = is_alike || place.is_some();
+            let fit = if is_by_itself { of.fit } else { Fit::Contain };
+            // Not all that the computer has, for the program goes on meanwhile.
+            let threads = available_parallelism().map_or(1, |of| of.get().div_ceil(2));
+            let laid = || Picture::from(&Placed::of(of, Onto { size, fit }, threads));
+            (size != <[u32; 2]>::from(of.size())).then(laid)
         };
-        let laid = (self.size() != to.size()).then(|| Picture::from(&Placed::of(self, onto, 1)));
-        let from = laid.as_ref().unwrap_or(self);
+        let (from_there, to_there) = (on_it(self), on_it(to));
+        let from = from_there.as_ref().unwrap_or(self);
+        let to = to_there.as_ref().unwrap_or(to);
+        let fit = place.map_or(to.fit, |_| Fit::Stretch);
         let texels = to.width as usize * to.height as usize;
         let mut channels = [(); 4].map(|()| Vec::with_capacity(texels));
         for k in 0..texels {
@@ -74,6 +130,7 @@ impl Picture {
         channels[3].fill(1.0);
         Picture {
             channels: Arc::new(channels.into()),
+            fit,
             ..*to
         }
     }
@@ -171,6 +228,7 @@ impl From<&Placed> for Picture {
             width,
             height,
             channels: Arc::new(channels.into()),
+            fit: Fit::default(),
         }
     }
 }
@@ -206,6 +264,7 @@ impl TryFrom<Value> for Picture {
             width,
             height,
             channels: Arc::new(channels),
+            fit: Fit::default(),
         })
     }
 }
@@ -511,18 +570,58 @@ mod tests {
         let channels = [0.5, 0.0, 1.0, 0.25].map(|light| Texels::Float(vec![light; 6]));
         let colour = Picture::of(&raster(&[3, 2], Texels::Vector(channels.to_vec()))).unwrap();
         for (from, to) in [(&grey, &colour), (&colour, &grey), (&grey, &grey)] {
-            assert_eq!(from.faded(to, 0.0).rgba(), from.rgba());
-            assert_eq!(from.faded(to, 1.0).rgba(), to.rgba());
-            let half = from.faded(to, 0.5);
-            assert_eq!(half.rgba(), to.faded(from, 0.5).rgba());
+            assert_eq!(from.faded(to, 0.0, None).rgba(), from.rgba());
+            assert_eq!(from.faded(to, 1.0, None).rgba(), to.rgba());
+            let half = from.faded(to, 0.5, None);
+            assert_eq!(half.rgba(), to.faded(from, 0.5, None).rgba());
         }
         let wide = Picture::black((6, 2));
-        let laid = colour.faded(&wide, 0.0).rgba();
+        let laid = colour.faded(&wide, 0.0, None).rgba();
         assert_eq!((wide.size(), laid.len()), ((6, 2), 48));
         assert_eq!(
             (&laid[..4], &laid[8..12]),
             (&[0, 0, 0, 255][..], &colour.rgba()[..4])
         );
+    }
+
+    /// Where two pictures do not lie alike, each stands during the whole fade where it lies by itself (RASTER-27), so that
+    /// neither jumps when the fade begins or ends. On a place that is larger than a screen the texels are fewer.
+    #[test]
+    fn a_picture_stays_where_it_lies_while_it_fades() {
+        let of = |size: [u32; 2], fit| {
+            let light = (0..size[0] * size[1]).map(|k| k as f32 / 16.0).collect();
+            let picture = Picture::of(&raster(&size, Texels::Float(light))).unwrap();
+            picture.lying(fit)
+        };
+        let fits = [Fit::Contain, Fit::Cover, Fit::Stretch];
+        let all = fits.map(|fit| [of([3, 2], fit), of([2, 4], fit)]).concat();
+        for place in [[7, 5], [4, 9], [2, 4]] {
+            let there = |of: &Picture| {
+                let onto = Onto {
+                    size: place,
+                    fit: of.fit,
+                };
+                Picture::from(&Placed::of(of, onto, 1)).rgba()
+            };
+            for (from, to) in all
+                .iter()
+                .flat_map(|from| all.iter().map(move |to| (from, to)))
+            {
+                let [begin, end] = [0.0, 1.0].map(|share| from.faded(to, share, Some(place)));
+                if from.format().lies_as(to.format()) {
+                    assert_eq!((begin.format(), end.format()), (to.format(), to.format()));
+                    continue;
+                }
+                let fills = Format {
+                    size: place,
+                    fit: Fit::Stretch,
+                };
+                assert_eq!((begin.format(), end.format()), (fills, fills));
+                assert_eq!((begin.rgba(), end.rgba()), (there(from), there(to)));
+            }
+        }
+        assert_eq!(with_at_most([1280, 720], AT_LEAST), [1280, 720]);
+        assert_eq!(with_at_most([3840, 2160], AT_LEAST), [1280, 720]);
     }
 
     /// What stands in the file is read back, also over several blocks, and a file that is not whole or not from here is none.

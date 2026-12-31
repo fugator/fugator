@@ -93,6 +93,8 @@ impl InBytes for Cells {
             folds: _,
             literals: _,
             frames: _,
+            kernels: _,
+            settling: _,
             // That is for whoever reads them to say.
             keeps: _,
             // Only while versions change.

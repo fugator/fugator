@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use super::{Carries, End, Entry, Graph, Kind, Wire};
-use crate::edit::{Change, Gesture, Input, Place, Refusal, change_at, declared, module_at};
+use crate::edit::{Change, Gesture, Input, Own, Place, Refusal, change_at, declared, module_at};
 use crate::meaning::Meanings;
 use crate::read;
 
@@ -38,7 +38,7 @@ impl Graph {
     }
 
     /// Whether a new node can go into the wire that ends here: not where it leads through the edge of a region, which
-    /// several can follow inside, nor into a `prev`, which takes only a name (LET-03).
+    /// several can follow inside, nor into a `prev`, which takes only a name (LET-03), nor to the function that a call calls.
     pub fn takes_a_node(&self, to: End) -> bool {
         let is_before = |wire: &Wire| wire.to == to && wire.carries == Carries::Before;
         self.goal(to).is_some() && !self.wires.iter().any(is_before)
@@ -197,6 +197,11 @@ pub(super) struct Module<'t> {
 }
 
 impl Module<'_> {
+    /// The same for the gestures, of the text that it was read from.
+    pub(super) fn own<'t>(&self, text: &'t str) -> Own<'t> {
+        Own::of(text, self.range.clone())
+    }
+
     /// The node of the tree that stands at these bytes of the text.
     fn node(&self, at: &Range<usize>) -> Result<usize, Refusal> {
         let by = self.range.start;
@@ -238,7 +243,7 @@ impl Module<'_> {
     }
 
     /// All expressions in the form on the top level in which these bytes stand.
-    pub(super) fn expressions_around(&self, at: &Range<usize>) -> Vec<Range<usize>> {
+    pub(super) fn expressions_around(&self, text: &str, at: &Range<usize>) -> Vec<Range<usize>> {
         let by = self.range.start;
         let tops = self.tree.tops();
         let nodes = self.tree.nodes();
@@ -246,7 +251,7 @@ impl Module<'_> {
         let Some(top) = of.checked_sub(1).map(|of| tops[of]) else {
             return Vec::new();
         };
-        let meanings = Meanings::of(&self.tree);
+        let meanings = Meanings::among(&self.tree, &self.own(text).brought);
         let is_one = |&node: &usize| meanings.is_an_expression(node);
         let all = (top..self.tree.end(top)).filter(is_one);
         let range = |node: usize| nodes[node].range();
@@ -278,5 +283,28 @@ impl Module<'_> {
         }
         let chain = self.tree.around(node)?;
         (self.tree.head(chain) == Some("|>")).then_some(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MOD-11: what an operator that another module brings takes are expressions, also where the library has a form of its name
+    /// that takes a word there.
+    #[test]
+    fn an_operator_of_another_module_takes_expressions() {
+        let around = |name: &str| {
+            let text = format!(
+                "(use m)\n(let [a 1] ({name} a))\n;; ---\n(module m)\n(defop {name} [(x Int)] -> Int x)"
+            );
+            let call = "(use m)\n".len()..text.find("\n;;").unwrap();
+            let around = module(&text, &call)
+                .unwrap()
+                .expressions_around(&text, &call);
+            let words = around.into_iter().map(|of| text[of].replace(name, "NAME"));
+            words.collect::<Vec<_>>()
+        };
+        assert_eq!(around("port"), around("other"));
     }
 }

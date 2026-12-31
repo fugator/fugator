@@ -5,7 +5,7 @@
 use crate::arithmetic;
 
 /// What a reading gives outside the raster (RASTER-42).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Edge {
     /// `:clamp`: the nearest texel at the edge (RASTER-43). It holds where none is written.
     Clamp,

@@ -167,6 +167,59 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
     }
 }
 
+/// GPU-13, RASTER-33: nor is it the length of a list of values that rasters give as a whole. Where it is empty, no round
+/// reads an element, whatever stands for one there.
+#[test]
+fn a_list_of_what_rasters_give_may_be_empty() {
+    for (elements, body) in [
+        ("(mean n :else 0.5)", "(sum l)"),
+        (
+            "(sum n)",
+            "(fold p.uv.x (bounded l 3) (fn [s x] (+ (* 0.5 s) x)))",
+        ),
+        (
+            "(texel n (ivec2 x 0) :edge :clamp)",
+            "(or-else (at l p.px.x) 0.25)",
+        ),
+        ("(max-of n :else 0.5)", "(float (count l))"),
+        (
+            "(mean v :else (vec2 0.5 0.5))",
+            "(let [m (sum l)] (+ m.x m.y))",
+        ),
+        (
+            "(R :a (mean n :else 0.5) :b x)",
+            "(sum (for-each [r l] (* r.a (float r.b))))",
+        ),
+        (
+            "(Some (mean n :else 0.5))",
+            "(sum (for-each [o l] (or-else o 0.25)))",
+        ),
+        (
+            "[(mean n :else 0.5) (sum n)]",
+            "(sum (for-each [m (bounded l 4)] (sum (bounded m 2))))",
+        ),
+        ("n", "(sum (for-each [m l] (mean m :else 0.5)))"),
+    ] {
+        let text = format!(
+            "(defrecord R (a (GpuValue Float)) (b Int)) \
+             (let [t (+ (prev t 0) 1) h (* 0.125 (float t)) \
+                   n (generate (pixels 3 2) (fn [p] (+ h p.uv.x))) v (generate (pixels 3 2) (fn [p] (vec2 h p.uv.y))) \
+                   l (for-each [x (range (mod t 4))] {elements})] \
+               (generate (pixels 4 2) (fn [p] (+ h {body}))))"
+        );
+        let program = rasters::program(&text);
+        let recording = Recording::ticks(9);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&with), shown(&without), "{text}");
+    }
+}
+
 /// GPU-13: nor is it that two rasters are the same one for a while, such as two pictures that change at other times.
 #[test]
 fn a_kernel_stays_the_same_where_two_rasters_become_one() {

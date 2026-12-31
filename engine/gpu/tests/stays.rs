@@ -2,6 +2,8 @@
 //! gives is not stated here (AGENTS.md rule 30): the CPU gives the same. Nothing but the GPU computes a
 //! raster here, so one that read what an earlier tick left in a buffer would give other bits.
 
+#[path = "shared/asks.rs"]
+mod asks;
 #[path = "shared/gpus.rs"]
 mod gpus;
 
@@ -261,7 +263,8 @@ fn the_programs_give_values() {
 /// Computes so many ticks of a program over a raster `r` of this size.
 fn runs(gpu: &mut Gpu, body: &str, sides: [u32; 2], ticks: usize) {
     let text = format!(
-        "(let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x)))] {body})"
+        "(defrecord W (a (Texture Float)) (b (Texture Float))) (defrecord D (w W) (n Float))
+         (let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x)))] {body})"
     );
     let outcome = run_on(&of_size(&text, sides), &Recording::ticks(ticks), gpu);
     assert!(
@@ -315,7 +318,9 @@ fn only_what_the_cpu_needs_travels() {
             2,
         ),
     ];
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        // From the first tick on it computes as in all others.
+        let mut gpu = gpu.that_waits();
         for (body, back) in bodies {
             let Travelled { up, down } = travelled(&mut gpu, body, [width, height]);
             let words = 1024;
@@ -419,9 +424,48 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
     }
 }
 
+/// What passes read and write comes round after a few ticks. From then on none of them is bound to its buffers anew, neither
+/// where cells hold rasters nor where work goes to the device in the middle of a tick, as the CPU reads something there or as
+/// there is so much of it.
+#[test]
+fn passes_are_bound_once() {
+    let bodies = [
+        "(let [s (+ (* 0.5 (prev s r)) (turned r 0.5))] s)",
+        "(let [s (+ (* 0.5 (prev s r)) (turned r 0.5)) k (+ (* 0.25 (prev k s)) (* 0.5 s)) before (prev k r)
+               l (select (> k 0.5) (turned before 0.25) k)]
+           (- l s))",
+        "(let [m (mean (turned r 0.5) :else 0.0) s (+ (* m (prev s r)) (turned (+ r m) m))] (+ s (sum s)))",
+        "(let [all (for-each [k (range 5)] (let [s (+ (* 0.5 (prev s r)) (turned r (float k)))] s))]
+           (fold r all (fn [a of] (+ (* 0.5 a) (* 0.5 of)))))",
+        "(let [m (mean (fold r (for-each [k (range 2)] (layer r (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of)))) :else 0.0)]
+           (fold r (for-each [k (range 5)] (layer (+ r m) (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of)))))",
+        "(fold r (for-each [k (range 90)] (layer r (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of))))",
+    ];
+    for body in bodies {
+        let text = format!(
+            "(defop turned [(x Float) (by Float)] -> Float (fold x (range 2) (fn [s i] (- (* by s) 0.25))))
+             (defop layer [(r (Texture Float)) (k Float)] -> (Texture Float)
+               (let [s (+ (* 0.5 (prev s r)) (turned r k))] (turned s 0.5)))
+             (let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h (* 0.5 p.uv.x))))] {body})"
+        );
+        let program = of_size(&text, [48, 32]);
+        for k in 0..gpus().len() {
+            let [some, more] = [24, 48].map(|ticks| {
+                let mut gpu = gpus().remove(k).that_waits();
+                let outcome = run_on(&program, &Recording::ticks(ticks), &mut gpu);
+                let ends = matches!(outcome, Outcome::Values { .. });
+                assert!(ends, "{text}: {outcome:?}");
+                gpu.bound()
+            });
+            assert!(some > 0, "{text}");
+            assert_eq!(some, more, "{text}");
+        }
+    }
+}
+
 /// The passes of a tick go to the GPU together, when the CPU reads the value or the tick ends. What the CPU needs before goes
 /// there with all that has come together until then: the texels of a raster, and whether a number is not finite of a cell
-/// whose name the tick reads.
+/// whose name the tick reads, as long as that holds something that is not (FINITE-16).
 #[test]
 fn the_passes_of_a_tick_go_to_the_gpu_together() {
     // How many times each tick goes there.
@@ -435,14 +479,61 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         ("(let [a (+ r 1.0)] (+ (* 2.0 a) (sum a)))", 2),
         (
             "(let [s (+ (prev s r) r)] (* 2.0 (- (* 2.0 (+ s r)) s)))",
-            2,
+            1,
+        ),
+        (
+            "(let [s (+ (prev s r) (/ r (- r r)))] (* 2.0 (- (* 2.0 (+ s r)) s)))",
+            6,
+        ),
+        // Two cells take what light passes give that nobody else reads.
+        (
+            "(let [s (prev (+ (* 2.0 r) 1.0) r) u (prev (* 3.0 r) r)] (- u s))",
+            1,
+        ),
+        (
+            "(let [s (prev (+ (* 2.0 r) 1.0) r) u (prev (* 3.0 r) r)] (count [u s]))",
+            1,
         ),
         (
             "(let [s (+ (prev s r) r) u (* 0.5 (+ s (prev u r)))] (- u s))",
-            3,
+            1,
+        ),
+        (
+            "(let [s (+ (* 0.5 (prev s r)) r) u (+ (* 0.5 (prev u r)) s) v (+ (* 0.5 (prev v r)) u) w (+ (* 0.5 (prev w r)) v)
+                   x (+ (* 0.5 (prev x r)) w) y (+ (* 0.5 (prev y r)) x)] (- y s))",
+            1,
+        ),
+        (
+            "(let [c (generate (rel 1.0) (fn [p] (rgba (texel r p.px) p.uv.x 0.5 1.0))) s (+ (* 0.5 (prev s c)) c)
+                   u (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev u c) p.px)) (texel s p.px))))] (+ u s))",
+            1,
+        ),
+        // So it is where another form stands between the name and what computes the raster, and for other states over one.
+        (
+            "(let [s (if (> (mod t 3) 0) (+ (* 0.5 (prev s r)) r) (* 2.0 r)) u (let [k (* 0.5 h)] (+ (* k (prev u r)) s))
+                   v (reset-when (= t 3) (+ (* 0.5 (prev v r)) u)) w (match (or-else (at [(Some h)] 0) (None))
+                     ((Some x) (+ (* 0.5 (prev w r)) (* x v))) ((None) r))] (- w s))",
+            1,
+        ),
+        (
+            "(let [k (+ (* 0.5 (prev s r)) r) s k u (smooth (+ (* 0.5 (prev u r)) s) 0.05) v (delay (+ u r) 0.05)
+                   w (or-else (at (history (+ v r) :depth 2) 1) r)] (- w s))",
+            1,
+        ),
+        // And where a cell holds a record of them, such as the state of a fluid, or a record in a record beside a number.
+        (
+            "(let [o (prev s (W :a r :b r)) s (W :a (+ (* 0.5 o.a) r) :b (+ (* 0.5 o.b) o.a))] (- s.a s.b))",
+            1,
+        ),
+        (
+            "(let [o (prev s (D :w (W :a r :b r) :n 1.0)) u o.w s (D :w (W :a (+ (* 0.5 u.a) r) :b (+ (* 0.5 u.b) u.a)) :n h) w s.w]
+               (* s.n (- w.a w.b)))",
+            1,
         ),
     ];
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        // Else it hangs on the tick in which a thread has compiled the shader of several passes.
+        let mut gpu = gpu.that_waits();
         for (body, times) in bodies {
             let mut in_ticks = |ticks| {
                 let begun = gpu.handed_over();
@@ -452,6 +543,54 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
             let [four, five] = [in_ticks(4), in_ticks(5)];
             assert_eq!(five - four, times, "{body}");
         }
+    }
+}
+
+/// A cell that takes now one raster and now another one, which both stand, costs no pass once the GPU has said that all in them
+/// is finite: the CPU hears that with the next texels it reads, and waits for nothing else.
+#[test]
+fn what_is_known_to_be_finite_costs_no_pass() {
+    let body = "(let [n (+ (prev n 0) 1) k (generate (rel 1.0) (fn [p] p.uv.y)) s (if (= (mod n 2) 0) k r)]
+                  (+ (prev s k) (texel s (ivec2 1 1))))";
+    let text = format!("(let [r (generate (rel 1.0) (fn [p] p.uv.x))] {body})");
+    let program = of_size(&text, [96, 64]);
+    for mut gpu in gpus() {
+        let mut in_ticks = |ticks| {
+            let begun = gpu.passes();
+            let recording = Recording::ticks(ticks);
+            let outcome = run_on(&program, &recording, &mut gpu);
+            assert_eq!(outcome, run(&program, &recording));
+            gpu.passes() - begun
+        };
+        let [six, nine] = [in_ticks(6), in_ticks(9)];
+        // One for the sum that is shown.
+        assert_eq!(nine - six, 3);
+    }
+}
+
+/// So they do where the CPU waits for a drawing: then the light passes run, too, that nobody has taken in, and nothing is left for
+/// the end of the tick.
+#[test]
+fn who_waits_for_a_drawing_waits_for_all() {
+    let text = "(defrecord V (pos Vec2) (color Color))
+        (let [t (+ (prev t 0) 1) h (* 0.01 (float t))
+              r (generate (rel 1.0) (fn [p] (fold h (range 2) (fn [s i] (+ s p.uv.x)))))
+              m (mesh [(V :pos (vec2 h -0.75) :color (rgba 0.0 h 0.5 0.5)) (V :pos (vec2 0.9 -0.75) :color (rgba 0.0 0.2 0.5 0.5))
+                       (V :pos (vec2 0.0 0.9) :color (rgba 0.0 0.2 h 0.5))])
+              u (* 2.0 r) z (prev u r) y (prev (* 0.5 r) r) d (draw m)]
+          [(size-of z) (size-of y) (size-of d)])";
+    let program = of_size(text, [96, 64]);
+    for gpu in gpus() {
+        let mut gpu = asks::Asks(gpu.that_waits());
+        let mut in_ticks = |ticks| {
+            let begun = gpu.0.handed_over();
+            let recording = Recording::ticks(ticks);
+            let outcome = run_on(&program, &recording, &mut gpu);
+            assert_eq!(outcome, run(&program, &recording));
+            gpu.0.handed_over() - begun
+        };
+        let [four, five] = [in_ticks(4), in_ticks(5)];
+        assert_eq!(five - four, 1);
     }
 }
 
@@ -607,21 +746,46 @@ fn asked_until(after: usize, counts_all: bool, program: &Program<'_>) -> (Outcom
 /// reason, and no texel is made up. A new one computes the program whole.
 #[test]
 fn a_gpu_that_goes_with_its_rasters_stops_the_program() {
-    let text = "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t)))
-                      s (+ (prev s r) r)] (+ (sum s) (texel r (ivec2 1 1))))";
-    let program = of_size(text, [5, 3]);
-    let whole = run(&program, &Recording::ticks(3));
-    assert!(matches!(&whole, Outcome::Values { ticks, .. } if ticks.len() == 3));
-    let (all, asked) = asked_until(usize::MAX, false, &program);
-    assert_eq!(all, whole);
-    // In each tick two rasters and the texels of both.
-    assert_eq!(asked, 12);
-    for after in 0..asked {
-        match asked_until(after, false, &program) {
-            (Outcome::Stop { reason, .. }, asked) => {
-                assert_eq!((reason.as_str(), asked), ("lost GPU", after + 1));
+    let of_a_tick = 4;
+    let program = |r: &str, s: &str| {
+        format!(
+            "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] {r})) s {s}] (+ (sum s) (texel r (ivec2 1 1))))"
+        )
+    };
+    let heavy = |x: &str, y: &str| format!("(fold {x} (range 2) (fn [a i] (+ a {y})))");
+    let s = heavy("(texel r p.px)", "(texel (prev s r) p.px)");
+    let programs = [
+        // At once.
+        (
+            program(
+                &heavy("p.px.x", "t"),
+                &format!("(generate (rel 1.0) (fn [p] {s}))"),
+            ),
+            1,
+        ),
+        // Where a light pass waits, once the CPU reads what it gives in that tick.
+        (program("(+ p.px.x t)", "(+ (prev s r) r)"), of_a_tick),
+    ];
+    for (text, within) in &programs {
+        let program = of_size(text, [5, 3]);
+        let whole = run(&program, &Recording::ticks(3));
+        assert!(
+            matches!(&whole, Outcome::Values { ticks, .. } if ticks.len() == 3),
+            "{whole:?}\n{text}"
+        );
+        let (all, asked) = asked_until(usize::MAX, false, &program);
+        assert_eq!(all, whole);
+        // In each tick two rasters and the texels of both.
+        assert_eq!(asked, 3 * of_a_tick);
+        for after in 0..asked {
+            match asked_until(after, false, &program) {
+                (Outcome::Stop { reason, .. }, asked) => {
+                    let ends = (after / within + 1) * within;
+                    assert_eq!(reason, "lost GPU");
+                    assert!((after + 1..=ends).contains(&asked), "{after}: {asked}");
+                }
+                other => panic!("{after}: {other:?}\n{text}"),
             }
-            other => panic!("{after}: {other:?}"),
         }
     }
 }

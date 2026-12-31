@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use crate::device::Shows;
 use crate::disk::Still;
 use crate::fallback::{self, MISSING, Of, Shown, Step};
+use crate::medium::Fit;
 use crate::mode::Mode;
-use crate::picture::Picture;
+use crate::picture::{Format, Picture};
 use crate::project::Project;
 use crate::read::apart;
 use crate::{Finding, Given, Program, Size, module, read_as_far, version};
@@ -21,6 +22,8 @@ const FADE: Duration = Duration::from_millis(500);
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// How long an installation without a chain stays at the last picture (FALLBACK-09).
 const STAYS: Duration = Duration::from_secs(30);
+/// How many fades one looks back at most where each has cut short the one before.
+const MOST_FADES: usize = 4;
 
 /// What the wall shows.
 #[derive(Clone, Debug)]
@@ -63,7 +66,7 @@ impl Outputs {
         let read = read.with_pairs_apart(&pairs);
         let written = module::read(text, &read, None).ok()?;
         let given = Given::new(Program { text, size });
-        let version = version(given, &read, &written, None).ok()?;
+        let version = version(given, &read, &written, false).ok()?;
         let has_an_error = version.checked.findings.iter().any(Finding::is_error);
         if has_an_error {
             return None;
@@ -139,7 +142,7 @@ pub struct Wall {
     came: Instant,
     shows: Seen,
     /// What it showed when it was looked at last.
-    seen: Option<Picture>,
+    seen: Option<Look>,
     fade: Option<Fade>,
     /// Whether `Panic` is on: then it is black, whatever it would show (CUE-49).
     is_dark: bool,
@@ -147,10 +150,10 @@ pub struct Wall {
     is_new: bool,
 }
 
-/// From this picture to what the wall shows.
+/// From what was seen there to what the wall shows.
 #[derive(Clone, Debug)]
 struct Fade {
-    from: Picture,
+    from: Look,
     begun: Instant,
     lasts: Duration,
 }
@@ -159,16 +162,44 @@ struct Fade {
 #[derive(Clone, Debug)]
 pub struct Look {
     to: Picture,
-    /// What fades, and how much of the other one is there already.
-    from: Option<(Picture, f32)>,
+    /// What fades, and how much of the other one is there already. That can have been a fade itself, which stood still when
+    /// the other one began: each window makes the picture of it for its own place.
+    from: Option<(Box<Look>, f32)>,
+}
+
+impl From<Picture> for Look {
+    fn from(to: Picture) -> Look {
+        Look { to, from: None }
+    }
 }
 
 impl Look {
-    pub fn picture(self) -> Picture {
-        match self.from {
-            Some((from, share)) => from.faded(&self.to, share),
-            None => self.to,
+    /// Its picture, for a place of so many pixels where it lies by itself. Nobody says the place where a mapping counts from
+    /// the picture itself.
+    pub fn picture(&self, place: Option<[u32; 2]>) -> Picture {
+        match &self.from {
+            Some((from, share)) => from.picture(place).faded(&self.to, *share, place),
+            None => self.to.clone(),
         }
+    }
+
+    /// How large the picture is that one sees once nothing fades any more, and how it lies.
+    pub fn format(&self) -> Format {
+        self.to.format()
+    }
+
+    /// Whether it is another picture at each place.
+    pub fn hangs_on_the_place(&self) -> bool {
+        self.from.as_ref().is_some_and(|(from, _)| {
+            !from.format().lies_as(self.format()) || from.hangs_on_the_place()
+        })
+    }
+
+    /// The same with so many fades at most, one in the other. Of what was there before them nobody sees much.
+    fn with_at_most(self, fades: usize) -> Look {
+        let from = self.from.filter(|_| fades > 0);
+        let from = from.map(|(from, share)| (Box::new(from.with_at_most(fades - 1)), share));
+        Look { from, ..self }
     }
 }
 
@@ -291,10 +322,11 @@ impl Wall {
         self.is_of.as_deref().or(first)
     }
 
-    /// How large the picture is that is to be seen; none as long as nothing is but the black before the first one.
-    pub fn sees(&self) -> Option<(u32, u32)> {
+    /// How large the picture is that is to be seen, and how it lies there; none as long as nothing is but the black before
+    /// the first one.
+    pub fn sees(&self) -> Option<Format> {
         match (&self.shows, &self.last) {
-            (Seen::Still(Some(still)), _) if !self.is_dark => Some(still.size()),
+            (Seen::Still(Some(still)), _) if !self.is_dark => Some(still.format()),
             (Seen::Last, None) => None,
             _ => Some(self.sides()),
         }
@@ -304,9 +336,9 @@ impl Wall {
     pub fn looks(&mut self, now: Instant) -> Option<Look> {
         let (shows, held, _) = self.step(now);
         if !shows.is_the_same(&self.shows) {
-            let black = || Picture::black(self.sides());
+            let black = || self.black();
             self.fade = Some(Fade {
-                from: self.seen.clone().unwrap_or_else(black),
+                from: self.seen.clone().unwrap_or_else(|| black().into()),
                 begun: now.checked_sub(held).unwrap_or(now),
                 lasts: FADE,
             });
@@ -320,27 +352,26 @@ impl Wall {
             let from = fade.from.clone();
             (share < 1.0).then(|| {
                 self.fade = Some(fade);
-                (from, share)
+                (Box::new(from), share)
             })
         });
         std::mem::take(&mut self.is_new).then(|| {
             if self.is_dark {
-                let to = Picture::black(self.sides());
-                return Look { to, from: None };
+                return self.black().into();
             }
             let to = match &self.shows {
                 Seen::Last => self.last.clone(),
                 Seen::Still(still) => still.as_deref().cloned(),
                 Seen::Black => None,
             };
-            let to = to.unwrap_or_else(|| Picture::black(self.sides()));
+            let to = to.unwrap_or_else(|| self.black());
             Look { to, from }
         })
     }
 
-    /// Someone has seen this there.
-    pub fn is_seen(&mut self, picture: Picture) {
-        self.seen = Some(picture);
+    /// Someone has seen this there. Where it does not hang on the place, its picture says as much and is made once.
+    pub fn is_seen(&mut self, look: Look) {
+        self.seen = Some(look.with_at_most(MOST_FADES));
     }
 
     /// When it is to be looked at again where the program gives nothing new; none where it stays as it is.
@@ -351,13 +382,22 @@ impl Wall {
         self.step(now).2
     }
 
-    /// How large black is.
-    fn sides(&self) -> (u32, u32) {
+    /// How large black is, which lies as the last picture.
+    fn sides(&self) -> Format {
+        let of = |size| Format {
+            size,
+            fit: Fit::default(),
+        };
         match (&self.last, self.size) {
-            (Some(last), _) => last.size(),
-            (None, Size::Of(width, height)) => (width, height),
-            (None, _) => (1, 1),
+            (Some(last), _) => last.format(),
+            (None, Size::Of(width, height)) => of([width, height]),
+            (None, _) => of([1, 1]),
         }
+    }
+
+    fn black(&self) -> Picture {
+        let Format { size, fit } = self.sides();
+        Picture::black(size.into()).lying(fit)
     }
 
     /// What it is to show now, how long that has been so, and how long it will be, if it ends.
@@ -411,9 +451,33 @@ mod tests {
 
     /// How bright the first texel is that is to be seen now, if that is something else than the last time.
     fn seen(wall: &mut Wall, now: Instant) -> Option<f32> {
-        let picture = wall.looks(now)?.picture();
-        wall.is_seen(picture.clone());
+        let picture = wall.looks(now)?.picture(None);
+        wall.is_seen(picture.clone().into());
         Some(picture.light()[0][0])
+    }
+
+    /// RASTER-27: black lies as the picture in whose place it stands, so that a finger stays where it is.
+    #[test]
+    fn black_lies_as_the_picture_before() {
+        let begin = Instant::now();
+        for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+            let mut wall = Wall::new(Mode::Show, Size::Unknown, begin);
+            wall.begins(begin);
+            wall.takes("wand", grey(0.5).lying(fit), begin);
+            let (_, seen) = (wall.looks(begin), wall.sees());
+            assert_eq!(seen, Some(grey(0.5).lying(fit).format()));
+            wall.is_put_out(true);
+            let black = wall.looks(begin).unwrap();
+            assert_eq!((wall.sees(), black.format()), (seen, seen.unwrap()));
+            assert!(
+                black
+                    .picture(None)
+                    .rgba()
+                    .iter()
+                    .step_by(4)
+                    .all(|of| *of == 0)
+            );
+        }
     }
 
     fn seconds(seconds: f64) -> Duration {
@@ -445,6 +509,31 @@ mod tests {
             wall.has(version, &outputs([("a", chain), ("b", None)]));
         }
         (wall, begun)
+    }
+
+    /// Where each step cuts short the fade to the one before, one looks back on a few of them only, so that a picture does not
+    /// take longer and longer.
+    #[test]
+    fn a_fade_does_not_look_back_for_ever() {
+        let fits = [Fit::Cover, Fit::Stretch];
+        let stills = (0..40).map(|k| Seen::Still(Some(Arc::new(grey(0.5).lying(fits[k % 2])))));
+        let chain = stills.map(|still| step(still, Some(0.1))).collect();
+        let (mut wall, begun) = wall(Mode::Show, Some(chain));
+        let mut fades = Vec::new();
+        for k in 0..40 {
+            let look = wall
+                .looks(begun + seconds(0.1) * k + seconds(0.05))
+                .unwrap();
+            assert!(look.hangs_on_the_place());
+            let mut of = &look;
+            fades.push(0);
+            while let Some((from, _)) = &of.from {
+                (of, fades[k as usize]) = (from, fades[k as usize] + 1);
+            }
+            wall.is_seen(look);
+        }
+        assert!(fades.is_sorted(), "{fades:?}");
+        assert_eq!(fades[39], MOST_FADES + 1);
     }
 
     /// FALLBACK-03, FALLBACK-06, FALLBACK-07: each step has its time, a still that is not there has none, and from one to
@@ -605,7 +694,7 @@ mod tests {
         assert_eq!(wall.sees(), None);
         wall.takes("a", grey(1.0), begun);
         assert_eq!(seen(&mut wall, begun), Some(1.0));
-        assert_eq!(wall.sees(), Some((4, 2)));
+        assert_eq!(wall.sees(), Some(grey(1.0).format()));
         wall.begins(at(1.0));
         let version = wall.is_for_another().unwrap();
         wall.has(version, &outputs([("b", Some(chain()))]));
@@ -615,7 +704,7 @@ mod tests {
         assert_eq!(seen(&mut wall, at(1.5)), Some(0.0));
         assert_eq!(seen(&mut wall, at(2.9)), None);
         assert_eq!(seen(&mut wall, at(3.5)), Some(0.5));
-        assert_eq!(wall.sees(), Some((4, 2)));
+        assert_eq!(wall.sees(), Some(grey(1.0).format()));
 
         // The wall was without a picture also before that show began, so it fades to the first one.
         wall.begins(at(5.0));

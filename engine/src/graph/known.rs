@@ -3,14 +3,15 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use crate::leaf::{Initial, Kind, initial, kind};
+use crate::leaf::{Kind, kind};
 use crate::meaning::{
     ENTERED, KEEPERS, Meaning, Meanings, Slot, before_the_point, defines_an_operator,
 };
+use crate::module::names_of;
 use crate::read::Tree;
 
 /// The names that stand for something from outside (PURE-49, TIME-22).
-pub(super) const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"];
+const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"];
 
 /// The forms that read something from outside by its name (PURE-49, FILE-41, FILE-76, MODEL-01, DEVICE-44,
 /// DEVICE-46, LINE-38).
@@ -57,6 +58,18 @@ pub(super) fn reads_outside(tree: &Tree, meanings: &Meanings, call: usize, head:
             .is_some_and(|(of, _)| !matches!(meanings.means(of), Meaning::Bound(_))),
         head => BY_NAME.contains(&head) || READERS.contains(&head),
     }
+}
+
+/// Whether a form with this head is an effect.
+pub(super) fn is_an_effect(head: &str) -> bool {
+    EFFECTS.contains(&head)
+}
+
+/// Whether a name that nothing binds here reads the time or a field of it: it stands for an expression, and nothing of the
+/// program that hides the time has it.
+pub(super) fn is_a_time(meanings: &Meanings, node: usize, text: &str) -> bool {
+    let name = before_the_point(text);
+    TIMES.contains(&name) && meanings.is_an_expression(node) && !meanings.is_hidden(node, name)
 }
 
 /// What stands behind the head of a call, where it is a name, or one of a part of a `Timeline`, and its text.
@@ -218,11 +231,6 @@ impl<'a> Text<'a> {
         self.effects[form]
     }
 
-    /// Whether this head is that of an effect: a case of the program may have the same name.
-    pub(super) fn is_an_effect(&self, head: &str) -> bool {
-        EFFECTS.contains(&head) && !self.built.contains_key(head)
-    }
-
     /// Finds out what the operators and the forms read, keep and do.
     fn know(&mut self, tree: &Tree<'a>, meanings: &Meanings<'_, 'a>, forms: &[(usize, &'a str)]) {
         let apart = self.stand_apart(tree, meanings);
@@ -256,7 +264,7 @@ impl<'a> Text<'a> {
                     calls[k].extend(called(node).iter().map(|&other| (other, apart)));
                 }
                 if let Some(head) = form_of(meanings, node) {
-                    facts[k].effect |= self.is_an_effect(head);
+                    facts[k].effect |= is_an_effect(head);
                     facts[k].enters |= head == ENTERED && !apart;
                     facts[k].state |= is_a_cell(tree, meanings, node, head, self, apart);
                 }
@@ -275,7 +283,7 @@ impl<'a> Text<'a> {
         for (node, &apart) in apart.iter().enumerate() {
             let own = form_of(meanings, node);
             if let Some(head) = own {
-                self.effects[node] = self.is_an_effect(head);
+                self.effects[node] = is_an_effect(head);
                 self.cells[node] = is_a_cell(tree, meanings, node, head, self, apart);
             } else if let Some(&[head, ..]) = tree.call_of(node) {
                 let others = called(head).iter().map(|&k| &facts[k]);
@@ -422,7 +430,7 @@ pub(super) fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<S
         // DEFOP-20: a `prev` on a name that nothing here binds reads it.
         let is_read = match meanings.slot(node) {
             Slot::Back => true,
-            _ => meanings.is_an_expression(node) && TIMES.contains(&before_the_point(text)),
+            _ => is_a_time(meanings, node, text),
         };
         let is_free = || meanings.means(node) == Meaning::Free;
         return (is_read && is_free()).then(|| before_the_point(text).to_string());
@@ -455,14 +463,6 @@ pub(super) fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<S
         "retain" | "wait" | "playhead" | "passed?" => counts(&[]),
         head => READERS.contains(&head).then(|| head.to_string()),
     }
-}
-
-/// The names of the entries `(name T)`; one that is a type has none, as `(List T)`.
-fn names_of(tree: &Tree, entries: &[usize]) -> Vec<Option<String>> {
-    let is_a_type = |name: &str| initial(name) == Initial::Capital;
-    let name = |&entry| tree.head(entry).filter(|name| !is_a_type(name));
-    let names = entries.iter().map(name);
-    names.map(|name| name.map(str::to_string)).collect()
 }
 
 /// The names of the parameters of a `defop` that are given by their number, and whether it gives

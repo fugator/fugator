@@ -33,6 +33,13 @@ impl Registers {
         on
     }
 
+    /// The largest whole number in the lanes that are `on`, and 0 where none is larger.
+    pub(super) fn most(&self, of: Register, on: &On) -> u64 {
+        let lanes = self.row(of).iter().zip(on);
+        let numbers = lanes.map(|(&of, &on)| if on { of.cast_signed() } else { 0 });
+        numbers.fold(0, i32::max).unsigned_abs().into()
+    }
+
     /// Puts these numbers there, in the lanes that are `on`.
     pub(super) fn put(&mut self, to: Register, values: &Lanes, on: &On) {
         let to = self.rows[to.number].iter_mut();

@@ -8,6 +8,7 @@
 //! leaves them to the GPU.
 
 mod blocks;
+mod bound;
 mod brought;
 mod came;
 mod card;
@@ -15,9 +16,13 @@ mod card;
 mod coarse;
 mod compared;
 mod corners;
+mod doubts;
 mod gpu;
 mod kernel;
+mod known;
 mod lanes;
+mod lately;
+mod light;
 mod near;
 mod opened;
 mod own;
