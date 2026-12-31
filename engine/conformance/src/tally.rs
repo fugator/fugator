@@ -59,6 +59,7 @@ impl Tally {
             Said::Values { .. } => "values",
             Said::Error { .. } => "error",
             Said::Open { .. } => "open",
+            Said::Refused { .. } => "refused",
             Said::Crash { .. } => "crash",
             Said::LeftOut { .. } => "left out",
         };
