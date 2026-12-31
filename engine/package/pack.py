@@ -3,8 +3,8 @@
     python engine/package/pack.py OUT [--target x86_64-pc-windows-msvc]
 
 writes OUT/Fugator/ and OUT/Fugator-windows-x64.zip; OUT must not hold them yet. In it lie the window, the commands,
-programs to open, a folder for one's own modules, the sentences with which the window explains, a text on how to start it,
-and the licences of all that others wrote and that is in the programs.
+programs to open, the nodes that come with Fugator as files of Fuga, a folder for one's own, the sentences with which the
+window explains, a text on how to start it, and the licences of all that others wrote and that is in the programs.
 Python 3.11 or newer, standard library only. It runs where Cargo can build for the target.
 """
 import argparse
@@ -51,7 +51,7 @@ def main():
         built = build(ENGINE / workspace, program, args.target, commit)
         shutil.copyfile(built, folder / f'{name}.exe')
         crates |= crates_of(ENGINE / workspace, args.target)
-    for name in ('beispiele', 'my-nodes'):
+    for name in ('beispiele', 'beispiele-nodes', 'nodes', 'my-nodes'):
         shutil.copytree(HERE / name, folder / name)
     # What the window explains is in the program, too. These copies go before that, so that one can change a sentence.
     shutil.copytree(ENGINE.parent / 'docs' / 'texts', folder / 'texte')
