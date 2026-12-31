@@ -1463,6 +1463,10 @@ mod tests {
                 (Some(&opened), true),
             ] {
                 assert_eq!(reader.is_as_before(read), is_as_before, "{kind}");
+                // Once it can be read it is not tried again; as long as it cannot, it is, but not at once.
+                assert_eq!(reader.again(Some(true)), None, "{kind}");
+                let after = reader.again(Some(false));
+                assert!(after.is_some_and(|after| after >= every), "{kind}");
             }
         }
     }
