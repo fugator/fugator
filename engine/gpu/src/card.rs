@@ -1339,7 +1339,8 @@ fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> u32, there: wgpu::WriteOnly<'_, [
     });
 }
 
-/// Writes the numbers of binary16 that this makes of these there, two to a word, or one where the other row has none.
+/// Writes the numbers of binary16 that this makes of these there, two to a word, or one where the other row has none: the rows
+/// of two channels of one picture are as long as each other.
 fn copy_two<T: Copy>(
     [low, high]: [&[T]; 2],
     half: impl Fn(T) -> u16,
@@ -1350,12 +1351,15 @@ fn copy_two<T: Copy>(
     match (low, high) {
         (low, []) => copy(low, low_of, there),
         ([], high) => copy(high, high_of, there),
-        (low, high) => in_blocks(low.len(), there, |some, words| {
-            let two = low[some.clone()].iter().zip(&high[some]);
-            for (word, (&x, &y)) in words.iter_mut().zip(two) {
-                *word = (low_of(x) | high_of(y)).to_le_bytes();
-            }
-        }),
+        (low, high) => {
+            debug_assert_eq!(low.len(), high.len());
+            in_blocks(low.len(), there, |some, words| {
+                let two = low[some.clone()].iter().zip(&high[some]);
+                for (word, (&x, &y)) in words.iter_mut().zip(two) {
+                    *word = (low_of(x) | high_of(y)).to_le_bytes();
+                }
+            });
+        }
     }
 }
 
@@ -1666,24 +1670,39 @@ impl There for OnTheCard {
 
 #[cfg(test)]
 mod packed {
+    use fugator::kernel::narrowed;
+
     use super::{copy, copy_two};
 
-    /// GPU-09: in rows of each length the words are those that one number after the other makes.
+    /// What these rows give together, and what one number after the other does.
+    fn give_the_same<T: Copy>(low: &[T], high: &[T], half: fn(T) -> u16) {
+        let len = low.len().max(high.len());
+        let mut there = vec![0xee; 4 * len];
+        copy_two([low, high], half, there[..].as_mut().into());
+        let of = |row: &[T], k: usize| row.get(k).map_or([0; 2], |&x| half(x).to_le_bytes());
+        let words = (0..len).flat_map(|k| [of(low, k), of(high, k)]);
+        assert_eq!(there, words.flatten().collect::<Vec<u8>>());
+    }
+
+    /// RASTER-50: in rows of each length the words are those that one number after the other makes, of numbers of binary16 and
+    /// of those that become such ones here, also where they are not finite.
     #[test]
     fn many_at_a_time_are_the_words_of_each() {
-        let numbers: Vec<u16> = (0..5000).map(|k| (k * 40_503 % 65_521) as u16).collect();
+        let halves: Vec<u16> = (0..5000).map(|k| (k * 40_503 % 65_536) as u16).collect();
+        let numbers: Vec<f32> = (0..5000_u32)
+            .map(|k| f32::from_bits(k.wrapping_mul(2_654_435_761)))
+            .collect();
         for len in [0, 1, 7, 1023, 1024, 1025, 3000] {
-            let [low, high] = [&numbers[..len], &numbers[2000..2000 + len]];
-            for (low, high) in [(low, high), (low, &[][..]), (&[][..], high)] {
-                let mut there = vec![0xee; 4 * len];
-                copy_two([low, high], |half| half, there[..].as_mut().into());
-                let of = |row: &[u16], k: usize| row.get(k).map_or([0; 2], |x| x.to_le_bytes());
-                let words = (0..len).flat_map(|k| [of(low, k), of(high, k)]);
-                assert_eq!(there, words.flatten().collect::<Vec<u8>>());
+            let (low, high) = (0..len, 2000..2000 + len);
+            for (low, high) in [(low.clone(), high.clone()), (low, 0..0), (0..0, high)] {
+                give_the_same(&halves[low.clone()], &halves[high.clone()], |half| half);
+                give_the_same(&numbers[low], &numbers[high], narrowed);
             }
             let mut there = vec![0xee; 4 * len];
-            copy(low, u32::from, there[..].as_mut().into());
-            let words = low.iter().flat_map(|&x| u32::from(x).to_le_bytes());
+            copy(&numbers[..len], f32::to_bits, there[..].as_mut().into());
+            let words = numbers[..len]
+                .iter()
+                .flat_map(|x| x.to_bits().to_le_bytes());
             assert_eq!(there, words.collect::<Vec<u8>>());
         }
     }
