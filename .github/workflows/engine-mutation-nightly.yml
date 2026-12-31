@@ -127,7 +127,7 @@ jobs:
           path: chosen.json
           retention-days: 7
 
-  # As in engine.yml, with the same key: what a night on main puts into the cache, every pull request finds there.
+  # As in engine.yml: what a night on main puts into the cache, every pull request finds there.
   model:
     needs: choose
     if: needs.choose.outputs.count != '0'
@@ -142,28 +142,10 @@ jobs:
         id: which
         run: |
           commit=$(tr -d '[:space:]' < engine/spec-commit)
-          # The sum is that of engine.yml, so that each finds what the other has asked; not every one of the files is
-          # there at each commit.
-          sum=$(for f in model.py damage.py voices.py kept.jsonl files.jsonl; do [ ! -e "engine/conformance/$f" ] || cat "engine/conformance/$f"; done | sha256sum | cut -c1-16)
-          key="model-$(git rev-parse "$commit:docs")-$(git rev-parse "$commit:model")-$sum"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-      - id: cache
-        uses: actions/cache@v6
+      - uses: ./.github/actions/answers
         with:
-          path: verdicts.jsonl
-          key: ${{ steps.which.outputs.key }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/setup-python@v7
-        with:
-          python-version: pypy3.11
-      - if: steps.cache.outputs.cache-hit != 'true'
-        name: Ask the model
-        env:
-          COMMIT: ${{ steps.which.outputs.commit }}
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/model" "$COMMIT"
-          python engine/conformance/model.py "$RUNNER_TEMP/model" > verdicts.jsonl
+          commit: ${{ steps.which.outputs.commit }}
       - uses: actions/upload-artifact@v7
         with:
           name: verdicts

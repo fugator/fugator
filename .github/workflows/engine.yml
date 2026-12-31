@@ -11,8 +11,7 @@
 # model could not be asked, it says so in its summary.
 #
 # What the model says to every program is worked out once per state of the model, under PyPy on Linux, and kept
-# in the cache of GitHub: its key is the tree of docs/ and of model/ at that commit and the sum of what asks it
-# (model.py, damage.py, voices.py, kept.jsonl and files.jsonl), so a commit that changes none of them finds it there.
+# in the cache of GitHub in two parts, so that a new program in kept.jsonl costs minutes (.github/actions/answers/).
 # Each system then reads that file and runs only the engine.
 name: engine
 # As in spec.yml, a run says what it was computed against: .github/actions/passed/ asks for it.
@@ -21,7 +20,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('against {0}: {1}',
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['engine/**', '.github/workflows/engine.yml']
+    paths: ['engine/**', '.github/workflows/engine.yml', '.github/actions/answers/**']
   push:
     branches: [main]
 
@@ -89,33 +88,10 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git merge-base --is-ancestor "$commit" origin/main; then
             echo "::error::engine/spec-commit names $commit, which is not a commit of main (ADR-0054 sentence 8)."; exit 1
           fi
-          key="model-$(git rev-parse "$commit:docs")-$(git rev-parse "$commit:model")-$(cat engine/conformance/{model.py,damage.py,voices.py,kept.jsonl,files.jsonl} | sha256sum | cut -c1-16)"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "The model of $commit, cache key $key" | tee -a "$GITHUB_STEP_SUMMARY"
-      - id: cache
-        uses: actions/cache/restore@v6
+      - uses: ./.github/actions/answers
         with:
-          path: verdicts.jsonl
-          key: ${{ steps.which.outputs.key }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/setup-python@v7
-        with:
-          python-version: pypy3.11     # as spec.py check in spec.yml: the small programs run there several times as fast
-      - if: steps.cache.outputs.cache-hit != 'true'
-        name: Ask the model
-        env:
-          COMMIT: ${{ steps.which.outputs.commit }}
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/model" "$COMMIT"
-          began=$(date +%s)
-          python engine/conformance/model.py "$RUNNER_TEMP/model" > verdicts.jsonl
-          echo "model.py: $(wc -l < verdicts.jsonl) programs in $(( ($(date +%s) - began) / 60 )) minutes" | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: verdicts.jsonl
-          key: ${{ steps.which.outputs.key }}
+          commit: ${{ steps.which.outputs.commit }}
       - uses: actions/upload-artifact@v7
         with:
           name: verdicts

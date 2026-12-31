@@ -1,0 +1,73 @@
+# What the model says to every program the engine is compared on (engine/conformance/model.py), in verdicts.jsonl: for
+# engine.yml and engine-mutation-nightly.yml, so that each finds in the cache of GitHub what the other has asked.
+#
+# To ask for all of it takes 40 to 95 minutes, so it is asked once per state of the model, under PyPy on Linux. It is kept
+# in two parts, each under a key that names all it is computed from: the tree of docs/ and of model/ at that commit and
+# the sum of what asks. Nearly every row of pull requests for the engine adds programs to kept.jsonl; then the few minutes
+# for the second part are all that is asked anew.
+#
+# The two parts hold together what one call without a source gives. Only where a program that lacks something stands in
+# both does what is unfinished in it stand there twice.
+#
+# The folder it runs in is a checkout of the repository with the commit in its history.
+name: What the model says
+description: Asks the model of a commit about every program the engine is compared on, or finds the answers in the cache
+inputs:
+  commit:
+    description: The commit whose model is asked
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: which
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        state="$(git rev-parse "$COMMIT:docs")-$(git rev-parse "$COMMIT:model")"
+        sum() { (cd engine/conformance && sha256sum "$@") | sha256sum | cut -c1-16; }
+        echo "most=answers-most-$state-$(sum model.py damage.py files.jsonl)" >> "$GITHUB_OUTPUT"
+        echo "kept=answers-kept-$state-$(sum model.py damage.py voices.py kept.jsonl)" >> "$GITHUB_OUTPUT"
+        echo "The model of $COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+    - id: most
+      uses: actions/cache/restore@v6
+      with:
+        path: most.jsonl
+        key: ${{ steps.which.outputs.most }}
+    - id: kept
+      uses: actions/cache/restore@v6
+      with:
+        path: kept.jsonl
+        key: ${{ steps.which.outputs.kept }}
+    - if: steps.most.outputs.cache-hit != 'true' || steps.kept.outputs.cache-hit != 'true'
+      uses: actions/setup-python@v7
+      with:
+        python-version: pypy3.11     # as spec.py check in spec.yml: the small programs run there several times as fast
+    - if: steps.most.outputs.cache-hit != 'true' || steps.kept.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+      run: |
+        git worktree add --detach "$RUNNER_TEMP/model" "$COMMIT"
+        ask() {
+          part=$1; shift
+          if [ -e "$part.jsonl" ]; then return; fi
+          began=$(date +%s)
+          python engine/conformance/model.py "$RUNNER_TEMP/model" "$@" > asked.jsonl
+          mv asked.jsonl "$part.jsonl"
+          echo "model.py $*: $(wc -l < "$part.jsonl") programs in $(( $(date +%s) - began )) seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+        }
+        ask kept kept voices unfinished
+        ask most examples small korpus damaged files unfinished
+    - if: steps.kept.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: kept.jsonl
+        key: ${{ steps.which.outputs.kept }}
+    - if: steps.most.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: most.jsonl
+        key: ${{ steps.which.outputs.most }}
+    - shell: bash
+      run: cat most.jsonl kept.jsonl > verdicts.jsonl
