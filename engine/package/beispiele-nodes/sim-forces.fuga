@@ -1,0 +1,19 @@
+; Zeigt sim.forces: Teilchen folgen vier Kräften, jede hat ihren Regler
+(use sim.near sim.view sim.forces sim.particles)
+(Control ziehen :default 0.5  :range [0.0 2.0] :slew 0.3)
+(Control kreisen :default 0.8 :range [-2.0 2.0] :slew 0.3)
+(Control wirbeln :default 0.6 :range [0.0 3.0] :slew 0.3)
+(Control weichen :default 0.4 :range [0.0 0.8] :slew 0.3)
+
+(let [n      3000
+      lauf   (fract (+ (prev lauf 0.0) (* 0.15 (seconds tick-dt))))
+      mitte  (vec3 0.0 0.0 0.0)
+      hand   (let [a (unit-circle lauf)] (vec3 (* 0.6 a.x) (* 0.6 a.y) 0.0))
+      alt    (prev t (no-particles n))
+      kraft  (generate (pixels 256 (rows n))
+               (fn [p]
+                 (let [t (texel alt p.px)]
+                   (+ (attract t.pos mitte (control ziehen) :soft 0.4) (spin t.pos mitte (control kreisen) :soft 0.2)
+                      (* (control wirbeln) (curl t.pos :size 0.6 :time (* 0.2 (seconds now)))) (dodge t.pos hand (control weichen))))))
+      t      (move-particles alt n 700.0 (burst n mitte 1.2 0.1 mitte 6.0) kraft 0.8)]
+  (draw-spray t n 0.014 (rgb 0.3 0.6 1.0) (rgb 0.5 0.1 0.7) (front)))
