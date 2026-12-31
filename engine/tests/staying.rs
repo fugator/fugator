@@ -391,8 +391,18 @@ fn a_cell_keeps_the_same_in_another_size_and_beside_other_lanes() {
                (+ (or-else (at all 0) e) (or-else (at all 1) e)))"
         )
     };
+    let of_an_operator = "(let [t (+ (prev t 0) 1)
+              a (generate (rel 1.0) (fn [p] (if (= p.px.x (mod t 4)) (/ 1.0 0.0) p.uv.x)))
+              all (for-each [i (range 2)]
+                (let [r (+ a (float i)) s (prev r (generate (rel 1.0) (fn [q] 3.0)))] (+ r s)))]
+          (+ (or-else (at all 0) a) (* 10.0 (or-else (at all 1) a))))";
+    let behind_an_if = of_a_size
+        .replace("s (generate", "s (if (> t 99) b (generate")
+        .replace("(float p.px.y))))))", "(float p.px.y)))))))");
     let programs = [
         of_a_size.to_string(),
+        behind_an_if,
+        of_an_operator.to_string(),
         of_lanes("(range (if (< t 5) 1 2) :max 2)", 2),
         of_lanes("(range 2)", 3),
     ];

@@ -36,7 +36,7 @@ const STARTS: [&str; 9] = [
 ];
 
 /// What reads such a raster, and `s`, its start value.
-const READ: [&str; 10] = [
+const READ: [&str; 11] = [
     "(+ r (prev r s))",
     "(generate (rel 1.0) (fn [p] (+ (texel r p.px) (* 0.5 (texel (prev r s) p.px)))))",
     "(sample (prev r s) (vec2 0.3 0.6))",
@@ -49,6 +49,8 @@ const READ: [&str; 10] = [
     // A parameter, which has a cell of its own.
     "(trails (mean r :else 0.0))",
     "(+ r (delay r 0.02))",
+    // A cell that takes what another one holds, which is not finite everywhere.
+    "(prev (prev r s) (fill (size-of r) 5.0))",
 ];
 
 /// Rasters whose texels are more than a number, `x`.
