@@ -178,6 +178,9 @@ fn a_program_that_is_too_slow_goes_on() {
         *room.seen.lock().unwrap() = Some(Arc::clone(&picture));
         if ticks == 90 { Next::Ends } else { Next::Plays }
     });
-    assert_eq!(values(&told).len(), 90);
+    // Behind a standstill of the computer some come late as well.
+    let is_on_time = |of: &&Told| matches!(of, Told::Tick { late: None, .. });
+    assert_eq!(told.iter().filter(is_on_time).count(), 90);
+    assert!(values(&told).len() >= 90);
     assert!(heard(&told).len() > 2);
 }

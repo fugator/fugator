@@ -526,3 +526,40 @@ fn a_version_with_a_hole_at_an_output_takes_no_place_elsewhere() {
         assert_eq!(becomes(mode, beside), Ok(()));
     }
 }
+
+/// TYPE-35, DEVICE-20: with a hole for the channels a sound may have one or two, so its use is wrong where it is wrong
+/// with each of them, and only there. The same holds of how loud it is, which is one number either way (DEVICE-18).
+#[test]
+fn a_sound_with_a_hole_for_its_channels_may_have_one_or_two() {
+    for output in ["audio", "level"] {
+        let mut met = [0; 2];
+        for used in [
+            "a",
+            "a.left",
+            "(+ a 1.0)",
+            "(abs a.right)",
+            "(if a 0.0 1.0)",
+            "a.x",
+        ] {
+            let is_wrong = |channels: &str| {
+                let text = format!(
+                    "(AudioIn mic :channels {channels})
+(defisland i :tick 48000 :block 256 :out [(p Float :init 0.0)]
+  (let [a (port mic {output})] (send {used} -> p)))
+(port i p)"
+                );
+                match run(&program(&text), &Recording::ticks(1)) {
+                    Outcome::Error { .. } => true,
+                    Outcome::Values { .. } => false,
+                    // With the hole the engine finds nothing wrong, and stops before it computes.
+                    Outcome::Stop { .. } if channels == "_" => false,
+                    Outcome::Stop { reason, .. } => panic!("{reason}: {text}"),
+                }
+            };
+            let [one, two, open] = ["1", "2", "_"].map(is_wrong);
+            assert_eq!(open, one && two, "{used} of {output}");
+            met[usize::from(open)] += 1;
+        }
+        assert!(met.iter().all(|&count| count > 0), "{output}: {met:?}");
+    }
+}

@@ -359,3 +359,21 @@ pub enum Does {
     /// It goes to its place, which is elsewhere (FILE-09).
     Jumps,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FILE-02, STORE-23: a show has a time once it has begun, for all that have it, and goes on with the one it had.
+    #[test]
+    fn a_show_has_a_time_once_it_has_begun() {
+        let (show, second) = (Show::default(), Duration::from_secs(1));
+        let (other, now) = (show.clone(), Instant::now());
+        assert_eq!(other.time(now), None);
+        show.goes_on(7 * second);
+        assert_eq!(other.time(now), None);
+        show.begins(now);
+        assert_eq!(other.time(now), Some(7 * second));
+        assert_eq!(other.time(now + 2 * second), Some(9 * second));
+    }
+}

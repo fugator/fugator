@@ -30,6 +30,7 @@ use fugator::project::Project;
 
 use crate::texts::in_a_line;
 pub use find::{ALL, BEFORE, BY, EVERYWHERE, FINDS, FINDS_ALL, NEXT, ONE, SOUGHT, WHOLE};
+pub use lines::{Other, others};
 pub use list::ASKS;
 pub use naming::{GIVES, GONE, NEW_NAME, RENAME, RENAMES};
 pub use page::{BOTH, TORN, is_the_same};

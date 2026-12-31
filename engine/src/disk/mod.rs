@@ -11,6 +11,8 @@ mod stored;
 mod watch;
 mod writer;
 
+pub(crate) use snapshots::sum;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -1047,7 +1049,7 @@ impl Disk {
         let mut told = Vec::new();
         for Sent {
             device,
-            at,
+            begins,
             wall_clock,
             message,
             ..
@@ -1062,8 +1064,8 @@ impl Disk {
                     }
                     continue;
                 }
-                // The clock on the wall can be set while the show time goes on.
-                let ago = begun.elapsed().saturating_sub(at);
+                // The clock on the wall can be set while the show time goes on. The begin of the tick counts (FILE-78, TIME-22).
+                let ago = begun.elapsed().saturating_sub(begins);
                 let when = || When::At(SystemTime::now() - ago);
                 let when = wall_clock.map_or_else(when, When::Shown);
                 if let Ok(lines) = &log.by {
@@ -1389,5 +1391,83 @@ mod tests {
         let read = read(&mut disk, &before[..1]);
         assert_eq!(read, [("f".to_string(), b"31".to_vec())]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn shown(name: &str, kind: &'static str, options: &[(&str, &str)]) -> Peripheral {
+        Peripheral {
+            name: name.to_string(),
+            kind,
+            options: (options.iter())
+                .map(|(option, word)| (option.to_string(), word.to_string()))
+                .collect(),
+            is_set_up: true,
+            fields: Vec::new(),
+            has_a_wall_time: false,
+            goes_by_the_clock: false,
+        }
+    }
+
+    /// SWAP-14: nothing comes any more of what was read for a version that stays out.
+    #[test]
+    fn a_version_that_stays_out_brings_no_file() {
+        let folder = std::env::temp_dir().join(format!("fugator-{}-out", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.json"), "1").unwrap();
+        let program = crate::project::File {
+            name: "a.fuga".to_string(),
+            text: String::new(),
+        };
+        let project = Project::new(program, Vec::new()).unwrap();
+        let mut disk = Disk::of(&project.in_folder(&folder), Size::Unknown, false);
+        let source = [shown("f", "File", &[(":file", "\"a.json\"")])];
+        for has_come in [true, false] {
+            disk.loads(&source);
+            if has_come {
+                assert_eq!(disk.loaded(true).unwrap().len(), 1);
+            }
+            disk.stays();
+            assert!(disk.coming.is_empty() && disk.loaded(true).unwrap().is_empty());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// FILE-63: a picture, a film or a folder is looked at often enough to see when it rests, and not without a pause between
+    /// two looks. What could not be read before is something new only once it can be read.
+    #[test]
+    fn a_source_is_looked_at_with_pauses() {
+        let media: Arc<dyn Media> = Arc::new(Films::default());
+        for (kind, option) in [
+            ("Image", ":file"),
+            ("Images", ":folder"),
+            ("Video", ":file"),
+        ] {
+            let of = shown("k", kind, &[(option, "\"a\"")]);
+            let place = Place {
+                folder: PathBuf::new(),
+                path: "a".to_string(),
+                is_confined: false,
+            };
+            let known = (Size::Unknown, &Show::default(), Mode::Develop);
+            let mut reader = Reader::of(&of, place, &media, known);
+            let every = reader.every();
+            assert!(!every.is_zero() && 2 * every < Duration::from_millis(500));
+            let opened = Opened {
+                medium: Medium::film([4, 2], [25, 1], 10, Arc::new(Nothing)).unwrap(),
+                unreadable: Vec::new(),
+            };
+            for (read, is_as_before) in [
+                (Some(&opened), true),
+                (None, false),
+                (None, true),
+                (Some(&opened), false),
+                (Some(&opened), true),
+            ] {
+                assert_eq!(reader.is_as_before(read), is_as_before, "{kind}");
+                // Once it can be read it is not tried again; as long as it cannot, it is, but not at once.
+                assert_eq!(reader.again(Some(true)), None, "{kind}");
+                let after = reader.again(Some(false));
+                assert!(after.is_some_and(|after| after >= every), "{kind}");
+            }
+        }
     }
 }

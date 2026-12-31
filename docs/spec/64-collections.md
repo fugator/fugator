@@ -58,7 +58,8 @@ def call_parts(node):
     rest = list(node.items[1:])
     if node.items[0].text in OPERATIONS and OPERATIONS[node.items[0].text][0] is None:
         return rest, {}
-    args = []
+    n = OPERATIONS[node.items[0].text][0] if node.items[0].text in OPERATIONS else 0      # there a keyword is a value (DEFOP-25)
+    args, rest = rest[:n], rest[n:]
     while rest and not is_keyword(rest[0]):
         args.append(rest.pop(0))
     words = rest[0::2]
@@ -545,8 +546,9 @@ def built_in(node, facts):
 
 
 def nobody_knows(node, facts):
-    """Is this a hole, a form that is like one (FIND-12), or a name that nothing binds?"""
-    return is_blank(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
+    """Is this a hole or a leaf that is wrong wherever a collection stands, a form that is like a hole (FIND-12), or a name
+    that nothing binds?"""
+    return of_a_hole(node) or isinstance(node, Atom) and not is_other_leaf(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
 
 
 POOLS = {'pool', 'gpu-pool', 'either-pool'}
@@ -964,6 +966,14 @@ Aus einer Liste kommt der Pool, den der Körper in sie bringt:
   (for-each [p (for-each [i [1]] qs)] (range (count p))))
 ```
 
+Bringt er einen Pool des Programms in sie, ist der Fehler sicher, auch neben einem Loch ([[FIND-18]]):
+
+```fuga finding=E-GPU-02@3 unfinished=1
+(let [qs _
+      y (pool Int :capacity 2)]
+  (for-each [p (for-each [i [1]] y)] (range (count p))))
+```
+
 Ruft das Programm etwas auf, das erst in ein Loch kommt, weiß niemand, was der Aufruf gibt. Er bringt nicht den Pool, den er bekommt:
 
 ```fuga clean value=_ unfinished=1
@@ -1322,7 +1332,7 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.heard = computing(facts)
+        self.heard, self.loose = computing(facts), {use.path for use in loose_uses(facts)}
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False
@@ -1424,6 +1434,8 @@ class Following:
     def name(self, node, names):
         """What a name is, or a field path that begins with it: what stands in a field or a payload is stored there."""
         b = self.meant[node.path]
+        if node.path in self.loose:                      # which definition it means shows only the repair (TYPE-33)
+            return UNHEARD
         if not is_name(node):
             return PLAIN
         if b.index is None and b.place in self.defops:

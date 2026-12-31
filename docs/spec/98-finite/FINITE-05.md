@@ -40,6 +40,17 @@ So nimmt auch ein `prev` an, das keinen Namen liest, und ein `every-when` ([[EVE
   (every-when (= 1 (mod t 2)) x))
 ```
 
+Auch ein Name im Muster eines `states` hat eine Zelle, wenn hinter der Gruppe ein `prev` auf ihn steht. In Tick 2 wäre `x` Unendlich; die Zelle nimmt es nicht an, und so ist `(prev x 5.0)` in Tick 3 nicht größer als 100.0:
+
+```fuga clean value=0,1,1,1
+(defenum Z (Zu) (Auf Float))
+(let [n (+ (prev n 0) 1)]
+  (match (states (Zu)
+           ((Zu) (to (Auf (/ 1.0 0.0)) :when (= n 2)))
+           ((Auf x) (to (Zu) :when (> (prev x 5.0) 100.0))))
+    ((Zu) 0) ((Auf y) 1)))
+```
+
 Was `:nan-guard false` ändert, sagt [[ISLAND-43]].
 
 ## Modell

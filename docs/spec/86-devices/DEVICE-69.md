@@ -11,7 +11,7 @@ implementation: "`on_screen` in [[DEVICE-68]]"
 
 > Ein Bild-Ausgang ist vor dem ersten Bild schwarz.
 
-Satz N69 zu P15, 6.3 ([[ADR-0124]]).
+Satz N69 zu P15, 6.3 ([[ADR-0124]]). Ein `NdiOut` schickt dann ein durchsichtiges ([[NDI-16]]).
 
 ```pycon
 >>> islands = run_until('1', 1)

@@ -21,6 +21,7 @@ src/canvas.rs       the GPU that draws into a window, and how another one takes 
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/cues.rs         the lists of cues, and the button for `Panic`
+src/learning.rs     which control of a MIDI device moves a Control, and how one says that with a click and a turn
 src/press.rs        a button that acts as soon as it is pressed, and one that only acts when it is held
 src/sheet.rs        the graph of the program, laid on a sheet that one moves and enlarges
 src/sheet/          the wires that one draws in it, the list of new nodes, the parts of a score that one moves, and the
@@ -29,6 +30,7 @@ src/text.rs         the text of the program, in which one types
 src/text/           a file of it: what is typed there and not sent yet, and how that and a change of others become one;
                     the list of words below the cursor, the line that finds and replaces, the ways from a name to its
                     definition and back, and the line that gives a name another one
+src/versions.rs     what the program was before, as pictures, and the way back to them
 src/log.rs          what was told of the program, in its order; src/log/view.rs shows it and chooses among it
 src/listed.rs       how a node stands in a list, in the graph and in the text
 src/mapping.rs      the surfaces that one lays on the picture and on the wall
@@ -44,6 +46,8 @@ src/light.rs        the light of a picture, made into the numbers of a screen by
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/learning.rs   a click beside a Control and a turn at a device, and the line for it in the file
+tests/versions.rs   versions that are kept, and a mouse that goes back to them
 tests/log.rs        what was told stands in the log, and one chooses among it
 tests/keys.rs       the names of the keys, and what is typed with them
 tests/sheet/        a mouse and a trackpad over the graph
@@ -152,8 +156,18 @@ below. A Control shows where its fader stands, also while a cue moves it, not wh
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
 counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
 whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
-on, the picture is black, and a line below says why, or in the view for the show a button (CUE-49). A control of a MIDI device that a `Bind` names moves its
-fader, too (CUE-39).
+on, the picture is black, and a line below says why, or in the view for the show a button (CUE-49).
+
+**A control of a MIDI device** that a `Bind` names moves its fader, too (CUE-39). Beside each Control for which that can
+be, a `Float` with a `:range` (CUE-44), stands which one that is, such as `MIDI 7`, or only `MIDI`. One clicks there and
+turns a control of any device: the line `(Bind (midi-cc 7) speed)` then stands in the text of the program, as a gesture
+in the graph would write it, and `undo` there takes it back. The two belong only to each other from then on. What the
+control has moved before it moves no more, and the desk says so. `×` takes it off. Where the two lines for that stand in
+two files, it is not written, as no gesture of the graph changes two at once, and the desk says that. As long as it
+waits, the line below says which devices it hears, or why there is none; a control counts as turned once it has gone two
+steps, so that one that trembles by itself is not taken. It waits until one clicks there once more, presses Escape, or
+no longer sees it, and only for so long it listens (`../src/learn.rs`). In the view for the show and at a window that
+follows another one there is nothing of it, as it changes the program.
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
@@ -328,13 +342,14 @@ cannot be written, which the window tries again every two seconds. Whoever gives
 that node placed anew, and the others where they were; only where there is no room for its new name between them, what
 follows goes down or aside.
 
-**The graph, the text, the picture, the mapping, the Controls, the cues and the log** are areas that one moves (ADR-0163). One takes an area by
-its tab, or all that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that
-it lies beside it, above or below, or in its middle or among its tabs, so that both lie over each other and a click
-brings each to the front. The line between two areas moves, too. No area can be closed. One that has nothing to show, as
-the Controls of a program without any, is not seen meanwhile and comes back where it was, in front if it was there. A
-window begins with the graph above the text in its left half and the picture above the Controls in the right one, and
-the mapping lies behind the picture, and the cues and the log behind the Controls; when the window becomes larger, each area grows with it.
+**The graph, the text, the versions, the picture, the mapping, the Controls, the cues and the log** are areas that one
+moves (ADR-0163). One takes an area by its tab, or all that lie over each other by the bar beside their tabs, and lets
+go at an edge of another area, so that it lies beside it, above or below, or in its middle or among its tabs, so that
+both lie over each other and a click brings each to the front. The line between two areas moves, too. No area can be
+closed. One that has nothing to show, as the Controls of a program without any, is not seen meanwhile and comes back
+where it was, in front if it was there. A window begins with the graph above the text in its left half and the picture
+above the Controls in the right one, and the mapping lies behind the picture, and the cues, the log and the versions
+behind the Controls; when the window becomes larger, each area grows with it.
 
 Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also after
 a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system has the
@@ -342,8 +357,8 @@ settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` 
 `~/.config`). The button "areas as at first" in the lowest line, which is there once something was moved, brings back
 the beginning and removes the file. A file that this window does not understand counts as none and stays as it is until
 something is moved, as a later version may have written it. In one from before there was a graph, the graph comes to the
-left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies behind the
-picture, and where there were no cues or no log, those lie behind the Controls.
+left of what it says, where there was no text yet, that lies behind the graph, where there was no mapping, that lies
+behind the picture, and where there were no cues, no log or no versions, those lie behind the Controls.
 
 **The cues** stand below each other as in the text, each with its name, its title and how long it fades. The active one is
 marked "now", and a bar says how much of its fade is over since the `Go`; what a new version changes about the active cue
@@ -506,6 +521,29 @@ has touched stays as it is in the file, to the byte.
 What is typed and not sent stays when another program takes the place of this one: its file stands beside those of that
 program until it is sent. It is none of its files, so "all files" and "send all" leave it out. When one closes the
 window, that says first what would be lost, and closes with the next time.
+
+**The versions** of the program stand under a tab behind the Controls, as pictures with their times, the newest first: what
+the program was before. Each is kept that has performed for three seconds, once another one takes its place, in
+whichever way it came, so not each stop of a slider, and the last one when the window lets the program go. A program
+that nobody changes leaves nothing behind. The picture is what the program gave last. A click on one shows the lines
+that would be other ones in the files, and the button "go back to it" writes them, all files at once, like any other
+change: the program goes on as that version, with what it holds, as with one that is saved (`../src/versions.rs`). What
+stands in the files until then is kept before, also where it has an error and does not perform, or was there only for a
+moment. So nothing gets lost, and one goes on again in the same way. A picture never goes back by itself, however often
+one clicks on it: the lines that open below move the pictures, and the next click could come to another one. The same
+text is kept once, however often it comes back, and the one that performs is marked. What is typed in the text area and
+not sent stays there.
+
+They lie beside the program in the hidden folder `.fugator/versions`, which has a folder for each program by the name of
+its file, and there in a folder for each version, such as `2026-12-30 18-05-59 0123456789abcdef`: its files as they
+stood and `picture.png`, at most 192 texels wide and high. One can take a file from there with any other program. The
+time is that at which the version began, by the clocks of the computer, and the last word is a sum of its files: where
+someone has changed one of them, the window says so and does not go back to it. It takes none away. Only what lies in
+the folder of the program belongs to a version: a module from elsewhere, as from `my-nodes` or behind a link, stays as
+it is, and so do pictures, films, what is `Stored`, the places of the nodes and the mapping. All of it is read and
+written beside the window, so neither that nor the show waits for a disk; only when the window lets the program go, it
+waits for the last version, for two seconds at most. Where nothing can be written, the area says why. In the view for
+the show there is nothing of it, and neither at a window that follows another one.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After

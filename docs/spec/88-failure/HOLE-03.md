@@ -52,6 +52,48 @@ Wie viele Argumente ein solcher Aufruf hat und welche Typen sie haben, prüft ni
   1)
 ```
 
+Was ein solcher Aufruf gibt, ist so offen wie ein Loch allein ([[TYPE-35]]): Was falsch ist, was auch immer dort herauskommt, meldet der Prüfer, und nichts sonst ([[FIND-17]]). `filter` gibt nie einen Bool, und ein Keyword mischt `lerp` mit nichts:
+
+```fuga finding=E-TYP-06@1 unfinished=1
+(not (filter (_ 2) (fn [x] true)))
+```
+
+```fuga finding=E-TYP-09@1,E-TYP-12@1 unfinished=1
+(lerp :a :b (generate (_ 1) (fn [p] 1.0)))
+```
+
+Er kann eine `Seq` geben, und dann ist auch die Liste im GPU-Körper eine ([[GPU-41]]):
+
+```fuga clean value=_ size=2x1 unfinished=1
+(let [xs (for-each [x [1.0 2.0]  y (_ 1)] x)]
+  (generate (rel 1.0) (fn [p] (or-else (first xs) 0.0))))
+```
+
+Und er kann ein Warteschritt werden, wie `(stay 1)` einer ist. Dann hat das `repeat` einen ([[STEP-25]]), und der Ablauf gibt seinen Wert ([[STEP-17]]):
+
+```fuga clean value=_ unfinished=1
+(sequence (repeat (_ 1)))
+```
+
+```fuga clean value=_ unfinished=1
+(sequence (repeat (when (_ 1) (send 1 -> p))))
+```
+
+```fuga clean value=_ unfinished=1
+(+ 1 (sequence (_ 1)))
+```
+
+```fuga clean value=_ unfinished=1
+(sequence (_ 1)
+  (stay (raise "x")))
+```
+
+Auf dem Weg durch den anderen Zweig steht auch dann keiner:
+
+```fuga finding=E-ABLAUF-02@1 unfinished=1
+(sequence (repeat (if (< 0 1) (_ 1) (send 1 -> p))))
+```
+
 `pulse-every` nimmt vor seinen Angaben nur einen Ausdruck. Ein Loch dahinter ist einer zu viel, was auch immer dort stünde; als Wert einer Angabe passt es:
 
 ```fuga finding=E-AUFRUF-01@1 unfinished=1
