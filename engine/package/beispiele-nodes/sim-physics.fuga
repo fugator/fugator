@@ -1,0 +1,15 @@
+; Zeigt sim.physics: Kugeln in einem Kasten. neigung kippt die Schwerkraft, hand schiebt eine unsichtbare Kugel durch den Haufen, neu wirft alle neu hinein.
+(use sim.physics sim.view)
+(Trigger neu)
+(Control neigung :default 0.0  :range [-1.0 1.0] :slew 0.3)
+(Control schwere :default 5.0  :range [-5.0 10.0])
+(Control hand    :default 0.0  :range [-1.3 1.3] :slew 0.2)
+(Control kraft   :default 0.35 :range [0.0 0.7] :slew 0.2)
+(Control farbe   :default 0.0  :range [0.0 1.0] :slew 0.3)
+(Control blick   :default 0.05 :range [-0.25 0.25] :slew 0.3)
+
+(let [n      600
+      g      (vec3 (* (control schwere) (control neigung)) (- (control schwere)) 0.0)
+      kugeln (reset-when (fired? neu) (tumble n 0.075 (vec3 1.3 0.9 0.3) g (vec3 (control hand) -0.5 0.0) (control kraft)))]
+  (draw-balls kugeln n (some-colors n (shift-hue (rgb 0.1 0.4 0.9) (control farbe)) 0.3)
+              (orbit (vec3 0.0 -0.2 0.0) (control blick) 0.05 5.0 30.0) 0.075))

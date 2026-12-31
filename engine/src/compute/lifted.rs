@@ -5,7 +5,7 @@
 //! (`compute/raster.rs`). Where a device computes the texels, all of them become kernels.
 
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::held::{Agree, Held};
@@ -15,7 +15,7 @@ use super::operators;
 use super::raster::{AT_ONCE, InBlocks};
 use super::{Walk, grain, reading};
 use crate::Lack;
-use crate::column::{Column, Data, Extent, Mask, Raster};
+use crate::column::{Column, Counts, Data, Extent, Mask, Raster};
 use crate::identity::Maker;
 use crate::kernel::Scalar;
 use crate::library::{Head, Vector};
@@ -130,7 +130,7 @@ impl Walk<'_, '_, '_> {
             return Ok(None);
         };
         Ok(match self.counted_in_blocks(&kernel, size)? {
-            InBlocks::Computed(texels) => Some(Raster::new(size, Rc::new(texels))),
+            InBlocks::Computed(texels) => Some(Raster::new(size, Arc::new(texels))),
             _ => None,
         })
     }
@@ -258,9 +258,9 @@ pub(super) fn smoothed(args: &[&Column], active: Mask) -> Column {
     }
 }
 
-/// In which of these lanes the two have the same value bit for bit, no pool without what it does not show.
+/// In which of these lanes the two have the same value bit for bit.
 pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Row<bool> {
-    like_lanes(a, b, lanes, true, &mut { usize::MAX }).into()
+    like_lanes(a, b, lanes, Counts::Bits, &mut { usize::MAX }).into()
 }
 
 /// In which of these lanes the two are the same ([`Data::same`]).
@@ -268,13 +268,13 @@ pub(super) fn like_lanes(
     a: &Data,
     b: &Data,
     lanes: &[bool],
-    also_hidden: bool,
+    what: Counts,
     left: &mut usize,
 ) -> Vec<bool> {
     let on: Vec<usize> = (0..lanes.len()).filter(|&lane| lanes[lane]).collect();
     let pairs: Vec<[usize; 2]> = on.iter().map(|&lane| [lane, lane]).collect();
     let mut same = vec![false; lanes.len()];
-    for (&lane, is_same) in on.iter().zip(a.same(b, &pairs, also_hidden, left)) {
+    for (&lane, is_same) in on.iter().zip(a.same(b, &pairs, what, left)) {
         same[lane] = is_same;
     }
     same

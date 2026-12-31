@@ -222,7 +222,7 @@ impl Walk<'_, '_> {
                 // `let` binds it.
                 [_, name]
                     if self.is_a_name_nobody_binds(name)
-                        && matches!(self.out.roles[name], Role::Hole { .. })
+                        && matches!(self.out.roles[name], Role::Hole { .. } | Role::Apart(_))
                         && !self.is_given(name) =>
                 {
                     continue;
@@ -272,8 +272,11 @@ impl Walk<'_, '_> {
     /// binds this name to one (FIND-12, FIND-17).
     fn may_become_states(&self, leaf: usize) -> bool {
         let bound = |used: usize| self.out.bindings[self.out.uses[used].binding].expression;
-        let is_a_hole =
-            |node: usize| self.is_a_hole(node) || self.out.is_unfinished(self.tree, node);
+        // A call that lacks only its operator gives something else.
+        let is_headless = |node: usize| matches!(self.out.roles[node], Role::Hole { .. });
+        let is_like_one =
+            |node: usize| !is_headless(node) && self.out.is_unfinished(self.tree, node);
+        let is_a_hole = |node: usize| self.is_a_hole(node) || is_like_one(node);
         is_a_hole(leaf)
             || match self.out.roles[leaf] {
                 Role::Name(used) if self.tree.name(leaf).is_some() => {
@@ -308,10 +311,11 @@ impl Walk<'_, '_> {
         names && !matches!(self.out.roles[leaf], Role::Name(_)) && !self.out.defined.contains(&leaf)
     }
 
-    /// Whether the language or the library gives the name at this leaf, also one before a field.
+    /// Whether the language or the library gives the name at this leaf, also one before a field. A `frame` is only a step of
+    /// a sequence.
     fn is_given(&self, leaf: usize) -> bool {
         let text = self.tree.leaf(leaf).unwrap_or_default();
-        module::is_given(super::name_before(text).unwrap_or(text))
+        text != "frame" && module::is_given(super::name_before(text).unwrap_or(text))
     }
 
     /// The group of the innermost `states` around a node, where the node stands behind the `:when` of one of its

@@ -39,6 +39,17 @@ L S S S  (range k)  (im Aufruf (summe (* 0 n)))
 L S S S  (summe (* 0 n))
 ```
 
+Wer eine Spur liest, deren `Clip` rechnet, rechnet dessen `fn` ([[LINE-40]]); ist etwas darin nicht klein, ist es der Aufruf auch nicht:
+
+```pycon
+>>> report('''(Timeline stueck (Track wert (Clip (fn [t] (count (range (round-int (seconds t))))) 0:00)))
+... (defop wert [(k Duration)] -> Int (track stueck.wert k :else 0))
+... (wert (seconds 3.0))''')
+L S S S  (count (range (round-int (seconds t))))  (im Aufruf (wert (seconds 3.0)), im Aufruf (track stueck.wert k :else 0))
+L S S S  (range (round-int (seconds t)))  (im Aufruf (wert (seconds 3.0)), im Aufruf (track stueck.wert k :else 0))
+L S S S  (wert (seconds 3.0))
+```
+
 Ein Operator, dessen Körper klein ist, steht nicht im Bericht:
 
 ```pycon
@@ -445,6 +456,16 @@ Steht der `for-each` in einer Methode, gilt dasselbe für die Aufrufe, die zu ih
 (fold 0 [1 2] (fn [a x] (+ a (+ (je 0.5) (je x)))))
 ```
 
+Rechnet der `for-each` auf beiden Seiten, zählt nur die CPU: In GPU-Körpern bleibt nichts stehen ([[INCR-21]]), und hier läuft er auf der CPU nur in den Durchläufen eines `fold`:
+
+```fuga finding=W-HINWEIS-01@3 value=gpu<35.0|35.0>
+(let [xs [1 2]
+      ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      f (fn [k] (sum (for-each [x xs :key x] (iterate (+ x k) 3 (fn [a i] (+ a i))))))
+      a (fold 0 xs (fn [s x] (+ s (f x))))]
+  (for-each [q ps] (float (+ a (f 1)))))
+```
+
 Eine Instanz von `Lerp` läuft, wo gemischt wird. Ruft `main` das `mix` auf, bleibt die Liste je Element stehen, in den Durchläufen eines `fold` nicht:
 
 ```fuga clean value=2
@@ -566,9 +587,9 @@ def written_body(form):
     return body[1] if body else not_modelled('options', f'ob ein Aufruf des defop in Zeile {form.line} klein ist')
 
 
-def large(form, facts):
-    """Is a call of this defop or method not small: is it recursive, or does its body compute something that is not small?"""
-    return comes_back(form, form, facts) or any(computes_not_small(computing(b), facts) for b in written_body(form))
+def large(form, facts, gpu):
+    """Is a call of this defop or method not small on this side: is it recursive, or does its body compute something that is not small?"""
+    return comes_back(form, form, facts) or any(computes_not_small(computing(b), facts, gpu) for b in written_body(form))
 
 
 def agreed(answers, use):
@@ -578,20 +599,20 @@ def agreed(answers, use):
     return any(answers)
 
 
-def not_small(node, facts, seen=()):
+def not_small(node, facts, gpu, seen=()):
     """Is this expression not small: a list or a map written out, a form that runs over a collection, or a call of a defop or a method that is
-    recursive or computes something in its body that is not small? seen holds the forms on the way to it: one that comes
-    back to itself is recursive too."""
+    recursive or computes something in its body that is not small? gpu: does it compute in a GPU body, where fixed work is small?
+    seen holds the forms on the way to it: one that comes back to itself is recursive too."""
     if any(v is node for v in facts.notes.get('vectors', []) + facts.notes.get('maps', [])):
         return True
     if not is_call(node):
         return False
     head = node.items[0]
     if built_in(node, facts) in LOOPS:
-        return node.path in seen or not fixed_work(node, facts, seen + (node.path,))
+        return node.path in seen or not fixed_work(node, facts, gpu, seen + (node.path,))
     if head.text not in {*FORMS, *SCANNERS, *OPERATORS} and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
-    return any(agreed([any(large(form, facts) for form in way) for way in all_ways(u, facts)], u)
+    return any(agreed([any(large(form, facts, gpu) for form in way) for way in all_ways(u, facts)], u)
                for u in facts.uses + mixes(facts) if u.path == head.path)
 
 
@@ -607,18 +628,19 @@ def computing(node):
     elif is_call(node) and node.items[0].text == 'xfade' and xfade_parts(node) is not None:
         weights, options, branches = xfade_parts(node)
         kids = [weights, *options.values()] + [b.items[1] for b in branches]
+    kids = [*kids] + [e for word, fn in zip(kids, kids[1:]) if isinstance(word, Beside) for e in fn_parts(fn)[1]]      # the form that reads a Track runs the fn of its Clip (chapter 95)
     for kid in kids:
         yield from computing(kid)
 
 
-def body_called(use, facts, seen):
+def body_called(use, facts, gpu, seen):
     """The body that a call computes where it stands (INCR-20), by the name at its head: of a defop, of a method, or of the fn that
     a let binds to the name, also through a name that a let binds to another; a record or a case of an enum has none.
     Which function a parameter or another value names, only an instance knows (kern 9.4)."""
     forms = leads(use, facts)
     if forms:
         if len(forms) > 1:
-            agreed([large(form, facts) for form in forms], use)
+            agreed([large(form, facts, gpu) for form in forms], use)
         return written_body(forms[0])
     form = node_at(facts.top, use.binding.place)
     if is_call(form) and form.items[0].text in ('defrecord', 'defenum'):
@@ -629,24 +651,25 @@ def body_called(use, facts, seen):
             return fn_parts(value)[1]
         named = next((u for u in facts.uses if u.path == value.path and u.binding is not None), None)
         if named is not None:
-            return body_called(named, facts, seen + (id(use.binding),))
+            return body_called(named, facts, gpu, seen + (id(use.binding),))
     not_modelled('small-instances', f'welche Funktion {use.name} in Zeile {use.line} nennt')
 
 
-def computes_not_small(nodes, facts, seen=()):
+def computes_not_small(nodes, facts, gpu, seen=()):
     """Does something that is not small compute where these nodes compute, also in the bodies they call?"""
     for n in nodes:
-        if not_small(n, facts, seen):
+        there = gpu or written_on_the_gpu(n.path, facts)
+        if not_small(n, facts, there, seen):
             return True
         use = next((u for u in facts.uses if is_call(n) and u.path == n.items[0].path and u.binding is not None), None)
         if use is not None and not leads(use, facts) and id(use.binding) not in seen and any(          # not_small asked what it leads to
-                computes_not_small(computing(b), facts, seen + (id(use.binding),)) for b in body_called(use, facts, ())):
+                computes_not_small(computing(b), facts, there, seen + (id(use.binding),)) for b in body_called(use, facts, there, ())):
             return True
     return False
 
 
 def stands_where(path, facts, seen=()):
-    """Can something stand where the part at this path computes? The answers of the ways the program comes there: True, False,
+    """Can something stand where the part at this path computes on the CPU? The answers of the ways the program comes there: True, False,
     or what the model would have to know. In the body of a defop, a method or a fn, where they are called (INCR-20); not where
     a form over a collection runs them (INCR-21); as written, where nothing names them."""
     for i in reversed(range(1, len(path))):
@@ -655,7 +678,7 @@ def stands_where(path, facts, seen=()):
             if around.path in seen:
                 return set()
             there = [stands_where(hole.path, facts, seen + (around.path,)) - {False} for hole in calling_holes(around, facts, seen)]      # a call that comes into it may stand there (FIND-17)
-            return calls_stand(named_at(around, facts), facts, seen + (around.path,)).union(*there)
+            return calls_stand(named_on(around, facts, 'CPU'), facts, seen + (around.path,)).union(*there)
     return {True}
 
 
@@ -678,8 +701,8 @@ def calls_stand(places, facts, seen):
     answers = set()
     for p in places:
         holder = node_at(facts.top, p[:-1]) if len(p) > 1 else None
-        there = stands_where(p, facts, seen) if p[-1] == 0 else {False}
-        if not is_call(holder) or p[-1] != 0 and built_in(holder, facts) not in OVER_COLLECTION:
+        there = stands_where(p, facts, seen) if p[-1] == 0 or built_in(holder, facts) in ONCE else {False}
+        if not is_call(holder) or p[-1] != 0 and built_in(holder, facts) not in OVER_COLLECTION + ONCE:
             there = {f'wo die Funktion in Zeile {node_at(facts.top, p).line} läuft'}
         elif len(there) > 1:
             there = {f'welche Instanz {u.name} in Zeile {u.line} nimmt' for u in facts.uses + mixes(facts) if u.path == p and len(all_ways(u, facts)) > 1} or there
@@ -689,19 +712,18 @@ def calls_stand(places, facts, seen):
 
 def called_bodies(use, facts):
     """The defops, the methods or the fn whose bodies compute where this name is called."""
-    named = bound_expression(node_at(facts.top, use.path), facts)
-    return leads(use, facts) + ([named] if is_call(named) and named.items[0].text == 'fn' else [])
+    return [form for u in uses_behind(use, facts) for form in leads(u, facts)] + [form for form in [meant_by(use, facts)] if form is not None]
 
 
 def stands_in(node, facts):
-    """Does something stand per element in the body of this for-each? Where a part that is like a hole computes in it,
+    """Does something stand per element in the body of this for-each? In a GPU body nothing does (INCR-21). Where a part that is like a hole computes in it,
     also in what it calls, nothing says that nothing does; what comes into a hole there may still bring something that does (FIND-17)."""
     bodies, holes = [b.path for b in each_parts(node)[2]], [hole.path for hole in facts.notes.get('holes', [])]
     if (incomplete(node, facts, [e.path for e in node.items if e.path not in bodies])
-            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts))
+            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts, called_bodies))
             or holes and any(lies_in(hole, part) for b in bodies for part in reach(b, facts, called_bodies) for hole in holes)):
         return True
-    if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):
+    if 'CPU' not in computes_on(node.path, facts) or not any(computes_not_small(computing(b), facts, False) for b in each_parts(node)[2]):
         return False
     answers = stands_where(node.path, facts)
     unknown = [a for a in answers if isinstance(a, str)]

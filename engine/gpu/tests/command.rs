@@ -124,6 +124,7 @@ fn a_version_takes_its_place_on_the_gpu() {
         let (_keep, lines) = channel();
         let performance = Performance {
             size: Size::Of(5, 3),
+            keeps_up: false,
             ticks: Some(6),
             lines: &lines,
             writes: false,

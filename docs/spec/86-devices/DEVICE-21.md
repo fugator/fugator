@@ -40,12 +40,26 @@ Satz N21 zu P4 ([[ADR-0124]]). Eine Island mit 120 Hz und `main` lesen `level`.
 (port mic level)
 ```
 
+Es zählt die Island, die liest, auch wenn eine zweite im Sample-Takt denselben Namen hat ([[ISLAND-16]]):
+
+```fuga finding=E-NAME-02@3,E-TYP-09@3
+(AudioIn mic)
+(defisland a :tick 48000 :block 256 :out [(x Float :init 0.0)] (send (port mic audio) -> x))
+(defisland a :tick 60 :out [(x Float :init 0.0)] (send (port mic audio) -> x))
+```
+
+```fuga finding=E-NAME-02@3,E-TYP-09@3
+(AudioIn mic)
+(defisland a :tick 48000 :block 256 :out [(x Float :init 0.0)] (send 1.0 -> x))
+(defisland a :tick 60 :in [(audio Float :from mic)] :out [(x Float :init 0.0)] (send audio -> x))
+```
+
 ## Modell
 
 ```python
 @rule('DEVICE-21')
 def audio_elsewhere(facts):
-    for name, line, mic in audio_reads(facts):
-        if sample_clocked(name, facts) is None:
+    for head, line, mic in audio_reads(facts):
+        if sample_clocked(head) is None:
             yield Finding('E-TYP-09', line, f'audio liest nur eine Island im Sample- oder Block-Takt; hier liest man (port {given_name(mic)} level)')
 ```

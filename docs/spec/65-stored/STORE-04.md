@@ -25,3 +25,34 @@ Aus F1, Antwort A ([[ADR-0074]], Satz N4). Ein `Save` erreicht eine andere Islan
   (send (stored n) -> o))
 [(port schreib o) (port lies o)]
 ```
+
+Verlegt ein Swap das `Save` in eine andere Island, sieht `main` bis zu deren erstem zugestellten `Save` das letzte der alten und danach die der neuen, gleich wie die beiden heißen. Hier speichert erst `b`, dann `a`:
+
+```fuga clean value=0,1,1,2,2,3,3,101,101,102,102
+(Stored z :type Int :else 0)
+(defisland b :tick 30
+  (let [c (+ (prev c 0) 1)] (Save z c)))
+(stored z)
+;; === swap 5 confirm
+(Stored z :type Int :else 0)
+(defisland a :tick 30
+  (let [d (+ (prev d 100) 1)] (Save z d)))
+(stored z)
+```
+
+Läuft die alte Island weiter, gilt für sie dasselbe: `b` sieht in seinem ersten Tick nach dem Swap noch sein eigenes letztes `Save`, die 3, danach die von `a`. `main` liest einen Tick später, was `b` sendet:
+
+```fuga clean value=0,0,1,2,3,101,102,103
+(Stored z :type Int :else 0)
+(defisland a :tick 60 (nothing))
+(defisland b :tick 60 :out [(o Int :init 0)]
+  (let [c (+ (prev c 0) 1)] (Save z c) (send (stored z) -> o)))
+(port b o)
+;; === swap 3 confirm
+(Stored z :type Int :else 0)
+(defisland a :tick 60
+  (let [d (+ (prev d 100) 1)] (Save z d)))
+(defisland b :tick 60 :out [(o Int :init 0)]
+  (send (stored z) -> o))
+(port b o)
+```

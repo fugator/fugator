@@ -1,0 +1,89 @@
+; Teilchen auf der Grafikkarte: Funken, Schnee, Rauch. Fertig zum Benutzen sind spray und draw-spray, der Rest sind ihre Teile.
+(module sim.particles :private [Birth birth-step pushed])
+(use sim.near sim.view sim.forces)
+
+; Die Regler von spray: rate neue Teilchen je Sekunde, speed ihr Tempo beim Entstehen in alle Richtungen,
+; up das nach oben, life wie viele Sekunden sie höchstens leben, gravity zieht nach unten (unter 0 nach oben), turbulence wirbelt, drag
+; bremst, width sagt, wie breit die Quelle ist
+(defrecord Look (rate Float) (speed Float) (up Float) (life Float) (gravity Float) (turbulence Float) (drag Float) (width Float))
+(derive Lerp Look)
+
+; Vier Anfänge. Zwischen zweien blendet ein Regler: (mix (embers) (snow) (control wechsel)). Hier Glut, die aufsteigt
+(defop embers [] -> Look :pure (Look :rate 900.0 :speed 0.5 :up 0.0 :life 3.0 :gravity -0.5 :turbulence 1.6 :drag 1.0 :width 0.15))
+; Wasser, das nach oben spritzt und fällt
+(defop fountain [] -> Look :pure (Look :rate 1500.0 :speed 0.5 :up 2.2 :life 2.0 :gravity 2.5 :turbulence 0.0 :drag 0.0 :width 0.02))
+; Schnee, der langsam sinkt
+(defop snow [] -> Look :pure (Look :rate 400.0 :speed 0.05 :up 0.0 :life 9.0 :gravity 0.25 :turbulence 0.5 :drag 1.2 :width 2.0))
+; Ein Schwarm, der lange durcheinander wirbelt
+(defop swarm [] -> Look :pure (Look :rate 600.0 :speed 0.2 :up 0.0 :life 6.0 :gravity 0.0 :turbulence 3.0 :drag 1.5 :width 0.3))
+
+; Bis zu n Teilchen, die bei at entstehen und so fliegen, wie look sagt. Um hand herum weichen sie aus, so weit wie reach (0: nirgends).
+(defop spray [(n Int) (at Vec3) (look Look) (hand Vec3) (reach Float)] -> (Texture Particle)
+  (let [old (prev ps (no-particles n))
+        ps  (move-particles old n look.rate (burst n at look.width look.speed (vec3 0.0 look.up 0.0) look.life)
+                            (pushed old look hand reach) look.drag)]
+    ps))
+
+; Was die Teilchen von spray beschleunigt: Schwerkraft, Wirbel und die Hand
+(defop pushed [(old (Texture Particle)) (look Look) (hand Vec3) (reach Float)] -> (Texture Vec3)
+  (generate (size-of old)
+    (fn [p]
+      (let [t (texel old p.px)]
+        (+ (vec3 0.0 (- look.gravity) 0.0) (* look.turbulence (curl t.pos :size 0.5)) (dodge t.pos hand reach))))))
+
+; Zeichnet, was spray gibt: Ein neues Teilchen hat die Farbe young und den Radius size, in der Mitte seines Lebens
+; hat es die Farbe old, und am Ende erlischt es. Kein Punkt wird größer als size vor der Kamera front, auch wenn cam näher steht.
+(defop draw-spray [(ps (Texture Particle)) (n Int) (size Float) (young Color) (old Color) (cam Camera)] -> (Texture Color)
+  (let [t (life-of ps)]
+    (draw-particles ps n (* size (- 1.0 (* t t))) (gradient-map t young old (rgb 0.0 0.0 0.0)) cam (* 0.5 size))))
+
+; Ein Teilchen: age und life in Sekunden, vel in Einheiten je Sekunde
+(defrecord Particle (pos Vec3) (age Float) (vel Vec3) (life Float))
+
+; Wer in diesem Tick entsteht: count Teilchen ab dem Platz at; rest ist, was von einem noch fehlt
+(defrecord Birth (rest Float) (at Int) (count Int))
+; Der nächste Tick davon, rate neue je Tick
+(defop birth-step [(b Birth) (n Int) (rate Float)] -> Birth :pure
+  (let [sum (+ b.rest (max 0.0 rate)) k (min n (floor-int sum))]
+    (Birth :rest (fract sum) :at (mod (+ b.at b.count) n) :count k)))
+
+; Leere Plätze für n Teilchen, der Anfang jedes Systems: (prev teilchen (no-particles n))
+(defop no-particles [(n Int)] -> (Texture Particle)
+  (fill (pixels 256 (rows n)) (Particle :pos (vec3 0.0 0.0 0.0) :age 1.0 :vel (vec3 0.0 0.0 0.0) :life 0.0)))
+
+; Ein Tick für die n Teilchen in old: rate neue je Sekunde, jedes so, wie es an seinem Platz in born steht; die anderen
+; beschleunigt force und bremst drag (0 gar nicht, 1 auf etwa ein Drittel in einer Sekunde). Neue
+; nehmen die Plätze der Reihe nach: Ist n kleiner als rate mal life, verschwinden die ältesten vor ihrer Zeit.
+(defop move-particles [(old (Texture Particle)) (n Int) (rate Float) (born (Texture Particle))
+                       (force (Texture Vec3)) (drag Float)] -> (Texture Particle)
+  (let [dt    (seconds tick-dt)
+        slow  (exp (- (* drag dt)))
+        b     (birth-step (prev b (Birth :rest 0.0 :at 0 :count 0)) n (* rate dt))]
+    (generate (size-of old)
+      (fn [p]
+        (let [i (number p.px) t (texel old p.px)]
+          (cond ((and (< i n) (< (mod (+ (- i b.at) n) n) b.count)) (texel born p.px))
+                ((>= t.age t.life) t)
+                :else (let [v (* slow (+ t.vel (* dt (texel force p.px))))]
+                        (Particle :pos (+ t.pos (* dt v)) :age (+ t.age dt) :vel v :life t.life))))))))
+
+; Neue Teilchen aus einer Kugel um at: speed ist ihr Tempo, zufällig zwischen einem Drittel davon und ganz, in alle Richtungen,
+; und aim kommt bei jedem dazu. Es lebt halb so lang wie life bis ganz so lang
+(defop burst [(n Int) (at Vec3) (radius Float) (speed Float) (aim Vec3) (life Float)] -> (Texture Particle)
+  (generate (pixels 256 (rows n))
+    (fn [p]
+      (let [r (random3 (number p.px)) q (random2 (number p.px))
+            h (- (* 2.0 r.x) 1.0) c (* (sqrt (max 0.0 (- 1.0 (* h h)))) (unit-circle r.y)) d (vec3 c.x c.y h)]
+        (Particle :pos (+ at (* (* radius (sqrt q.x)) d)) :age 0.0 :vel (+ aim (* (* speed (mix 0.33 1.0 r.z)) d))
+                  :life (* life (mix 0.5 1.0 q.y)))))))
+
+; Wie weit ein Teilchen durch sein Leben ist: 0 neu, 1 vorbei
+(defop life-of [(t Particle)] -> Float :pure (if (> t.life 0.0) (clamp (/ t.age t.life) 0.0 1.0) 1.0))
+
+; Zeichnet Teilchen als leuchtende Punkte: size gibt den Radius, color die Farbe. Kein Punkt wird größer als largest, in Höhen des Bildes.
+(defop draw-particles [(ps (Texture Particle)) (n Int) (size (Texture Float)) (color (Texture Color)) (cam Camera)
+                       (largest Float)] -> (Texture Color)
+  (sparks ps.pos
+        (generate (size-of ps) (fn [p] (let [t (texel ps p.px)] (if (< t.age t.life) (texel size p.px) 0.0))))
+        color n cam largest))
+

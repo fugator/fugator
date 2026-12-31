@@ -52,12 +52,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             [_, target, start, ..] => {
                 self.found("E-FORM-03", self.line(node));
                 self.out.miswritten.insert(node);
+                self.is_not_read(node);
                 (target, Some(start))
             }
         };
         if start.is_none() {
             // It is like a hole, but what it looks back at is read (FIND-12).
             self.found("E-ZUSTAND-02", self.line(node));
+            self.is_not_read(node);
         }
         let looked = self.looks_back_at(target, context);
         match looked {
@@ -255,16 +257,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (mut now, mut then) = (one, other);
         let mut is_back = false;
         while now < self.out.ends[one] {
-            if let Some(name) = self.leaf(now)
-                && leaf::kind(name) == Kind::Name
-                && self.leaf(then) != Some(name)
+            if self.leaf(now).map(leaf::kind) == Some(Kind::Name) && !self.is_alike_there(now, then)
             {
                 let &[_, target, start] = self.tree.children(then) else {
                     return false;
                 };
                 let is_of_it = self.tree.head(then) == Some("prev")
-                    && self.leaf(target) == Some(name)
-                    && self.leaf(start) != Some(name)
+                    && self.is_alike_there(now, target)
+                    && !self.is_alike_there(now, start)
                     && !self.is_a_hole(start);
                 if !is_of_it {
                     return false;
@@ -287,7 +287,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Target::Name(used) => Some(Named::Binding(self.out.uses[used].binding)),
             Target::Unsaid(leaf) => {
                 let name = self.leaf(leaf).and_then(name_before)?;
-                let is_defined = self.definitions.meanings.contains_key(name);
+                let is_defined = self.defined(leaf, name).is_some();
                 is_defined.then_some(Named::Definition(name))
             }
             Target::Expression(_) => None,
@@ -312,11 +312,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         true
     }
 
-    /// Whether two nodes are the same leaf, or the same bracket around as many parts.
+    /// Whether two nodes are the same leaf, also a name behind a prefix only as another one (MOD-21), or the same bracket
+    /// around as many parts.
     fn is_alike_there(&self, one: usize, other: usize) -> bool {
         let nodes = self.tree.nodes();
         match (&nodes[one].item, &nodes[other].item) {
-            (Item::Leaf(a), Item::Leaf(b)) => a == b,
+            (Item::Leaf(a), Item::Leaf(b)) => {
+                a == b && self.has_a_prefix(one) == self.has_a_prefix(other)
+            }
             (
                 Item::Seq { bracket, children },
                 Item::Seq {
@@ -349,7 +352,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return Target::Unsaid(target);
         };
         let Some(used) = self.resolve(target, name, context, true) else {
-            if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
+            if self.defined(target, name).is_none() && !module::is_prefixed(name) {
                 // The language gives it, and no rule says which form holds the cell (PREV-06).
                 self.open_at(target, TIME_VALUES);
             }

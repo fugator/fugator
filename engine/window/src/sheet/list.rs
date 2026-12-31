@@ -9,11 +9,12 @@ use egui::{
     Vec2,
 };
 use fugator::Size;
+use fugator::files::beside;
 use fugator::graph::offers::{Offer, Spot};
 
 use super::wire::Drags;
 use super::{Drawn, PATIENCE};
-use crate::listed::{LETTERS, Line as Listed, all_of};
+use crate::listed::{LETTERS, Line as Listed, all_of, does, explains};
 
 /// How wide the list is and how high at most, in points, and how high a line of it is.
 const WIDTH: f32 = 380.0;
@@ -21,7 +22,7 @@ const HEIGHT: f32 = 300.0;
 const LINE: f32 = 20.0;
 
 /// How high the field above the lines is with what stands below them.
-const AROUND: f32 = 70.0;
+const AROUND: f32 = 185.0;
 
 /// A list that is open.
 pub(super) struct List {
@@ -66,12 +67,13 @@ impl List {
     /// Opens it at this place of the sheet. What fits there it says as soon as that is known.
     pub fn of(drawn: &Drawn, size: Size, spot: Spot, at: Pos2, loose: Option<Drags>) -> List {
         let (out, coming) = channel();
-        let (graph, text) = (drawn.graph.clone(), drawn.project.text().to_string());
+        let (graph, project) = (drawn.graph.clone(), drawn.project.clone());
         let open = Arc::new(());
         let is_open = Arc::downgrade(&open);
         std::thread::spawn(move || {
             let is_wanted = || is_open.strong_count() > 0;
-            let offers = catch_unwind(|| graph.offers_while(&text, size, spot, is_wanted));
+            let (files, text) = (beside(&project), project.text().to_string());
+            let offers = catch_unwind(|| graph.offers_beside(&text, size, spot, &files, is_wanted));
             let offers = offers.map_err(|_| "what fits there cannot be found out".to_string());
             let _ = out.send(offers.and_then(|of| of.map_err(|refusal| refusal.to_string())));
         });
@@ -226,11 +228,13 @@ impl List {
                                 .rect_filled(at, 3.0, visuals.widgets.hovered.bg_fill);
                         }
                         listed(&self.offers[k], is_searched).paints(at, ui);
-                        let says = &self.offers[k].says;
                         if line_response.clicked() {
                             picked = Some(k);
-                        } else if !says.is_empty() {
-                            line_response.on_hover_text(says);
+                        } else if line_response.hovered() {
+                            let says = does(&self.offers[k]);
+                            if !says.is_empty() {
+                                line_response.on_hover_text(says);
+                            }
                         }
                     }
                 }
@@ -242,9 +246,7 @@ impl List {
             let of = &self.offers[k];
             ui.separator();
             ui.add(egui::Label::new(all_of(of, ui)).truncate());
-            if !of.says.is_empty() {
-                ui.add(egui::Label::new(&of.says).wrap());
-            }
+            explains(of, ui);
         }
         match picked {
             Some(k) => Picked::Node(self.offers[k].clone()),
@@ -254,7 +256,8 @@ impl List {
 }
 
 /// The nodes in which each word stands that is typed, by their numbers: first the one that is called so, then those whose
-/// name begins so, then those that have it in their name, and last those that have it in their topic or comment.
+/// name begins so, then those that have it in their name, and last those that have it in their topic or in what there is
+/// to say about them.
 fn found(offers: &[Offer], typed: &str) -> Vec<usize> {
     let typed = typed.to_lowercase();
     let typed = typed.trim();
@@ -265,8 +268,11 @@ fn found(offers: &[Offer], typed: &str) -> Vec<usize> {
         let name = of.name.to_lowercase();
         // Behind the prefix of a module stands the name that one looks for.
         let own = name.rsplit('/').next().unwrap_or(&name);
-        let around = format!("{} {}", of.topic, of.says).to_lowercase();
-        let has = |word: &str| name.contains(word) || around.contains(word);
+        let (topic, says) = (of.topic.to_lowercase(), does(of).to_lowercase());
+        // Two letters stand in nearly every sentence.
+        let is_long = |word: &str| !of.is_of_the_library() || word.chars().count() > 2;
+        let is_said = |word: &str| is_long(word) && says.contains(word);
+        let has = |word: &str| name.contains(word) || topic.contains(word) || is_said(word);
         let has_all = typed.split_whitespace().all(has);
         match () {
             _ if name == typed || own == typed => Some(0),

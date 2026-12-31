@@ -5,7 +5,7 @@
 //! read when the program begins again (FILE-47). In another one lies what the `Stored` hold (STORE-20), and in a third
 //! one what the islands leave that go on over a restart (STORE-24).
 
-mod media;
+pub(crate) mod media;
 mod snapshots;
 mod stored;
 mod watch;
@@ -29,6 +29,7 @@ use crate::picture::Picture;
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Snapshot, Unreadable};
 use crate::project::Project;
 use crate::shown::shown_value;
+use crate::together::Together;
 use crate::typeface::Face;
 use crate::{Size, Value};
 use media::{Reader, Shown};
@@ -62,6 +63,10 @@ pub(crate) struct Disk {
     /// Whether anything is written.
     writes: bool,
     mode: Mode,
+    /// Whether other computers read the same files, which are to be held against theirs.
+    is_together: bool,
+    /// Whether all else lies at the one that leads.
+    has_only_media: bool,
     /// What reads pictures, films, sounds and fonts, if there is something, and how large the picture of the program
     /// is.
     media: Option<Arc<dyn Media>>,
@@ -302,6 +307,8 @@ impl Disk {
             is_confined: project.is_confined(),
             writes,
             mode: project.mode(),
+            is_together: project.together().is_some(),
+            has_only_media: matches!(project.together(), Some(Together::Follows(_))),
             media: project.media().cloned(),
             size,
             show: Show::default(),
@@ -366,6 +373,9 @@ impl Disk {
         let of = &source.of;
         if media::is_one(of.kind) {
             return self.can_read_medium(of);
+        }
+        if self.has_only_media {
+            return true;
         }
         if !self.has(of) {
             return false;
@@ -447,12 +457,11 @@ impl Disk {
         let place = self.place(of)?;
         let media = self.media.as_ref();
         let media = media.ok_or("this program reads no pictures, films, sounds and fonts")?;
-        Ok(Reader::of(
-            of,
-            place,
-            media,
-            (self.size, &self.show, self.mode),
-        ))
+        let reader = Reader::of(of, place, media, (self.size, &self.show, self.mode));
+        Ok(match self.is_together {
+            true => reader.with_sums(),
+            false => reader,
+        })
     }
 
     /// Where a file of the program lies in which it writes.
@@ -566,12 +575,26 @@ impl Disk {
             let keeper = |place| snapshots::Keeper::into(place, self.before, is_of_use);
             self.leaves = place.map(keeper);
         }
-        let Some(leaves) = &self.leaves else {
+        let Some(leaves) = &mut self.leaves else {
             self.leaves_nothing = true;
             return Some(is_now(LEFT, State::Gone(NO_PLACE.to_string())));
         };
         leaves.takes(snapshot);
         None
+    }
+
+    /// This comes behind it.
+    pub(crate) fn notes(&mut self, tick: Vec<u8>) {
+        if let Some(leaves) = &mut self.leaves {
+            leaves.notes(tick);
+        }
+    }
+
+    /// Waits for a short time until what they leave now is written, the first time for longer.
+    pub(crate) fn stands(&mut self, is_the_first_time: bool) {
+        if let Some(leaves) = &mut self.leaves {
+            leaves.stands(is_the_first_time);
+        }
     }
 
     /// That it cannot be written, or can be again, if that has changed.
@@ -594,7 +617,10 @@ impl Disk {
     /// Begins to read the files of these sources for the version that is to come, or the first one, all at once and
     /// beside the ticks (FILE-40).
     pub(crate) fn loads(&mut self, sources: &[Peripheral]) {
-        self.coming.clear();
+        // Before the show begins, a source that is none of these goes on from what was read before.
+        let is_anew = |loaded: &Loaded| sources.iter().any(|of| of.name == loaded.of.name);
+        let is_playing = self.is_playing;
+        self.coming.retain(|loaded| !is_playing && !is_anew(loaded));
         self.loading = None;
         let now = sources.iter().filter(|of| !media::is_for_later(of));
         let jobs: Vec<Job> = now.filter_map(|of| self.job(of)).collect();
@@ -659,7 +685,7 @@ impl Disk {
     /// What was read so; none while that takes.
     pub(crate) fn loaded(&mut self, waits: bool) -> Option<Vec<Incoming>> {
         if let Some(loading) = &self.loading {
-            self.coming = match waits {
+            let loaded: Vec<Loaded> = match waits {
                 true => loading.recv().unwrap_or_default(),
                 false => match loading.try_recv() {
                     Err(TryRecvError::Empty) => return None,
@@ -667,11 +693,12 @@ impl Disk {
                 },
             };
             self.loading = None;
-            for Loaded { of, what } in &self.coming {
+            for Loaded { of, what } in &loaded {
                 if let Read::Medium(Ok((_, look, Some(read)))) = what {
                     self.knows(of, (*look, format!("{of:?}")), read.is_ok());
                 }
             }
+            self.coming.extend(loaded);
         }
         Some(self.coming.iter().filter_map(Loaded::comes_in).collect())
     }
@@ -743,7 +770,10 @@ impl Disk {
                 self.keeps_what_waits(&mut last);
             }
             let (look, bytes, kept) = match loaded {
-                Some(Read::Bytes { look, read, kept }) => (look, read.and_then(Result::ok), kept),
+                Some(Loaded {
+                    what: Read::Bytes { look, read, kept },
+                    ..
+                }) => (look, read.and_then(Result::ok), kept),
                 _ => (None, None, None),
             };
             let problem = match &place {
@@ -773,9 +803,9 @@ impl Disk {
     }
 
     /// Takes what was read of the source of this name for the version that plays now.
-    fn has_loaded(&mut self, name: &str) -> Option<Read> {
+    fn has_loaded(&mut self, name: &str) -> Option<Loaded> {
         let loaded = self.coming.iter().position(|loaded| loaded.of.name == name);
-        loaded.map(|loaded| self.coming.swap_remove(loaded).what)
+        loaded.map(|loaded| self.coming.swap_remove(loaded))
     }
 
     fn opens_media<'p>(
@@ -787,13 +817,20 @@ impl Disk {
         for of in devices {
             let last = before.iter().position(|last| last.of.name == of.name);
             let last = last.map(|last| before.swap_remove(last));
-            let shown = match (self.has_loaded(&of.name), last) {
-                (None, Some(mut last)) => {
+            let last = match (self.has_loaded(&of.name), last) {
+                (Some(Loaded { of, what }), _) => match what {
+                    Read::Medium(read) => Some(Shown::of(&of, read, told)),
+                    Read::Bytes { .. } => None,
+                },
+                (None, last) => last,
+            };
+            let shown = match last {
+                Some(last) if last.of == *of => last,
+                Some(mut last) => {
                     last.goes_on(of, self.reader(of));
                     last
                 }
-                (Some(Read::Medium(read)), _) => Shown::of(of, read, told),
-                _ => Shown::waits(of, self.has(of), told),
+                None => Shown::waits(of, self.has(of), told),
             };
             self.shown.push(shown);
         }
@@ -1214,5 +1251,143 @@ impl Log {
             },
             has_time: !of.has_a_wall_time && time.is_none_or(|word| word != "false"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::media::{
+        Camera, Input, Instruments, Media, Microphone, Opening, Output, Sight, Speaker, Synth,
+    };
+    use crate::medium::{Inside, Medium};
+    use crate::named::Named;
+
+    /// Films in which nothing stands, and how often one was opened.
+    #[derive(Debug, Default)]
+    struct Films(AtomicUsize);
+
+    impl Media for Films {
+        fn about(&self) -> &'static str {
+            "films in which nothing stands"
+        }
+
+        fn opens(&self, _: &Opening<'_>) -> Result<Opened, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            let medium = Medium::film([4, 2], [25, 1], 10, Arc::new(Nothing));
+            let medium = medium.ok_or("it has no picture")?;
+            let unreadable = Vec::new();
+            Ok(Opened { medium, unreadable })
+        }
+
+        fn speaks(&self, _: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
+            Err(NONE.to_string())
+        }
+
+        fn listens(&self, _: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
+            Err(NONE.to_string())
+        }
+
+        fn looks(&self, _: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+            Err(NONE.to_string())
+        }
+
+        fn is_played_on(&self, _: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
+            Err(NONE.to_string())
+        }
+
+        fn plays_on(&self, _: &Named) -> Result<Box<dyn Synth>, String> {
+            Err(NONE.to_string())
+        }
+    }
+
+    const NONE: &str = "there is none here";
+
+    #[derive(Debug)]
+    struct Nothing;
+
+    impl Inside for Nothing {}
+
+    /// STORE-29, FILE-40, FILE-43: before the show begins, a source is read for the version that has broken off, and goes on so in
+    /// the program, also where that loops the film now or looks whether the file changes. One that names another file is read anew.
+    #[test]
+    fn what_goes_on_is_read_once() {
+        let folder = std::env::temp_dir().join(format!("fugator-{}-once", std::process::id()));
+        std::fs::create_dir(&folder).unwrap();
+        let stands = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        stands("a.json", "1");
+        stands("b.json", "2");
+        stands("a.film", "");
+        let films = Arc::new(Films::default());
+        let program = crate::project::File {
+            name: "a.fuga".to_string(),
+            text: String::new(),
+        };
+        let project = Project::new(program, Vec::new())
+            .unwrap()
+            .in_folder(&folder);
+        let project = project.with_media(Some(Arc::clone(&films) as Arc<dyn Media>));
+        let of = |name: &str, kind: &'static str, options: &[(&str, &str)]| Peripheral {
+            name: name.to_string(),
+            kind,
+            options: (options.iter())
+                .map(|(option, word)| (option.to_string(), word.to_string()))
+                .collect(),
+            is_set_up: true,
+            fields: Vec::new(),
+            has_a_wall_time: false,
+            goes_by_the_clock: false,
+        };
+        let anew = of("f", "File", &[(":file", "\"b.json\"")]);
+        let before = [
+            of("f", "File", &[(":file", "\"a.json\"")]),
+            of("g", "File", &[(":file", "\"a.json\"")]),
+            of("k", "Video", &[(":file", "\"a.film\"")]),
+        ];
+        let now = [
+            anew.clone(),
+            of("g", "File", &[(":file", "\"a.json\""), (":watch", "true")]),
+            of("k", "Video", &[(":file", "\"a.film\""), (":loop", "true")]),
+        ];
+        let mut disk = Disk::of(&project, Size::Of(4, 2), true);
+        let read = |disk: &mut Disk, sources: &[Peripheral]| {
+            disk.loads(sources);
+            let mut read: Vec<_> = (disk.loaded(true).unwrap().into_iter())
+                .map(|of| match of {
+                    Incoming::File(name, contents) => (name, contents.bytes.unwrap()),
+                    Incoming::Medium(name, medium) => (name, vec![medium.is_some().into()]),
+                    of => panic!("{of:?}"),
+                })
+                .collect();
+            read.sort();
+            read
+        };
+        let is = |f: &[u8], g: &[u8]| {
+            [("f", f), ("g", g), ("k", &[1])]
+                .map(|(name, bytes)| (name.to_string(), bytes.to_vec()))
+        };
+        assert_eq!(read(&mut disk, &before), is(b"1", b"1"));
+        // It changes before the program is there.
+        stands("a.json", "31");
+        assert_eq!(read(&mut disk, &[anew]), is(b"2", b"1"));
+        disk.opens(&now);
+        assert_eq!(films.0.load(Ordering::Relaxed), 1);
+        assert_eq!(disk.shown[0].of, now[2]);
+        let change = loop {
+            if let Some(change) = disk.comes_in().0.pop() {
+                break change;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let Incoming::File(name, contents) = change else {
+            panic!("{change:?}");
+        };
+        assert_eq!((&*name, contents.bytes), ("g", Ok(b"31".to_vec())));
+        // While it plays, only what is read for the next version comes with it.
+        let read = read(&mut disk, &before[..1]);
+        assert_eq!(read, [("f".to_string(), b"31".to_vec())]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

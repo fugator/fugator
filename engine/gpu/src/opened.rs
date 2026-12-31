@@ -7,7 +7,8 @@ use fugator::Texels;
 use fugator::command::Opened;
 use fugator::drawing::Drawing;
 use fugator::kernel::{
-    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Parts, Refusal, There,
+    Beyond, Computed, Device, Given, Kept, Kernel, Kind, Meter, Outside, Parts, Refusal, There,
+    Timed,
 };
 use fugator::line::aside;
 
@@ -115,6 +116,22 @@ impl Device for Told {
     fn end_a_tick(&mut self) -> Result<(), String> {
         let ended = self.gpu.end_a_tick();
         ended.inspect_err(|why| self.teller.lost(why))
+    }
+
+    fn times(&mut self, number: Option<u64>) {
+        self.gpu.times(number);
+    }
+
+    fn timed(&mut self) -> Vec<Timed> {
+        self.gpu.timed()
+    }
+
+    fn tells_time(&self) -> bool {
+        self.gpu.tells_time()
+    }
+
+    fn meter(&self) -> Meter {
+        self.gpu.meter()
     }
 }
 

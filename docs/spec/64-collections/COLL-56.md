@@ -23,6 +23,8 @@ Ebenso `take` aus der Bibliothek ([[INCR-17]]):
 (let [xs [1 2 3]] (for-each [x [1 2] :key x] (take xs x)))
 ```
 
+Ebenso steht die Stimme eines `audio` je Element: Ohne `:key` spränge sie, wenn ein anderes geht ([[MEDIA-09]]).
+
 Ohne `:key` gibt es den Hinweis nicht:
 
 ```fuga clean value=[0|1]
@@ -45,6 +47,14 @@ Ob etwas je Element stehen bleibt, sieht der Prüfer auch im Körper eines Opera
 ```fuga clean value=[0|1]
 (defop summe [(k Int)] -> Int (fold 0 (range k) (fn [a i] (+ a i))))
 (for-each [x [1 2] :key x] (summe x))
+```
+
+Auch dann, wenn daneben ein Bild den Operator aufruft, in dem dieselbe Schleife klein ist ([[INCR-15]]):
+
+```fuga clean size=2x1 value=2x1[3.0;4.0]
+(defop summe [(k Int)] -> Int (iterate k 3 (fn [a i] (+ a i))))
+(let [ys (for-each [x [1 2] :key x] (summe x))]
+  (generate (rel 1.0) (fn [p] (float (summe p.px.x)))))
 ```
 
 Mit Zustand im Körper gibt es keinen Hinweis:
@@ -104,6 +114,12 @@ Ebenso, wo das falsch Geschriebene im Körper eines Operators, einer Methode ode
   (for-each [x [1 2] :key x] (f x)))
 ```
 
+```fuga finding=E-FORM-03@1
+(let [f (fn [k] (let [a] k))
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
 ```fuga finding=E-FORM-03@2
 (defrecord V (x Float))
 (defop + [(a V) (b)] -> V (V :x (+ a.x b.x)))
@@ -139,6 +155,6 @@ Ob etwas je Element stehen bleibt, sagt [[71-incremental]] über die Liste `STAN
 def key_without_state(facts):
     for node in facts.notes.get('for-eachs', []):
         with place(facts):
-            if ':key' in each_parts(node)[1] and not has_state(node, facts) and not any(stands(node, facts) for stands in STANDING):
+            if ':key' in each_parts(node)[1] and not lasts_per_element(node, facts) and not any(stands(node, facts) for stands in STANDING):
                 yield Finding('W-HINWEIS-01', node.line, 'der Körper hat keinen Zustand, und nichts bleibt je Element stehen; :key ändert hier nichts')
 ```

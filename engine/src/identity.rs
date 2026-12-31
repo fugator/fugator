@@ -146,7 +146,7 @@ in_bytes!(Parts { made, from });
 /// An `Id` that is made of others holds them, and these others, and so on: each once.
 impl InBytes for Id {
     fn puts(&self, out: &mut Out) -> Puts {
-        out.once(Arc::as_ptr(&self.0), |out| self.0.puts(out))
+        out.once(Arc::as_ptr(&self.0), |out| Parts::puts(&self.0, out))
     }
 
     fn takes(from: &mut In<'_>) -> Option<Id> {

@@ -65,33 +65,32 @@ def clock_kind(head):
     return 'block' if clock_written(head.get(':tick'))[0] == 'block' else 'sample' if head.get(':block') is not None else None
 
 
-def sample_clocked(name, facts):
-    """How the island of this name ticks (clock_kind); None for main, which has no head."""
-    head = heads_in(facts).get(name)
+def sample_clocked(head):
+    """How an island with this head ticks (clock_kind); None for main, which has none."""
     return None if head is None else clock_kind(head)
 
 
 def islands_reaching(facts):
-    """Each island with the places its ticks reach: its body and the operators it calls."""
-    return [(name, reached(paths, facts)) for name, paths in island_bodies(facts.top, facts).items()]
+    """The head of each island with the places its ticks reach: its body and the operators it calls."""
+    return [(head, reached(paths, facts)) for head, paths in island_bodies(facts.top, facts)]
 
 
 def audio_reads(facts):
-    """(the island, the line, the device) for each place that reads the output audio of an AudioIn."""
+    """(the head of the island, the line, the device) for each place that reads the output audio of an AudioIn."""
     mics = {given_name(d): d for d in facts.notes.get('devices', []) if d.items[0].text == 'AudioIn'}
-    for name, places in islands_reaching(facts):
+    for head, places in islands_reaching(facts):
         for node in facts.notes.get('port-reads', []):
             if node.items[2].text == 'audio' and node.items[1].text in mics and any(lies_in(node.path, p) for p in places):
-                yield name, node.line, mics[node.items[1].text]
+                yield head, node.line, mics[node.items[1].text]
     for node in facts.notes.get('islands', []):
         for e in entries(island_head(node), ':in'):
             if e.name.text == 'audio' and e.get(':from') is not None and text_of(e.get(':from')) in mics:
-                yield node.items[1].text, e.node.line, mics[text_of(e.get(':from'))]
+                yield island_head(node), e.node.line, mics[text_of(e.get(':from'))]
 
 
 def audio_stops(facts):
-    for name, line, mic in audio_reads(facts):
-        if sample_clocked(name, facts) == 'block':
+    for head, line, mic in audio_reads(facts):
+        if sample_clocked(head) == 'block':
             leave_open(facts, 'sound-types', f'{given_name(mic)} in Zeile {line}')
 
 

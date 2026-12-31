@@ -46,7 +46,7 @@ Die Island zählt ihre Ticks auch über einen Swap, der ihren Block kürzt. Der 
 
 ## Modell
 
-`content` gibt, was das letzte `Save` hinterlassen hat, das der lesende Tick sieht: in der eigenen Island jedes aus einem früheren Tick, in einer anderen jedes, dessen Nachricht schon zugestellt wäre ([[STORE-04]]). In der eigenen Island ist das letzte das zuletzt gerechnete, in einer anderen gilt die Folge der Nachrichten ([[ISLAND-07]], [[STORE-05]]); verschieden sind sie nur nach einem Swap, der einen gerechneten Block kürzt. Sieht der Tick keines, gilt der Inhalt beim Start des Laufs. Das gilt für den Namen selbst, und wo unter ihm nichts ist, für jeden früheren Namen aus `:was` in seiner Folge ([[STORE-18]]); nur wo unter keinem etwas ist, gilt `:else` ([[STORE-16]]). Einen Inhalt, der unter einem anderen Typ gespeichert ist, gibt es nicht heraus ([[STORE-14]]).
+`content` gibt, was das letzte `Save` hinterlassen hat, das der lesende Tick sieht: in der eigenen Island jedes aus einem früheren Tick, in einer anderen jedes, dessen Nachricht schon zugestellt wäre ([[STORE-04]]). In ein `Stored` speichert eine Island ([[STORE-06]]); hat ein Swap das `Save` in eine andere verlegt, zählen nur die der Island, die als letzte gespeichert hat. In der eigenen Island ist das letzte das zuletzt gerechnete, in einer anderen gilt die Folge der Nachrichten ([[ISLAND-07]], [[STORE-05]]); verschieden sind sie nur nach einem Swap, der einen gerechneten Block kürzt. Sieht der Tick keines, gilt der Inhalt beim Start des Laufs. Das gilt für den Namen selbst, und wo unter ihm nichts ist, für jeden früheren Namen aus `:was` in seiner Folge ([[STORE-18]]); nur wo unter keinem etwas ist, gilt `:else` ([[STORE-16]]). Einen Inhalt, der unter einem anderen Typ gespeichert ist, gibt es nicht heraus ([[STORE-14]]).
 
 ```python
 def content(turn, name):
@@ -56,8 +56,9 @@ def content(turn, name):
     for n in sources(islands.trees, name):
         seen = [s for s in islands.saves
                 if s.port == n and (s.message.sender == turn.name or islands.arrival(s, turn, None) <= turn.k)]
-        own = seen and seen[-1].message.sender == turn.name
-        held = (seen if own else in_order_letters(seen))[-1].value if seen else islands.kept.get(n)
+        last = [s for s in seen if s.message.sender == seen[-1].message.sender]      # one island saves (STORE-06), since a swap perhaps another
+        own = last and last[-1].message.sender == turn.name
+        held = (last if own else in_order_letters(last))[-1].value if last else islands.kept.get(n)
         if held is not None:
             return typed(islands.trees, name, held)
     return else_value(islands.trees, name)

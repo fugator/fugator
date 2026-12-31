@@ -2,7 +2,7 @@
 //! comes to the cells at its end (TICK-02).
 
 use std::borrow::Cow;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::civil::civil_on;
@@ -156,7 +156,7 @@ impl Walk<'_, '_, '_> {
         (instance, node): Key,
         used: usize,
         active: &Mask,
-    ) -> Option<Rc<Column>> {
+    ) -> Option<Arc<Column>> {
         let name = &self.scoped.uses[used];
         let ((owner, place), None) = self.cell_of_name(instance, used) else {
             return None;
@@ -175,7 +175,7 @@ impl Walk<'_, '_, '_> {
         let is_one = is_one && !self.cells.resized.contains(&(owner, place));
         let is_one = is_one && !self.cells.partly.contains(&(owner, place));
         let is_one = is_one && !self.typed.gpu_values.contains_key(&node);
-        is_one.then(|| Rc::clone(cell))
+        is_one.then(|| Arc::clone(cell))
     }
 
     pub(super) fn compute_prev(
@@ -254,7 +254,7 @@ impl Walk<'_, '_, '_> {
     /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an
     /// earlier one (PREV-13), which the types do not show everywhere.
     pub(super) fn no_events_from_before(&self) -> Result<(), &'static str> {
-        let holds = |(&(_, node), cell): (&Key, &Rc<Column>)| {
+        let holds = |(&(_, node), cell): (&Key, &Arc<Column>)| {
             let is_read = || match self.scoped.roles[node] {
                 Role::Prev { .. } => true,
                 _ => self.scoped.is_read_back(node),

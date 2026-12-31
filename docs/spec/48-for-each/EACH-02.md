@@ -70,6 +70,15 @@ Ein Wert auf der GPU ist im Körper über einem Pool auf der GPU sein Texel ([[G
 Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-10]]). Er schreibt das Bit der obersten Ebene, denn der Ausdruck hinter `:key` fragt danach vielleicht erst in einem späteren Tick, wenn das erste Element kommt ([[ENTER-03]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-26]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]): an dem Ort des Elements, dann `AT`, dann dem Ort, an dem der Körper geschrieben steht, wie bei jeder Instanz ([[20-expressions]]), auch in einem `for-each`, der selbst in einem Element liegt. Was in diesem Lauf fehlt, endet ([[EACH-16]]).
 
 ```python
+def in_element(place, run):
+    """This place, and before it as much of the element that computes as it does not name itself: the body of a fn stands
+    elsewhere, and what stands in an element of a for-each in it begins with that one."""
+    n = 0
+    while not lies_in(place, run.element[n:]):
+        n += 1
+    return run.element[:n] + place
+
+
 @form('for-each')
 def eval_for_each(node, env, run):
     pairs, options, body = each_parts(node)
@@ -83,7 +92,7 @@ def eval_for_each(node, env, run):
     for row, place in zip(rows, places):
         inner = bound(node, row, env, place, run)
         entering(place, run)
-        results.append(tried(evaluate_body, [placed(e, place + (AT,) + written(e.path)) for e in body], inner, there))
+        results.append(tried(evaluate_body, [placed(e, place + (AT,) + written(e.path)) for e in body], inner, replace(there, element=in_element(place, run))))
     ended(node, places, run)
     return result_of(node, collections[0], rows, all_of(results), run)    # one missing, all missing (EACH-37)
 ```

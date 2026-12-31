@@ -73,10 +73,23 @@ pub(super) enum Side {
 pub(crate) enum Firm {
     #[default]
     No,
-    /// The rules say something else than the model, or it is not told what they say. With a word that confirms the swap
-    /// it makes no difference.
+    /// It hangs on which side a pool lies, and nobody knows that. With a word that confirms the swap neither this nor the next
+    /// makes a difference.
+    Open,
+    /// The rules say something else than the model, or it is not told what they say.
     Disputed,
     Yes,
+}
+
+impl Firm {
+    /// The reason to stop where a swap without that word hangs on it.
+    pub(crate) fn stops(self) -> Option<&'static str> {
+        match self {
+            Firm::No | Firm::Yes => None,
+            Firm::Open => Some(DOMAINS),
+            Firm::Disputed => Some(FAULT),
+        }
+    }
 }
 
 /// What of the state of the old version may flow into the logic, worked out once something asks.
@@ -238,7 +251,7 @@ impl<'v> Swap<'v, '_> {
             return Ok(Firm::Yes);
         }
         Ok(match self.is_light(lying.calls, of)? {
-            Firm::No if side == Side::Open => Firm::Disputed,
+            Firm::No if side == Side::Open => Firm::Open,
             firm => firm,
         })
     }
@@ -246,11 +259,12 @@ impl<'v> Swap<'v, '_> {
     /// Whether the value of a cell on the GPU may flow into the logic (SWAP-59).
     fn is_light(&mut self, calls: usize, of: Of) -> Result<Firm, &'static str> {
         self.look_what_comes_back()?;
+        let calls = self.ways[OLD].calls.without_elements(calls);
         let expression = self.expression_of(of, calls);
         let back = self.flow.back.as_ref().expect("looked for");
         Ok(match [0, 1].map(|k| back[k].contains(&expression)) {
             [true, _] => Firm::Yes,
-            [false, true] => Firm::Disputed,
+            [false, true] => Firm::Open,
             _ => Firm::No,
         })
     }
@@ -258,7 +272,7 @@ impl<'v> Swap<'v, '_> {
     fn look_what_comes_back(&mut self) -> Result<(), &'static str> {
         if self.flow.back.is_none() {
             let surely = self.what_comes_back(false)?;
-            let maybe = match self.versions[OLD].side.checked.lies_there.on_both_sides {
+            let maybe = match self.versions[OLD].side.checked.lies_there.are_apart {
                 false => surely.clone(),
                 true => self.what_comes_back(true)?,
             };
@@ -287,7 +301,7 @@ impl<'v> Swap<'v, '_> {
         for (nodes, calls) in self.bodies_run(OLD)? {
             for node in nodes {
                 let role = &scoped.roles[node];
-                let has_a_part = has_a_cell(role, self.reading.of_holes)
+                let has_a_part = has_a_cell(role)
                     || matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
                 if !has_a_part || matches!(role, Role::Prev { delay: Some(_), .. }) {
                     continue;
@@ -347,12 +361,9 @@ impl<'v> Swap<'v, '_> {
                     continue;
                 };
                 let of = &scoped.defops[defop];
+                // A method has no state (PURE-22).
                 if of.method.is_some() {
-                    // The model finds no body of a method.
-                    match self.versions[side].stateful[defop] {
-                        true => return Err(FAULT),
-                        false => continue,
-                    }
+                    continue;
                 }
                 let around = self.ways[side].calls.seen_from_outside(calls);
                 if !around.contains(&node) {
@@ -407,7 +418,6 @@ impl<'v> Swap<'v, '_> {
             if let Role::Call { defop, .. } | Role::Bare { defop, .. } = scoped.roles[node] {
                 let of = &scoped.defops[defop];
                 match of.method {
-                    Some(_) if version.stateful[defop] => return Err(FAULT),
                     Some(_) => {}
                     // It calls itself.
                     None if self.ways[OLD]
@@ -448,8 +458,7 @@ impl<'v> Swap<'v, '_> {
             Role::Is { value, .. } => value,
             _ => form,
         };
-        let of_holes = self.reading.of_holes;
-        if !super::holds_state(version.side.scoped, &version.stateful, form, of_holes) {
+        if !super::holds_state(version.side.scoped, &version.stateful, form) {
             return Ok(Firm::No);
         }
         let told = &version.side.checked.lies_there;
@@ -458,6 +467,7 @@ impl<'v> Swap<'v, '_> {
         if is_none_there && !self.has_a_readback() {
             return Ok(Firm::Yes);
         }
+        let calls = self.ways[OLD].calls.without_elements(calls);
         if let Some(&firm) = self.flow.forms.get(&(form, calls)) {
             return Ok(firm);
         }
@@ -500,7 +510,7 @@ impl<'v> Swap<'v, '_> {
                         }
                         Of::Name(binding)
                     }
-                    _ if has_a_cell(role, self.reading.of_holes) => Of::Form(node),
+                    _ if has_a_cell(role) => Of::Form(node),
                     _ => continue,
                 };
                 let is_in_a_loop = self.is_in_a_loop_there(node);
@@ -516,7 +526,8 @@ impl<'v> Swap<'v, '_> {
                     _ => self.is_light(run.calls, of)?,
                 };
                 out = out.max(match (side, light) {
-                    (Side::Here | Side::Open, Firm::No) => Firm::Disputed,
+                    (Side::Here, Firm::No) => Firm::Disputed,
+                    (Side::Open, Firm::No) => Firm::Open,
                     (_, light) => light,
                 });
             }
@@ -609,7 +620,7 @@ impl<'v> Swap<'v, '_> {
             for inside in node..scoped.ends[node] {
                 todo.extend(named(inside));
                 let role = &scoped.roles[inside];
-                if has_a_bit(role) && holds_state(scoped, &version.stateful, inside, false) {
+                if has_a_bit(role) && holds_state(scoped, &version.stateful, inside) {
                     *found.entry((name, true)).or_default() += 1;
                 }
             }
@@ -723,6 +734,7 @@ impl<'v> Swap<'v, '_> {
             Into::Step => {}
             Into::Element => {
                 inside.there |= side.checked.lies_there.loops.contains(&call);
+                inside.calls = self.calls_in(lying.calls, call, callee);
                 if self.from.are_elements(callee) {
                     self.loses_a_bit(inside, call, call)?;
                 }
@@ -763,6 +775,15 @@ impl<'v> Swap<'v, '_> {
         Ok(())
     }
 
+    /// The calls around what lies in an instance of the elements of this `for-each` of the old version, with these around
+    /// that.
+    pub(super) fn calls_in(&mut self, calls: usize, node: usize, instance: usize) -> usize {
+        match self.from.is_alone(instance) {
+            Some((k, _)) => (self.ways[OLD].calls).within_an_element(calls, node, k),
+            None => calls,
+        }
+    }
+
     /// Where what this instance of the old version holds lies that a sequence does not go on with.
     fn lying(&mut self, instance: usize) -> Lying {
         let mut lying = Lying {
@@ -777,6 +798,7 @@ impl<'v> Swap<'v, '_> {
                 Into::Element => {
                     let loops = &self.versions[OLD].side.checked.lies_there.loops;
                     lying.there |= loops.contains(&call);
+                    lying.calls = self.calls_in(lying.calls, call, inner);
                 }
                 Into::Operator => {
                     lying.calls = self.ways[OLD].calls.within(lying.calls, call);

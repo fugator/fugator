@@ -6,14 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::alike::STRUCTURE;
-use super::code::View;
-use super::fleeting::{Firm, Light, Lying, Of};
+use super::fleeting::{Light, Lying, Of};
 use super::structure::Sure;
 use super::{GPU_STATE, Key, NEW, NO_CALL, OLD, Pair, Side, Swap, has_a_cell};
 use crate::compute::cells::Cells;
 use crate::compute::instances::TOP;
 use crate::compute::kernel::NO_KERNEL;
-use crate::part::FAULT;
 use crate::scope::Role;
 
 /// Says that the content of a cell leads into a `for-each` that has the same elements in other lanes than the one around
@@ -49,8 +47,8 @@ impl Written {
 }
 
 /// The expression of a cell as its content counts: its code with a gap for each literal and one word for its own name,
-/// by the rules and to the model, and the literals.
-type Seen = ([u32; 2], Rc<[usize]>);
+/// and the literals.
+type Seen = (u32, Rc<[usize]>);
 
 /// The `for-each` in whose elements this node stands and the steps of sequences in which it does, from outside in.
 pub(super) fn stands_in(side: Side<'_>, node: usize) -> Vec<(usize, Into)> {
@@ -79,7 +77,6 @@ impl Swap<'_, '_> {
     /// The cells that the text of the island holds.
     fn written_cells(&mut self, side: usize) -> Result<Vec<Written>, &'static str> {
         let bodies = self.bodies_run(side)?;
-        let of_holes = self.reading.of_holes;
         let version = &self.versions[side];
         let scoped = version.side.scoped;
         let mut bound: Vec<(usize, usize)> = (version.cells.iter())
@@ -97,7 +94,7 @@ impl Swap<'_, '_> {
                 binding: Some(k),
                 expression: scoped.bindings[k].expression,
             }));
-            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node], of_holes));
+            let forms = nodes.filter(|&node| has_a_cell(&scoped.roles[node]));
             out.extend(forms.map(|expression| Written {
                 calls,
                 binding: None,
@@ -123,42 +120,30 @@ impl Swap<'_, '_> {
     /// a value (SWAP-61).
     fn are_alike(&self, sides: [usize; 2], seen: [&Seen; 2]) -> Result<bool, &'static str> {
         let [(old, xs), (new, ys)] = seen;
-        let literals = || xs.iter().zip(ys.iter()).map(|(&x, &y)| [x, y]);
-        let alike = [View::Rules, View::Model].map(|view| {
-            let mut out = Ok(old[view as usize] == new[view as usize]);
-            if out == Ok(true) {
-                for literals in literals() {
-                    match self.are_one(sides, literals, view) {
-                        // One that differs for sure settles it, before one of which it is not told.
-                        Ok(false) => return Ok(false),
-                        Ok(true) => {}
-                        Err(reason) => out = Err(reason),
-                    }
-                }
-            }
-            out
-        });
-        match alike {
-            [by_the_rules, to_the_model] if by_the_rules == to_the_model => by_the_rules,
-            [_, Err(reason)] => Err(reason),
-            _ => Err(FAULT),
+        if old != new {
+            return Ok(false);
         }
+        let mut out = Ok(true);
+        for (&x, &y) in xs.iter().zip(ys.iter()) {
+            match self.are_one(sides, [x, y]) {
+                // One that differs for sure settles it, before one of which it is not told.
+                Ok(false) => return Ok(false),
+                Ok(true) => {}
+                Err(reason) => out = Err(reason),
+            }
+        }
+        out
     }
 
     /// Whether these literals, at the same place of two expressions, count as one: only one of a value may be another.
-    fn are_one(
-        &self,
-        sides: [usize; 2],
-        literals: [usize; 2],
-        view: View,
-    ) -> Result<bool, &'static str> {
+    fn are_one(&self, sides: [usize; 2], literals: [usize; 2]) -> Result<bool, &'static str> {
         let versions = sides.map(|side| &self.versions[side]);
         let whole = [0, 1].map(|k| versions[k].code.whole[literals[k]]);
         if whole[0] == whole[1] {
             return Ok(true);
         }
         let sure = [0, 1].map(|k| versions[k].structure()[literals[k]]);
-        let types = [0, 1].map(|k| versions[k].side.type_of_a_literal(literals[k], view));
+        let types = [0, 1].map(|k| versions[k].side.type_of_a_literal(literals[k]));
         if sure.contains(&Sure::Structure) || types[0] != types[1] {
             return Ok(false);
         }
@@ -205,12 +190,14 @@ impl Swap<'_, '_> {
             }
         }
         for light in left {
+            let calls = light.lying.calls;
+            let calls = self.ways[OLD].calls.without_elements(calls);
             let (binding, node) = match light.of {
                 Of::Name(k) => (Some(k), None),
                 Of::Form(node) | Of::Readback(node) => (None, Some(node)),
             };
             let is_it = |of: &&Written| {
-                of.calls == light.lying.calls
+                of.calls == calls
                     && of.binding == binding
                     && node.is_none_or(|node| of.expression == node)
             };
@@ -232,11 +219,11 @@ impl Swap<'_, '_> {
                 }
             }
             if let ([_], &[there]) = (&same[OLD][..], &same[NEW][..]) {
-                match light.firm {
-                    // To the model it is none that goes by its content, or by the rules it is none.
-                    Firm::Disputed => return Err(FAULT),
-                    _ => self.goes_to(light, there)?,
+                // To the model it is none that goes by its content, or by the rules it is none.
+                if let Some(reason) = light.firm.stops() {
+                    return Err(reason);
                 }
+                self.goes_to(light, there)?;
             }
         }
         Ok(())
@@ -251,11 +238,13 @@ impl Swap<'_, '_> {
             ..
         } = light.lying;
         let at = (there.calls, there.node(self, NEW));
-        let loops = self.loops_from_outside(from);
-        let Some((instance, is_in_a_loop)) = self.instance_of(&loops, lies_there, at)? else {
+        let at = (self.in_the_same_elements(from, at)?, at.1);
+        let (loops, lanes) = (self.loops_from_outside(from), self.lanes_of(from));
+        let found = self.instance_of((&loops, &lanes), lies_there, at)?;
+        let Some((instance, is_in_a_loop)) = found else {
             return Ok(());
         };
-        let calls = [calls, there.calls];
+        let calls = [calls, at.0];
         let mut pair = Pair::of_a_cell([from, instance], calls, [lies_there, is_in_a_loop]);
         pair.varied = self.are_varied(calls);
         let to = (instance, there.node(self, NEW));
@@ -311,50 +300,120 @@ impl Swap<'_, '_> {
         out
     }
 
-    /// What leads from outside in to this node in these calls of the new version.
-    fn way_there(&self, (calls, node): (usize, usize)) -> Vec<(usize, Into)> {
-        let side = self.versions[NEW].side;
-        let calls = self.ways[NEW].calls.seen_from_outside(calls);
+    /// What leads from outside in to this node in these calls of a version, into an element that is alone with the number of
+    /// its key.
+    pub(super) fn way_in(
+        &self,
+        side: usize,
+        (mut calls, node): (usize, usize),
+    ) -> Vec<(usize, Option<usize>, Into)> {
+        let of = self.versions[side].side;
         let mut way = Vec::new();
-        for (node, is_a_call) in (calls.into_iter().map(|call| (call, true))).chain([(node, false)])
-        {
-            way.extend(stands_in(side, node));
-            way.extend(is_a_call.then_some((node, Into::Operator)));
+        let mut inner = Some(node);
+        while let Some(node) = inner {
+            for (form, into) in stands_in(of, node).into_iter().rev() {
+                let mut k = None;
+                if into == Into::Element
+                    && let Some((alone, number @ Some(_), around)) =
+                        self.ways[side].calls.last(calls)
+                    && alone == form
+                {
+                    (k, calls) = (number, around);
+                }
+                way.push((form, k, into));
+            }
+            inner = self.ways[side]
+                .calls
+                .innermost(calls)
+                .map(|(call, around)| {
+                    calls = around;
+                    way.push((call, None, Into::Operator));
+                    call
+                });
         }
+        way.reverse();
         way
     }
 
-    /// How many `for-each` are around this node in these calls of the new version.
+    /// How many `for-each` are around this node in these calls of the new version, of whose elements this is none that is
+    /// alone.
     pub(super) fn loops_there(&self, at: (usize, usize)) -> usize {
-        let way = self.way_there(at).into_iter();
-        way.filter(|&(_, into)| into == Into::Element).count()
+        let way = self.way_in(NEW, at).into_iter();
+        way.filter(|&(_, k, into)| into == Into::Element && k.is_none())
+            .count()
+    }
+
+    /// These calls to a node of the new version in the element with the same key as the one in which this instance of the old
+    /// version lies, for each `for-each` around both. Where there are more or fewer of them, no text says which one it is.
+    fn in_the_same_elements(
+        &mut self,
+        from: usize,
+        (calls, node): (usize, usize),
+    ) -> Result<usize, &'static str> {
+        let way = self.way_from_outside(from).into_iter();
+        let loops = way.filter(|&(_, _, into)| into == Into::Element);
+        let loops: Vec<usize> = loops.map(|(instance, ..)| instance).collect();
+        let keys = loops
+            .iter()
+            .map(|&instance| self.from.is_alone(instance).map(|(k, _)| k));
+        let keys: Vec<Option<usize>> = keys.collect();
+        let way = self.way_in(NEW, (calls, node));
+        let there = way.iter().filter(|(_, _, into)| *into == Into::Element);
+        if there.count() != keys.len() {
+            return Err(GPU_STATE);
+        }
+        if keys.iter().all(Option::is_none) {
+            return Ok(calls);
+        }
+        let mut keys = keys.into_iter();
+        Ok(way.into_iter().fold(NO_CALL, |all, (node, _, into)| {
+            let ways = &mut self.ways[NEW].calls;
+            match into {
+                Into::Operator => ways.within(all, node),
+                Into::Step => all,
+                Into::Element => match keys.next().flatten() {
+                    Some(k) => ways.within_an_element(all, node, k),
+                    None => all,
+                },
+            }
+        }))
     }
 
     /// The instance in the new version, at this node in these calls, in which something lies that takes over a cell of the
     /// old one, in the elements of these loops there, and whether that is in an element of a pool on the GPU; none where
-    /// the old one is and this is not (SWAP-65). An element goes with the one that the swap has found for it.
+    /// the old one is and this is not (SWAP-65). An element goes with the one that the swap has found for it, and one that is
+    /// alone is there in these lanes.
     pub(super) fn instance_of(
         &mut self,
-        loops: &[usize],
+        (loops, lanes): (&[usize], &[bool]),
         lies_there: bool,
         at: (usize, usize),
     ) -> Result<Option<(usize, bool)>, &'static str> {
         let loops_there = &self.versions[NEW].side.checked.lies_there.loops;
-        let way = self.way_there(at);
+        let way = self.way_in(NEW, at);
         if self.loops_there(at) != loops.len() {
             return Err(GPU_STATE);
         }
-        let is_there = way.iter().any(|(form, _)| loops_there.contains(form));
+        let is_there = way.iter().any(|(form, ..)| loops_there.contains(form));
         if lies_there && !is_there {
             return Ok(None);
         }
         let mut instance = TOP;
         let mut loops = loops.iter();
-        for (node, into) in way {
+        for (node, k, into) in way {
             instance = match into {
                 // In a step in which the sequence does not stand it waits for another swap: what the sequence comes to
                 // begins anew (STEP-37).
                 Into::Operator | Into::Step => self.to.instance((instance, node)),
+                Into::Element if let Some(k) = k => {
+                    let there = self.to.instance_alone((instance, node), k);
+                    for (lane, &is_there) in lanes.iter().enumerate() {
+                        if is_there {
+                            self.to.is_there_alone(there, lane, true);
+                        }
+                    }
+                    there
+                }
                 Into::Element => {
                     let old = loops.next().expect("as many as there");
                     self.elements_go_along(*old, (instance, node))?
@@ -373,8 +432,6 @@ impl Swap<'_, '_> {
         if self.to.has_elements(instance, elements) {
             return Ok(instance);
         }
-        let keys = elements.iter().flatten().map(|element| &element.key);
-        self.keeps_keys(keys)?;
         let (_, call) = self.way_to(old);
         let is_untold =
             from.are_untold(old) && (self.to.has_any(instance) || self.reads_elements(call, new.1));
@@ -387,11 +444,25 @@ impl Swap<'_, '_> {
         }
     }
 
-    /// The instances of the old version whose lanes are the elements around this one, from outside in, itself included.
+    /// The instances of the old version whose lanes are the elements around this one, from outside in, itself included: not
+    /// those of an element that is alone, which lies in the lanes around it.
     pub(super) fn loops_from_outside(&mut self, instance: usize) -> Vec<usize> {
         let way = self.way_from_outside(instance).into_iter();
-        let loops = way.filter(|&(_, _, into)| into == Into::Element);
-        loops.map(|(instance, ..)| instance).collect()
+        let loops = way.map(|(instance, ..)| instance);
+        loops
+            .filter(|instance| self.from.elements.contains_key(instance))
+            .collect()
+    }
+
+    /// The lanes of this instance of the old version in which there is an element, where it lies in any.
+    pub(super) fn lanes_of(&mut self, instance: usize) -> Vec<bool> {
+        let way = self.way_from_outside(instance);
+        let there = way.iter().rev().find_map(|&(instance, ..)| {
+            let elements = self.from.elements.get(&instance);
+            let elements = elements.map(|of| of.iter().map(Option::is_some).collect());
+            elements.or_else(|| Some(self.from.is_alone(instance)?.1.to_vec()))
+        });
+        there.unwrap_or_else(|| vec![true])
     }
 
     /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that

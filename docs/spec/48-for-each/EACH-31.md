@@ -25,7 +25,7 @@ Mit `:key` steht nur der Fehler da; an `event-id` hält das Modell an (Kasten `e
 ```fuga finding=E-ZUSTAND-01@3 open=event-ids
 (Pen stift)
 (let [pen (port stift pen)]
-  (for-each [e pen :key (event-id e)] (prev e 0)))
+  (for-each [e pen :key (event-id e)] (let [n (+ (prev n 0) 1)] n)))
 ```
 
 F08 in `korpus/fehler` erwartet `E-ZUSTAND-01` an `(sum (for-each [n noten :key n.note] (smooth n.vel 0.1)))`.
@@ -35,7 +35,7 @@ Das Beispiel kam mit [[ADR-0080]] von [[EACH-30]]. Ein `prev` im Körper eines `
 ```fuga finding=E-ZUSTAND-01@3,W-ZUSTAND-02@3
 (Pen stift)
 (let [pen (port stift pen)]
-  (for-each [e pen] (prev e 0)))
+  (for-each [e pen] (let [n (+ (prev n 0) 1)] n)))
 ```
 
 Kommen die Events von einer Island des Programms, ist es dasselbe:

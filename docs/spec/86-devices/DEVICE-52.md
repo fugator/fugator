@@ -34,7 +34,7 @@ Fehlt es beim Beginn, lässt es auch nichts los:
 ;; @ 0 mic :gone
 ```
 
-Solange es weg ist, liefert es nichts; ein Drehbuch, das anderes sagt, lehnt das Werkzeug ab:
+Solange es weg ist, liefert es nichts, nur ein `Pen` liefert dann, was die Maus zeichnet ([[SRC-35]]); ein Drehbuch, das anderes sagt, lehnt das Werkzeug ab:
 
 ```pycon
 >>> island_values('(AudioIn mic)\n(port mic level)\n;; @ 0 mic :gone\n;; @ 2 mic level 0.5', 'main', 1)

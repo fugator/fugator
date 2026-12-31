@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
 
 use fugator::kernel::Blocks;
 use fugator::{Finding, Outcome, Program, Recording, run_in_blocks, run_on};
@@ -20,6 +21,10 @@ const IN_BLOCKS: Blocks = Blocks {
     for_a_part: 0,
     rounds: 0,
     stands: true,
+    samples: true,
+    ahead: true,
+    beside: Duration::ZERO,
+    apart: Duration::ZERO,
 };
 
 /// What the comparison counted.
@@ -191,9 +196,10 @@ fn found(outcome: &Outcome) -> &Vec<Finding> {
     }
 }
 
-/// Whether a source holds broken programs, at which the model may fail with a crash of its list.
+/// Whether a source holds broken programs, at which the model may fail with a crash of its list; `unfinished` asks of those
+/// of the others.
 fn broken(source: &str) -> bool {
-    matches!(source, "damaged" | "kept")
+    matches!(source, "damaged" | "kept" | "unfinished")
 }
 
 #[cfg(test)]

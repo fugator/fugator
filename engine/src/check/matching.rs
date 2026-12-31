@@ -6,6 +6,7 @@ use super::types::{ANY, BOOL, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::library::BuiltIn;
+use crate::module;
 use crate::scope::{Common, Declared, Parts, Role};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -97,13 +98,19 @@ impl Checker<'_, '_> {
                     }
                     (&parts[..], payload)
                 }
-                // What stands in a case that nobody knows is like a hole.
+                // What stands in a case that nobody knows is like a hole; which of two cases it is shows only the repair
+                // (TYPE-33).
                 Role::Hole { args: parts, .. } => {
                     if self.scoped.no_cases.contains(&at) {
                         self.report("E-MUSTER-02", self.line(at));
                     }
+                    let is_doubled = self.scoped.doubled_cases.contains(&at);
                     let parts = &parts[..];
-                    (parts, parts.iter().map(|&part| self.hole(part)).collect())
+                    let payload = parts.iter().map(|&part| match is_doubled {
+                        true => ANY,
+                        false => self.hole(part),
+                    });
+                    (parts, payload.collect())
                 }
                 _ => continue,
             };
@@ -139,14 +146,14 @@ impl Checker<'_, '_> {
     }
 
     /// A single word in a pattern over a value of this type: that of a case is `E-MUSTER-03`, for as a
-    /// name it would fit every value (MATCH-05).
+    /// name it would fit every value (MATCH-05). It binds the word as it is written, whichever module has a case of it.
     pub(super) fn word(&mut self, of: Type, leaf: usize) {
-        let name = self.tree.leaf(leaf).expect("a name");
+        let name = module::written(self.tree.leaf(leaf).expect("a name"));
         let number = self.enum_of(&self.with_cases(of));
         let mut cases = number
             .iter()
             .flat_map(|&of| &self.scoped.types[of].names.parts);
-        if cases.any(|case| case == name) {
+        if cases.any(|case| module::written(case) == name) {
             self.report("E-MUSTER-03", self.line(leaf));
         }
     }
@@ -306,6 +313,15 @@ impl Checker<'_, '_> {
                 parts,
             } if (*of, *number) == case && parts.len() == count => {
                 Some(parts.iter().map(|&part| self.case_at(part)).collect())
+            }
+            // One of two of its name stands for both (TYPE-33).
+            Role::Hole { args: parts, .. }
+                if parts.len() == count && self.scoped.doubled_cases.contains(&pattern) =>
+            {
+                let (of, number) = case;
+                let is_it =
+                    self.tree.head(pattern) == Some(&self.scoped.types[of].names.parts[number]);
+                is_it.then(|| parts.iter().map(|&part| self.case_at(part)).collect())
             }
             _ => None,
         }

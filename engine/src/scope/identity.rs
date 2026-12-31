@@ -2,14 +2,17 @@
 //! (RAND-02), and the hint on a `new-id` without a salt in a function that an operator gets (ID-06).
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use super::matching::name_of_a_pattern;
-use super::{CORE_FORMS, Role, Says, Scoped, Walk};
+use super::{CORE_FORMS, Hole, Role, Says, Scoped, Walk};
+use crate::effect::Goal;
 use crate::hints::value_place;
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
+use crate::port::Owner;
 use crate::read::{Item, Tree, apart, is_of_a_hold};
 
 /// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
@@ -49,12 +52,132 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     without_a_place(tree, scoped, &of_drawings);
 }
 
-/// The call site of each call of `random`, `new-id` and an operator of the program, as a text
-/// (RAND-02): the island or definition it stands in, the names of the `let` and the branches around
+/// Where the numbers of `random` in a program come from but for the tick and the salts (RAND-04): the call sites of its
+/// calls, and those of the operators in which one stands, also by their bare names (RAND-11), in the order of the text, each
+/// behind the word that stands there.
+pub(crate) fn of_random(tree: &Tree<'_>, scoped: &Scoped) -> Vec<String> {
+    let mut sites: Vec<(&usize, &String)> = scoped.sites.iter().collect();
+    sites.sort_unstable();
+    let mut draws: HashSet<usize> = HashSet::new();
+    let is_one = |node: usize, draws: &HashSet<usize>| match scoped.roles[node] {
+        Role::Make(maker) => maker.is_random(),
+        Role::Call { defop, .. } | Role::Bare { defop, .. } => draws.contains(&defop),
+        _ => false,
+    };
+    loop {
+        let tops = tree.tops();
+        let inside = sites.iter().filter(|of| is_one(*of.0, &draws));
+        let operators = inside.filter_map(|(node, _)| {
+            let top = tops[tops.partition_point(|top| top <= *node) - 1];
+            match scoped.roles[top] {
+                Role::Defop(defop) => Some(defop),
+                _ => None,
+            }
+        });
+        let operators: Vec<usize> = operators.collect();
+        let before = draws.len();
+        draws.extend(operators);
+        if draws.len() == before {
+            break;
+        }
+    }
+    let random = sites.into_iter().filter(|of| is_one(*of.0, &draws));
+    let word = |node: usize| {
+        tree.leaf(node)
+            .or_else(|| tree.head(node))
+            .unwrap_or_default()
+    };
+    random
+        .map(|(&node, site)| format!("{} {site}", word(node)))
+        .collect()
+}
+
+/// An effect in the text, or a call of an operator with one in it.
+#[derive(Clone, Debug)]
+pub(crate) struct Deed {
+    /// Where the definition or the island begins in which it stands; none in `main`.
+    pub(crate) within: Option<usize>,
+    /// Where it begins itself.
+    pub(crate) at: usize,
+    /// Where the definition begins that a call calls.
+    pub(crate) calls: Option<usize>,
+}
+
+/// All of them, those of each form on the top level in the order in which they happen (EFFECT-14, EFFECT-15).
+pub(crate) fn of_effects(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Deed> {
+    let is_one =
+        |_: usize, role: &Role| matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+    let reaching = scoped.reaching(is_one);
+    let start = |node: usize| tree.nodes()[node].range().start;
+    let mut deeds = Vec::new();
+    for &top in tree.tops() {
+        let is_main = !matches!(
+            scoped.roles[top],
+            Role::Defop(_) | Role::Definition | Role::Island
+        );
+        let called = |node: usize| match scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } if reaching[defop] => {
+                Some(start(scoped.defops[defop].node))
+            }
+            _ => None,
+        };
+        let inside = (top..scoped.ends[top]).map(|node| (node, called(node)));
+        let is_deed =
+            |of: &(usize, Option<usize>)| of.1.is_some() || is_one(of.0, &scoped.roles[of.0]);
+        let mut inside: Vec<(usize, Option<usize>)> = inside.filter(is_deed).collect();
+        // What stands in an argument comes before the call.
+        inside.sort_by_key(|&(node, _)| (scoped.ends[node], Reverse(node)));
+        deeds.extend(inside.into_iter().map(|(node, calls)| Deed {
+            within: (!is_main).then(|| start(top)),
+            at: start(node),
+            calls,
+        }));
+    }
+    deeds
+}
+
+/// The islands and the devices whose events, messages or other effects a tick puts in an order, `main` and `show` among them,
+/// each by its number: in the order in which it reads what they send at once (ISLAND-25, SRC-07).
+pub(crate) fn of_senders(tree: &Tree<'_>, scoped: &Scoped) -> Vec<usize> {
+    let outside = &scoped.outside;
+    let is_told = |_: usize, role: &Role| match role {
+        Role::Send { goal, .. } => !matches!(goal, Goal::Own(_) | Goal::Main(_)),
+        Role::Save { .. } | Role::Act => true,
+        _ => false,
+    };
+    let reaching = scoped.reaching(is_told);
+    let mut telling = Vec::new();
+    for &top in tree.tops() {
+        let owner = match scoped.roles[top] {
+            Role::Defop(_) | Role::Definition => continue,
+            Role::Island => outside.island_at(top).map(Owner::Island),
+            _ => Some(Owner::Main),
+        };
+        let mut inside = (top..scoped.ends[top]).map(|node| (node, &scoped.roles[node]));
+        let tells = inside.any(|(node, role)| match *role {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => reaching[defop],
+            ref role => is_told(node, role),
+        });
+        telling.extend(owner.filter(|_| tells));
+    }
+    let islands = (0..outside.islands.len()).map(Owner::Island);
+    let devices = (0..outside.sources.devices.len()).map(Owner::Device);
+    let all = [Owner::Main, Owner::Show].into_iter();
+    let all: Vec<Owner> = all.chain(islands).chain(devices).collect();
+    let sends = |owner: Owner| {
+        let mut outputs = outside.outputs.iter();
+        outputs.any(|of| of.events && of.owner == owner) || telling.contains(&owner)
+    };
+    let mut senders: Vec<usize> = (0..all.len()).filter(|&k| sends(all[k])).collect();
+    senders.sort_by_key(|&k| outside.name_of(all[k]));
+    senders
+}
+
+/// The call site of each call of `random`, `new-id` and an operator of the program, and of each bare name of such an
+/// operator, as a text (RAND-02, RAND-11): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
 /// them. A binding that takes a pair apart has the name of both (DATA-45), and that of a `hold-when`, which no text
-/// writes, has none. A call in a method of an instance has no site, and neither has one of a method (box
-/// `call-sites`).
+/// writes, has none. A method makes nothing of its place, and neither its body nor a call of it has a site.
 fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, String> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
@@ -131,7 +254,12 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
         }
         let kind = match scoped.roles[id] {
             Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker.numbered_with()),
-            Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => Kind::Defop(defop),
+            // A bare name stands for the `fn` that calls the operator at its place (RAND-11).
+            Role::Call { defop, .. } | Role::Bare { defop, .. }
+                if scoped.defops[defop].method.is_none() =>
+            {
+                Kind::Defop(defop)
+            }
             _ => continue,
         };
         let count = counts.entry((here, kind)).or_insert(0);
@@ -157,11 +285,16 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
 fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     let is_an_operator = |node: usize| match scoped.roles[node] {
         Role::Call { .. } => true,
+        // Whichever of two definitions it means, a method does (ID-09).
+        Role::Hole {
+            of: Hole::Method, ..
+        } => true,
         Role::Apply(_)
         | Role::Record { .. }
         | Role::Case { .. }
         | Role::Apart(_)
         | Role::Hole { .. }
+        | Role::Branch { .. }
         | Role::Group { .. }
         | Role::Line(_)
         | Role::Other => false,
@@ -260,7 +393,7 @@ fn without_a_place(
     found.dedup();
     for (node, is_unknown) in found {
         match is_unknown {
-            true => scoped.open(SALT),
+            true => scoped.open_at(node, SALT),
             false => scoped.found("E-ZUFALL-01", tree.nodes()[node].line),
         }
     }

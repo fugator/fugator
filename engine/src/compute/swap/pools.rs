@@ -7,7 +7,7 @@
 //! versions say the same there.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::code::Codes;
 use super::fleeting::Side;
@@ -42,6 +42,9 @@ pub(super) struct Calls {
     /// The number of the calls around each, and its node.
     all: Vec<(usize, usize)>,
     numbers: HashMap<(usize, usize), usize>,
+    /// How many nodes the version has: an element of a `for-each` that a hint names by its key is among these calls, too,
+    /// and has the node of that and as many more as in [`super::super::keyed`].
+    pub(super) nodes: usize,
 }
 
 impl Default for Calls {
@@ -49,6 +52,7 @@ impl Default for Calls {
         Calls {
             all: vec![(NO_CALL, usize::MAX)],
             numbers: HashMap::new(),
+            nodes: usize::MAX,
         }
     }
 }
@@ -56,11 +60,32 @@ impl Default for Calls {
 impl Calls {
     /// The number of this call within these.
     pub(super) fn within(&mut self, around: usize, call: usize) -> usize {
-        let Calls { all, numbers } = self;
+        let Calls { all, numbers, .. } = self;
         *numbers.entry((around, call)).or_insert_with(|| {
             all.push((around, call));
             all.len() - 1
         })
+    }
+
+    /// The number of the element with this key of this `for-each` within these calls.
+    pub(super) fn within_an_element(&mut self, around: usize, node: usize, k: usize) -> usize {
+        self.within(around, node + (k + 1) * self.nodes)
+    }
+
+    /// The last step into these calls: its node, the number of the key where it is one into an element, and the number of
+    /// those around it.
+    pub(super) fn last(&self, calls: usize) -> Option<(usize, Option<usize>, usize)> {
+        let (around, place) = self.all[calls];
+        let k = (place / self.nodes).checked_sub(1);
+        (calls != NO_CALL).then_some((place % self.nodes, k, around))
+    }
+
+    /// The same calls without any elements among them.
+    pub(super) fn without_elements(&mut self, calls: usize) -> usize {
+        let calls = self.seen_from_outside(calls);
+        calls
+            .iter()
+            .fold(NO_CALL, |all, &call| self.within(all, call))
     }
 
     /// The nodes of these calls, the outermost first.
@@ -75,9 +100,13 @@ impl Calls {
     }
 
     /// The innermost of these calls, and the number of those around it.
-    pub(super) fn innermost(&self, calls: usize) -> Option<(usize, usize)> {
-        let (around, call) = self.all[calls];
-        (calls != NO_CALL).then_some((call, around))
+    pub(super) fn innermost(&self, mut calls: usize) -> Option<(usize, usize)> {
+        loop {
+            match self.last(calls)? {
+                (_, Some(_), around) => calls = around,
+                (call, None, around) => return Some((call, around)),
+            }
+        }
     }
 }
 
@@ -184,22 +213,22 @@ pub(super) struct Ways {
     /// Each as the code of this number has it.
     traced: HashMap<(usize, In), Traced>,
     /// What the type variables stand for in the operators to which these calls lead.
-    types: HashMap<usize, Rc<Types>>,
+    types: HashMap<usize, Arc<Types>>,
     visits: usize,
 }
 
 impl Ways {
     /// What the type variables stand for in the operator to which these calls lead.
-    fn types_at(&mut self, version: &Version<'_>, calls: usize) -> Rc<Types> {
+    fn types_at(&mut self, version: &Version<'_>, calls: usize) -> Arc<Types> {
         if let Some(types) = self.types.get(&calls) {
-            return Rc::clone(types);
+            return Arc::clone(types);
         }
         let all = self.calls.seen_from_outside(calls);
         let types = all.into_iter().fold(Types::default(), |around, call| {
             version.types_at(call, &around)
         });
-        let types = Rc::new(types);
-        self.types.insert(calls, Rc::clone(&types));
+        let types = Arc::new(types);
+        self.types.insert(calls, Arc::clone(&types));
         types
     }
 
@@ -507,8 +536,6 @@ pub(super) struct Refitted {
     pub(super) column: Column,
     /// Some of them lose places (SWAP-29), in an exact island some that are filled (SWAP-30).
     pub(super) lost: bool,
-    /// The highest generation of a place that fell away.
-    pub(super) dropped: u32,
 }
 
 /// What gives the pools of an island as many places as the new version writes for them.
@@ -520,9 +547,6 @@ pub(super) struct Refit<'r, 'v> {
     pub(super) ways: &'r mut [Ways; 2],
     /// The island is one with `:replicate :exact`.
     pub(super) exact: bool,
-    /// Each new place follows on this generation, so that no element of a place that fell away before
-    /// comes back (COLL-24).
-    pub(super) generation: u32,
 }
 
 impl Refit<'_, '_> {
@@ -544,7 +568,6 @@ impl Refit<'_, '_> {
         let mut out = Refitted {
             column: column.clone(),
             lost: false,
-            dropped: 0,
         };
         if !column.data.any_within(lanes, None, types, &holds_one) {
             return Ok(out);
@@ -625,7 +648,6 @@ impl Refit<'_, '_> {
         };
         out.lost =
             after < before && (!self.exact || dropped().any(|place| place.filled || place.awaits));
-        out.dropped = dropped().map(|place| place.generation).max().unwrap_or(0);
         let mut lengths: Vec<usize> = (0..pools.spans.len())
             .map(|lane| {
                 if column.active[lane] {
@@ -636,12 +658,7 @@ impl Refit<'_, '_> {
             })
             .collect();
         lanes.iter().for_each(|&lane| lengths[lane] = after);
-        let more = Place {
-            generation: self.generation,
-            awaits: fills,
-            ..Place::default()
-        };
-        let mut pools = with_places(pools, &lengths, more)?;
+        let mut pools = with_places(pools, &lengths, fills)?;
         lanes.iter().for_each(|&lane| pools.kinds[lane].ring = ring);
         out.column.data = Data::Pool(pools);
         Ok(out)
@@ -709,9 +726,9 @@ fn numbers(of: &[Written]) -> Option<HashSet<usize>> {
     numbers.collect()
 }
 
-/// The pools with these numbers of places: the first of those they had, and behind them ones like this
-/// (SWAP-31).
-fn with_places(pools: &Pools, lengths: &[usize], more: Place) -> Result<Pools, &'static str> {
+/// The pools with these numbers of places: the first of those they had, and behind them empty ones, which may wait for
+/// what the start value has there (SWAP-31).
+fn with_places(pools: &Pools, lengths: &[usize], awaits: bool) -> Result<Pools, &'static str> {
     let (mut out, mut places) = (pools.clone(), Vec::new());
     // Lanes can share their places.
     let mut moved = HashMap::new();
@@ -719,17 +736,24 @@ fn with_places(pools: &Pools, lengths: &[usize], more: Place) -> Result<Pools, &
         let (begin, had) = pools.spans[lane];
         let kept = &pools.places[begin..begin + had.min(length)];
         let next = places.len();
-        let to = *moved.entry((begin, had, length)).or_insert(next);
+        let more = out.pasts[lane].resize(pools.places(lane), length);
+        let to = *moved
+            .entry((begin, had, more.clone(), length))
+            .or_insert(next);
         if to == next {
             if next.saturating_add(length) > MOST_ELEMENTS {
                 return Err(ELEMENTS);
             }
             places.extend(kept);
-            places.resize(to + length, more);
+            places.extend(more.into_iter().map(|generation| Place {
+                generation,
+                awaits,
+                ..Place::default()
+            }));
         }
         out.spans[lane] = (to, length);
         out.values.spans[lane].1 = kept.iter().filter(|place| place.filled).count();
     }
-    out.places = Rc::new(places);
+    out.places = Arc::new(places);
     Ok(out)
 }

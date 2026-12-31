@@ -97,7 +97,7 @@ Im Körper eines `every-when` ist `tick-dt` die Summe seit dem letzten Lauf ([[E
 ```python
 @state_operator(Signature('time-scaled', [FLOAT], {}, SHOW_TIME, {}), 'hält, wie weit ihre Zeit ist')
 def step_time_scaled(before, node, run, f):
-    at = ShowTime(0) if before is None else time_counted(ShowTime, before.units + stretched(tick_dt(node.path, run), f))
+    at = ShowTime(0) if before is None else time_counted(ShowTime, before.units + stretched(lapse(node.path, run).whole, f))
     return at, at
 
 
