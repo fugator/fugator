@@ -46,6 +46,8 @@ def showing(name, text, trees):
     sink = island_heads(trees).sinks.get(name)
     if sink is None or sink.what != 'image':
         raise ValueError(f'{name or "nichts"} ist kein Bild-Ausgang des Programms')
+    if is_device(sink.node):
+        raise ValueError(f'{name} ist kein Bild-Ausgang mit einem Bildschirm')
     return positive(text, zero=True)
 
 
