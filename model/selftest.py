@@ -2538,7 +2538,8 @@ OTHER_SHARES = ('--share needs shares of what is here: what the drivers read, a 
                 'or they are of other cases than one another')
 HINT = {'code': 'W-SELBST-01', 'line': 2, 'text': 'ein Hinweis', 'error': False}
 FAULT = {'code': 'E-SELBST-01', 'line': 3, 'text': 'ein Fehler', 'error': True}
-# Loading takes the server a second or two for each call, and many times that where a computer has much else to do.
+# Loading takes the server a second or two for each call, and many times that where a computer has much else to do. A call
+# for a note loads nothing: at one such the time the server gives by itself is asked, too.
 ASKED = ['mcp_server.py', '--limit', '300']
 CALLS = [
     ('run prints the findings, the values and the effects of each tick', ['run', '--ticks', '3', '1'],
@@ -2570,7 +2571,7 @@ CALLS = [
       5: gives({'named_in': [{'name': 'SELFTEST-02', 'type': 'rule', 'title': 'Eine Auslegung, die wartet', 'status': 'interpretation',
                               'wording': 'Diese Auslegung kennt nur der Selbsttest.'}], 'notes_left_out': 0})}, unchanged),
     ('mcp_server.py gives a long note in pieces, and says where the next begins',
-     [*ASKED, calls(1, 'rule', name='SELFTEST-01'), calls(2, 'rule', name='SELFTEST-01', start=15000)],
+     ['mcp_server.py', calls(1, 'rule', name='SELFTEST-01'), calls(2, 'rule', name='SELFTEST-01', start=15000)],
      {1: {'result': {'structuredContent': {'next': 15000}}}, 2: {'result': {'structuredContent': {'next': None, 'text': 'x' * 5000}}}},
      long_note),
     ('mcp_server.py ends a program that does not end and one the client takes back, and answers another call meanwhile',
