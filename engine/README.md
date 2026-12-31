@@ -434,6 +434,12 @@ second, which it guesses before (`src/draw/light.rs`). Then what is drawn into c
 so does a raster that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time
 for each picture; [gpu/README.md](gpu/README.md) says how much.
 
+Whether the CPU has to draw after all a device may say only when the tick ends (`Device::was_wrong`), so that nobody waits for
+each drawing. Then `tick` in `src/compute/mod.rs` computes the tick once more, from the state with which it began
+(`Cells::as_a_tick_begins`), and nothing is left of the first go: what a tick sends goes out only when it has ended. That costs
+little: the columns of the state and the elements of its loops are shared, and only what an operator holds beside them for each
+element is copied, such as which branch of an `if` ran.
+
 **Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
 at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place
 rounded once from what is exact (LETTER-63). `draw-text`, `text` and `hud` draw such boxes like `draw`, each text in a
