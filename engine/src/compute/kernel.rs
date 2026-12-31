@@ -42,7 +42,7 @@ use super::unrolled::Unrolled;
 use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Extent, Function, Names, Of, Raster};
-use crate::kernel::{self, Chosen, Kernel, Note, Read, Scalar, Step};
+use crate::kernel::{self, Chosen, Kernel, Mark, Note, Read, Scalar, Step};
 use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
 use crate::read::Item;
@@ -855,6 +855,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             colors: std::mem::take(&mut self.colors),
             gives_colors: std::mem::take(&mut self.gives_colors),
             is_for_a_cell: false,
+            mark: Mark::default(),
         };
         // The texels that no step reads need no way to the device or from there. Of some of these rasters the size counts.
         let mut reads = vec![false; self.rasters.len()];

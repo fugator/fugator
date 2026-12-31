@@ -224,6 +224,11 @@ impl Gpu {
         self.known.written
     }
 
+    /// How many times it has gone over all steps of a kernel to find its shader, as it had not met this kernel before.
+    pub fn gone_over(&self) -> u64 {
+        self.known.gone_over
+    }
+
     /// The name of the device and of its driver.
     pub fn name(&self) -> String {
         let info = &self.info;

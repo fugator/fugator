@@ -1242,6 +1242,38 @@ pub(super) mod tests {
         ),
     ];
 
+    /// By its mark a device knows a kernel again that stays. A copy, which may become another one, has a mark of its own.
+    #[test]
+    fn a_kernel_that_stays_keeps_its_mark() {
+        struct Marks(Vec<u64>);
+        impl Device for Marks {
+            fn texels(
+                &mut self,
+                kernel: &Kernel,
+                sides: &[u32],
+                outside: Outside<'_>,
+            ) -> Result<Given, Refusal> {
+                let copy = kernel.clone();
+                assert!(copy == *kernel && copy.mark() != kernel.mark());
+                self.0.push(kernel.mark());
+                OneByOne.texels(kernel, sides, outside)
+            }
+        }
+        // From some tick on the list is longer, and that is another kernel.
+        let text = "(let [t (+ (prev t 0) 1) m (for-each [x (range (if (> t 6) 3 2))] (* 0.5 (float (+ x t))))]
+                      (generate (pixels 4 3) (fn [p] (+ (sum m) p.uv.x))))";
+        let program = Program {
+            size: Size::Of(8, 6),
+            ..Program::new(text)
+        };
+        let mut marks = Marks(Vec::new());
+        let with = run_on(&program, &Recording::ticks(12), &mut marks);
+        assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+        assert_eq!(marks.0.len(), 12);
+        marks.0.dedup();
+        assert_eq!(marks.0.len(), 2);
+    }
+
     /// Where the same kernel would come out, none is made anew.
     #[test]
     fn a_kernel_is_made_once() {

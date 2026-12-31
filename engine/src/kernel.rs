@@ -19,6 +19,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::num::NonZero;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 use std::thread::available_parallelism;
 use std::time::Duration;
@@ -366,6 +367,36 @@ pub struct Kernel {
     pub(crate) gives_colors: Vec<usize>,
     /// See [`Kernel::is_for_a_cell`].
     pub(crate) is_for_a_cell: bool,
+    pub(crate) mark: Mark,
+}
+
+/// The number of a kernel ([`Kernel::mark`]), once someone has asked for it. Whoever copies a kernel may change it then, so the
+/// copy gets another one. What a kernel computes does not hang on it.
+#[derive(Default)]
+pub(crate) struct Mark(OnceLock<u64>);
+
+impl Clone for Mark {
+    fn clone(&self) -> Mark {
+        Mark::default()
+    }
+}
+
+impl fmt::Debug for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a mark")
+    }
+}
+
+impl PartialEq for Mark {
+    fn eq(&self, _: &Mark) -> bool {
+        true
+    }
+}
+
+impl Eq for Mark {}
+
+impl Hash for Mark {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
 }
 
 /// A kernel that gives another one some of its rasters, each of the size that this other one computes.
@@ -394,6 +425,13 @@ pub struct Need {
 }
 
 impl Kernel {
+    /// A number that no other kernel has. Who keeps something for a kernel finds it again so, and does not go over its steps: a
+    /// kernel stays from tick to tick where it can. Two that are alike have different ones.
+    pub fn mark(&self) -> u64 {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        *self.mark.0.get_or_init(|| LAST.fetch_add(1, Relaxed))
+    }
+
     /// The steps in the order in which they can be computed.
     pub fn steps(&self) -> &[Step] {
         &self.steps
@@ -482,6 +520,7 @@ impl Kernel {
             colors: self.colors.clone(),
             gives_colors: self.gives_colors.clone(),
             is_for_a_cell: self.is_for_a_cell,
+            mark: Mark::default(),
         };
         // Which step stands for the texel of a raster.
         let mut texels = BTreeMap::new();

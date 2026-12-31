@@ -13,7 +13,7 @@ use super::raster::size_of;
 use crate::Value;
 use crate::column::Data;
 use crate::identity::words_of;
-use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
+use crate::kernel::{Kernel, Mark, Outside, Raster, Scalar, Step};
 use crate::op::Op;
 use crate::time::Moment;
 
@@ -139,6 +139,7 @@ impl Builder<'_, '_, '_, '_> {
             colors: Vec::new(),
             gives_colors: Vec::new(),
             is_for_a_cell: false,
+            mark: Mark::default(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),

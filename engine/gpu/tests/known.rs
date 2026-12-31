@@ -72,6 +72,23 @@ fn a_shader_is_written_down_once() {
     }
 }
 
+/// Whoever asks for the shader of a kernel goes over its steps only as long as the kernel is new: a tick more asks no more for it.
+#[test]
+fn the_shader_of_a_kernel_that_stays_is_found_at_once() {
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
+        for text in PROGRAMS {
+            let gone_over = [16, 48].map(|ticks| {
+                let begun = gpu.gone_over();
+                run_on(&program(text), &Recording::ticks(ticks), &mut gpu);
+                gpu.gone_over() - begun
+            });
+            assert!(gone_over[0] > 0, "{text}");
+            assert_eq!(gone_over[1], gone_over[0], "{text}");
+        }
+    }
+}
+
 /// Two kernels that are the same but for one thing have a shader each: in turns they give what they give on the CPU.
 #[test]
 fn what_is_almost_the_same_is_another_one() {

@@ -111,6 +111,18 @@ impl<'a> Sort<'a> {
         }
     }
 
+    /// Whether all is the same but the kernel, of which this says nothing.
+    fn is_alike_beside_the_kernel(&self, other: &Sort<'_>) -> bool {
+        let Sort {
+            kernel: _,
+            values,
+            rasters,
+            draws,
+            widens,
+        } = other;
+        (&self.values, &self.rasters, &self.draws, &self.widens) == (values, rasters, draws, widens)
+    }
+
     /// For a device whose shaders can have so many buffers of their own.
     fn written(self, most: usize) -> Known {
         let kinds = [&self.values[..], &self.rasters[..]];
@@ -212,24 +224,48 @@ impl Draws {
 #[derive(Debug, Default)]
 pub(crate) struct AllKnown {
     all: Lately<u64, Arc<Known>>,
+    /// The same by the marks of the kernels with which they came, each with that hash: most kernels stay from tick to tick.
+    by_mark: Lately<u64, (u64, Arc<Known>)>,
     /// How many shaders it has written down so far.
     pub(crate) written: u64,
+    /// How many times it has gone over the steps of a kernel to find one.
+    pub(crate) gone_over: u64,
 }
 
 impl AllKnown {
     /// What is known of this sort, for a device as [`Sort::written`] has it.
     pub(crate) fn of(&mut self, sort: Sort<'_>, most: usize) -> Arc<Known> {
-        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(&sort);
-        if let Some(known) = self.all.get(&hash).filter(|known| known.of == sort) {
+        // One that nobody else has comes only once.
+        let mark = match &sort.kernel {
+            Some(Cow::Borrowed(kernel)) => Some(kernel.mark()),
+            _ => None,
+        };
+        if let Some((hash, known)) = mark.and_then(|mark| self.by_mark.get(&mark))
+            && known.of.is_alike_beside_the_kernel(&sort)
+        {
+            // It is needed there, too: a kernel with the same steps can come, such as after a swap.
+            if self.all.get(hash).is_none() {
+                self.all.put(*hash, Arc::clone(known));
+            }
             return Arc::clone(known);
         }
-        self.written += 1;
-        let known = Arc::new(sort.written(most));
-        self.all.put(hash, Arc::clone(&known));
+        self.gone_over += 1;
+        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(&sort);
+        let known = self.all.get(&hash).filter(|known| known.of == sort);
+        let known = known.cloned().unwrap_or_else(|| {
+            self.written += 1;
+            let known = Arc::new(sort.written(most));
+            self.all.put(hash, Arc::clone(&known));
+            known
+        });
+        if let Some(mark) = mark {
+            self.by_mark.put(mark, (hash, Arc::clone(&known)));
+        }
         known
     }
 
     pub(crate) fn end_a_tick(&mut self) {
         self.all.end_a_tick();
+        self.by_mark.end_a_tick();
     }
 }
