@@ -414,6 +414,15 @@ fn bodies_give_the_same() {
     all_give_the_same(BODIES, CLOCKS, 8);
 }
 
+/// One with more steps than a kernel on a device may have.
+#[test]
+fn a_long_body_gives_the_same() {
+    let voices = (1..=120).map(|k| format!(" (voice {k}0.0 (< (mod n {}) 9))", k + 9));
+    let body = format!("(* 0.01 (+{}))", voices.collect::<String>());
+    let outcome = both_ways(&island(SLOW[1], &body, 0), 4);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+}
+
 #[test]
 fn bodies_with_times_give_the_same() {
     all_give_the_same(TIMES, SLOW, 12);
