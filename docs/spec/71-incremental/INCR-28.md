@@ -279,6 +279,58 @@ Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek h
 
 Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). `tick-dt` und `tick-rate` geben keine Rate ([[INCR-35]]). Durch einen Port, ein `Stored`, `(entered?)` und einen Reset geht die Rate hindurch ([[INCR-36]] bis [[INCR-39]]). Wo das Modell die Rate je Ausprägung bräuchte, hält es am Kasten `rates` in [[71-incremental]] an.
 
+Ruft ein Programm einen Operator auf der CPU und in einem GPU-Körper auf, zählt für die Schleife in ihm auf jeder Seite nur, was dort steht: welche Argumente er bekommt, in welchem Kontext er läuft, und ob ein `every-when` um ihn liegt. Auf der GPU ist die Schleife klein ([[INCR-43]]), und auf der CPU läuft sie hier nur im `every-when`:
+
+```fuga clean size=2x1 value=2x1[0.15625;0.21875]
+(defop kette [(x Float) (t Float)] -> Float
+  (iterate x 3 (fn [y i] (* y (+ t 0.5)))))
+(let [a (every-when true (kette 1.0 (seconds now)))]
+  (generate (rel 1.0) (fn [p] (+ a (kette p.uv.x (seconds now))))))
+```
+
+Ein Aufruf, der über ein Raster geliftet ist, rechnet je Texel:
+
+```fuga clean size=2x1 value=2x1[0.0;0.0]
+(defop kette [(x Float)] -> Float
+  (iterate (seconds now) 2 (fn [y i] (* y x))))
+(let [r (generate (rel 1.0) (fn [p] p.uv.x))
+      a (every-when true (kette 1.0))]
+  (+ a (kette r)))
+```
+
+Ein Operator, den nur er selbst aufruft, rechnet so, wie er dasteht, also außerhalb jedes `every-when`:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@1 value=1
+(defop g [(n Int)] -> Int (if (< n 1) (count [(floor-int (seconds now))]) (g (- n 1))))
+1
+```
+
+Auch was er aufruft, rechnet dann dort, hier `kette` auf beiden Seiten:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2,W-KOSTEN-02@2 size=2x1 value=2x1[0.0;0.0]
+(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y (seconds now)))))
+(defop g [(n Int)] -> Float (if (< n 1) (kette 1.0) (g (- n 1))))
+(generate (rel 1.0) (fn [p] (kette p.uv.x)))
+```
+
+Liest die GPU, was nur die CPU schreibt, gelten die Raten, die der Operator dort bekommt:
+
+```fuga finding=E-GPU-06@5,W-KOSTEN-02@5,W-KOSTEN-02@5
+(Stored a :type Float :else 0.0)
+(defop merke [(x Float)] -> Unit (Save a x))
+(defop tief [(x Float)] -> Float (if (> x 1.0) x (tief 2.0)))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (do (merke (seconds now)) (for-each [q ps] (+ q (tief (stored a))))))
+```
+
+Was auf beiden Seiten nicht klein ist und auf der CPU in jedem Tick läuft, wird einmal genannt, hier in Zeile 1 die Liste und ihre Summe; auf der GPU ist die Liste ohnehin ein Fehler ([[GPU-29]]):
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,E-GPU-04@3,W-KOSTEN-02@3 size=2x1
+(let [k (fn [x] (sum [x (seconds now)]))
+      a (k 1.0)]
+  (generate (rel 1.0) (fn [p] (+ a (k p.uv.x)))))
+```
+
 Ein Zweig eines `match` ist kein Aufruf, womit er auch beginnt. Hier bindet das Muster `count` den Wert ([[MATCH-02]]); die Hinweise stehen am `match`-Wert, an seinem `range` und an der Liste:
 
 ```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@2 ticks=1
@@ -381,15 +433,15 @@ def every_tick(facts):
     instance, where all run outside. A program that reads nothing with a rate of its own has no rate."""
     if not parts_of(facts.top, facts)[0]:
         return
-    joined, alone = rates_of(facts, True), rates_of(facts, False)
-    for node in costly(facts):
-        rate = rate_now(rate_parts(node, facts), joined)
-        runs = runs_where(node.path, facts)
+    alone, joined, found = rates_of(facts, None), {side: rates_of(facts, side) for side in ('CPU', 'GPU')}, []
+    for node, side in [(node, side) for node in costly(facts) for side in sorted(computes_on(node.path, facts))]:
+        rate = rate_now(rate_parts(node, facts), joined[side]) if node.path not in found else ()
+        runs = runs_where(node.path, facts, side)
         if not rate or runs == {'in'}:
             continue
         what = f'{text_of(node)} in Zeile {node.line}'
         try:
-            if not not_small(node, facts):
+            if not not_small(node, facts, side == 'GPU'):
                 continue
         except Unspecified as stop:
             facts.undetermined.append(str(stop))
@@ -398,6 +450,7 @@ def every_tick(facts):
         alone_rate = rate_now(rate_parts(node, facts), alone)
         sure = [r for r in TICKING if r in alone_rate and 'out' in runs or r in rate and exact]
         if sure:
+            found.append(node.path)
             yield Finding('W-KOSTEN-02', node.line, f'{text_of(node)} läuft nach den Raten in jedem Tick, wegen '
                           + ', '.join(sure))
         else:
@@ -472,11 +525,11 @@ def forms_around(path, facts):
 
 def forms_through(path, facts, joined, seen=()):
     """The forms around this place, also around the fn it stands in; joined, in a defop also those around each place
-    that names it (ENTER-02)."""
+    on that side that names it (ENTER-02)."""
     yield from forms_around(path, facts)
     operator = defop_around(path, facts)
     if joined and operator and operator not in seen:
-        for place in named_at(node_at(facts.top, operator), facts):
+        for place in named_on(node_at(facts.top, operator), facts, joined):
             yield from forms_through(place, facts, joined, seen + (operator,))
 
 
@@ -520,8 +573,9 @@ def rate_now(parts, rates):
 
 def rates_of(facts, joined):
     """The rate of each name, each port, each Stored, the bit of each context and all state: the least rates the
-    equations allow, so that the rate of a cell does not count its own previous value (INCR-29). Joined, a parameter
-    has the rates its arguments have in any instance; alone, none. Each comes from groups of expressions; beside one
+    equations allow, so that the rate of a cell does not count its own previous value (INCR-29). joined: the side on
+    which something computes ('CPU' or 'GPU'); then a parameter has the rates its arguments have in any instance there;
+    or None, and it has none. Each comes from groups of expressions; beside one
     where the model joins more than it must stands the word 'over', and it goes into the rate."""
     equations = {name_key(u.binding): name_parts(u.binding, facts, joined) for u in facts.uses if u.binding is not None}
     for n in (n for tree in facts.top for n in nodes_in(tree) if is_call(n)):
@@ -602,7 +656,7 @@ def name_parts(b, facts, joined):
     if head in ('fn', 'defop') and not joined:
         return []
     if head in ('fn', 'defop'):
-        return [arguments_at(p, form, b.index, facts) for p in named_at(form, facts)]
+        return [arguments_at(p, form, b.index, facts) for p in named_on(form, facts, joined)]
     holding = next((f for f, k in forms_around(b.place, facts) if f.items[0].text == 'states' and len(b.place) - len(f.path) in (1, 2)), None)
     if holding is not None:                              # a name of a group or behind :on (STATES-09): all of the states gives it
         return [([holding], None)]
@@ -634,15 +688,15 @@ def arguments_at(place, function, index, facts):
     return [e for b, e in params_given(holder, function, facts) if b.index == index], None
 
 
-def runs_where(path, facts):
-    """Where the part at this path computes: in the body of an every-when or a start value ('in'), outside ('out'), or
+def runs_where(path, facts, side):
+    """Where the part at this path computes on this side: in the body of an every-when or a start value ('in'), outside ('out'), or
     in a function that goes on as a value ('value'), as a method of an interface does. A function computes where it is
     called (INCR-20), also by a form over a collection; one that nothing calls, as it is written, but as in an every-when
     where a hole may still call it there (FIND-17)."""
-    return called_where(path, facts, ()) or {'in' if any(calling_holes(form, facts) for form in functions_around(path, facts)) else 'out'}
+    return called_where(path, facts, side, ()) or {'in' if any(calling_holes(form, facts) for form in functions_around(path, facts)) else 'out'}
 
 
-def called_where(path, facts, seen):
+def called_where(path, facts, side, seen):
     for form, k in forms_around(path, facts):
         head = form.items[0].text
         if built_in(form, facts) in ('every-when', 'every') and k >= 2 or form.items[k].path in start_values(facts):
@@ -652,8 +706,8 @@ def called_where(path, facts, seen):
         if head in ('fn', 'defop'):
             if form.path in seen:
                 return set()
-            places = named_at(form, facts)
-            return set().union(*(called_where(calling(p, facts).path, facts, seen + (form.path,))
+            places = named_on(form, facts, side)
+            return set().union(*(called_where(calling(p, facts).path, facts, side, seen + (form.path,))
                                  if calling(p, facts) is not None else {'value'} for p in places)) if places or calling_holes(form, facts, seen) else {'out'}
     return {'out'}
 ```

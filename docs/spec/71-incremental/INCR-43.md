@@ -5,7 +5,7 @@ title: "Eine Schleife im GPU-Körper ist feste Arbeit"
 status: proposed
 decisions:
   - "[[ADR-0199]]"
-implementation: "`loops` hier, gefragt in `fixed_work` in [[INCR-15]]"
+implementation: "`loops` und `computes_on` hier, gefragt in [[INCR-15]] und [[INCR-28]]"
 ---
 # INCR-43 Eine Schleife im GPU-Körper ist feste Arbeit
 
@@ -70,7 +70,7 @@ Auch wo ein Operator der Bibliothek die Funktion ist, und wo der Text aus der Li
     (+ (seconds now) p.uv.x (or-else (at (bounded xs 4) 1) 0.0)))))
 ```
 
-Ebenso im Körper eines `for-each` über einen Pool auf der GPU und in einem Operator oder einer Methode, die ein GPU-Körper aufruft, auch durch Liften über ein Raster:
+Ebenso im Körper eines `for-each` über einen Pool auf der GPU und in einem Operator oder einer Methode, die ein GPU-Körper aufruft, auch durch Liften über ein Raster oder wo die Bibliothek Texel für Texel mischt:
 
 ```fuga clean value=gpu<3.0|3.0>
 (let [xs [1.0 2.0]
@@ -91,6 +91,22 @@ Ebenso im Körper eines `for-each` über einen Pool auf der GPU und in einem Ope
 (kette (generate (rel 1.0) (fn [p] p.uv.x)) 3 (seconds now))
 ```
 
+```fuga clean value=2x1[0.03125;0.09375] size=2x1
+(defrecord W (x Float))
+(instance Lerp W (lerp [a b t] (W :x (iterate a.x 3 (fn [y i] (* y (+ t 0.5)))))))
+(let [a (generate (rel 1.0) (fn [p] (W :x p.uv.x)))
+      b (lerp a (fill (rel 1.0) (W :x 1.0)) (min 1.0 (seconds now)))]
+  (generate (rel 1.0) (fn [p] (let [w (texel b p.px)] w.x))))
+```
+
+```fuga clean value=gpu<0.125|0.125>
+(defrecord W (x Float))
+(instance Lerp W (lerp [a b t] (W :x (iterate a.x 3 (fn [y i] (* y (+ t 0.5)))))))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.0))
+      ws (for-each [q ps] (lerp (W :x q) (W :x 2.0) (min 1.0 (seconds now))))]
+  (for-each [w ws] w.x))
+```
+
 ```fuga clean value=2x1[0.53125;0.59375] size=2x1
 (definterface Hell [t] (hell [(x t)] -> t))
 (instance Hell Float (hell [x] (+ 0.5 (fold x (range 3) (fn [y i] (* y 0.5))))))
@@ -104,18 +120,62 @@ Auf der CPU ist derselbe `fold` nicht klein ([[INCR-17]]):
   (fold 0.0 xs (fn [s x] (+ s (* x (+ t 1.0))))))
 ```
 
-Rechnet ein Operator an einer Stelle auf der GPU und an einer anderen auf der CPU, ist die Schleife in ihm hier klein und dort nicht. Das Modell leitet „klein“ je Definition ab und hält an (Kasten `small-instances` in [[71-incremental]]):
+Rechnet ein Operator an einer Stelle auf der GPU und an einer anderen auf der CPU, ist die Schleife in ihm hier klein und dort nicht ([[INCR-15]]), und auch ihre Rate hat jede Seite für sich ([[INCR-28]]). Hier steht, was die CPU rechnet, und nur das Bild bewegt sich:
 
-```fuga clean open=small-instances size=2x1
+```fuga clean size=2x1 value=2x1[6.28125;6.34375]
 (defop kette [(x Float) (n Int) (t Float)] -> Float
   (iterate x n (fn [y i] (* y (+ t 0.5))) :max 8))
 (let [a (kette 1.0 2 2.0)]
   (generate (rel 1.0) (fn [p] (+ a (kette p.uv.x 3 (seconds now))))))
 ```
 
-Lässt ein Loch offen, ob ein Aufruf in einem GPU-Körper diese Methode nimmt, hält das Modell ebenso an, denn was in das Loch kommt, kann jede der beiden Antworten widerlegen ([[FIND-17]]):
+Ein Operator, den nichts aufruft, rechnet auf der CPU, und mit ihm, was er aufruft:
 
-```fuga clean open=small-instances unfinished=4 size=2x1
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@2 size=2x1 value=2x1[0.25;0.75]
+(defop kette [] -> Float (iterate 1.0 3 (fn [y i] (* y (seconds now)))))
+(defop g [] -> Float (kette))
+(generate (rel 1.0) (fn [p] (+ p.uv.x (kette))))
+```
+
+Eine Funktion, die an einen Parameter geht, rechnet dort, wo der Operator sie aufruft, nicht dort, wo sie steht. Diese hier läuft nur je Texel. Ob der Aufruf von `malt` klein ist, weiß das Modell nicht, denn das hängt an der Funktion, die `f` nennt (Kasten `small-instances`):
+
+```fuga clean open=small-instances size=2x1
+(defop malt [(f (Fn [Float] Float))] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (f p.uv.x))))
+(let [t (seconds now)]
+  (malt (fn [x] (fold x (range 3) (fn [y i] (* y (+ t 0.5)))))))
+```
+
+Ein `let`, das die Funktion nur weitergibt, führt sie nicht aus:
+
+```fuga clean size=2x1 value=2x1[0.03125;0.09375]
+(defop malt [(f (Fn [Float] Float))] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (f p.uv.x))))
+(every-when true (malt (let [t (seconds now)] (fn [x] (fold x (range 3) (fn [y i] (* y (+ t 0.5))))))))
+```
+
+Ruft ein Operator auf beiden Seiten auf, was sein Parameter nennt, zählt für jede Funktion nur die Seite des Aufrufs, der sie gibt, hier für `kette` die GPU:
+
+```fuga clean value=gpu<2.0|2.0>
+(defop anw [(f (Fn [Float] Float)) (x Float)] -> Float (f x))
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      a (anw (fn [x] (+ x 1.0)) 1.0)
+      kette (fn [x] (iterate x 3 (fn [y i] (* y (seconds now)))))]
+  (every-when true (for-each [q ps] (+ a (anw kette q)))))
+```
+
+Ebenso zählt, wo ein weiterer Name eines Operators steht, und nicht, wo ein `let` ihn vergibt:
+
+```fuga clean size=2x1 value=2x1[3.40625;3.46875]
+(defop kette [(x Float) (t Float)] -> Float (iterate x 3 (fn [y i] (* y (+ t 0.5)))))
+(let [h kette
+      a (kette 1.0 1.0)]
+  (generate (rel 1.0) (fn [p] (+ a (h p.uv.x (seconds now))))))
+```
+
+Lässt ein Loch offen, ob ein Aufruf in einem GPU-Körper diese Methode nimmt, ändert das nichts an dem, was die CPU sicher rechnet:
+
+```fuga finding=W-KOSTEN-02@3 open=rates unfinished=4 size=2x1
 (definterface Hell [t] (hell [(x t)] -> t))
 (instance Hell Float (hell [x] (iterate x (round-int x) (fn [y i] (* y 0.5)) :max 4)))
 (let [a (hell (seconds now))]
@@ -131,6 +191,22 @@ Ein Loch, in das nur eine andere Methode passt, ändert nichts:
 (instance Kalt Float (kalt [x] x))
 (let [a (kalt _)]
   (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x)))))
+```
+
+Nennt ein GPU-Körper einen Operator nur, zählt er auch neben einem Loch wie einer, den nichts aufruft. Wo er liefe, weiß das Modell nicht (Kasten `rates`), ebenso wenig bei einer Methode, die nur ein Loch in ihr selbst aufrufen kann:
+
+```fuga clean open=rates unfinished=5 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] x))
+(defop kette [(x Float)] -> Float (iterate x 3 (fn [y i] (* y (seconds now)))))
+(defop erstes [(x Float) (f (Fn [Float] Float))] -> Float x)
+(generate (rel 1.0) (fn [p] (+ (hell _) (erstes p.uv.x kette))))
+```
+
+```fuga clean open=rates unfinished=2
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (+ (iterate x 3 (fn [y i] (* y 0.5))) (hell _))))
+(seconds now)
 ```
 
 Steht das Loch auf der CPU, bleibt die Schleife, was sie dort ist:
@@ -200,20 +276,68 @@ def loops(node, facts):
     return node.items[0].text in ('iterate', 'iterate-until') or any(map(is_list, (node, *node.items[1:])))
 
 
-def computes_on(path, facts, seen=()):
-    """Where the part at this path computes: on the 'GPU', on the 'CPU', or 'somewhere' in a function that goes on as a value.
-    A function computes where it is called, also by a call from which only a hole keeps it (FIND-17); one that nothing calls,
-    as it is written."""
-    methods = [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
-    if any(lies_in(path, body) for body in bodies_written(facts)) or lifts(path, facts):
+def written_on_the_gpu(path, facts):
+    """Does what stands at this place compute in a GPU body, as the text writes it, or per texel, since the call there is lifted (GPU-05)?"""
+    return any(lies_in(path, body) for body in bodies_written(facts)) or lifts(path, facts)
+
+
+def runs_on(facts):
+    """For each defop, method and fn, by its place, the sides on which the program runs it: 'CPU', 'GPU' or both."""
+    if 'runs-on' not in facts.notes:                      # once: every loop asks for it
+        facts.notes['runs-on'] = {}
+        follow([(None, frozenset(), 'CPU')], facts)
+        for function in functions(facts):
+            begin_with(function, facts)
+    return facts.notes['runs-on']
+
+
+def follow(found, facts):
+    """Notes on which side these functions compute, each given by its place, None for what stands in none, with what its names are worth
+    and with its side, and those that they run: what is called there, also through a parameter (functions_from in 66-gpu), what a form
+    gets that is no way to give it on, and what the library mixes with there, on the GPU where it mixes texel by texel (FADE-52)."""
+    given = [e for n in calls_of(facts, lambda head: head not in ('fn', 'defop', 'let')) for e in n.items if is_function(final_type(e, typing(facts)))]
+    for around, worth, side in found:                     # it grows while it is read
+        facts.notes['runs-on'].setdefault(around, set()).add(side)
+        here = lambda path: getattr(function_around(path, facts), 'path', None) == around
+        run = [(written_on_the_gpu(call.path, facts), function, call) for call, head in facts.notes.get('calls', []) if here(call.path)
+               for function in functions_from(head.path, worth, facts)]
+        run += [(written_on_the_gpu(e.path, facts), function, None) for e in given if here(e.path) for function in functions_from(e.path, worth, facts)]
+        run += [(texels or written_on_the_gpu(use.path, facts), (form.path, frozenset(), None), None) for use in mixes(facts) if here(use.path)
+                for texels in (True, False) for form in ways_led(use, worth, facts, texels)]
+        begun = [(function[0], known, 'GPU' if gpu else side) for gpu, function, call in run for place, known in bodies_of(function, facts, call, worth)]
+        found += [entry for entry in dict.fromkeys(begun) if entry not in found]
+
+
+def begin_with(function, facts):
+    """Follows a function that nothing runs: where a call stands of which a hole leaves open whether it leads there (FIND-17), else as
+    it is written."""
+    if function.path not in facts.notes['runs-on']:
+        facts.notes['runs-on'][function.path] = set()
+        calls = [u.path for u in facts.uses if left_open(u, facts) and any(m is function for m in led_to(u, facts))]
+        sides = set().union(*(computes_on(p, facts) for p in calls)) or computes_on(function.path, facts)
+        follow([(function.path, known, side) for side in sorted(sides) for place, known in bodies_of((function.path, frozenset(), None), facts)], facts)
+
+
+def computes_on(path, facts):
+    """The sides on which the part at this place computes: as the text writes it, or where the function runs in whose body it stands."""
+    if written_on_the_gpu(path, facts):
         return {'GPU'}
-    for i in reversed(range(1, len(path))):
-        around = node_at(facts.top, path[:i])
-        if is_call(around) and around.items[0].text in ('fn', 'defop') or any(around is m for m in methods):
-            if around.path in seen:
-                return set()
-            places = named_at(around, facts) + [u.path for u in facts.uses if left_open(u, facts) and any(m is around for m in led_to(u, facts))]
-            calls = [p if p in bodies_written(facts) else getattr(calling(p, facts), 'path', None) for p in places]
-            return set().union(*({'somewhere'} if c is None else computes_on(c, facts, seen + (around.path,)) for c in calls)) if calls else {'CPU'}
-    return {'CPU'}
+    around, runs = function_around(path, facts), runs_on(facts)
+    if around is None:
+        return {'CPU'}
+    begin_with(around, facts)
+    return runs[around.path]
+
+
+def function_around(path, facts):
+    """The fn, the defop or the method whose body this place stands in, the innermost one."""
+    return max((f for f in functions(facts) if lies_in(path, f.path) and path != f.path), key=lambda f: len(f.path), default=None)
+
+
+def named_on(function, facts, side):
+    """Of the places where a function is named (named_at) those on this side, one that gives it a further name where that name stands; all
+    of them where there is none, since what it reads there of its parameters comes from here."""
+    places, calls = named_at(function, facts), {head.path: call.path for call, head in facts.notes.get('calls', [])}
+    stands = {p: [u.path for u in uses_through(p, facts)] or [p] for p in places}
+    return [p for p in places if any(side in computes_on(calls.get(at, at), facts) for at in stands[p])] or places
 ```
