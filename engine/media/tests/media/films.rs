@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fugator::media::{Media, Opened, Opening, Show};
-use fugator::medium::{Fit, Inside, Onto};
+use fugator::medium::{AsItCame, Fit, Inside, Onto};
 use fugator_media::Files;
 
 use super::{Folder, inside, number_of, opens, soon, stands};
@@ -62,6 +62,24 @@ fn each_picture_of_a_film_comes_in_its_turn() {
             comes(&*inside, number, number);
         }
         assert!(inside.unreadable().is_empty());
+    }
+}
+
+/// A device makes the texels itself of what a film holds, but where its file turns the picture.
+#[test]
+fn a_device_gets_a_picture_as_its_film_holds_it() {
+    for (name, holds) in [
+        ("steady.mp4", Some("planes")),
+        ("blocks.mov", Some("blocks")),
+        ("turned.mp4", None),
+    ] {
+        let inside = inside(&film(name));
+        let placed = inside.placed(0, ONTO).expect("the first one is there");
+        let packed = placed.packed().map(|packed| match packed.picture {
+            AsItCame::InBlocks(_) => "blocks",
+            AsItCame::InPlanes(_) => "planes",
+        });
+        assert_eq!(packed, holds, "{name}");
     }
 }
 
