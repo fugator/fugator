@@ -24,9 +24,13 @@ impl Walk<'_, '_> {
     /// name is unknown is no finding (MOD-52). Nor is it one where the module does not see what has the name
     /// (MOD-13, MOD-23).
     pub(super) fn may_be_brought(&self, name: usize) -> bool {
-        let top = top_of(self.tree, name);
-        self.tree.nodes()[name].unseen().is_some()
-            || self.modules.is_unsure(self.modules.of(self.tree, top))
+        self.tree.nodes()[name].unseen().is_some() || self.is_unsure(name)
+    }
+
+    /// Whether a `use` in the module of this node names a module that does not exist.
+    pub(super) fn is_unsure(&self, node: usize) -> bool {
+        let top = top_of(self.tree, node);
+        self.modules.is_unsure(self.modules.of(self.tree, top))
     }
 
     /// Notes a word that no `let`, parameter or pattern binds.
@@ -43,13 +47,24 @@ impl Walk<'_, '_> {
         if let Some(reason) = self.modules.unstated {
             self.unstated(reason);
         }
+        // For the model that of an interface whose name a definition has is none any more (#1097).
+        let definitions = self.tree.tops().iter().copied();
+        let interfaces = definitions.filter(|&top| self.tree.head(top) == Some("definterface"));
+        let variables = interfaces.filter_map(|top| self.square(*self.tree.children(top).get(2)?));
+        let mut variables = variables.flatten().copied();
+        let is_named_in_a_module = |&of: &usize| self.leaf(of).is_some_and(|of| of.contains('{'));
+        if let Some(variable) = variables.find(is_named_in_a_module) {
+            self.unstated_at(variable, part::FAULT);
+            self.out.misreads_an_interface = true;
+        }
         for binding in 0..self.out.bindings.len() {
             // MOD-24.
             let (name, form) = (
                 self.out.bindings[binding].name,
                 self.out.bindings[binding].form(),
             );
-            let is_prefixed = self.leaf(name).is_some_and(module::is_prefixed);
+            let is_prefixed =
+                self.has_a_prefix(name) || self.leaf(name).is_some_and(module::is_prefixed);
             if is_prefixed && !self.has_an_option_nobody_knows(form) {
                 self.found("E-NAME-04", self.line(name));
             }
@@ -59,6 +74,7 @@ impl Walk<'_, '_> {
         }
         for line in self.instances_in_two_modules() {
             self.found("E-TYP-14", line);
+            self.out.given_in_two_modules.push(line);
         }
     }
 
@@ -74,6 +90,8 @@ impl Walk<'_, '_> {
         let (mut found, mut places) = (Vec::new(), HashSet::new());
         let used: HashSet<usize> = self.out.uses.iter().map(|of| of.node).collect();
         let hidden = self.hidden();
+        // A name that something binds is none that a module could give (PORT-20).
+        let binders: HashSet<usize> = self.out.bindings.iter().map(|of| of.name).collect();
         for (node, unseen) in unseen {
             let code = match unseen.why {
                 Why::Twice => "E-NAME-06",
@@ -82,7 +100,6 @@ impl Walk<'_, '_> {
                     self.open_at(node, part::LIBRARY);
                     continue;
                 }
-                Why::OfTheLibrary => continue,
             };
             // Of an operator with such an option the model reads nothing (box `options`).
             if self.has_an_option_nobody_knows(top_of(self.tree, node)) {
@@ -104,7 +121,7 @@ impl Walk<'_, '_> {
                 // A variable of a type (TYPE-08), a method in an instance, or a word that the
                 // checker does not read.
                 let is_one = leaf::begins_small(word) && !module::is_prefixed(word);
-                if is_one || self.is_bound_around(node, word) {
+                if is_one || binders.contains(&node) {
                     continue;
                 }
             }
@@ -156,7 +173,7 @@ impl Walk<'_, '_> {
                 (&self.out.roles[node], self.tree.call_of(node))
             {
                 let head = self.tree.leaf(head);
-                let is_one = matches!(head, Some("defop" | "defnative" | "defrecord"));
+                let is_one = matches!(head, Some("defop" | "defrecord"));
                 let is_a_call = !self.is_no_call(node);
                 if is_one && is_a_call && self.tree.name(name).is_some() {
                     hidden[node + 1..ends[node]].fill(true);
@@ -164,14 +181,6 @@ impl Walk<'_, '_> {
             }
         }
         hidden
-    }
-
-    /// Whether a form around the node binds the name.
-    fn is_bound_around(&self, node: usize, name: &str) -> bool {
-        self.out.bindings.iter().any(|of| {
-            let form = of.form();
-            form <= node && node < self.out.ends[form] && self.leaf(of.name) == Some(name)
-        })
     }
 
     /// MOD-50: the lines of the first of two instances of an interface for one type in two modules. A later

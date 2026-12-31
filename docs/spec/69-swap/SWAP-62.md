@@ -12,7 +12,7 @@ source: "nd-abschluss.md N2 bis N5, Schritt 6"
 
 Schritt 6, Satz 2. Es beginnt mit seinem Startwert, wie jede neue Zelle ([[SWAP-13]]), und der Swap braucht dafür keine Bestätigung. Hier heißt das Nachbild anders und rechnet auch anders; weder die Stelle noch der Inhalts-Hash ([[SWAP-60]]) findet es wieder:
 
-```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.5;0.5],2x1[0.75;0.75] size=2x1
+```fuga finding=W-HINWEIS-39@4 value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.5;0.5],2x1[0.75;0.75] size=2x1
 (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
   s)
 ;; === swap 2
@@ -22,7 +22,7 @@ Schritt 6, Satz 2. Es beginnt mit seinem Startwert, wie jede neue Zelle ([[SWAP-
 
 Was nicht flüchtig ist, behält daneben seinen Stand; `t` zählt weiter:
 
-```fuga clean value=2x1[2.0;2.0],2x1[4.0;4.0],2x1[3.5;3.5] size=2x1
+```fuga finding=W-HINWEIS-39@6 value=2x1[2.0;2.0],2x1[4.0;4.0],2x1[3.5;3.5] size=2x1
 (let [t (+ (prev t 0.0) 1.0)
       s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
   (+ s t))

@@ -5,8 +5,10 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Pos2, Rect, Vec2};
 use fugator::Size;
-use fugator::graph::offers::Spot;
+use fugator::files::Watched;
+use fugator::graph::offers::{Spot, names_of_the_library};
 use fugator::graph::{End, of_text};
+use fugator_window::texts::{of_a_node, plain};
 
 use super::wires::{Desk, with};
 use super::{button, is_near};
@@ -325,6 +327,80 @@ fn the_list_closes() {
     );
 }
 
+/// Below the lines stands what the marked node does, with an example, and a word of that finds it, too. One that the
+/// program defines says what stands above its definition, also where it has the name of another one.
+#[test]
+fn the_list_explains_a_node() {
+    let mut desk = Desk::new("a list that explains", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    desk.types("smooth");
+    assert_eq!(desk.offers()[0], "smooth");
+    let words = of_a_node("smooth").unwrap();
+    for part in [&words.says, &words.more] {
+        assert!(desk.table.shows(&plain(part)), "{part}");
+    }
+    // The longest word of what it says finds it.
+    let word = words.says.split(|sign: char| !sign.is_alphabetic());
+    let word = word.max_by_key(|of| of.len()).unwrap();
+    let mut desk = Desk::new("a word that finds", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    desk.types(word);
+    let found = desk.offers();
+    assert!(found.iter().any(|of| of == "smooth"), "{word}: {found:?}");
+    assert!(found.len() < 20, "{word}: {found:?}");
+
+    let text = format!("; Mein eigener Knoten\n(defop kreis [(x Float)] -> Float x)\n{PROGRAM}");
+    let mut desk = Desk::new("a node of its own", &text);
+    desk.table.clicks_twice(desk.ground());
+    desk.types("kreis");
+    assert_eq!(desk.offers()[0], "kreis");
+    assert!(desk.table.shows("Mein eigener Knoten"));
+}
+
+/// A node of a module that the program does not use yet stands in the list, too. Who takes it gets the `use` with it, sees
+/// it in the graph at once, and has both back with one key. What performs then is what the graph shows already.
+#[test]
+fn a_node_of_a_shelf_brings_its_module() {
+    let folder = super::folder("a node of a shelf");
+    let (file, shelf) = (folder.join("show.fuga"), folder.join("nodes"));
+    std::fs::create_dir(&shelf).unwrap();
+    std::fs::write(&file, PROGRAM).unwrap();
+    let module =
+        "(module fx.weich)\n; Macht es weich\n(defop weich [(x Float)] -> Float (* x 0.5))";
+    std::fs::write(shelf.join("fx-weich.fuga"), module).unwrap();
+    let mut desk = Desk::with_shelves(file.clone(), &[], std::slice::from_ref(&shelf));
+    desk.table.clicks_twice(desk.ground());
+    desk.types("weich");
+    assert_eq!(desk.offers()[0], "weich");
+    assert!(desk.table.shows("Macht es weich"));
+    let before = desk.boxes();
+    desk.presses(Key::Enter);
+    desk.table.settles();
+    let text = desk.text();
+    assert!(
+        text.starts_with("(use fx.weich)\n") && text.contains("(weich _)"),
+        "{text}"
+    );
+    let there = desk.table.node("weich");
+    assert!(
+        desk.boxes()
+            .iter()
+            .zip(&before)
+            .all(|(a, b)| is_near(*a, *b))
+    );
+    let (project, _) = Watched::gathered_with(&file, &[], &[shelf], None).unwrap();
+    desk.table.performs(project);
+    assert!(is_near(desk.table.node("weich"), there));
+    // Its name can still be typed.
+    desk.types("mild");
+    desk.presses(Key::Enter);
+    assert!(desk.text().contains("mild (weich _)"), "{}", desk.text());
+    desk.takes_back();
+    desk.takes_back();
+    desk.table.settles();
+    assert_eq!(desk.text(), PROGRAM);
+}
+
 /// What one types stays where it is while the lines below it become fewer. At first the topic stands over the first line.
 #[test]
 fn the_list_stays_in_its_place() {
@@ -335,6 +411,18 @@ fn the_list_stays_in_its_place() {
     desk.types("fbm");
     let line = desk.table.sheet.offer_of("fbm").expect("a line");
     assert!((line.bottom() - first.top()).abs() < 1.0, "{line} {first}");
+    // Also with the node about which there is the most to say.
+    let length = |name: &&str| of_a_node(name).map_or(0, |of| of.says.len() + of.more.len());
+    let longest = names_of_the_library().max_by_key(length).unwrap();
+    let mut desk = Desk::new("a list with a long word", PROGRAM);
+    desk.table.clicks_twice(desk.ground());
+    desk.types(longest);
+    desk.offers();
+    let long = desk.table.sheet.offer_of(longest).expect("a line");
+    assert!(
+        (long.top() - line.top()).abs() < 1.0,
+        "{longest}: {long} {line}"
+    );
 }
 
 /// A node, its words and a picture of nothing have no list.

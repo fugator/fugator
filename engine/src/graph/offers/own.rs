@@ -12,12 +12,13 @@ use crate::module::carried;
 use crate::read::{self, Tree, is_space};
 
 /// What reads a declaration with this head: the node with its name.
-const READ_BY: [(&str, &str); 6] = [
+const READ_BY: [(&str, &str); 7] = [
     ("Control", "control"),
     ("Trigger", "fired?"),
     ("Image", "texture"),
     ("Video", "texture"),
     ("Sound", "audio"),
+    ("Model", "model"),
     ("Stored", "stored"),
 ];
 
@@ -25,13 +26,14 @@ const READ_BY: [(&str, &str); 6] = [
 const HERE: &str = "This program";
 
 /// A module of a text.
-struct Module<'t> {
+pub(super) struct Module<'t> {
     text: &'t str,
     tree: Tree<'t>,
-    name: Option<&'t str>,
+    pub(super) name: Option<&'t str>,
 }
 
-fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
+/// All modules of a text, each with its place; none where one of them cannot be read.
+pub(super) fn modules(text: &str) -> Option<Vec<(Range<usize>, Module<'_>)>> {
     let mut found = Vec::new();
     let mut at = 0;
     loop {
@@ -171,10 +173,10 @@ fn leading_to<'t>(
 }
 
 /// A module that another one uses.
-struct Used<'t> {
-    module: &'t str,
+pub(super) struct Used<'t> {
+    pub(super) module: &'t str,
     /// What stands before its names there.
-    prefix: String,
+    pub(super) prefix: String,
     /// The names that it is used for; none where it is for all.
     only: Option<Vec<&'t str>>,
 }
@@ -219,7 +221,7 @@ impl<'t> Module<'t> {
         self.operators().find(is_around).map(|(name, _)| name)
     }
 
-    fn uses(&self) -> Vec<Used<'t>> {
+    pub(super) fn uses(&self) -> Vec<Used<'t>> {
         let tree = &self.tree;
         let uses = tree
             .tops()
@@ -251,7 +253,7 @@ impl<'t> Module<'t> {
 
     /// What it keeps from other modules: the names behind `:private`, and the cases of an enumeration among them (MOD-26,
     /// MOD-28).
-    fn private(&self) -> HashSet<&'t str> {
+    pub(super) fn private(&self) -> HashSet<&'t str> {
         let tree = &self.tree;
         let tops = |head: &'static str| {
             let tops = tree.tops().iter().copied();
@@ -272,9 +274,24 @@ impl<'t> Module<'t> {
         names
     }
 
+    /// The names of all that it defines and declares.
+    pub(super) fn all_names(&self) -> Vec<&'t str> {
+        let tops = self.tree.tops().iter();
+        let named = tops.flat_map(|&top| carried(&self.tree, top));
+        named.map(|(name, _)| name).collect()
+    }
+
+    /// The names that something in it binds: in a `let`, as a parameter or in a pattern.
+    pub(super) fn bound_names(&self) -> Vec<&'t str> {
+        let meanings = Meanings::of(&self.tree);
+        let is_bound = |&node: &usize| meanings.means(node) == Meaning::Bound(node);
+        let bound = (0..self.tree.size()).filter(is_bound);
+        bound.filter_map(|node| self.tree.leaf(node)).collect()
+    }
+
     /// The names of all that it defines and declares and that other modules can see, but for those of signs, which stand in
     /// no module. A case or a method is hidden with what it belongs to (MOD-28, MOD-29).
-    fn names(&self) -> Vec<&'t str> {
+    pub(super) fn names(&self) -> Vec<&'t str> {
         let private = self.private();
         let tops = self.tree.tops().iter();
         let named = tops.flat_map(|&top| carried(&self.tree, top));
@@ -288,7 +305,7 @@ impl<'t> Module<'t> {
     }
 
     /// The nodes that it defines, as far as their names are among these.
-    fn items(&self, prefix: &str, is_one: impl Fn(&str) -> bool) -> Vec<Item> {
+    pub(super) fn items(&self, prefix: &str, is_one: impl Fn(&str) -> bool) -> Vec<Item> {
         let tree = &self.tree;
         let topic = self.name.unwrap_or(HERE);
         let mut found = Vec::new();

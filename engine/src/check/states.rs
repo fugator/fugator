@@ -176,7 +176,7 @@ impl Checker<'_, '_> {
 
     /// Only the value of an enum is a state (STATES-04).
     pub(super) fn are_states(&mut self, of: Type, start: usize) {
-        let is_one = self.is_an_enum(of) || self.types.name(of) == Some(Name::Option);
+        let is_one = self.enum_of_type(of).is_some();
         if !is_one && !self.types.is_any(of) {
             self.report(MISFIT, self.line(start));
         }
@@ -196,7 +196,7 @@ impl Checker<'_, '_> {
     }
 
     /// The number of the enum that this type is.
-    fn enum_of_type(&self, of: Type) -> Option<usize> {
+    pub(super) fn enum_of_type(&self, of: Type) -> Option<usize> {
         let scoped = self.scoped;
         match self.types.name(of)? {
             Name::Defined(of) => scoped.types[of].is_an_enum().then_some(of),
@@ -213,21 +213,26 @@ impl Checker<'_, '_> {
         [start].into_iter().chain(aims).collect()
     }
 
-    /// The case that an expression builds, where the text says it: also by a name that something else has, too, if this
-    /// enum, that of the `states`, has the case.
-    fn written_case(&self, aim: usize, states: usize) -> Option<(usize, usize)> {
-        match &self.scoped.roles[aim] {
-            Role::Hole { .. } => {
-                let mut cases = self.scoped.types[states].names.parts.iter();
-                let head = self.tree.head(aim)?;
-                Some((states, cases.position(|case| case == head)?))
-            }
-            Role::Case { of, case, .. } => Some((*of, *case)),
+    /// The case of this enum, that of the `states`, that an expression builds, where the text says it: also by a name that
+    /// something else has, too. A case that only another enum has, which has a finding there, says none of these.
+    fn written_case(&self, aim: usize, states: usize) -> Option<usize> {
+        let scoped = self.scoped;
+        let called = |name: &str| {
+            let mut cases = scoped.types[states].names.parts.iter();
+            cases.position(|case| case == name)
+        };
+        let (of, case) = match &scoped.roles[aim] {
+            Role::Hole { .. } => return called(self.tree.head(aim)?),
+            Role::Case { of, case, .. } => (*of, *case),
             Role::Generic { of, .. } => {
                 let (of, case) = of.case()?;
-                Some((self.scoped.built_in(of), case))
+                (scoped.built_in(of), case)
             }
-            _ => None,
+            _ => return None,
+        };
+        match of == states {
+            true => Some(case),
+            false => called(&scoped.types[of].names.parts[case]),
         }
     }
 
@@ -245,18 +250,7 @@ impl Checker<'_, '_> {
             let mut holding = Vec::new();
             for case in 0..scoped.types[of].names.parts.len() {
                 if self.brings_events(typ, of, case) {
-                    holding.push((of, case));
-                }
-            }
-            // Of a case that an enum before it has, too, the model reads what that one holds.
-            let elsewhere = scoped.types[of].meant_elsewhere.iter();
-            let elsewhere: Vec<_> = elsewhere
-                .filter_map(|&case| Some((case, scoped.first_of_a_case(of, case)?)))
-                .collect();
-            for (case, (of_first, first)) in elsewhere {
-                let first = self.brings_events(typ, of_first, first);
-                if first != holding.contains(&(of, case)) {
-                    self.unstated.get_or_insert(part::FAULT);
+                    holding.push(case);
                 }
             }
             if holding.is_empty() {
@@ -325,19 +319,13 @@ impl Checker<'_, '_> {
             let Some(of) = self.enum_of_type(self.typ(id)) else {
                 continue;
             };
-            let built = self.states_built(*start, groups);
-            let written: Option<Vec<_>> = built
-                .iter()
-                .map(|&aim| self.written_case(aim, of))
-                .collect();
+            let built = self.states_built(*start, groups).into_iter();
+            let written: Option<Vec<_>> = built.map(|aim| self.written_case(aim, of)).collect();
             let Some(written) = written else {
                 continue;
             };
             let names = &scoped.types[of].names.parts;
-            let is_led_to = |case: usize| {
-                let mut written = written.iter();
-                written.any(|&(to, there)| to == of && names[there] == names[case])
-            };
+            let is_led_to = |case: usize| written.iter().any(|&to| names[to] == names[case]);
             for case in 0..names.len() {
                 // Of two cases of one name only one counts.
                 if !is_led_to(case) && !names[..case].contains(&names[case]) {

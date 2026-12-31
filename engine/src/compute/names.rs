@@ -73,6 +73,22 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(data, active))
     }
 
+    /// The value of a parameter that its call leaves out: its default, which the instance has computed (DEFOP-33).
+    pub(super) fn compute_param(&mut self, at: Key, active: Mask) -> Result<Column, &'static str> {
+        let (instance, param) = at;
+        let default = self.scoped.default_of(param).expect("it has one");
+        let column = Column {
+            active,
+            ..self.computed((instance, default)).clone()
+        };
+        let is_stateless = self.frames[&instance].is_stateless();
+        if let Some(name) = self.scoped.cell_of(param).filter(|_| !is_stateless) {
+            let column = self.shows(at, column.clone().into());
+            self.write((instance, name), column);
+        }
+        Ok(column)
+    }
+
     /// What the fields on this path give of one of these values, and the lane in which it stands there.
     pub(super) fn in_a_lane<'d>(
         &self,
@@ -116,7 +132,8 @@ impl Walk<'_, '_, '_> {
         bound: &'n [usize],
         body: &'n [usize],
     ) -> impl Iterator<Item = usize> + 'n {
-        let eager = bound.iter().filter(|&&k| self.scoped.eager[k]);
+        let eager = bound.iter();
+        let eager = eager.filter(|&&k| self.scoped.eager[k] && !self.is_ahead(k));
         eager.chain(body).copied()
     }
 
@@ -135,7 +152,9 @@ impl Walk<'_, '_, '_> {
     /// Writes down what the names of these bindings hold once the tick has ended.
     pub(super) fn write_bound(&mut self, instance: usize, bound: &[usize]) {
         for &expression in bound {
-            if let Some(name) = self.scoped.cell_of(expression) {
+            if let Some(name) = self.scoped.cell_of(expression)
+                && !self.is_ahead(expression)
+            {
                 self.write_the_value((instance, name), (instance, expression));
             }
         }

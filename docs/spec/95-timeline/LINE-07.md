@@ -66,6 +66,11 @@ Die Meldungen nennen die Spur:
 ['die Spur an hat keinen ganzen Typ', 'die Werte der Spur aus: erwartet Float, ist Bool']
 ```
 
+```pycon
+>>> [f.text for f in typing(gather(read('(Timeline stueck (Track licht (Clip (fn [t] 1.0) 0:00) (Clip (fn [t] true) 0:01)))'))).found.values()]
+['ein Clip der Spur licht: erwartet Float, ist Bool']
+```
+
 Was in einem Wert steht, prüft der Prüfer wie überall, auch wo niemand die Spur liest; eine Zeit steht dort nicht ([[READ-20]]):
 
 ```fuga finding=E-BLATT-01@1,E-TYP-09@2
@@ -79,17 +84,19 @@ Was in einem Wert steht, prüft der Prüfer wie überall, auch wo niemand die Sp
 ```python
 def track_type(part, t):
     """The type of the values of a Track, which nothing that reads it changes (SRC-25)."""
-    types, keys = t.facts.notes.setdefault('track-types', {}), pieces_in(part, 'Key')
+    types, keys, fns = t.facts.notes.setdefault('track-types', {}), pieces_in(part, 'Key'), fns_in(part)
     if part.path not in types:
         types[part.path], before = ANY, len(t.facts.notes.get('waits', []))    # while it is read: a value that reads its own Track is E-FREI-01 (LINE-37)
-        typ = t.var(part.line) if keys else ANY
+        typ = t.var(part.line) if keys or fns else ANY
         for key in keys:
             t.expect(typ, type_of(key.args[1], t), key.args[1], f'die Werte der Spur {text_of(part.items[1])}')
+        for n, fn in fns:                                 # LINE-49
+            t.expect(fn_type([DURATION], typ), type_of(fn, t), fn, f'ein Clip der Spur {text_of(part.items[1])}')
         meet_in(part.path, t)
         if has_function(seen(typ, t)):
             leave_open(t.facts, 'signatures', f'die Spur in Zeile {part.line} hat einen Funktionstyp')
             typ = ANY
-        elif keys:
+        elif keys or fns:
             fixed_alone(typ, part.path, f'die Spur {text_of(part.items[1])}', t, before)
         types[part.path] = typ
     return types[part.path]

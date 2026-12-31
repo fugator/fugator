@@ -1,7 +1,7 @@
 //! `match` (`58-match`): each lane takes the first branch whose pattern fits its value (MATCH-03),
 //! and the names in that pattern get the parts of the value (MATCH-02).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};
@@ -71,7 +71,7 @@ impl Walk<'_, '_, '_> {
                 continue;
             };
             for (leaf, data) in caught {
-                let column = Rc::new(Column::new(data, lanes.clone()));
+                let column = Arc::new(Column::new(data, lanes.clone()));
                 let column = self.shows((instance, leaf), column);
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(leaf, column);

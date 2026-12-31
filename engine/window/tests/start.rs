@@ -175,6 +175,27 @@ fn the_modules_of_a_program_stand_apart() {
     }
 }
 
+/// What lies on a shelf is no program, whatever uses it or not; it stands behind the programs, and one can open it.
+#[test]
+fn what_every_program_finds_stands_last() {
+    let files = [
+        ("my-nodes/weich.fuga", "; Weich\n(module weich)"),
+        ("nodes/hart.fuga", "; Hart\n(module hart)\n(use weich)"),
+        ("show/abend.fuga", "; Der Abend\n(use hart)\n(+ 1 2)"),
+    ];
+    let folder = Folder::of("shelves", &files);
+    let mut page = Page::of(&folder.0);
+    let place = |page: &Page, text: &str| {
+        let found = page.texts.iter().find(|(of, _)| of == text);
+        found.unwrap_or_else(|| panic!("no {text}")).1.top()
+    };
+    assert!(place(&page, "Der Abend") < place(&page, "my-nodes"));
+    assert!(place(&page, "my-nodes") < place(&page, "nodes"));
+    assert!(!page.shows("Hart") && !page.shows("Weich"));
+    let path = folder.0.join("nodes/hart.fuga");
+    assert_eq!(page.clicks("hart"), Some(path));
+}
+
 /// A recording has the modules of its program in itself, so it is a program beside that one, whatever that is called and
 /// also where a module names the program itself.
 #[test]

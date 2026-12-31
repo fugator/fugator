@@ -5,19 +5,21 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 pub(crate) mod apart;
+mod bare;
 mod cond;
 mod native;
 mod rewrite;
 mod write;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::leaf::{self, Kind};
-use crate::module::{Unseen, Why};
+use crate::module::{Marks, Prefix, Unseen};
 use crate::sign::Calls;
 
+pub(crate) use bare::MOST_PARAMETERS;
 pub(crate) use rewrite::{Cells, is_of_a_hold, is_of_a_try};
 
 /// The three kinds of brackets (READ-01).
@@ -87,8 +89,8 @@ pub struct Node<'a> {
     from: usize,
     /// Its text, from its first character to its last.
     written: &'a str,
-    /// The word means a name that its module does not see.
-    unseen: Option<Unseen>,
+    /// What its module says about the name that the word means.
+    marks: Marks,
     /// It is a call of an own sign: that of this node on the top level (SIGN-05).
     sign: Option<usize>,
     /// It is the `if` that a later case of a `cond` stands for (COND-04), not the first one.
@@ -116,12 +118,12 @@ impl<'a> Node<'a> {
 
     /// Whether the word means a name that its module does not see, and why.
     pub(crate) fn unseen(&self) -> Option<Unseen> {
-        self.unseen.filter(|of| of.why != Why::OfTheLibrary)
+        self.marks.unseen
     }
 
-    /// Whether the name here is one of the library, whatever else the program calls so ([`Why::OfTheLibrary`]).
-    pub(crate) fn is_of_the_library(&self) -> bool {
-        self.unseen.is_some_and(|of| of.why == Why::OfTheLibrary)
+    /// The module behind whose prefix the name here stood.
+    pub(crate) fn prefix(&self) -> Option<Prefix> {
+        self.marks.prefix
     }
 }
 
@@ -233,7 +235,7 @@ impl<'a> Tree<'a> {
                 Item::Leaf(text) => text,
                 Item::Seq { .. } => "",
             },
-            unseen: None,
+            marks: Marks::default(),
             sign: None,
             is_a_later_case: false,
             item,
@@ -363,6 +365,32 @@ impl<'a> Tree<'a> {
             .collect()
     }
 
+    /// The word of a leaf as code: a name behind the prefix of its module is not the same as one without (MOD-21), so a `;`
+    /// stands before it, which no name of a program holds.
+    pub(crate) fn word_as_code(&self, node: usize, word: Cow<'a, str>) -> Cow<'a, str> {
+        match self.nodes[node].prefix() {
+            Some(_) => format!(";{word}").into(),
+            None => word,
+        }
+    }
+
+    /// The leaves of the program with this word, and whether each stands behind the prefix of its module.
+    pub(crate) fn named<'w>(&'w self, word: &'w str) -> impl Iterator<Item = (usize, bool)> + 'w {
+        let nodes = self.nodes.iter().enumerate();
+        let named = nodes.filter(move |&(node, _)| self.leaf(node) == Some(word));
+        named.map(|(node, of)| (node, of.prefix().is_some()))
+    }
+
+    /// The name in such a word that stood behind a prefix.
+    pub(crate) fn name_in_code(word: &str) -> Option<&str> {
+        word.strip_prefix(';')
+    }
+
+    /// The text of a node as code: two that mean the same everywhere have the same.
+    pub(crate) fn code(&self, node: usize) -> String {
+        self.text_as(node, |leaf, word| self.word_as_code(leaf, word.into()))
+    }
+
     /// The text of a node however it is laid out: what stands in a bracket with one space between.
     pub(crate) fn text(&self, node: usize) -> String {
         self.text_as(node, |_, leaf| leaf.into())
@@ -408,16 +436,61 @@ impl<'a> Tree<'a> {
         last + 1
     }
 
-    /// The tree of these forms on the top level alone, with some words and marks for others.
+    /// The tree of these forms on the top level alone, with some words for others, and with these marks.
     pub(crate) fn of_these<'b>(
         &self,
         tops: &[usize],
-        told: impl Fn(usize) -> (Option<&'b str>, Option<Unseen>),
+        told: impl Fn(usize) -> (Option<&'b str>, Marks),
     ) -> Tree<'b>
     where
         'a: 'b,
     {
         let mut out = Tree::default();
+        self.copy_to(&mut out, tops, told);
+        out
+    }
+
+    /// The tree with these names in the place of what stands at these leaves.
+    pub(crate) fn with_other_names<'b>(&'b self, names: &'b HashMap<usize, String>) -> Tree<'b> {
+        self.of_these(&self.tops, |node| {
+            let name = names.get(&node).map(String::as_str);
+            (name, self.nodes[node].marks)
+        })
+    }
+
+    /// The tree with an operator of this name in the place of these forms on the top level.
+    pub(crate) fn with_nothing_in<'b>(&'b self, forms: &HashSet<usize>, name: &'b str) -> Tree<'b> {
+        let mut out = Tree::default();
+        for &top in &self.tops {
+            if !forms.contains(&top) {
+                self.copy_to(&mut out, &[top], |node| (None, self.nodes[node].marks));
+                continue;
+            }
+            let (line, from) = (self.nodes[top].line, self.nodes[top].from);
+            let of = |bracket: Bracket| Item::Seq {
+                bracket,
+                children: Vec::new(),
+            };
+            let form = out.add(&[], line, from, of(Bracket::Round));
+            out.add(&[form], line, from, Item::Leaf("defop"));
+            out.add(&[form], line, from, Item::Leaf(name));
+            out.add(&[form], line, from, of(Bracket::Square));
+            for word in ["->", "Int", "1"] {
+                out.add(&[form], line, from, Item::Leaf(word));
+            }
+        }
+        out
+    }
+
+    /// Writes these nodes behind what this tree has on its top level.
+    fn copy_to<'b>(
+        &self,
+        out: &mut Tree<'b>,
+        tops: &[usize],
+        told: impl Fn(usize) -> (Option<&'b str>, Marks),
+    ) where
+        'a: 'b,
+    {
         let mut open = Vec::new();
         // The nodes still to copy, the next on top; none closes the bracket that is open.
         let mut todo: Vec<Option<usize>> = tops.iter().rev().copied().map(Some).collect();
@@ -427,7 +500,7 @@ impl<'a> Tree<'a> {
                 continue;
             };
             let old = &self.nodes[id];
-            let (word, unseen) = told(id);
+            let (word, marks) = told(id);
             let (item, children) = match &old.item {
                 Item::Leaf(text) => (Item::Leaf(word.unwrap_or(text)), None),
                 Item::Seq { bracket, children } => {
@@ -443,14 +516,13 @@ impl<'a> Tree<'a> {
             };
             let new = out.add(&open, old.line, old.from, item);
             out.nodes[new].written = old.written;
-            out.nodes[new].unseen = unseen;
+            out.nodes[new].marks = marks;
             if let Some(children) = children {
                 open.push(new);
                 todo.push(None);
                 todo.extend(children.iter().rev().copied().map(Some));
             }
         }
-        out
     }
 
     /// The tree with a call of its own for each step of a call that has one of an own sign (SIGN-05), so that
@@ -474,7 +546,7 @@ impl<'a> Tree<'a> {
             let old = &self.nodes[id];
             let Item::Seq { bracket, children } = &old.item else {
                 let new = out.add(&open, old.line, old.from, old.item.clone());
-                out.nodes[new].unseen = old.unseen;
+                out.nodes[new].marks = old.marks;
                 continue;
             };
             // The last step stands around the others.
@@ -526,7 +598,7 @@ impl<'a> Tree<'a> {
                     bracket: Bracket::Square,
                     children: Vec::new(),
                 };
-                (node.unseen, node.sign) = (None, None);
+                (node.marks, node.sign) = (Marks::default(), None);
             }
         }
         out.tops.retain(|top| kept.contains(top));
@@ -627,7 +699,7 @@ impl<'a> Tree<'a> {
             };
             let new = self.add(&open, line.unwrap_or(old.line), old.from, item);
             let new_node = &mut self.nodes[new];
-            (new_node.written, new_node.unseen) = (old.written, old.unseen);
+            (new_node.written, new_node.marks) = (old.written, old.marks);
             (new_node.sign, new_node.is_a_later_case) = (old.sign, old.is_a_later_case);
             if let Some(children) = children {
                 open.push(new);

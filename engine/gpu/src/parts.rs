@@ -4,7 +4,6 @@
 //! The shader looks at bits alone and copies words, of which one of a colour holds two numbers. So nothing here hangs on what a
 //! compiler makes of NaN and infinity.
 
-use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use fugator::kernel::{Computed, Goes, Kind, NEVER, Parts, Refusal, Slice, There, narrowed};
@@ -84,7 +83,7 @@ impl Card {
     pub(crate) fn settled(
         self: &Arc<Card>,
         parts: Parts<'_>,
-    ) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+    ) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         let lanes = parts.of[0].len();
         let others = parts.others.unwrap_or_default();
         let settled = || {

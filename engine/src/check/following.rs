@@ -14,7 +14,7 @@ use super::Checker;
 use crate::collection::Operation;
 use crate::library::Generic;
 use crate::part::FAULT;
-use crate::read::{Item, Tree};
+use crate::read::{Bracket, Item, Tree};
 use crate::scope::{Given, Hole, Kinds, Role, Scoped};
 
 /// The box of the model at what it does not follow.
@@ -41,7 +41,7 @@ const MOST_LISTS: usize = 10;
 struct Is(u8);
 
 impl Is {
-    /// Not known here: a parameter where no call is followed.
+    /// Not known here.
     const UNSEEN: Is = Is(0);
     const NONE: Is = Is(1);
     const SEQ: Is = Is(2);
@@ -66,6 +66,8 @@ type Function = Option<(usize, usize)>;
 #[derive(Clone, Debug, Default)]
 struct Shape {
     is: Is,
+    /// The functions of which it can be a parameter, where the function is read without a call.
+    of_parameters: BTreeSet<usize>,
     /// What its elements are, where one of them can be a collection or a function.
     inside: Option<Rc<Shape>>,
     functions: BTreeSet<Function>,
@@ -76,7 +78,10 @@ struct Shape {
 /// Two are the same whichever calls pass them on.
 impl PartialEq for Shape {
     fn eq(&self, other: &Shape) -> bool {
-        self.is == other.is && self.functions == other.functions && self.inside == other.inside
+        self.is == other.is
+            && self.of_parameters == other.of_parameters
+            && self.functions == other.functions
+            && self.inside == other.inside
     }
 }
 
@@ -84,7 +89,8 @@ impl Eq for Shape {}
 
 impl Hash for Shape {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        (self.is, &self.functions, &self.inside).hash(state);
+        (self.is, &self.of_parameters).hash(state);
+        (&self.functions, &self.inside).hash(state);
     }
 }
 
@@ -92,6 +98,15 @@ impl Shape {
     fn of(is: Is) -> Shape {
         Shape {
             is,
+            ..Shape::default()
+        }
+    }
+
+    /// A parameter of this function, where no call of it is followed; or what the definition gives that this node names, of
+    /// which nobody knows it either.
+    fn parameter(function: usize) -> Shape {
+        Shape {
+            of_parameters: BTreeSet::from([function]),
             ..Shape::default()
         }
     }
@@ -118,6 +133,7 @@ impl Shape {
         let mut insides: Vec<&Shape> = Vec::new();
         for shape in shapes {
             one.is.0 |= shape.is.0;
+            one.of_parameters.extend(&shape.of_parameters);
             one.functions.extend(&shape.functions);
             one.passed.extend(&shape.passed);
             insides.extend(shape.inside.as_deref());
@@ -135,6 +151,7 @@ impl Shape {
         let passed = self.passed.iter();
         Shape {
             is: self.is,
+            of_parameters: self.of_parameters.clone(),
             inside: self
                 .inside
                 .as_ref()
@@ -173,7 +190,11 @@ impl Shape {
     fn element(&self) -> Shape {
         match &self.inside {
             Some(inside) => (**inside).clone(),
-            None => Shape::of(Is(self.is.0 & (Is::NONE.0 | Is::UNHEARD.0))),
+            None => Shape {
+                is: Is(self.is.0 & (Is::NONE.0 | Is::UNHEARD.0)),
+                of_parameters: self.of_parameters.clone(),
+                ..Shape::default()
+            },
         }
     }
 
@@ -207,6 +228,8 @@ pub(super) struct Following<'c, 'a> {
     units: HashSet<usize>,
     /// The bindings, by their expressions or the leaves that stand for them.
     bound: HashMap<usize, usize>,
+    /// The operators that names stand for which are like holes ([`Scoped::first_operators`]).
+    loose: HashMap<usize, usize>,
     /// The ways: each the one before, and its last call.
     ways: Vec<(Way, usize)>,
     numbers: HashMap<(Way, usize), Way>,
@@ -221,19 +244,22 @@ pub(super) struct Following<'c, 'a> {
     depths: HashMap<(usize, usize), usize>,
     /// The calls that the walk is in.
     open: Vec<Called>,
+    /// The defaults that the walk is in.
+    open_defaults: Vec<usize>,
     calls: usize,
     /// Something was given to a function that nobody follows.
     is_gone: bool,
+    /// The functions with a call from outside of them that is followed, those with one that does not fit, and those that are
+    /// handed on to where nobody follows them: each of these can be called there with anything.
+    called: BTreeSet<usize>,
+    unfit: BTreeSet<usize>,
+    away: BTreeSet<usize>,
     followed: usize,
     nested: usize,
     /// It takes too much to follow them all.
     is_large: bool,
-    /// Something in which the model follows no `Seq`, although a rule says that one arrives, or one that arrives
-    /// by no rule.
-    has_a_fault: bool,
-    /// It follows also the name of a definition that is like a hole, as the model does
-    /// ([`Scoped::followed_by_the_model`]).
-    as_the_model: bool,
+    /// The model finds no end ([`Following::left_out`]).
+    is_misread: bool,
 }
 
 impl<'c, 'a> Following<'c, 'a> {
@@ -243,6 +269,7 @@ impl<'c, 'a> Following<'c, 'a> {
             tree,
             scoped,
             units,
+            loose: scoped.first_operators(tree),
             bound: bound.map(|(k, of)| (of.expression, k)).collect(),
             ways: vec![(0, 0)],
             numbers: HashMap::new(),
@@ -253,13 +280,16 @@ impl<'c, 'a> Following<'c, 'a> {
             numbered: HashMap::new(),
             depths: HashMap::new(),
             open: Vec::new(),
+            open_defaults: Vec::new(),
             calls: 0,
             is_gone: false,
+            called: BTreeSet::new(),
+            unfit: BTreeSet::new(),
+            away: BTreeSet::new(),
             followed: 0,
             nested: 0,
             is_large: false,
-            has_a_fault: false,
-            as_the_model: false,
+            is_misread: false,
         }
     }
 
@@ -270,10 +300,14 @@ impl<'c, 'a> Following<'c, 'a> {
             self.at.clear();
             self.open.clear();
             self.is_gone = false;
+            for of in [&mut self.called, &mut self.unfit, &mut self.away] {
+                of.clear();
+            }
             for &top in self.tree.tops() {
                 self.follow(top, &Names::default(), 0);
             }
-            if self.is_large || before == (self.gives.clone(), self.endless.clone()) {
+            let ends = self.is_large || self.is_misread;
+            if ends || before == (self.gives.clone(), self.endless.clone()) {
                 return;
             }
         }
@@ -283,7 +317,7 @@ impl<'c, 'a> Following<'c, 'a> {
     fn follow(&mut self, node: usize, names: &Names, way: Way) -> Shape {
         self.followed += 1;
         self.is_large |= self.followed > MOST_FOLLOWED || self.nested > DEEPEST_FOLLOWED;
-        if self.is_large {
+        if self.is_large || self.is_misread {
             return Shape::default();
         }
         self.nested += 1;
@@ -306,9 +340,9 @@ impl<'c, 'a> Following<'c, 'a> {
 
     fn shape(&mut self, node: usize, names: &Names, way: Way) -> Shape {
         let (tree, scoped) = (self.tree, self.scoped);
-        let children = match &tree.nodes()[node].item {
+        let (bracket, children) = match &tree.nodes()[node].item {
             Item::Leaf(_) => return self.name(node, names),
-            Item::Seq { children, .. } => children,
+            Item::Seq { bracket, children } => (*bracket, children),
         };
         let Some(items) = tree
             .call_of(node)
@@ -316,9 +350,9 @@ impl<'c, 'a> Following<'c, 'a> {
         else {
             let items = self.each(children, names, way);
             // A call without a name is like a hole.
-            return match tree.call_of(node) {
-                Some(_) => Shape::of(Is::UNHEARD),
-                None => Shape::list(Shape::one_of(&items)),
+            return match bracket {
+                Bracket::Round => Shape::of(Is::UNHEARD),
+                _ => Shape::list(Shape::one_of(&items)),
             };
         };
         match &scoped.roles[node] {
@@ -336,12 +370,10 @@ impl<'c, 'a> Following<'c, 'a> {
             }
             Role::Defop(defop) => {
                 let of = &scoped.defops[*defop];
-                for default in of.defaults.iter().flatten() {
-                    self.follow(*default, names, way);
+                for &default in of.defaults.iter().flatten() {
+                    self.left_out(default, way);
                 }
-                let given = self.each(&of.body, names, way);
-                // A function that is one of its expressions runs where it is called. The model calls it here, too.
-                self.has_a_fault |= given.iter().any(|of| !of.functions.is_empty());
+                self.each(&of.body, names, way);
                 Shape::of(Is::NONE)
             }
             Role::ForEach { .. } => self.elements(node, names, way),
@@ -389,9 +421,6 @@ impl<'c, 'a> Following<'c, 'a> {
             | Role::Hole {
                 of: Hole::Method, ..
             } => self.a_call(node, items, names, way),
-            Role::Hole { .. } if self.of_a_hole(node).is_some() => {
-                self.a_call(node, items, names, way)
-            }
             // Of one that is not written as it must be the checker looks at some parts, and what it gives nobody heard of
             // (FIND-12).
             Role::Apart(parts) => {
@@ -403,10 +432,13 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.each(&items[1..], names, way);
                 Shape::of(Is::UNHEARD)
             }
+            Role::Hole { .. } if self.loose.contains_key(&node) => {
+                self.a_call(node, items, names, way)
+            }
             // The name of a definition that is like a hole means no function.
             Role::Hole { .. } if scoped.is_of_a_definition(node) => {
                 self.each(&items[1..], names, way);
-                Shape::default()
+                Shape::parameter(node)
             }
             role => {
                 let given = self.each(&items[1..], names, way);
@@ -441,24 +473,13 @@ impl<'c, 'a> Following<'c, 'a> {
         let called = match scoped.roles[node] {
             Role::Apply(used) => self.used(used, names),
             Role::Call { defop, .. } => self.operator(defop),
-            Role::Hole { .. } => {
-                let of = self.of_a_hole(node);
-                of.unwrap_or_else(|| Shape::function(None))
-            }
-            _ => Shape::default(),
+            Role::Hole { .. } => match self.loose.get(&node) {
+                Some(&defop) => self.operator(defop),
+                None => Shape::function(None),
+            },
+            _ => Shape::parameter(node),
         };
         self.call(&called, &given, (node, way), true)
-    }
-
-    /// The function that the name of a definition means which is like a hole, where it follows one: a `defop`, or a method,
-    /// which nobody follows.
-    fn of_a_hole(&self, node: usize) -> Option<Shape> {
-        match *self.scoped.followed_by_the_model(node) {
-            _ if !self.as_the_model => None,
-            [] => None,
-            [defop] if !self.scoped.defops[defop].free => Some(self.operator(defop)),
-            _ => Some(Shape::function(None)),
-        }
     }
 
     /// What a form or an operator of the language gives.
@@ -502,9 +523,12 @@ impl<'c, 'a> Following<'c, 'a> {
         if matches!(of, Operation::Range | Operation::Bounded) {
             return Shape {
                 is: Is::SEQ,
-                inside: first.inside,
-                functions: BTreeSet::new(),
+                inside: match of {
+                    Operation::Bounded => Some(Rc::new(first.element())),
+                    _ => first.inside,
+                },
                 passed: BTreeSet::from([None]),
+                ..Shape::default()
             };
         }
         let delegates = of.delegates();
@@ -569,6 +593,7 @@ impl<'c, 'a> Following<'c, 'a> {
             true => Shape::of(Is::NONE),
             false => Shape {
                 is: over[0].is,
+                of_parameters: over[0].of_parameters.clone(),
                 inside: Some(Rc::new(inside)),
                 functions: BTreeSet::new(),
                 passed: over[0].passed.clone(),
@@ -592,12 +617,10 @@ impl<'c, 'a> Following<'c, 'a> {
             Role::Hole {
                 of: Hole::Method, ..
             } => Shape::function(None),
-            Role::BareBuilder => Shape::default(),
+            Role::BareBuilder => Shape::parameter(node),
+            _ if self.loose.contains_key(&node) => self.operator(self.loose[&node]),
             _ if self.scoped.is_a_written_hole(self.tree, node) => Shape::of(Is::UNHEARD),
-            _ => {
-                let of = self.of_a_hole(node);
-                of.unwrap_or_else(|| Shape::of(Is::NONE))
-            }
+            _ => Shape::of(Is::NONE),
         }
     }
 
@@ -606,14 +629,15 @@ impl<'c, 'a> Following<'c, 'a> {
         if let Some(of) = names.get(&binding) {
             return of.clone();
         }
-        let is_a_part = match self.scoped.roles[self.scoped.bindings[binding].form()] {
+        let form = self.scoped.bindings[binding].form();
+        let is_a_part = match self.scoped.roles[form] {
             Role::Branch { pattern, .. } => self.tree.leaf(pattern).is_none(),
             Role::Group { .. } | Role::Line(_) => true,
             _ => false,
         };
         match is_a_part {
             true => Shape::of(Is::NONE),
-            false => Shape::default(), // A parameter where no call is followed.
+            false => Shape::parameter(form),
         }
     }
 
@@ -626,7 +650,7 @@ impl<'c, 'a> Following<'c, 'a> {
         } else if of.is_typed {
             Shape::function(Some((of.node, 0)))
         } else {
-            Shape::default()
+            Shape::parameter(of.node)
         }
     }
 
@@ -712,11 +736,17 @@ impl<'c, 'a> Following<'c, 'a> {
         (node, way): (usize, Way),
         is_written: bool,
     ) -> Shape {
-        let mut results = Vec::new();
+        // What a parameter gives.
+        let mut results = vec![Shape {
+            of_parameters: called.of_parameters.clone(),
+            ..Shape::default()
+        }];
+        let shapes = || given.iter().map(|(_, of)| of);
         for &function in &called.functions {
             self.calls += 1;
             let Some((of, around)) = function.filter(|_| self.calls <= MOST_CALLS) else {
-                self.is_gone |= given.iter().any(|(_, of)| of.may_carry());
+                self.is_gone |= shapes().any(Shape::may_carry);
+                self.hand_away(shapes());
                 results.push(Shape::of(Is::LOST));
                 continue;
             };
@@ -730,7 +760,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 let of = &self.scoped.defops[defop];
                 for (&param, default) in of.params.iter().zip(&of.defaults) {
                     if let Some(default) = *default {
-                        let default = self.follow(default, &Names::default(), way);
+                        let default = self.left_out(default, way);
                         taken.insert(param, default);
                     }
                 }
@@ -743,7 +773,12 @@ impl<'c, 'a> Following<'c, 'a> {
                 }
             }
             if is_written && (taken.len() < places.len() || !has_places) {
+                self.unfit.insert(of);
                 continue;
+            }
+            // Else it calls itself.
+            if !(of..self.scoped.ends[of]).contains(&node) {
+                self.called.insert(of);
             }
             let mut names = self.around[around].clone();
             for (param, shape) in taken {
@@ -756,6 +791,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 results.push(self.gives.get(same).cloned().unwrap_or_default());
             } else if is_again && self.endless.contains(&of) || self.open.len() >= MOST_OPEN {
                 self.endless.insert(of); // Each call of itself hands on another function.
+                self.hand_away(shapes());
                 results.push(Shape::of(Is::LOST));
             } else {
                 let call = (key, here);
@@ -775,17 +811,71 @@ impl<'c, 'a> Following<'c, 'a> {
         Shape::one_of(&results)
     }
 
+    /// What a default gives where a call leaves it out (DEFOP-33). The model follows it also where the call gives something else,
+    /// and finds no end where it leads to a call of its own operator.
+    fn left_out(&mut self, default: usize, way: Way) -> Shape {
+        if self.open_defaults.contains(&default) {
+            self.is_misread = true;
+            return Shape::default();
+        }
+        self.open_defaults.push(default);
+        let shape = self.follow(default, &Names::default(), way);
+        self.open_defaults.pop();
+        shape
+    }
+
+    /// These go to where nobody follows them, and with each function in them those among the names around it.
+    fn hand_away<'s>(&mut self, given: impl Iterator<Item = &'s Shape>) {
+        let functions = |of: &Shape| of.functions.iter().flatten().copied().collect::<Vec<_>>();
+        let mut todo: Vec<(usize, usize)> = given.flat_map(functions).collect();
+        while let Some((of, around)) = todo.pop() {
+            if self.away.insert(of) {
+                todo.extend(self.around[around].values().flat_map(functions));
+            }
+        }
+    }
+
     /// Whether something can arrive at this expression that nobody follows.
     fn is_lost(&self, node: usize, of: &Shape) -> bool {
         let is_in = |of: &usize| *of <= node && node < self.scoped.ends[*of];
         of.is.holds(Is::LOST)
-            || self.is_gone && of.is == Is::UNSEEN
+            || of.is == Is::UNSEEN && (self.is_gone || !of.of_parameters.is_disjoint(&self.away))
             || self.endless.iter().any(is_in)
+    }
+
+    /// What arrives at this expression, on each way to it. That a function is read without a call is no way once a call of it is
+    /// followed, unless others can call it too where nobody follows. Where nothing else arrives, the functions call only each
+    /// other, and it stands for the list they take; but not beside a call that does not fit (FIND-16).
+    fn arriving(&self, node: usize) -> BTreeMap<Way, Shape> {
+        let Some(ways) = self.at.get(&node) else {
+            return BTreeMap::from([(0, Shape::default())]);
+        };
+        let is_told = |of: &usize| {
+            (self.called.contains(of) || self.unfit.contains(of)) && !self.away.contains(of)
+        };
+        let mut from_a_call = ways.clone();
+        from_a_call.retain(|_, of| {
+            let is_a_parameter = !of.of_parameters.is_empty();
+            of.of_parameters.retain(|function| !is_told(function));
+            !is_a_parameter || of.is != Is::UNSEEN || !of.of_parameters.is_empty()
+        });
+        if from_a_call.is_empty() {
+            from_a_call.clone_from(ways);
+            from_a_call.retain(|_, of| of.of_parameters.is_disjoint(&self.unfit));
+        }
+        from_a_call
+    }
+
+    /// Whether something can arrive at this expression from a call that nobody follows.
+    pub(super) fn may_get_what_nobody_follows(&self, node: usize) -> bool {
+        self.arriving(node)
+            .values()
+            .any(|of| self.is_lost(node, of))
     }
 
     /// The ways on which a `Seq` arrives at this expression; none at all where the checker cannot say whether
     /// one does.
-    fn arriving(&self, node: usize) -> Option<Vec<(Way, &Shape)>> {
+    fn bringing_a_seq(&self, node: usize) -> Option<Vec<(Way, &Shape)>> {
         let ways = self.at.get(&node).into_iter().flatten();
         let ways: Vec<(Way, &Shape)> = ways.map(|(&way, of)| (way, of)).collect();
         let is_a_seq = |(_, of): &(Way, &Shape)| of.is.holds(Is::SEQ);
@@ -798,7 +888,7 @@ impl<'c, 'a> Following<'c, 'a> {
     /// None at all where the checker cannot say whether one arrives.
     pub(super) fn passed(&self, node: usize) -> Option<BTreeSet<Option<usize>>> {
         let passed = self
-            .arriving(node)?
+            .bringing_a_seq(node)?
             .into_iter()
             .flat_map(|(_, of)| &of.passed);
         Some(passed.map(|way| way.map(|way| self.ways[way].1)).collect())
@@ -811,7 +901,7 @@ impl<'c, 'a> Following<'c, 'a> {
         node: usize,
         is_there: impl Fn(usize) -> bool,
     ) -> Option<BTreeSet<usize>> {
-        let arriving = self.arriving(node)?.into_iter();
+        let arriving = self.bringing_a_seq(node)?.into_iter();
         let first = |(way, _)| self.calls(way).into_iter().find(|&call| is_there(call));
         Some(arriving.filter_map(first).collect())
     }
@@ -826,88 +916,87 @@ impl<'c, 'a> Following<'c, 'a> {
         calls
     }
 
-    /// Where a list that need not be a `Seq` arrives at this expression in a GPU body (COLL-69): at itself where it
-    /// stands in the body, else at the first call in a GPU body on each way to it; and whether that hangs on what nobody
+    /// The lines in which a list that need not be a `Seq` arrives at this expression in a GPU body (COLL-69): its own where it
+    /// stands in the body, else that of the first call in a GPU body on each way to it; and whether that hangs on what nobody
     /// follows at one of these calls, while the others stand (FIND-02). None where it hangs on that in the body itself.
-    /// `may_be_called`, a hole may call a function around this node, which nothing calls yet: what arrives there may be
-    /// a `Seq` (FIND-17).
+    /// `may_be_called`, a hole may call a function around this node: what arrives there may be a `Seq` (FIND-17).
     pub(super) fn unbounded(
         &self,
         node: usize,
         is_there: impl Fn(usize) -> bool,
         may_be_called: &dyn Fn(usize) -> bool,
-    ) -> Option<(BTreeSet<usize>, bool)> {
-        let mut ways: BTreeMap<Vec<usize>, Shape> = BTreeMap::new();
-        for (&way, of) in self.at.get(&node).into_iter().flatten() {
-            ways.insert(self.calls(way), of.clone());
-        }
-        ways.entry(Vec::new()).or_default();
-        let mut longer: HashMap<&[usize], Vec<&[usize]>> = HashMap::new();
-        for way in ways.keys().filter(|way| !way.is_empty()) {
-            longer.entry(&way[1..]).or_default().push(way);
-        }
-        let of = Ways {
-            node,
-            ways: &ways,
-            longer,
-            may_be_called,
+    ) -> Option<(BTreeSet<u32>, bool)> {
+        let line = |node: usize| self.tree.nodes()[node].line;
+        let arriving = self.arriving(node).into_iter();
+        let arriving = arriving.map(|(way, of)| (self.calls(way), of));
+        let arriving: Vec<(Vec<usize>, Shape)> = arriving.collect();
+        let outermost = |way: &[usize]| way.first().copied().unwrap_or(node);
+        let is_a_seq = |(way, of): &(Vec<usize>, Shape)| {
+            self.is_a_seq(node, of, || may_be_called(outermost(way)))
         };
         if is_there(node) {
-            let is_a_seq = self.is_a_seq(&of, &[])?;
-            return Some(((!is_a_seq).then_some(node).into_iter().collect(), false));
+            let is_loose = is_one_loose(arriving.iter().map(is_a_seq))?;
+            return Some((is_loose.then(|| line(node)).into_iter().collect(), false));
         }
         let tops = self.tree.tops().iter().copied();
         let instances = tops.filter(|&top| self.tree.head(top) == Some("instance"));
         let instances: Vec<_> = instances.map(|top| top..self.scoped.ends[top]).collect();
-        let (mut found, mut is_open) = (BTreeSet::new(), false);
-        for way in ways.keys() {
+        let (mut by_line, mut is_open) = (BTreeMap::new(), false);
+        for one in &arriving {
             // Nobody follows what arrives in a method.
-            let outermost = way.first().unwrap_or(&node);
-            if instances.iter().any(|of| of.contains(outermost)) {
+            if instances.iter().any(|of| of.contains(&outermost(&one.0))) {
                 is_open = true;
-            } else if let Some(&entry) = way.iter().find(|&&call| is_there(call)) {
-                match self.is_a_seq(&of, way) {
-                    Some(true) => {}
-                    Some(false) => _ = found.insert(entry),
-                    None => is_open = true,
-                }
+            } else if let Some(&entry) = one.0.iter().find(|&&call| is_there(call)) {
+                let there: &mut Vec<Option<bool>> = by_line.entry(line(entry)).or_default();
+                there.push(is_a_seq(one));
+            }
+        }
+        let mut found = BTreeSet::new();
+        for (line, there) in by_line {
+            match is_one_loose(there.into_iter()) {
+                Some(true) => _ = found.insert(line),
+                Some(false) => {}
+                None => is_open = true,
             }
         }
         Some((found, is_open))
     }
 
-    /// Whether what arrives on this way is a `Seq` each time: what the way does not tell, each longer one tells. A list that
-    /// is none for sure counts, whatever nobody follows on the others (FIND-02).
-    fn is_a_seq(&self, of: &Ways<'_>, way: &[usize]) -> Option<bool> {
-        let here = &of.ways[way];
-        let longer = of.longer.get(way).map_or(&[][..], |of| of);
-        if longer.is_empty() && !here.is.holds(Is::NONE) && self.is_lost(of.node, here) {
-            return None;
+    /// Whether what arrives on one way is a `Seq`, in each branch; none where nobody knows it. Where one branch brings a list
+    /// that is none for sure, the others do not count, nor does a parameter that no call gives anything.
+    fn is_a_seq(&self, node: usize, of: &Shape, may_be_called: impl Fn() -> bool) -> Option<bool> {
+        if !of.is.holds(Is::NONE) {
+            let is_a_parameter = !of.of_parameters.is_empty();
+            let may_come = (is_a_parameter || of.is == Is::UNSEEN) && may_be_called();
+            let of_parameters = || Shape {
+                of_parameters: of.of_parameters.clone(),
+                ..Shape::default()
+            };
+            let is_lost = match may_come || !is_a_parameter {
+                true => self.is_lost(node, of),
+                false => self.is_lost(node, &of_parameters()),
+            };
+            if is_lost || may_come {
+                return (!is_lost).then_some(true);
+            }
         }
-        let first = || way.first().map_or(of.node, |&call| call);
-        let is_uncalled = longer.is_empty() && here.is == Is::UNSEEN;
-        if here.is == Is::SEQ && longer.is_empty()
-            || here.is.holds(Is::UNHEARD)
-            || is_uncalled && (of.may_be_called)(first())
-        {
-            return Some(true);
-        }
-        let each: Vec<Option<bool>> = longer.iter().map(|way| self.is_a_seq(of, way)).collect();
-        match (each.contains(&Some(false)), each.contains(&None)) {
-            (false, true) => None,
-            (is_loose, _) => Some(!each.is_empty() && !is_loose),
-        }
+        let is_only_a_seq = of.is == Is::SEQ && of.of_parameters.is_empty();
+        Some(is_only_a_seq || of.is.holds(Is::UNHEARD))
     }
 }
 
-/// The ways to an expression, by their calls.
-struct Ways<'w> {
-    node: usize,
-    ways: &'w BTreeMap<Vec<usize>, Shape>,
-    /// For each those with one more call before them.
-    longer: HashMap<&'w [usize], Vec<&'w [usize]>>,
-    /// Whether a hole may call a function around this node.
-    may_be_called: &'w dyn Fn(usize) -> bool,
+/// Whether one of these is no `Seq`. That counts, whatever nobody knows of the others (FIND-02); else none where one of them
+/// is not known.
+fn is_one_loose(are_seqs: impl Iterator<Item = Option<bool>>) -> Option<bool> {
+    let mut is_known = true;
+    for is_a_seq in are_seqs {
+        match is_a_seq {
+            Some(false) => return Some(true),
+            Some(true) => {}
+            None => is_known = false,
+        }
+    }
+    is_known.then_some(false)
 }
 
 /// Whether something in the program makes a `Seq` (COLL-10, COLL-12). A `range` of which nobody can tell the
@@ -936,11 +1025,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             following.through();
             following
         });
-        if of.is_large || of.has_a_fault {
-            self.unstated.get_or_insert(match of.has_a_fault {
-                true => FAULT,
-                false => FOLLOWED,
-            });
+        if of.is_large {
+            self.unstated.get_or_insert(FOLLOWED);
+            return None;
+        }
+        if of.is_misread {
+            self.unstated.get_or_insert(FAULT);
             return None;
         }
         Some(of)
@@ -1004,15 +1094,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             (found, is_open)
         };
         let (by_the_rules, is_open) = found(following);
-        if scoped.is_one_followed_by_the_model() {
-            let mut following = Following::new(tree, scoped, self.each_of_units());
-            following.as_the_model = true;
-            following.through();
-            let (by_the_model, _) = found(&following);
-            if following.is_large || following.has_a_fault || by_the_model != by_the_rules {
-                self.unstated.get_or_insert(FAULT);
-            }
-        }
         if is_open {
             self.leave_open(FLOW);
         }

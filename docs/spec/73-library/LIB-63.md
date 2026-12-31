@@ -73,6 +73,43 @@ Ein `fn` hat eine Gestalt ([[FN-10]]). Verlangen zwei Gebräuche verschieden vie
      (g 1 2)))
 ```
 
+Das gilt auch, wo ein Ausdruck seinen Typ allein sagt: im `:default` und im `:range` eines Controls ([[SRC-25]]), im Startwert eines `prev` ([[PREV-08]]) und im `Key` eines `Track` ([[LINE-07]]). Der Name ist der des `let` darin, und was der falsche Gebrauch offen lässt, ist kein zweiter Fehler:
+
+```fuga finding=E-TYP-10@4
+(Control c :default
+  (let [f +]
+    (+ (f 1.0 2.0)
+       (f 1.0 2.0 3.0))))
+(control c)
+```
+
+```fuga finding=E-TYP-10@3
+(let [n (+ 1 (prev n (let [f +]
+                       (+ (f 1 2)
+                          (f 1 2 3)))))]
+  n)
+```
+
+```fuga finding=E-TYP-10@5
+(Timeline s
+  (Marker m 0:01)
+  (Track t
+    (Key 0:00 (let [f +] (+ (f 1.0 2.0)
+                            (f 1.0 2.0 3.0))))
+    (Key 0:01 2.0)))
+(track s.t (seconds 0.0))
+```
+
+Ein Gebrauch, der keine Funktion verlangt, bekommt auch dort `E-TYP-09`:
+
+```fuga finding=E-TYP-09@3
+(Control c :default
+  (let [f +]
+    (+ f
+       (f 1.0 2.0 3.0))))
+(control c)
+```
+
 Verlangt nichts eine Zahl, bleibt sie ohne Folge:
 
 ```fuga clean value=1
@@ -94,7 +131,7 @@ def numbers_wanted(trees, names):
     out = {}
     for path in (node.path for node in names):
         uses = {u.path for u in uses_through(path, facts)}
-        types = [facts.notes['expected'].get(path, ANY)] + [want for wants in t.wanted.values() for want, node in wants if node.path in uses]
+        types = [facts.notes['expected'].get(path, ANY)] + [want for wants in (t.met, *t.wanted.values()) for want, node in wants if node.path in uses]
         out[path] = {len(typ.args) - 1 for typ in map(resolved, types) if isinstance(typ, Con) and typ.name == 'Fn'}
     return out
 ```

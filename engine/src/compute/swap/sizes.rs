@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::fleeting::{Firm, Of};
 use super::{Key, NEW, OLD, Pair, Side, Swap, active};
@@ -122,12 +123,12 @@ impl<'v> Swap<'v, '_> {
                     let waits = self.whole.unread.get(&at[OLD]).into_iter().flatten();
                     let waits = waits.filter(|of| of.lane == lane && of.raster.is(&raster));
                     let is_read = sizes[OLD].contains_key(fields);
-                    let mut earlier: Vec<(Rc<str>, Begun)> = Vec::new();
+                    let mut earlier: Vec<(Arc<str>, Begun)> = Vec::new();
                     for of in waits.filter(|of| *of.fields == *fields || !is_read) {
                         let texts = of.sizes.texts.iter();
                         let texts = texts.map(|text| self.codes.of_a_lasting(text));
                         let begun = texts.map(|code| (code, of.sizes.one)).collect();
-                        earlier.push((Rc::clone(&of.fields), begun));
+                        earlier.push((Arc::clone(&of.fields), begun));
                     }
                     let earlier: Vec<(&str, &Begun)> =
                         earlier.iter().map(|(path, of)| (&**path, of)).collect();
@@ -171,7 +172,9 @@ impl<'v> Swap<'v, '_> {
         if losses.iter().any(|&of| of != Loses::Nothing) {
             match self.is_a_loss(pair.lying(), of[OLD], Some(column))? {
                 Firm::No => {}
-                Firm::Disputed => self.resized.lost = self.resized.lost.max(Firm::Disputed),
+                firm @ (Firm::Open | Firm::Disputed) => {
+                    self.resized.lost = self.resized.lost.max(firm);
+                }
                 Firm::Yes => {
                     self.resized.untold |= losses.contains(&Loses::Untold);
                     if losses.contains(&Loses::Some) {
@@ -222,7 +225,7 @@ impl<'v> Swap<'v, '_> {
             false => self.codes.lasting(codes.into_iter()),
         };
         self.to.resized = changed.iter().map(|&(at, _)| at).collect();
-        let mut told: HashMap<*const Begun, Rc<Sizes>> = HashMap::new();
+        let mut told: HashMap<*const Begun, Arc<Sizes>> = HashMap::new();
         for (at, of) in changed {
             let sizes = told.entry(Rc::as_ptr(&of.sizes)).or_insert_with(|| {
                 let one = match of.sizes.values().collect::<Vec<_>>()[..] {
@@ -230,7 +233,7 @@ impl<'v> Swap<'v, '_> {
                     _ => None,
                 };
                 let texts = of.sizes.keys().map(|code| texts[code].clone());
-                Rc::new(Sizes {
+                Arc::new(Sizes {
                     texts: texts.collect(),
                     one,
                 })
@@ -239,7 +242,7 @@ impl<'v> Swap<'v, '_> {
                 fields: of.fields.into(),
                 lane: of.lane,
                 raster: of.raster.identity(),
-                sizes: Rc::clone(sizes),
+                sizes: Arc::clone(sizes),
                 anew: Anew::default(),
             };
             self.to.unread.entry(at).or_default().push(unread);

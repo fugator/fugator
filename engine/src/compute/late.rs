@@ -5,8 +5,8 @@
 //! these together: once an expression of the tick needs one of them, and else when the tick ends, where it waits anyway. What
 //! only a `readback` holds nobody needs before (GPU-53), so that it holds up nothing.
 
-use std::cell::{Cell, OnceCell, RefCell};
-use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use super::Walk;
 use crate::column::{Column, Data, LOST};
@@ -20,18 +20,18 @@ pub(super) struct Late {
     gives: Box<Gives>,
     /// How many others in one another it is computed of.
     deep: usize,
-    value: OnceCell<Rc<Column>>,
-    all: Rc<Waiting>,
+    value: OnceLock<Arc<Column>>,
+    all: Arc<Waiting>,
 }
 
-type Gives = dyn Fn(&Data) -> Data;
+type Gives = dyn Fn(&Data) -> Data + Send + Sync;
 
 /// How many values may be computed of one another before one of them is needed: each holds the one before.
 const DEEPEST: usize = 256;
 
 impl Late {
     /// The value, for which the CPU waits where it has not come yet.
-    pub(super) fn column(&self) -> &Rc<Column> {
+    pub(super) fn column(&self) -> &Arc<Column> {
         if self.value.get().is_none() {
             // Whoever looks at the end of the tick hears that the device is gone.
             let _ = self.all.come(None);
@@ -66,39 +66,43 @@ impl Late {
 #[derive(Default)]
 pub(super) struct Waiting {
     /// In the order in which they arose, so that what is computed of others stands behind them.
-    late: RefCell<Vec<Weak<Late>>>,
-    is_lost: Cell<bool>,
+    late: Mutex<Vec<Weak<Late>>>,
+    is_lost: AtomicBool,
 }
 
 impl Waiting {
     /// One more: what this gives for these numbers on a device.
     pub(super) fn late(
-        self: &Rc<Waiting>,
+        self: &Arc<Waiting>,
         there: Data,
-        gives: impl Fn(&Data) -> Data + 'static,
-    ) -> Rc<Late> {
+        gives: impl Fn(&Data) -> Data + Send + Sync + 'static,
+    ) -> Arc<Late> {
         self.add(there, 0, Box::new(gives))
     }
 
     /// The same for what is computed of others, so many in one another.
-    fn of_others(self: &Rc<Waiting>, deep: usize, gives: impl Fn() -> Data + 'static) -> Rc<Late> {
+    fn of_others(
+        self: &Arc<Waiting>,
+        deep: usize,
+        gives: impl Fn() -> Data + Send + Sync + 'static,
+    ) -> Arc<Late> {
         self.add(Data::Unit(Vec::new()), deep, Box::new(move |_| gives()))
     }
 
-    fn add(self: &Rc<Waiting>, there: Data, deep: usize, gives: Box<Gives>) -> Rc<Late> {
-        let late = Rc::new(Late {
+    fn add(self: &Arc<Waiting>, there: Data, deep: usize, gives: Box<Gives>) -> Arc<Late> {
+        let late = Arc::new(Late {
             there,
             gives,
             deep,
-            value: OnceCell::new(),
-            all: Rc::clone(self),
+            value: OnceLock::new(),
+            all: Arc::clone(self),
         });
-        self.late.borrow_mut().push(Rc::downgrade(&late));
+        self.late.lock().unwrap().push(Arc::downgrade(&late));
         late
     }
 
     /// The same value as one on the GPU holds it: colours in fewer digits (RASTER-50).
-    pub(super) fn in_format(self: &Rc<Waiting>, of: Rc<Late>) -> Rc<Late> {
+    pub(super) fn in_format(self: &Arc<Waiting>, of: Arc<Late>) -> Arc<Late> {
         self.of_others(of.deep + 1, move || {
             in_format(of.column().data.clone(), &[true])
         })
@@ -106,18 +110,18 @@ impl Waiting {
 
     /// Whether none waits.
     pub(super) fn is_empty(&self) -> bool {
-        self.late.borrow().is_empty()
+        self.late.lock().unwrap().is_empty()
     }
 
     /// The CPU asks for all of them in one go, and beside them for the texels in this value of one lane. Where the device is
     /// gone, zeros stand for them, and it says so from then on: the tick has no value.
     pub(super) fn come(&self, beside: Option<&Data>) -> Result<(), &'static str> {
-        let late = self.late.take();
-        let late: Vec<Rc<Late>> = late.iter().filter_map(Weak::upgrade).collect();
+        let late = std::mem::take(&mut *self.late.lock().unwrap());
+        let late: Vec<Arc<Late>> = late.iter().filter_map(Weak::upgrade).collect();
         let waiting = late.iter().filter(|late| late.waits());
         let done = Data::bring_all(waiting.map(|late| &late.there), beside);
         if done.is_err() {
-            self.is_lost.set(true);
+            self.is_lost.store(true, Relaxed);
         }
         late.iter().for_each(|late| late.comes());
         match self.is_lost() {
@@ -128,15 +132,15 @@ impl Waiting {
 
     /// Whether the device was gone when the CPU asked.
     pub(super) fn is_lost(&self) -> bool {
-        self.is_lost.get()
+        self.is_lost.load(Relaxed)
     }
 }
 
 /// An argument of what is computed of late values.
 #[derive(Clone)]
 pub(super) enum Arg {
-    Now(Rc<Column>),
-    Late(Rc<Late>),
+    Now(Arc<Column>),
+    Late(Arc<Late>),
 }
 
 impl From<Column> for Arg {
@@ -145,15 +149,15 @@ impl From<Column> for Arg {
     }
 }
 
-impl From<Rc<Column>> for Arg {
-    fn from(of: Rc<Column>) -> Arg {
+impl From<Arc<Column>> for Arg {
+    fn from(of: Arc<Column>) -> Arg {
         Arg::Now(of)
     }
 }
 
 impl Walk<'_, '_, '_> {
     /// The value of the expression that computes now comes late: this column stands for it.
-    pub(super) fn comes_late(&mut self, late: Rc<Late>) -> Column {
+    pub(super) fn comes_late(&mut self, late: Arc<Late>) -> Column {
         self.is_late = Some(late);
         Column::new(Data::Unit(vec![()]), [true])
     }
@@ -163,7 +167,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn of_late_ones(
         &mut self,
         nodes: impl Iterator<Item = (usize, usize)>,
-        gives: impl Fn(&[&Column]) -> Data + 'static,
+        gives: impl Fn(&[&Column]) -> Data + Send + Sync + 'static,
     ) -> Option<Column> {
         if self.late.is_empty() {
             return None;
@@ -171,11 +175,11 @@ impl Walk<'_, '_, '_> {
         let arg = |(instance, node): (usize, usize)| {
             let frame = &self.frames[&instance];
             if let Some(late) = frame.late(node) {
-                return Some(Arg::Late(Rc::clone(late)));
+                return Some(Arg::Late(Arc::clone(late)));
             }
             let column = frame.shared(node)?;
             let is_one = column.active[..] == [true] && column.data.is_of_numbers();
-            is_one.then(|| Arg::Now(Rc::clone(column)))
+            is_one.then(|| Arg::Now(Arc::clone(column)))
         };
         let args: Vec<Arg> = nodes.map(arg).collect::<Option<_>>()?;
         let deep = args.iter().filter_map(|arg| match arg {

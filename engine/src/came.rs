@@ -3,9 +3,7 @@
 //! ([`crate::blocks`]), and the CPU makes `Float` of a channel only where it reads one.
 
 use std::any::Any;
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::Texels;
 use crate::kernel::{Beyond, Kind, There};
@@ -19,19 +17,19 @@ pub struct Channel {
     placed: Arc<Placed>,
     number: usize,
     /// What a device has made of the picture.
-    there: Rc<Kept>,
+    there: Arc<Kept>,
 }
 
-type Kept = RefCell<Option<Rc<dyn Any>>>;
+type Kept = Mutex<Option<Arc<dyn Any + Send + Sync>>>;
 
 impl Channel {
     /// The reds, the greens, the blues and the opacities of a picture.
     pub(crate) fn all_of(placed: &Arc<Placed>) -> [Channel; 4] {
-        let there = Rc::new(Kept::default());
+        let there = Arc::new(Kept::default());
         [0, 1, 2, 3].map(|number| Channel {
             placed: Arc::clone(placed),
             number,
-            there: Rc::clone(&there),
+            there: Arc::clone(&there),
         })
     }
 
@@ -57,18 +55,18 @@ impl Channel {
 
     /// What tells the picture from others as long as someone holds this.
     pub fn picture(&self) -> *const () {
-        Rc::as_ptr(&self.there).cast()
+        Arc::as_ptr(&self.there).cast()
     }
 
     /// What a device left at one of the channels of the picture with [`Channel::keep`].
-    pub fn kept(&self) -> Option<Rc<dyn Any>> {
-        self.there.borrow().clone()
+    pub fn kept(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.there.lock().unwrap().clone()
     }
 
     /// Leaves here what a device has made of the picture, for the next kernel that reads one of its channels. It goes with
     /// them.
-    pub fn keep(&self, there: Rc<dyn Any>) {
-        *self.there.borrow_mut() = Some(there);
+    pub fn keep(&self, there: Arc<dyn Any + Send + Sync>) {
+        *self.there.lock().unwrap() = Some(there);
     }
 }
 

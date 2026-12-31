@@ -546,13 +546,27 @@ def gives_back(path, facts):
 GIVES_BACK.append(gives_back)
 
 
+def names_definition(b, facts):
+    """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
+    return b.index is None or text_of(node_at(facts, b.place).items[0]) in ('defenum', 'definterface')
+
+
+def says_nothing(b, facts):
+    """Is this the name of a definition that is like a hole (FIND-12, TYPE-33), and none that a let or a parameter gives?"""
+    return b.name in facts.notes.get('like-holes', ()) and names_definition(b, facts)
+
+
+def loose_uses(facts):
+    """The uses of the names that are like a hole."""
+    return [use for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and (use.binding is None or says_nothing(use.binding, facts))]
+
+
 def not_chosen(path, facts):
     """May this form call what it gets, or leave it be (FIND-17)? One that is written wrong itself (FIND-12), and a call whose
     operator is not chosen yet: with a hole at its head, with what is like one, with what such a call gives, or with a name
     there that a let binds to one of them."""
     apart = facts.notes.get('apart', {})
-    wrong = [use.path for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and getattr(use.binding, 'index', None) is None]
-    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *wrong]
+    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *(use.path for use in loose_uses(facts))]
     for place in places:
         named = let_binding(value_place(place, facts), facts)
         places += [use.path for use in facts.uses if use.binding is named is not None and use.path not in places]
@@ -566,18 +580,32 @@ def functions_around(path, facts):
     return [form for form in (node_at(facts, path[:i]) for i in range(1, len(path))) if is_call(form) and form.items[0].text in ('fn', 'defop')]
 
 
+def only_written(hole, facts):
+    """Does the call around this hole want something written in the text there (HOLE-05), and so no name and no call?"""
+    call = node_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
+    return is_call(call) and hole.path in unwritten(call)
+
+
 def naming_holes(function, facts):
     """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
-    in that let."""
-    place = function.path
-    scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
-    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
+    in that let, and by the parameter it is given to, in the body that has it, also where that gives it on."""
+    places, scopes = [function.path], [] if function.items[0].text == 'fn' else [()]
+    for place in places if not scopes else ():
+        there = [b for b in (let_binding(place, facts), *parameters_given(place, facts)[1]) if b is not None]
+        scopes += [b.place for b in there]
+        places += [use.path for use in uses_of(there, facts) if use.path not in places]
+    return [hole for hole in facts.notes.get('holes', []) if any(lies_in(hole.path, scope) for scope in scopes) and not only_written(hole, facts)]
 
 
 def calling_holes(function, facts, through=()):
     """The holes whose content may call this function (FIND-17) from outside. A hole in one of the functions through which that
     call would go on calls none of them first."""
     return [hole for hole in naming_holes(function, facts) if not any(lies_in(hole.path, p) for p in (function.path, *through))]
+
+
+def called_by_holes(function, facts, through=()):
+    """May a hole call this defop or this method that no other name calls, not even one with two definitions (loose_uses)?"""
+    return bool(calling_holes(function, facts, through)) and all(use.name != text_of(function.items[1]) for use in loose_uses(facts))
 
 
 def called_elsewhere(param, facts, between, away, seen=()):

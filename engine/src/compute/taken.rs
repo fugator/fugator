@@ -7,7 +7,6 @@
 //! where that is not finite either (FINITE-13, FINITE-14). So no such part leaves this file and [`super::cells`].
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Walk;
@@ -280,7 +279,7 @@ fn on_a_device(
 /// What stands for texels that went with their device: whoever reads them hears of it.
 fn gone(texels: &Data) -> Data {
     let gone = Gone::of(texels.len());
-    Data::computed(Computed::There(Rc::new(gone)))
+    Data::computed(Computed::There(Arc::new(gone)))
 }
 
 /// These texels, where what is to take the place of some of them went with its device.
@@ -348,7 +347,7 @@ impl Laid {
 
     fn lists(self, how: How, elements: &Data, other: Option<&Data>) -> Lists {
         Lists {
-            of: Rc::new(parted(how, elements, other, &Pairs::Of(&self.pairs))),
+            of: Arc::new(parted(how, elements, other, &Pairs::Of(&self.pairs))),
             spans: self.spans,
         }
     }
@@ -416,7 +415,7 @@ fn of_the_maps(how: How, entries: &Lists, other: Option<&Lists>, pairs: &Pairs<'
     };
     Lists {
         spans,
-        of: Rc::new(of),
+        of: Arc::new(of),
     }
 }
 
@@ -442,8 +441,9 @@ fn of_the_pools(how: How, pools: &Pools, other: Option<&Pools>, pairs: &Pairs<'_
     Pools {
         values: laid.lists(how, &pools.values.of, other.map(|of| &*of.values.of)),
         spans: pairs.all().map(|(k, _)| pools.spans[k]).collect(),
-        places: Rc::clone(&pools.places),
+        places: Arc::clone(&pools.places),
         kinds: pairs.all().map(|(k, _)| pools.kinds[k]).collect(),
+        pasts: pairs.all().map(|(k, _)| pools.pasts[k].clone()).collect(),
     }
 }
 
@@ -475,7 +475,7 @@ fn of_the_rasters(
             let anew = other.filter(|of| of.size != raster.size);
             // The CPU makes it as large.
             if anew.is_some_and(|of| of.texels().bring().is_err()) {
-                return Raster::new(raster.size, Rc::new(without(texels)));
+                return Raster::new(raster.size, Arc::new(without(texels)));
             }
             let anew = anew.map(|of| as_the_first_raster(in_size(of, raster.size)));
             let other = anew.as_ref().or(other).map(Raster::texels);
@@ -483,7 +483,7 @@ fn of_the_rasters(
                 Some(_) => Pairs::AsTheyLie(texels.len()),
                 None => Pairs::Alone(texels.len()),
             };
-            Raster::new(raster.size, Rc::new(parted(how, texels, other, &pairs)))
+            Raster::new(raster.size, Arc::new(parted(how, texels, other, &pairs)))
         });
         anew.clone()
     });
@@ -495,7 +495,7 @@ fn begun(raster: &Raster) -> Raster {
     let pairs = Pairs::Alone(texels.len());
     Raster::new(
         raster.size,
-        Rc::new(parted(How::Begun, texels, None, &pairs)),
+        Arc::new(parted(How::Begun, texels, None, &pairs)),
     )
 }
 
@@ -538,7 +538,7 @@ fn has_one(how: How, data: &Data, lanes: Option<&[usize]>) -> bool {
             match &*entries.of {
                 Data::Record(of) => in_lists(&Lists {
                     spans: entries.spans.clone(),
-                    of: Rc::new(of.fields()[1].clone()),
+                    of: Arc::new(of.fields()[1].clone()),
                 }),
                 _ => false,
             }
@@ -683,7 +683,7 @@ fn as_the_first_raster(raster: Raster) -> Raster {
     match has_one(How::Taken, raster.texels(), None) {
         true => {
             let texels = as_the_first(raster.texels().clone());
-            Raster::new(raster.size, Rc::new(texels))
+            Raster::new(raster.size, Arc::new(texels))
         }
         false => raster,
     }
@@ -814,7 +814,7 @@ impl Cells {
                     of: Stateful::Debounce,
                     ..
                 } => {
-                    let column = Rc::make_mut(column);
+                    let column = Arc::make_mut(column);
                     let Data::Record(of) = &column.data else {
                         continue;
                     };
@@ -826,7 +826,7 @@ impl Cells {
                 }
                 _ => {
                     if has_one(How::Taken, &column.data, None) {
-                        looks_at(at, &mut Rc::make_mut(column).data);
+                        looks_at(at, &mut Arc::make_mut(column).data);
                     }
                 }
             }
@@ -863,7 +863,7 @@ impl Walk<'_, '_, '_> {
 
     /// What the name of this expression shows in this tick, where a `prev` looks back at it: not what the expression
     /// gives, but what its cell holds after the tick (FINITE-16).
-    pub(super) fn shows(&mut self, at @ (instance, node): Key, column: Rc<Column>) -> Rc<Column> {
+    pub(super) fn shows(&mut self, at @ (instance, node): Key, column: Arc<Column>) -> Arc<Column> {
         let Some(name) = self.scoped.shown_cell_of(node).filter(|_| self.is_guarded) else {
             return column;
         };
@@ -872,9 +872,9 @@ impl Walk<'_, '_, '_> {
             return column;
         };
         self.strays.insert(at);
-        Rc::new(Column {
+        Arc::new(Column {
             data: shown(data, &column),
-            active: Rc::clone(&column.active),
+            active: column.active.clone(),
         })
     }
 
@@ -929,13 +929,13 @@ impl Walk<'_, '_, '_> {
 
     /// What the cell at this place gives where it has no start value: the neutral value for each part that was never finite
     /// (FINITE-14).
-    pub(super) fn of_a_cell(&self, place: Key, held: &Rc<Column>) -> Rc<Column> {
+    pub(super) fn of_a_cell(&self, place: Key, held: &Arc<Column>) -> Arc<Column> {
         match self.waits_for_parts(place, &held.data) {
-            true => Rc::new(Column {
+            true => Arc::new(Column {
                 data: settled(held.data.clone()),
-                active: Rc::clone(&held.active),
+                active: held.active.clone(),
             }),
-            false => Rc::clone(held),
+            false => Arc::clone(held),
         }
     }
 
@@ -944,7 +944,7 @@ impl Walk<'_, '_, '_> {
         match self.is_guarded && !is_finite(&start.data, &start.active) {
             true => Column {
                 data: as_a_start(&start.data),
-                active: Rc::clone(&start.active),
+                active: start.active.clone(),
             },
             false => start.clone(),
         }
@@ -962,7 +962,7 @@ mod tests {
         let row = |last: f32| Data::Float((0..999).map(|x| x as f32).chain([last]).collect());
         let names = Vector::VEC2.names();
         let texels = Data::record(&names, vec![row(f32::INFINITY), row(999.0)], 1000);
-        Raster::new(Extent::of(&[1000, 1]), Rc::new(texels))
+        Raster::new(Extent::of(&[1000, 1]), Arc::new(texels))
     }
 
     fn started(raster: &Raster) -> Vec<Raster> {
@@ -993,13 +993,13 @@ mod tests {
             assert!(is_finite(first.texels(), &[true; 1000]));
             assert!(
                 all.iter()
-                    .all(|raster| Rc::ptr_eq(raster.holder(), first.holder()))
+                    .all(|raster| Arc::ptr_eq(raster.holder(), first.holder()))
             );
         }
-        assert!(!Rc::ptr_eq(whole[0].holder(), field[0].holder()));
+        assert!(!Arc::ptr_eq(whole[0].holder(), field[0].holder()));
         // The field without such a number stays what it is.
         let finite = started(&raster.part(1));
-        assert!(Rc::ptr_eq(finite[0].holder(), raster.holder()));
+        assert!(Arc::ptr_eq(finite[0].holder(), raster.holder()));
     }
 
     /// Nobody looks at the texels of a raster again: what is known of them holds, here even where it is wrong.

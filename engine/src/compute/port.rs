@@ -69,6 +69,7 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let read = &self.scoped.outside.reads[read];
+        self.turn.has_run(self.scoped, read);
         let read = self.read_from(read, active)?;
         match (self.read.get_mut(&at), read) {
             (Some(held), Some(more)) => Column::keep(held, more),
@@ -221,14 +222,41 @@ impl Walk<'_, '_, '_> {
 /// All texels are of one tick, so what a message brings comes from outside. A start value that the reader
 /// names is computed at every read (PORT-40), and so for each texel.
 impl Builder<'_, '_, '_, '_> {
+    /// What the tick of a sample reads there; none where that is the start value.
+    fn message_of_a_sample(
+        &mut self,
+        read: usize,
+        node: usize,
+    ) -> Result<Option<Held>, &'static str> {
+        // Only the kernel of the sample says whether it runs the read.
+        let of = &self.walk.scoped.outside.reads[read];
+        let Some(there) = self.walk.now().read_from(of, &[true])? else {
+            return Ok(None);
+        };
+        match self.port_of_a_sample(read, &there.data)? {
+            Some(held) => Ok(Some(held)),
+            None => self
+                .held_outside(&there.data, 0, self.type_of(node))
+                .map(Some),
+        }
+    }
+
     pub(super) fn read_a_port(&mut self, at: At, read: usize) -> Result<Held, &'static str> {
         let (body, node) = at;
         let of = &self.walk.scoped.outside.reads[read];
-        let reason = match self.ask(Question::message(node, read), (TOP, 0)) {
+        let message = match self.fed.is_some() {
+            true => self.message_of_a_sample(read, node),
+            false => self.ask(Question::message(node, read), (TOP, 0)),
+        };
+        let reason = match message {
             Ok(Some(there)) => return Ok(there),
             Ok(None) => {
                 let start = match of.init {
-                    Some(init) => self.start_of_its_own(self.given((body, init)))?,
+                    Some(init) => {
+                        let start = self.given((body, init));
+                        self.is_heard_as_it_is(of, &start)?;
+                        self.start_of_its_own(start)?
+                    }
                     None => self.start_at_the_port(read, node)?,
                 };
                 if let What::Unknown = start.what {
@@ -273,6 +301,18 @@ impl Builder<'_, '_, '_, '_> {
             Ok(None) => Ok(What::Unknown.into()),
             Err(_) => self.as_a_start(&start),
         }
+    }
+
+    /// A microphone begins only with some values ([`Turn::hears`]), and which one this is, the texels do not say.
+    fn is_heard_as_it_is(&mut self, read: &Read, start: &Held) -> Result<(), &'static str> {
+        if !self.walk.beside().turn.is_heard(self.walk.scoped, read)
+            || matches!(start.what, What::Unknown)
+        {
+            return Ok(());
+        }
+        let there = self.alike(start)?.ok_or(NO_KERNEL)?;
+        let there = Column::new(there, vec![true]);
+        self.walk.now().turn.hears(self.walk.scoped, read, &there)
     }
 
     /// The start value that stands at the port, or what stands for it.

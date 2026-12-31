@@ -4,12 +4,11 @@
 //! of what it is given. What a tick of the new version computes keeps its size.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
 use super::blocks::middle;
 use super::cells::Key;
-use super::formula::number;
 use super::held::{Held, What};
 use super::instances::Lanes;
 use super::kept::Question;
@@ -22,7 +21,7 @@ use super::stateful::delayed;
 use super::swap::{GPU_STATE, Lasting};
 use super::taken::{as_the_first, lies_never};
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
-use crate::kernel::Step;
+use crate::kernel::{Scalar, Step};
 use crate::op::Op;
 use crate::reading::{Edge, between, texel, under};
 use crate::scope::{Role, Target};
@@ -32,10 +31,10 @@ use crate::stateful::Stateful;
 #[derive(Clone, Debug)]
 pub(super) struct Unread {
     /// The field path behind which a `prev` reads it.
-    pub(super) fields: Rc<str>,
+    pub(super) fields: Arc<str>,
     pub(super) lane: usize,
     pub(super) raster: Identity,
-    pub(super) sizes: Rc<Sizes>,
+    pub(super) sizes: Arc<Sizes>,
     /// What it became when it was read.
     pub(super) anew: Anew,
 }
@@ -148,7 +147,7 @@ fn with_others_in_lists(data: &Data, waits: &dyn Fn(&Raster) -> bool) -> Option<
         Data::List(lists) => with_others_in_lists(&lists.of, waits).map(|of| {
             Data::List(Lists {
                 spans: lists.spans.clone(),
-                of: Rc::new(of),
+                of: Arc::new(of),
             })
         }),
         _ => None,
@@ -292,7 +291,7 @@ impl Walk<'_, '_, '_> {
             .resize_of(prev)
             .and_then(|how| Some(self.column((instance, how))?.data.clone()));
         let written = self.written(prev);
-        let whole = Rc::clone(&self.cells.values[at]);
+        let whole = Arc::clone(&self.cells.values[at]);
         let (_, lying) = whole.data.way_behind(fields_of(path));
         let mut others = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| waits[lane]) {
@@ -365,7 +364,7 @@ impl Walk<'_, '_, '_> {
         others.resize(self.cells.values[&at].active.len(), None);
         let anew = self.anew(with_these(&held, &others));
         let cell = self.cells.values.get_mut(&at).expect("it holds one");
-        let cell = Rc::make_mut(cell);
+        let cell = Arc::make_mut(cell);
         cell.data = anew;
         Ok(())
     }
@@ -405,7 +404,7 @@ impl Walk<'_, '_, '_> {
         if elements.iter().any(Option::is_some) {
             held.data = Data::List(Lists {
                 spans: lists.spans.clone(),
-                of: Rc::new(with_these(&lists.of, &elements)),
+                of: Arc::new(with_these(&lists.of, &elements)),
             });
         }
         Ok(())
@@ -577,7 +576,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let reset = Data::Keyword(vec![":reset".into()]);
         let (_, reset) = self.scalar(&reset, 0).expect("a keyword has a number");
         if let Some(word) = self.known(word) {
-            let read = match number(&word, 0) == Some(reset) {
+            let is_reset =
+                matches!((&word, reset), (Data::Int(word), Scalar::Int(reset)) if word[0] == reset);
+            let read = match is_reset {
                 true => self.as_the_guard_has_it(begun)?,
                 false => self.converted(at, of, (first, held), (size, How::Nearest), begun)?,
             };
@@ -688,7 +689,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 fn in_a_cell(raster: &Raster, size: Extent, how: How) -> Raster {
     let anew = convert(raster, size, how);
     match lies_never(raster.texels()) {
-        true => Raster::new(size, Rc::new(as_the_first(anew.texels().clone()))),
+        true => Raster::new(size, Arc::new(as_the_first(anew.texels().clone()))),
         false => anew,
     }
 }
@@ -749,7 +750,7 @@ mod tests {
                 made += 1;
                 Ok(Raster::new(
                     size,
-                    Rc::new(Data::Int(vec![made; side as usize].into())),
+                    Arc::new(Data::Int(vec![made; side as usize].into())),
                 ))
             });
             let raster = raster.expect("it is made");

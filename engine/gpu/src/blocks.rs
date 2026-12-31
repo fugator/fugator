@@ -1,7 +1,6 @@
 //! A picture that came from outside in blocks of four by four texels ([`fugator::blocks`]) on its way to the card: the blocks go
 //! up as they came, and a shader makes the words of its four channels, those that the CPU would find.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::blocks::{InBlocks, Kind as Blocks};
@@ -24,7 +23,7 @@ const MOST_TEXTURES: usize = 2;
 
 /// The reds and greens of the picture on the card, two in a word, and behind them the blues and opacities. It is too large where
 /// the CPU has to do it.
-pub(crate) fn unpacked(card: &Arc<Card>, picture: &Packed) -> Result<Rc<Words>, Error> {
+pub(crate) fn unpacked(card: &Arc<Card>, picture: &Packed) -> Result<Arc<Words>, Error> {
     let Packed {
         blocks,
         across,
@@ -78,7 +77,7 @@ pub(crate) fn unpacked(card: &Arc<Card>, picture: &Packed) -> Result<Rc<Words>, 
         asks: false,
         stay: true,
     })?;
-    Ok(Rc::clone(&results.there()[0].result))
+    Ok(Arc::clone(&results.there()[0].result))
 }
 
 /// Where the shader finds where these begin.

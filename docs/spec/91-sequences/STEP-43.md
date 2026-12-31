@@ -49,6 +49,7 @@ def kept_by_sequences(there, p, state, cells):
         running = [pairs.get(q) for q in stands or ended]    # one that has ended stands behind its last step (STEP-50)
         names = {(written(cell[0]), cell[1]) for cell in there.values() if cell and cell[0] == prefix + written(cell[0])}    # in the same element
         if not (all(q and names_known(q, steps, names, p.b) for q in running) and stands_together(running, steps)
+                and not happens_twice(stands, pairs, steps, steps_at(old, p.a), p)      # STEP-61
                 and (stands or not never_ends(step_at(running[0], steps, p.b), p.b.facts))
                 and (p.b.types[written(now)] in ('Unit', '?') or not may_end(steps_of(written(now), p.b.facts), running, p.b.facts))):     # STEP-59
             for cell in there:                           # what else lies at its own place belongs to the step of an outer sequence

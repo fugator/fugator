@@ -5,7 +5,7 @@
 //! raster that is large enough ([`Blocks`](crate::kernel::Blocks)).
 
 use std::cmp::Reverse;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::blocks::{How, Refused};
 use super::cells::Key;
@@ -13,7 +13,7 @@ use super::function::APPLIED;
 use super::instances::Callee;
 use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{common_size, one_of, texels_of};
-use super::{Task, Walk, blocks, port};
+use super::{Task, Walk, alone, blocks, port};
 use crate::Size;
 use crate::arithmetic::whole;
 use crate::column::{Column, Data, Extent, LOST, Mask, Raster, TexelPlace};
@@ -125,6 +125,8 @@ struct Current {
     done: usize,
     /// How many it computes now.
     lanes: usize,
+    /// Whether the defaults of its operator are not computed yet, which come before the body.
+    owes: bool,
     /// Whether the blocks may still compute the raster.
     in_blocks: bool,
     /// How many parts the making of its kernels may still look at.
@@ -138,6 +140,28 @@ pub(super) enum InBlocks<T = Data> {
     /// Some texel needs these expressions outside the delegate, which are not computed yet.
     Needs(Vec<Task>),
     Never,
+}
+
+/// What a kernel gives that the CPU computes, or which of what it misses it needs.
+fn in_blocks(ready: &Ready, given: Result<Vec<Data>, Refused>) -> InBlocks<Vec<Arc<Data>>> {
+    match given {
+        Ok(given) => InBlocks::Computed(given.into_iter().map(Arc::new).collect()),
+        Err(Refused::Never) => InBlocks::Never,
+        Err(Refused::Needs(marks)) => {
+            // The marks of the readers come first. Where a texel needs what one of them does not give, the
+            // walk says why the engine stops.
+            let readers = marks.len() - ready.missing.len();
+            if marks[..readers].iter().any(Option::is_some) {
+                return InBlocks::Never;
+            }
+            let missing = ready.missing.iter().zip(&marks[readers..]).rev();
+            let missing = missing.filter_map(|(of, first)| Some(((*first)?, &of.task)));
+            let mut missing: Vec<(usize, &Task)> = missing.collect();
+            // What the first texels need is computed first, as without blocks: the last task is.
+            missing.sort_by_key(|&(first, _)| Reverse(first));
+            InBlocks::Needs(missing.into_iter().map(|(_, task)| task.clone()).collect())
+        }
+    }
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -223,18 +247,24 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(mut current) = generated.current.take() {
             if current.lanes > 0 {
                 let lanes: Mask = vec![true; current.lanes].into();
+                // The defaults came first, and now the body does.
+                if std::mem::take(&mut current.owes) && !self.owes(self.inner(at), &lanes) {
+                    generated.current = Some(current);
+                    return Ok(false);
+                }
                 // The model does not see that something can fail in a function that the delegate gets as a value, or that
                 // a hole stands there (GPU-18, GPU-20).
                 if !self.has(self.result_of(self.inner(at)), &lanes) {
                     return Err(FAULT);
                 }
                 let part = self.compute_called(at, lanes).data;
-                self.elements -= self.leave(at);
+                let held = self.leave(at);
+                self.fewer_elements(held);
                 self.more_texels(part.size(), current.lanes)?;
                 current.parts.push(part);
                 current.done += current.lanes;
             }
-            generated.current = self.next_part(at, of, current, active, generated)?;
+            generated.current = self.next_part(at, of, current, generated)?;
         }
         while generated.current.is_none() {
             let mut lanes = active.iter().zip(&generated.rasters);
@@ -251,10 +281,11 @@ impl<'t> Walk<'t, '_, '_> {
                 parts: Vec::new(),
                 done: 0,
                 lanes: 0,
+                owes: false,
                 in_blocks: is_new && self.comes_in_blocks(size),
                 to_look_at: self.parts_for(size),
             };
-            generated.current = self.next_part(at, of, current, active, generated)?;
+            generated.current = self.next_part(at, of, current, generated)?;
         }
         Ok(generated.current.is_none())
     }
@@ -294,7 +325,7 @@ impl<'t> Walk<'t, '_, '_> {
                 continue;
             }
             let size = self.size_in(at, of, lane)?;
-            let kernel = match self.kernel_in(at, of, active, (lane, size))? {
+            let kernel = match self.kernel_in(at, of, (lane, size))? {
                 Built::Needs(tasks) => {
                     generated.outside = tasks;
                     return Ok(false);
@@ -313,7 +344,6 @@ impl<'t> Walk<'t, '_, '_> {
         &self,
         at: Key,
         of: Texelwise<'_>,
-        active: &[bool],
         (lane, size): (usize, Extent),
     ) -> Result<Built, &'static str> {
         match of {
@@ -323,16 +353,7 @@ impl<'t> Walk<'t, '_, '_> {
                 };
                 self.kernel(functions[lane], size.sides().len())
             }
-            Texelwise::Lifted { defop, args } => {
-                let defaults = args.iter().map(|&arg| self.default(arg, active));
-                let defaults: Vec<Option<Column>> = defaults.collect();
-                let given = args.iter().zip(&defaults);
-                let given = given.map(|(&arg, default)| match default {
-                    Some(default) => Some(default),
-                    None => self.column((at.0, arg)),
-                });
-                self.kernel_of_a_defop(at, defop, &given.collect::<Vec<_>>(), lane)
-            }
+            Texelwise::Lifted { defop, args } => self.kernel_of_a_defop(at, defop, args, lane),
         }
     }
 
@@ -344,10 +365,10 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Raster, &'static str> {
         // The CPU reads few of them, and the next kernel does so on the device.
         let texels = self.ask_the_device(&of.ready, size, true)?;
-        let mut leaves = texels.into_iter().map(Data::computed).map(Rc::new);
+        let mut leaves = texels.into_iter().map(Data::computed).map(Arc::new);
         let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
         // The kernel gives them in their format.
-        Ok(Raster::new(size, Rc::new(texels)))
+        Ok(Raster::new(size, Arc::new(texels)))
     }
 
     /// What the device computes with the kernel for a raster of this size: the texels, for each value
@@ -356,10 +377,10 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         ready: &Ready,
         size: Extent,
-    ) -> Result<Vec<Rc<Data>>, &'static str> {
+    ) -> Result<Vec<Arc<Data>>, &'static str> {
         let texels = self.ask_the_device(ready, size, false)?;
         let texels = texels.into_iter().map(|of| match of {
-            Computed::Here(texels) => Rc::new(Data::of_a_kernel(texels)),
+            Computed::Here(texels) => Arc::new(Data::of_a_kernel(texels)),
             Computed::There(_) => unreachable!("they were not to stay there"),
         });
         Ok(texels.collect())
@@ -372,6 +393,7 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         stay: bool,
     ) -> Result<Vec<Computed>, &'static str> {
+        self.does_more_than_steps();
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let given = self.of_the_device(ready, size, stay);
@@ -395,19 +417,26 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         stay: bool,
     ) -> Result<Kept, Refusal> {
+        let number = self.costs_a_pass(Some(ready));
         let mut device = self.turn.by.device();
+        device.times(number);
         let rasters = ready.rasters_of_a_kernel();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
         };
-        match stay {
+        let given = match stay {
             true => device.keep(&ready.kernel, size.sides(), outside),
             false => {
                 let given = device.texels(&ready.kernel, size.sides(), outside);
                 given.map(Kept::from)
             }
+        };
+        drop(device);
+        if let Some(costs) = self.turn.costs {
+            costs.goes_on_beside(&self.turn.by);
         }
+        given
     }
 
     /// Whether the blocks may compute a raster of this size.
@@ -459,7 +488,7 @@ impl<'t> Walk<'t, '_, '_> {
         size: Extent,
         (traces_all, idle): (bool, Option<u64>),
         left: &mut u64,
-    ) -> InBlocks<Vec<Rc<Data>>> {
+    ) -> InBlocks<Vec<Arc<Data>>> {
         // Every texel needs what such a reader does not give.
         if ready.readers.iter().any(|reader| reader.always) {
             return InBlocks::Never;
@@ -475,23 +504,37 @@ impl<'t> Walk<'t, '_, '_> {
             traces_all,
             idle,
         };
-        match blocks::texels(&ready.kernel, size.sides(), outside, how, left) {
-            Ok(given) => InBlocks::Computed(given.into_iter().map(Rc::new).collect()),
-            Err(Refused::Never) => InBlocks::Never,
-            Err(Refused::Needs(marks)) => {
-                // The marks of the readers come first. Where a texel needs what one of them does not give, the
-                // walk says why the engine stops.
-                let readers = marks.len() - ready.missing.len();
-                if marks[..readers].iter().any(Option::is_some) {
-                    return InBlocks::Never;
-                }
-                let missing = ready.missing.iter().zip(&marks[readers..]).rev();
-                let missing = missing.filter_map(|(of, first)| Some(((*first)?, &of.task)));
-                let mut missing: Vec<(usize, &Task)> = missing.collect();
-                // What the first texels need is computed first, as without blocks: the last task is.
-                missing.sort_by_key(|&(first, _)| Reverse(first));
-                InBlocks::Needs(missing.into_iter().map(|(_, task)| task.clone()).collect())
+        self.does_more_than_steps();
+        let given = self.costs_of_a_kernel(ready, || {
+            blocks::texels(&ready.kernel, size.sides(), outside, how, left)
+        });
+        in_blocks(ready, given)
+    }
+
+    /// The value that this kernel gives for the only texel of a raster ([`alone::one`]). It says what the texel needs,
+    /// however long it takes to find that out, or not.
+    pub(super) fn alone(&mut self, of: &OfATexel, traces_all: bool) -> InBlocks {
+        let ready = &of.ready;
+        if ready.readers.iter().any(|reader| reader.always) {
+            return InBlocks::Never;
+        }
+        let rasters = ready.rasters_of_a_kernel();
+        let outside = Outside {
+            values: &ready.values,
+            rasters: &rasters,
+        };
+        self.does_more_than_steps();
+        let mut left = self.in_blocks;
+        let given = self.costs_of_a_kernel(ready, || {
+            alone::one(&ready.kernel, outside, traces_all, &mut left)
+        });
+        self.in_blocks = left;
+        match in_blocks(ready, given) {
+            InBlocks::Computed(given) => {
+                InBlocks::Computed(self.data_of(&of.value, &mut given.into_iter(), 1))
             }
+            InBlocks::Needs(tasks) => InBlocks::Needs(tasks),
+            InBlocks::Never => InBlocks::Never,
         }
     }
 
@@ -517,10 +560,9 @@ impl<'t> Walk<'t, '_, '_> {
         at: Key,
         of: Texelwise<'_>,
         current: &mut Current,
-        active: &[bool],
     ) -> Result<InBlocks, &'static str> {
         self.to_look_at.set(current.to_look_at);
-        let kernel = self.kernel_in(at, of, active, (current.lane, current.size));
+        let kernel = self.kernel_in(at, of, (current.lane, current.size));
         current.to_look_at = self.to_look_at.get();
         match kernel {
             Ok(Built::Kernel(kernel)) => self.counted_in_blocks(&kernel, current.size),
@@ -539,6 +581,7 @@ impl<'t> Walk<'t, '_, '_> {
         if texels > MOST_TEXELS as u128 {
             return Err(LARGE);
         }
+        self.does_more_than_steps();
         self.texels.set(self.texels.get() + texels as usize);
         if self.texels.get() > MOST_IN_A_TICK {
             return Err(LARGE);
@@ -579,14 +622,13 @@ impl<'t> Walk<'t, '_, '_> {
         at: Key,
         of: Texelwise<'_>,
         mut current: Current,
-        around: &[bool],
         generated: &mut Generated,
     ) -> Result<Option<Current>, &'static str> {
         generated.outside.clear();
         if current.in_blocks {
-            match self.in_blocks(at, of, &mut current, around)? {
+            match self.in_blocks(at, of, &mut current)? {
                 InBlocks::Computed(texels) => {
-                    let raster = Raster::new(current.size, Rc::new(texels));
+                    let raster = Raster::new(current.size, Arc::new(texels));
                     generated.rasters[current.lane] = Some(raster);
                     return Ok(None);
                 }
@@ -640,6 +682,8 @@ impl<'t> Walk<'t, '_, '_> {
                     branch: None,
                     reader: None,
                     slower,
+                    name: None,
+                    owed: self.owed_by(base, args),
                 };
                 (callee, given)
             }
@@ -648,6 +692,7 @@ impl<'t> Walk<'t, '_, '_> {
         self.enter(at, callee, given, &active)?;
         self.calls_on_the_gpu(at);
         current.lanes = lanes;
+        current.owes = self.owes(self.inner(at), &active);
         Ok(Some(current))
     }
 
@@ -670,9 +715,8 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(false);
         };
         let lane = current.lane;
-        let (callee, node) = self.result_of(self.inner(at));
-        let lacks = self.frames[&callee].lacks(node).into_iter().flatten();
-        let Some(first) = lacks.flatten().next().cloned() else {
+        let lacks = self.lacks_of_the_call(self.inner(at), &vec![true; current.lanes]);
+        let Some(first) = lacks.into_iter().flatten().next() else {
             return Ok(false);
         };
         let generated = self.generated.get_mut(&at).expect("it is there");

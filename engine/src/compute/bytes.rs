@@ -1,9 +1,11 @@
 //! What the state of an island holds as bytes ([`crate::bytes`]), for the next start of the program (STORE-22).
 
 use super::cells::{
-    Automaton, Branch, CaseName, Cells, Element, ElementKey, Entry, Fading, Retained, Standing,
+    Automaton, Branch, CaseName, Cells, Computed, Element, ElementKey, Entry, Fading, Retained,
+    Standing,
 };
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
+use crate::island::Lapse;
 
 /// Why the engine does not keep the state of an island.
 const RESIZED: &str =
@@ -11,6 +13,7 @@ const RESIZED: &str =
 
 in_bytes!(ElementKey: 0 Int(of), 1 String(of), 2 Id(of), 3 Case(case, parts), 4 Place(place, generation), 5 Some);
 in_bytes!(Element { around, key, rank });
+in_bytes!(Computed: 0 All(tick), 1 Each(ticks));
 in_bytes!(Branch {
     was,
     entered,
@@ -19,8 +22,10 @@ in_bytes!(Branch {
 in_bytes!(Fading {
     case,
     value,
-    weight
+    weight,
+    last
 });
+in_bytes!(Lapse { dt, whole, beat });
 in_bytes!(Retained { values, entries });
 in_bytes!(Entry {
     key,
@@ -28,12 +33,13 @@ in_bytes!(Entry {
     missing,
     weight
 });
-in_bytes!(Standing: 0 Not, 1 Since(ago), 2 Lasting, 3 Over(ago), 4 Rounds(left), 5 Before);
+in_bytes!(Standing: 0 Not, 1 Since { ago, owed }, 2 Lasting, 3 Over(ago), 4 Rounds(left), 5 Before);
 in_bytes!(Automaton {
     state,
     time,
     waiting,
-    past
+    past,
+    owed
 });
 
 impl InBytes for CaseName {
@@ -51,6 +57,9 @@ impl InBytes for CaseName {
 
 impl InBytes for Cells {
     fn puts(&self, out: &mut Out) -> Puts {
+        if self.open.is_some() {
+            return self.settled().puts(out);
+        }
         let Cells {
             ways,
             elements,
@@ -68,11 +77,11 @@ impl InBytes for Cells {
             seen,
             ticks,
             forced,
-            dropped,
             partly,
             computed,
             unread,
             resized,
+            open: _,
             // What follows is no state: without it the next tick computes the same.
             arranged: _,
             stood: _,
@@ -81,11 +90,14 @@ impl InBytes for Cells {
             pictures: _,
             meshes: _,
             habits: _,
-            known: _,
+            folds: _,
+            literals: _,
             frames: _,
             kernels: _,
             // That is for whoever reads them to say.
             keeps: _,
+            // Only while versions change.
+            alone: _,
         } = self;
         if unread.values().any(|all| !all.is_empty()) {
             return Err(RESIZED);
@@ -106,7 +118,6 @@ impl InBytes for Cells {
         seen.puts(out)?;
         ticks.puts(out)?;
         forced.puts(out)?;
-        dropped.puts(out)?;
         partly.puts(out)?;
         computed.puts(out)?;
         resized.puts(out)
@@ -130,7 +141,6 @@ impl InBytes for Cells {
             seen: InBytes::takes(from)?,
             ticks: InBytes::takes(from)?,
             forced: InBytes::takes(from)?,
-            dropped: InBytes::takes(from)?,
             partly: InBytes::takes(from)?,
             computed: InBytes::takes(from)?,
             resized: InBytes::takes(from)?,

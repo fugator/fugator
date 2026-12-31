@@ -1,0 +1,105 @@
+; Nachbarn: findet auf der Grafikkarte zu jedem Ort, was in seiner Nähe liegt. Darauf bauen sim.particles, sim.physics und sim.softbody.
+(module sim.near :private [before? swap power-of-two step-of Step log2-up])
+
+; Eine Nummer steht in einem Raster mit 256 Spalten, Zeile für Zeile.
+
+; Zeilen eines Rasters für n Nummern: seine Größe ist (pixels 256 (rows n))
+(defop rows [(n Int)] -> Int :pure (/ (+ (max n 1) 255) 256))
+
+; Platz der Nummer i in einem solchen Raster
+(defop place [(i Int)] -> IVec2 :pure (ivec2 (mod i 256) (/ i 256)))
+
+; Nummer des Platzes px in einem solchen Raster
+(defop number [(px IVec2)] -> Int :pure (+ (* px.y 256) px.x))
+
+; Ein Platz beim Ordnen: key sagt, in welches Fach er gehört, nr, wer es ist
+(defrecord Slot (key Int) (nr Int))
+
+; Was `near` ergibt: wer in welchem Fach liegt. cell-near, bucket-start und in-bucket lesen es.
+(defrecord Near (slots (Texture Slot)) (from (Texture Int)) (pos (Texture Vec3)) (cell Float) (n Int))
+
+; Die Ordnung der Plätze: nach dem Fach, im selben Fach nach der Nummer
+(defop before? [(a Slot) (b Slot)] -> Bool :pure
+  (or (< a.key b.key) (and (= a.key b.key) (< a.nr b.nr))))
+
+; ein Durchgang des bitonischen Sortierens: jeder Platz vergleicht sich mit genau einem anderen
+(defop swap [(t (Texture Slot)) (n Int) (wide Int) (mirror Bool)] -> (Texture Slot)
+  (generate (size-of t)
+    (fn [p]
+      (let [i (number p.px)
+            r (mod i (* 2 wide))
+            j (cond (mirror (- (+ i (- (* 2 wide) 1)) (* 2 r)))
+                    ((< r wide) (+ i wide))
+                    :else (- i wide))
+            a (texel t p.px)
+            b (texel t (place j))]
+        (if (>= j n) a
+          (if (= (before? a b) (< i j)) a b))))))
+
+; Der Durchgang left in der Stufe stage des Sortierens
+(defrecord Step (stage Int) (left Int))
+; 2 hoch n
+(defop power-of-two [(n Int)] -> Int :pure (round-int (pow 2.0 (float n))))
+
+; Die kleinste Zahl k, für die 2 hoch k mindestens n ist
+(defop log2-up [(n Int)] -> Int :pure
+  (let [k (floor-int (/ (log (float n)) (log 2.0)))]
+    (cond ((>= (power-of-two k) n) k) ((>= (power-of-two (+ k 1)) n) (+ k 1)) :else (+ k 2))))
+
+; Der i-te Durchgang: Stufe s hat s + 1 davon
+(defop step-of [(i Int)] -> Step :pure
+  (let [s (floor-int (/ (- (sqrt (float (+ (* 8 i) 1))) 1.0) 2.0))]
+    (Step :stage s :left (- i (/ (* s (+ s 1)) 2)))))
+
+; Die n Plätze in raw, aufsteigend nach key und dann nach nr geordnet; n ist die Zahl aller Plätze im Raster
+(defop sort-slots [(raw (Texture Slot)) (n Int)] -> (Texture Slot)
+  (let [k (log2-up n)]
+    (iterate raw (/ (* k (+ k 1)) 2)
+      (fn [t i] (let [s (step-of i)] (swap t n (power-of-two (- s.stage s.left)) (= s.left 0))))
+      :max 300)))
+
+; Wo in geordneten Plätzen jedes Fach beginnt: am Platz des Fachs f steht, wie viele Plätze einen kleineren key haben
+(defop bucket-starts [(slots (Texture Slot)) (n Int)] -> (Texture Int)
+  (generate (size-of slots)
+    (fn [p]
+      (let [key (number p.px)
+            z (iterate (ivec2 0 n) 24
+                (fn [z i]
+                  (if (>= z.x z.y) z
+                    (let [m (/ (+ z.x z.y) 2) s (texel slots (place m))]
+                      (if (< s.key key) (ivec2 (+ m 1) z.y) (ivec2 z.x m))))))]
+        z.x))))
+
+; Das Fach, in dem der Ort q liegt
+(defop cell-of [(q Vec3) (cell Float)] -> IVec3 :pure
+  (ivec3 (floor-int (/ q.x cell)) (floor-int (/ q.y cell)) (floor-int (/ q.z cell))))
+
+; Die Nummer des Fachs c unter n; zwei Fächer können dieselbe haben, in-bucket trennt sie
+(defop bucket [(c IVec3) (n Int)] -> Int :pure
+  (mod (+ (mod (hash c.x c.y c.z) n) n) n))
+
+; Ordnet n Orte in Fächer der Kantenlänge cell. Wer weiter als eine Million weg ist, zählt nicht.
+(defop near [(pos (Texture Vec3)) (n Int) (cell Float)] -> Near
+  (let [all   (* 256 (rows n))
+        raw   (generate (size-of pos)
+                (fn [p]
+                  (let [q (texel pos p.px) i (number p.px)]
+                    (Slot :key (if (and (< i n) (< (length q) 1000000.0)) (bucket (cell-of q cell) all) all) :nr i))))
+        slots (sort-slots raw all)]
+    (Near :slots slots :from (bucket-starts slots all) :pos pos :cell cell :n all)))
+
+; So liest man die Nachbarn eines Orts q: 27 Fächer im Raum, oder 9, wenn alle z = 0 sind, und in jedem die Plätze der Reihe
+; nach, wie solve in sim.physics. cell-near ist das i-te dieser Fächer.
+(defop cell-near [(g Near) (q Vec3) (i Int)] -> IVec3 :pure
+  (+ (cell-of q g.cell) (ivec3 (- (mod i 3) 1) (- (mod (/ i 3) 3) 1) (if (< i 9) 0 (if (< i 18) 1 -1)))))
+
+; Der erste Platz des Fachs c
+(defop bucket-start [(g Near) (c IVec3)] -> Int :pure (texel g.from (place (bucket c g.n))))
+
+; Wer am Platz at im Fach c liegt: seine Nummer, -1 für einen, der in ein anderes Fach gehört, und -2, wo das Fach zu Ende ist
+(defop in-bucket [(g Near) (c IVec3) (at Int)] -> Int :pure
+  (if (>= at g.n) -2
+    (let [s (texel g.slots (place at))]
+      (if (not= s.key (bucket c g.n)) -2
+        (let [d (- (cell-of (texel g.pos (place s.nr)) g.cell) c)]
+          (if (and (= d.x 0) (= d.y 0) (= d.z 0)) s.nr -1))))))

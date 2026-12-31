@@ -5,7 +5,6 @@
 //! side by side does four of these steps, and the next pass goes on with what the lanes give. The last few numbers come to the
 //! CPU, which takes the steps that are left. Each step gives the bits of the CPU, as every step of a kernel.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Walk;
@@ -44,7 +43,7 @@ impl Walk<'_, '_, '_> {
         // As a list they stand in one row (RASTER-55).
         let row = match u32::try_from(texels.len()) {
             Ok(row) if texels.len() <= LONGEST => {
-                Raster::new(Extent::of(&[row, 1]), Rc::new(texels.clone()))
+                Raster::new(Extent::of(&[row, 1]), Arc::new(texels.clone()))
             }
             _ => raster.clone(),
         };
@@ -57,7 +56,7 @@ impl Walk<'_, '_, '_> {
         {
             // They are no texels any more: a sum of colours is not in the format of a raster (RASTER-51).
             let shape =
-                |builder: &mut Builder<'_, '_, '_, '_>| builder.shape_of_a_whole(all).map(Rc::new);
+                |builder: &mut Builder<'_, '_, '_, '_>| builder.shape_of_a_whole(all).map(Arc::new);
             let row = u32::try_from(all.len()).expect("a device has given them in one row");
             let Some(fewer) = self.fewer(of, Extent::of(&[row, 1]), shape)? else {
                 break;
@@ -78,7 +77,7 @@ impl Walk<'_, '_, '_> {
         &self,
         of: Operation,
         size: Extent,
-        shape: impl Fn(&mut Builder<'_, '_, '_, '_>) -> Result<Rc<Shape>, &'static str>,
+        shape: impl Fn(&mut Builder<'_, '_, '_, '_>) -> Result<Arc<Shape>, &'static str>,
     ) -> Result<Option<Data>, &'static str> {
         let Ok(count) = i32::try_from(size.texels()) else {
             return Ok(None);
@@ -158,7 +157,7 @@ impl Walk<'_, '_, '_> {
         self.more_on_the_device(&of.ready, lanes)?;
         match self.of_the_device(&of.ready, Extent::of(&[row, 1]), stays) {
             Ok(Kept { texels, .. }) => {
-                let mut leaves = texels.into_iter().map(Data::computed).map(Rc::new);
+                let mut leaves = texels.into_iter().map(Data::computed).map(Arc::new);
                 Ok(Some(self.data_of(&of.value, &mut leaves, lanes)))
             }
             Err(Refusal::Lost(_)) => Err(LOST),
@@ -168,11 +167,6 @@ impl Walk<'_, '_, '_> {
 }
 
 impl Builder<'_, '_, '_, '_> {
-    fn int(&mut self, of: usize) -> Result<usize, &'static str> {
-        let of = i32::try_from(of).expect("it is small");
-        self.push(Step::Literal(Scalar::Int(of)))
-    }
-
     /// Where the texel lies in a raster of this size that is the one at this place in a row of all, row by row.
     fn sides_of(&mut self, place: usize, size: &Extent) -> Result<Vec<usize>, &'static str> {
         let sides = size.sides();

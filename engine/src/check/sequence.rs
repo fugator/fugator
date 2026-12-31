@@ -9,9 +9,8 @@ use std::rc::Rc;
 
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
-use super::{Checker, MISFIT, Step};
+use super::{Cell, Checker, MISFIT, Step};
 use crate::leaf::{self, Kind};
-use crate::part::FAULT;
 use crate::scope::{Declared, Limited, Role, Waiting, What};
 
 /// The sequences that the walk is in.
@@ -95,6 +94,7 @@ impl Checker<'_, '_> {
             self.sequences.waiting_for_a_hole.insert(id);
         }
         let of = self.together(&given);
+        self.at_end.push(Later::MayEnd { of, node: id });
         // What a form asks before a way on may be a waiting step, but not how often a `repeat` goes.
         unknown |= steps.iter().any(|&(step, _)| {
             let form = self.tree.parent(step).map(|form| &self.scoped.roles[form]);
@@ -249,32 +249,73 @@ impl Checker<'_, '_> {
             limited: waiting.limited,
             out,
         });
-        self.at_end.push(Later::Answered { step: node, out });
+        self.at_end.push(Later::Answered {
+            step: node,
+            out,
+            waited: matches!(waiting.limited, Limited::Timeout).then_some(of),
+        });
         out
     }
 
-    /// The answer, once it is known what the step waits for (STEP-14, STEP-47): with a `:timeout` what that is then.
+    /// The answer, once it is known what the step waits for (STEP-14, STEP-47): with a `:timeout` what that is then. The
+    /// one to what is wrong is not wrong again (TYPE-20).
     pub(super) fn answer(&mut self, of: Type, until: usize, limited: Limited, out: Type) {
         let is_an_option = self.types.name(of) == Some(Name::Option);
         let fits = is_an_option || self.expect(BOOL, of, until, MISFIT);
         let answer = match limited {
             Limited::For => UNIT,
+            _ if !fits || self.types.is_any(of) => ANY,
             Limited::Timeout => of,
             Limited::Plainly if is_an_option => self.types.args(of)[0],
-            Limited::Plainly if self.types.is_any(of) => ANY,
             Limited::Plainly => UNIT,
         };
-        // The model finds nothing where the step gives another type than what stands around it takes. What a hole there
-        // may be is another matter: what stands around the step says it (STEP-57).
-        if !self.types.unify(out, answer) && fits && !self.is_trying() {
-            self.unstated.get_or_insert(FAULT);
+        self.becomes(answer, out, until);
+    }
+
+    /// What uses the answer may say what it is, also where the step waits for a hole (STEP-57), and so may a cell that
+    /// begins with it (PREV-07).
+    pub(super) fn is_answered(&mut self, step: usize, out: Type, waited: Option<Type>) {
+        if !self.types.is_open(out) {
+            return;
+        }
+        let mark = self.types.mark();
+        for k in 0..self.cells.len() {
+            let Cell { own, cell, .. } = self.cells[k];
+            self.types.unify(own, cell);
+        }
+        if let Some(waited) = waited {
+            self.types.unify(out, waited);
+        }
+        let used = match self.types.now(out) {
+            whole @ Type::Con(_) => Some(self.types.with_nothing_known(whole)),
+            whole => {
+                let is_taken_apart = |&of: &Type| self.types.now(of) == whole;
+                match self.types.open_texel(whole) {
+                    Some(texel) => Some(self.types.now(texel)),
+                    // It may be an `Option` or a `Result`, and the second it is never.
+                    None if self.taken_apart.iter().any(is_taken_apart) => Some(self.option(ANY)),
+                    None => None,
+                }
+            }
+        };
+        self.types.undo(mark);
+        if used.is_some() {
+            self.of[step] = used;
         }
     }
 
-    /// What uses the answer may say what it is, also where the step waits for a hole (STEP-57).
-    pub(super) fn is_answered(&mut self, step: usize, out: Type) {
-        if let Some(used) = self.types.open_texel(out) {
-            self.of[step] = Some(used);
+    /// STEP-20: the type of its values is known, or the checker tries what a hole may be (TYPE-35).
+    pub(super) fn gives_values_and_ends(&mut self, of: Type, node: usize) {
+        if self.types.now(of) == UNIT || self.types.is_any(of) {
+            return;
+        }
+        let is_unit = |node: usize| self.types.now(self.typ(node)) == UNIT;
+        let stays = self.scoped.never_ending(self.tree, true, is_unit);
+        let Role::Sequence(items) = &self.scoped.roles[node] else {
+            unreachable!("a sequence")
+        };
+        if !items.iter().any(|k| stays[k]) {
+            self.report("E-ABLAUF-03", self.line(node));
         }
     }
 
@@ -308,9 +349,6 @@ impl Checker<'_, '_> {
             };
             if gives_values(sequence.node) {
                 with_values.insert(sequence.node);
-                if !items.iter().any(|k| maybe_never[k]) {
-                    found.push(("E-ABLAUF-03", sequence.node));
-                }
             }
             if !is_unit(sequence.node) {
                 valued.insert(sequence.node);

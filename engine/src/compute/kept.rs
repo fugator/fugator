@@ -11,9 +11,10 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Walk;
+use super::costs::Origins;
 use super::held::{Fixed, Held, What};
 use super::instances::{TOP, Types};
 use super::kernel::{Around, Builder, Callee, OfATexel, Ready};
@@ -67,7 +68,7 @@ impl<'w, 't, 'a, 'r> Seen<'w, 't, 'a, 'r> {
         self.walk
     }
 
-    pub(super) fn strangers(&self) -> Vec<(usize, Rc<str>)> {
+    pub(super) fn strangers(&self) -> Vec<(usize, Arc<str>)> {
         self.asks_for_strangers.set(true);
         self.walk.strangers()
     }
@@ -249,7 +250,7 @@ pub(super) struct Asked<'t> {
     rasters: Vec<usize>,
     images: Vec<usize>,
     /// What no kernel computes with of the answers.
-    fixed: Vec<Rc<Fixed>>,
+    fixed: Vec<Arc<Fixed>>,
     /// The other rasters: lists that every tick has alike, and copies.
     others: Vec<usize>,
     /// The values from outside that must be the same ones, and the images that must have the same size.
@@ -258,11 +259,11 @@ pub(super) struct Asked<'t> {
     /// Which images were compared, and whether they were one.
     compared: Vec<([usize; 2], bool)>,
     /// For each `random` the calls that lead to it, from the inside out.
-    calls: Vec<Rc<[usize]>>,
+    calls: Vec<Arc<[usize]>>,
     /// The nodes that move (`71-incremental`), and whether each stands in the body of an `every-when`.
     pub(super) moves: Vec<(usize, bool)>,
     /// The readers that begin with a start value, by their numbers, each with a value of its type.
-    begins: Vec<(usize, Rc<Column>)>,
+    begins: Vec<(usize, Arc<Column>)>,
 }
 
 impl<'t> Builder<'_, 't, '_, '_> {
@@ -331,6 +332,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Asks::Message(node, read) => {
                 let walk = self.walk.beside();
                 let of = &self.walk.scoped.outside.reads[read];
+                walk.turn.has_run(self.walk.scoped, of);
                 let there = walk.read_from(of, &[true])?;
                 let held = there.map(|there| self.held_outside(&there.data, 0, self.type_of(node)));
                 held.transpose()
@@ -346,7 +348,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Ok(picture.map(|picture| What::Raster(picture).into()))
             }
             Asks::Salts(k) => {
-                let calls = Rc::clone(&self.asked.get_mut().calls[k]);
+                let calls = Arc::clone(&self.asked.get_mut().calls[k]);
                 let before = self.walk.beside().before_the_salts_of(&calls, begins.0)?;
                 self.outside(Scalar::Int(before.int())).map(Some)
             }
@@ -430,7 +432,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     pub(super) fn fixed_comes(&mut self, held: &Held) {
         let asked = self.asked.get_mut();
         if let (true, What::Same(of)) = (asked.asks, &held.what) {
-            asked.fixed.push(Rc::clone(of));
+            asked.fixed.push(Arc::clone(of));
         }
     }
 
@@ -453,7 +455,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether the port of this reader takes a start value of the type of this one, in this tick and in each other one.
     pub(super) fn begins_with(&mut self, read: usize, any: Column) -> Result<(), &'static str> {
         self.walk.beside().begins_with(read, &any)?;
-        self.asked.get_mut().begins.push((read, Rc::new(any)));
+        self.asked.get_mut().begins.push((read, Arc::new(any)));
         Ok(())
     }
 
@@ -481,9 +483,9 @@ pub(super) struct Recorded {
     /// Which of the answers that no kernel computes with the builder has read.
     fixed: Vec<bool>,
     compared: Vec<([usize; 2], bool)>,
-    calls: Vec<Rc<[usize]>>,
+    calls: Vec<Arc<[usize]>>,
     moves: Vec<(usize, bool)>,
-    begins: Vec<(usize, Rc<Column>)>,
+    begins: Vec<(usize, Arc<Column>)>,
     asks_for_strangers: bool,
     parts: usize,
 }
@@ -584,7 +586,7 @@ impl Builder<'_, '_, '_, '_> {
         let around = |&(instance, _): &Place| self.walk.walk.types_around(instance);
         Looks {
             steps: self.steps.clone(),
-            shapes: self.images.iter().map(|of| Rc::clone(&of.shape)).collect(),
+            shapes: self.images.iter().map(|of| Arc::clone(&of.shape)).collect(),
             kinds: (0..self.rasters.len()).map(|k| self.look_of(k)).collect(),
             wholes: self.wholes.clone(),
             colors: self.colors.clone(),
@@ -623,7 +625,7 @@ type Lengths = [usize; 6];
 /// See [`Builder::looks`].
 struct Looks {
     steps: Vec<Step>,
-    shapes: Vec<Rc<Shape>>,
+    shapes: Vec<Arc<Shape>>,
     kinds: Vec<(Option<Kind>, usize)>,
     wholes: Vec<Range<usize>>,
     colors: Vec<[usize; 4]>,
@@ -731,7 +733,8 @@ struct Kept {
     /// Each with how much there was once it had come.
     answers: Vec<(Answer, Lengths)>,
     looks: Looks,
-    kernel: Rc<Kernel>,
+    kernel: Arc<Kernel>,
+    origins: Arc<Origins>,
     /// All its values from outside; those that are no answers are so in every tick.
     values: Vec<Scalar>,
     made: u64,
@@ -761,7 +764,7 @@ struct Variants {
 }
 
 struct Variant {
-    kept: Rc<Kept>,
+    kept: Arc<Kept>,
     /// The one that was used after this one the last time: a loop comes to them in the same order in each tick.
     next: usize,
     /// In which tick it was used the last time.
@@ -834,7 +837,7 @@ impl Walk<'_, '_, '_> {
         let (known, first) = {
             let kernels = self.cells.kernels.0.borrow();
             let variants = kernels.get(&at)?;
-            let known = variants.all.iter().map(|of| Rc::clone(&of.kept));
+            let known = variants.all.iter().map(|of| Arc::clone(&of.kept));
             let last = variants.all.get(variants.last);
             (known.collect::<Vec<_>>(), last.map_or(0, |last| last.next))
         };
@@ -866,7 +869,7 @@ impl Walk<'_, '_, '_> {
     /// noted anything, nor brought a picture, for which nobody asks in this tick.
     fn as_of_now(&self, kept: &Kept, begins: Place) -> Option<OfATexel> {
         let recorded = &kept.recorded;
-        let takes_it = |(read, any): &(usize, Rc<Column>)| self.begins_with(*read, any).is_ok();
+        let takes_it = |(read, any): &(usize, Arc<Column>)| self.begins_with(*read, any).is_ok();
         let knows_strangers = recorded.asks_for_strangers && !self.strangers().is_empty();
         if knows_strangers || !recorded.begins.iter().all(takes_it) {
             return None;
@@ -927,7 +930,8 @@ impl Walk<'_, '_, '_> {
         });
         Some(OfATexel {
             ready: Ready {
-                kernel: Rc::clone(&kept.kernel),
+                kernel: Arc::clone(&kept.kernel),
+                origins: Arc::clone(&kept.origins),
                 values,
                 rasters: rasters.collect(),
                 readers: Vec::new(),
@@ -984,7 +988,8 @@ impl Walk<'_, '_, '_> {
             is_slower: of.slower.is_some(),
             answers: answers.into_iter().zip(lengths).collect(),
             looks: builder.looks(),
-            kernel: Rc::clone(&ready.kernel),
+            kernel: Arc::clone(&ready.kernel),
+            origins: Arc::clone(&ready.origins),
             values: ready.values.clone(),
             made: ready.made,
             value: kernel.value.clone(),
@@ -992,7 +997,7 @@ impl Walk<'_, '_, '_> {
             recorded: *recorded,
         };
         let variant = Variant {
-            kept: Rc::new(kept),
+            kept: Arc::new(kept),
             next: 0,
             used: 0,
         };
@@ -1073,6 +1078,13 @@ pub(super) mod tests {
             1,
         ),
         ("[(plain h 0.5) (plain t 4)]", 2),
+        // What stands for the numbers that are not finite is a list of another length in each tick: one kernel for each,
+        // and one for the first tick.
+        (
+            "(let [w (for-each [x (range 2)] (/ 1.0 0.0)) z (for-each [x (range (mod t 3))] 0.5)] \
+             (generate (pixels 4 3) (fn [p] (+ h (sum (bounded (prev w z) 3))))))",
+            4,
+        ),
         // Where there are more in turn than have room, the first of them stay.
         (
             "(for-each [x (range 8)] (let [q (range x)] (generate (pixels 4 3) (fn [p] (* h (float (sum q)))))))",

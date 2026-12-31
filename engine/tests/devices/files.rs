@@ -233,6 +233,42 @@ fn a_voice_goes_with_its_element() {
     }
 }
 
+/// FILE-96: so does one that a function gives which stands outside of the `for-each`, also where that has a list of its own.
+#[test]
+fn a_voice_of_a_function_goes_with_its_element() {
+    for functions in [
+        "f (fn [y] (* y (audio gong)))",
+        "g (fn [y] (* y (audio gong))) f (fn [y] (+ (g y) (g (* 8.0 y))))",
+        "f (fn [y] (fold (silence) (for-each [z [1 8]] (* (* y (float z)) (audio gong))) (fn [a b] (+ a b))))",
+        "g (fn [y] (* y (audio gong))) \
+         f (fn [y] (fold (silence) (for-each [z [1 8]] (g (* y (float z)))) (fn [a b] (+ a b))))",
+    ] {
+        let text = format!(
+            "(Sound gong :file \"g.wav\")\n(AudioOut boxen)\n(let [n (+ (prev n 0) 1) {functions}]\n  \
+             (for-each [x (if (< n 3) [1 2] [4 2 1]) :key x] (output boxen (f (float x)))))"
+        );
+        let host = played(&text, 4, vec![(0, line("gong (Sound :duration 1.0)"))]);
+        let ways = |k: usize| {
+            let voices = voices(&host.ticks[k].effects).into_iter();
+            voices.map(|of| (of.factor, of.call)).collect::<Vec<_>>()
+        };
+        let [before, after] = [1, 2].map(ways);
+        assert_eq!(3 * before.len(), 2 * after.len(), "{text}");
+        for voice in &before {
+            assert!(after.contains(voice), "{text}");
+        }
+        // What a function gives twice in one element has the same way twice, but none has that of another element.
+        let element = |factor: f32| if factor < 8.0 { factor } else { factor / 8.0 };
+        for (factor, way) in &after {
+            let mut same = after.iter().filter(|(_, there)| there == way);
+            assert!(
+                same.all(|(of, _)| element(*of) == element(*factor)),
+                "{text}"
+            );
+        }
+    }
+}
+
 /// FILE-96: a function that is called twice gives the same `audio` twice, and an operator one for each call.
 #[test]
 fn a_function_gives_the_same_audio_in_each_call() {
