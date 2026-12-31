@@ -6,7 +6,7 @@
 //! or a word that stands twice or has another thing behind it than the chapter reads ([`SIGNATURES`]); where
 //! the entries are missing ([`ENTRIES`]); and at what another package brings ([`FALLBACK`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 
 use super::definitions::Sort;
@@ -182,6 +182,7 @@ impl<'a> Walk<'_, 'a> {
                         entry: k,
                     },
                     fallback: entry.fallback,
+                    rate: None,
                 }),
                 Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
@@ -202,6 +203,7 @@ impl<'a> Walk<'_, 'a> {
                 name: name.to_string(),
                 shows,
                 fallback: None,
+                rate: None,
             });
         }
         let content = (kind.ports == Ports::Content).then(|| {
@@ -252,7 +254,7 @@ impl<'a> Walk<'_, 'a> {
     /// DEVICE-73). A device of such a name, which it may not have (ISLAND-15), is not meant by it.
     pub(super) fn pictures(&mut self) {
         let tree = self.tree;
-        let mut outputs: Vec<(&str, Option<usize>)> = Vec::new();
+        let mut outputs: Vec<(&str, [Option<usize>; 2])> = Vec::new();
         let mut has_a_venue = false;
         for &top in tree.tops() {
             let children = tree.children(top);
@@ -265,17 +267,19 @@ impl<'a> Walk<'_, 'a> {
             let named = children[2..].iter();
             outputs.extend(named.filter_map(|&inner| {
                 let (name, pairs) = self.output_of_a_venue(inner)?;
-                Some((name, option(&pairs, ":fallback")))
+                let said = [":fallback", ":rate"].map(|word| option(&pairs, word));
+                Some((name, said))
             }));
         }
         if !has_a_venue {
-            outputs.push(("main", None));
+            outputs.push(("main", [None; 2]));
         }
-        for (name, fallback) in outputs {
+        for (name, [fallback, rate]) in outputs {
             let sink = Sink {
                 name: name.to_string(),
                 shows: Shows::Picture,
                 fallback,
+                rate,
             };
             match self.out.outside.sink(name) {
                 Some(place) => self.out.outside.sinks[place] = sink,
@@ -294,14 +298,14 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but its display and what it shows
-    /// when nothing new comes (DEVICE-72).
+    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but its display, how many pictures
+    /// it shows in a second, and what it shows when nothing new comes (DEVICE-72, LAG-22).
     fn names_only_outputs(&self, outputs: &[usize]) -> bool {
         outputs.iter().all(|&output| {
             let output = self.output_of_a_venue(output);
             output.is_some_and(|(_, pairs)| {
                 let mut words = pairs.iter().map(|(word, _)| *word);
-                words.all(|word| [":display", ":fallback"].contains(&word))
+                words.all(|word| [":display", ":fallback", ":rate"].contains(&word))
             })
         })
     }
@@ -328,7 +332,9 @@ impl<'a> Walk<'_, 'a> {
         let mut named = vec![(node, children[1])];
         if is_first {
             let names = outputs.iter().map(|&o| (o, self.tree.children(o)[1]));
-            named.extend(names);
+            named.extend(names.clone());
+            let of_pictures = names.map(|(output, name)| (output, self.tree.text(name)));
+            self.out.outside.of_pictures = of_pictures.collect();
             if outputs.iter().any(|&of| self.says_something_twice(of)) {
                 self.open_at(node, SIGNATURES);
             }
@@ -512,7 +518,12 @@ impl<'a> Walk<'_, 'a> {
                     .filter(|&node| !is_one(node))
                     .map(|node| ("E-GERAET-02", node)),
             );
-            let not_there = [self.no_universe(of), self.no_port(of), self.no_picture(of)];
+            let not_there = [
+                self.no_universe(of),
+                self.no_port(of),
+                self.no_channel(of),
+                self.no_picture(of),
+            ];
             found.extend(
                 not_there
                     .into_iter()
@@ -551,6 +562,13 @@ impl<'a> Walk<'_, 'a> {
         let has_a_port = of.kind.options.contains(&":port");
         let written = of.option(":port").filter(|_| has_a_port)?;
         self.is_no_number_of(written, 1..=u16::MAX)
+    }
+
+    /// PLUG-18: the same behind `:channel`, of the channels of MIDI.
+    fn no_channel(&self, of: &Declaration) -> Option<usize> {
+        let has_channels = of.kind.options.contains(&":channel");
+        let written = of.option(":channel").filter(|_| has_channels)?;
+        self.is_no_number_of(written, 1..=16)
     }
 
     fn is_no_number_of(&self, written: usize, there: RangeInclusive<u16>) -> Option<usize> {
@@ -915,12 +933,8 @@ impl<'a> Walk<'_, 'a> {
         if let Some(&first) = main.first() {
             units.push((first, main));
         }
-        let mut names = HashSet::from(["main"]);
-        for island in &outside.islands {
-            if names.insert(island.name.as_str()) {
-                units.push((island.node, island.body.clone()));
-            }
-        }
+        let islands = outside.islands.iter();
+        units.extend(islands.map(|island| (island.node, island.body.clone())));
         units.sort_by_key(|unit| unit.0);
         // Where the type of a sound depends on the clock of the island (DEVICE-76, FILE-19).
         let voices = self.out.roles.iter().enumerate();
@@ -945,7 +959,7 @@ impl<'a> Walk<'_, 'a> {
         let mut clocks: HashMap<usize, Clocks> = HashMap::new();
         let (mut misheard, mut unclear) = (Vec::new(), None);
         let mut paths = Paths::new(&self.out);
-        let mut writers: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        let mut writers: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
         for (unit, (first, body)) in units.iter().enumerate() {
             let island = outside.islands.iter().find(|island| island.node == *first);
             let has_blocks = island.is_some_and(|island| island.blocks);
@@ -1004,8 +1018,10 @@ impl<'a> Walk<'_, 'a> {
         if paths.is_large() {
             self.unstated(LARGE);
         }
-        let block = sounds.iter().find(|of| of.is_a_block);
-        if let Some(node) = block.map(|of| of.node).or(unclear) {
+        let blocks = sounds.iter().filter(|of| of.is_a_block).map(|of| of.node);
+        let blocks: Vec<usize> = blocks.collect();
+        let unclear = unclear.filter(|_| blocks.is_empty());
+        for node in blocks.into_iter().chain(unclear) {
             self.open_at(node, SOUND_TYPES);
         }
         self.out.outside.sounds = sounds;
@@ -1054,6 +1070,6 @@ fn option(pairs: &[(&str, usize)], word: &str) -> Option<usize> {
 }
 
 /// Whether the node is an `output`, whether or not it gives something to an output.
-pub(super) fn is_an_output(tree: &crate::read::Tree<'_>, node: usize, role: &Role) -> bool {
+pub(crate) fn is_an_output(tree: &crate::read::Tree<'_>, node: usize, role: &Role) -> bool {
     matches!(role, Role::Send { .. }) && head_of(tree, node) == Some("output")
 }

@@ -11,10 +11,8 @@
 //! stops where it reads a start value or a value of a script that the port does not carry
 //! ([`crate::carried`]).
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::bytes::in_bytes;
 use crate::carried;
@@ -27,7 +25,7 @@ use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
 use crate::effect::Goal;
 use crate::finite::is_finite;
 use crate::heard::Heard;
-use crate::island::{Clock, Island};
+use crate::island::{Clock, Island, Lapse, Limit, Moment};
 use crate::journal::{Answer, Asked, Book, Known, Told};
 use crate::kernel::{Blocks, By};
 use crate::late::Stands;
@@ -210,6 +208,12 @@ impl Output {
         }
     }
 
+    /// Whether it is an output of `main` that something reads and that nothing brings, not even what comes into a hole.
+    pub(crate) fn is_missing(&self) -> bool {
+        let is_brought = self.first.is_some() || self.is_unread || self.may_come;
+        self.owner == Owner::Main && !is_brought
+    }
+
     /// Whether this is a picture that is not as large as those of the camera (DEVICE-35).
     pub(crate) fn has_another_size(&self, value: &Value) -> bool {
         let Some(device::Before::NoPicture(of)) = &self.before else {
@@ -291,11 +295,14 @@ pub(crate) struct Outside {
     pub(crate) misheard: Vec<usize>,
     /// The walk has met a `Venue` that is written as one.
     pub(crate) has_a_venue: bool,
+    /// The outputs that the first `Venue` names, each with its name.
+    pub(crate) of_pictures: Vec<(usize, String)>,
     /// Each `defisland` that the walk has met with its name, also one that is wrong.
     pub(crate) met: Vec<(usize, String)>,
-    /// The islands whose heads have a fault, each with the line of it, and their names: none of them is
-    /// among the islands, and what one reads of it is like a hole.
+    /// The islands whose heads have a fault, each with the line of it: none of them is among the islands.
     pub(crate) faults: Vec<(usize, u32)>,
+    /// The names of these islands, and each name that two islands have (ISLAND-16): what one reads of them is like a
+    /// hole (TYPE-33, FIND-12).
     pub(crate) hidden: HashSet<String>,
     pub(crate) outputs: Vec<Output>,
     /// Each output by who has it and its name; of two the first.
@@ -316,7 +323,7 @@ impl Outside {
         devices.any(|of| of.kind.ports == device::Ports::Midi)
     }
 
-    /// The output `port` of `source`; of two islands with one name the first is meant (ISLAND-16).
+    /// The output `port` of `source`; none of an island that is like a hole ([`Outside::hidden`]).
     pub(crate) fn output(&self, source: &str, port: &str) -> Option<usize> {
         let key = (source.to_string(), port.to_string());
         let device = || self.sources.device(source)?.output(port);
@@ -328,10 +335,7 @@ impl Outside {
     pub(crate) fn add(&mut self, source: &str, output: Output) {
         let key = (source.to_string(), output.name.clone());
         let hidden = match output.owner {
-            Owner::Island(k) => {
-                let is_second = self.islands[..k].iter().any(|i| i.name == source);
-                source == "main" || is_second || self.hidden.contains(source)
-            }
+            Owner::Island(_) => source == "main" || self.hidden.contains(source),
             Owner::Main | Owner::Show | Owner::Device(_) => false,
         };
         if !hidden {
@@ -345,7 +349,7 @@ impl Outside {
         self.sinks.iter().position(|sink| sink.name == name)
     }
 
-    /// Whether the program writes an island of this name as one.
+    /// Whether the program has just one island of this name, and that is written as one.
     pub(crate) fn is_an_island(&self, source: &str) -> bool {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
@@ -380,13 +384,6 @@ impl Outside {
     pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
         let mut outputs = self.outputs.iter();
         outputs.any(|output| output.owner == Owner::Show && output.name == port)
-    }
-
-    /// Whether an island before this one in the program has its name, too. Of the two the model finds the head of the
-    /// first alone wherever it looks for an island by its name.
-    pub(crate) fn is_a_second_one(&self, island: usize) -> bool {
-        let before = &self.islands[..island];
-        before.iter().any(|of| of.name == self.islands[island].name)
     }
 
     /// The last of these expressions in the heads of islands that begins at a node or before it.
@@ -538,8 +535,9 @@ impl Events {
 struct Letter {
     number: u64,
     sent: i128,
-    leaves: i128,
-    value: Value,
+    leaves: Moment,
+    /// Also a tick has it that goes on beside the others ([`Post::for_a_tick`]).
+    value: Arc<Value>,
     size: usize,
 }
 
@@ -570,7 +568,7 @@ struct Opened {
     /// Since when it stands in the program (DEVICE-48).
     since: i128,
     /// What stood in the file of a source then.
-    loaded: Option<Value>,
+    loaded: Option<Arc<Value>>,
 }
 
 /// When a message was sent, and which one of its tick it is.
@@ -578,6 +576,7 @@ pub(crate) type Sent = (i128, u64);
 
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
+#[derive(Default)]
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
     /// Of the Controls with an enum that a cue has moved, by their outputs, the messages with the weights of its
@@ -589,7 +588,7 @@ pub(crate) struct Post {
     /// How many were sent in this tick.
     sent: u64,
     /// The reads of events that have run on the sample clock, each with who computed it.
-    heard: RefCell<HashSet<(Owner, usize)>>,
+    heard: Mutex<HashSet<(Owner, usize)>>,
     /// What the microphones have heard for the ticks to come.
     pub(crate) microphones: Heard,
     /// The devices, as [`Sources::devices`] has them.
@@ -597,12 +596,12 @@ pub(crate) struct Post {
     /// What the `Stored` hold.
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
-    pub(crate) pictures: RefCell<Pictures>,
+    pub(crate) pictures: Mutex<Pictures>,
     /// Which of them were not there in this tick of `show`.
-    pub(crate) stands: RefCell<Stands>,
+    pub(crate) stands: Mutex<Stands>,
     /// For each output of a camera the texels of the last picture that a tick has read there, with its message: a tick
     /// after it reads them where they lie.
-    texels: RefCell<HashMap<usize, (Sent, Rc<Data>)>>,
+    texels: Mutex<HashMap<usize, (Sent, Arc<Data>)>>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// What an output for values of an island that goes on over a restart has sent last before that (PORT-53).
@@ -611,14 +610,14 @@ pub(crate) struct Post {
     /// names of who sent them and of the output.
     gone: HashMap<(String, String), Gone>,
     /// The sources that were asked for something while nothing stood in them: these of the devices of the program.
-    pub(crate) asked: RefCell<HashSet<usize>>,
+    pub(crate) asked: Mutex<HashSet<usize>>,
     /// What the ticks of the islands read that go on over a restart.
     pub(crate) book: Book,
     /// The latest `:offset` of the program.
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
     /// behind it: those before it may be dropped.
-    behind: Option<(i128, i128)>,
+    behind: Option<Times>,
     /// What it holds, and at how much it looks next for messages to drop.
     held: Load,
     full: Load,
@@ -642,23 +641,78 @@ impl Post {
             weights: BTreeMap::new(),
             mixed: HashSet::new(),
             sent: 0,
-            heard: RefCell::default(),
+            heard: Mutex::default(),
             microphones: Heard::default(),
             opened: opened.collect(),
             store: Store::default(),
-            pictures: RefCell::default(),
-            texels: RefCell::default(),
-            stands: RefCell::default(),
+            pictures: Mutex::default(),
+            texels: Mutex::default(),
+            stands: Mutex::default(),
             clock: None,
             went: HashMap::new(),
             gone: HashMap::new(),
-            asked: RefCell::default(),
+            asked: Mutex::default(),
             book: Book::default(),
             latest,
             behind: None,
             held: Load::default(),
             full: Load::default(),
         })
+    }
+
+    /// What there is to read for the next tick of this island, which goes on while others compute what comes behind it: of
+    /// each output the last message that a tick of it before has read, and those behind that. It hears no microphone, as it
+    /// does not compute in the clock of samples. What there is to show pictures goes with `main`, which alone does so (box
+    /// `island-rasters`), until [`Post::takes_back`].
+    pub(crate) fn for_a_tick(&mut self, owner: Owner, island: &Reads) -> Post {
+        let to_read = |letters: &VecDeque<Letter>, is_mixed: bool| {
+            let has_read = |letter: &Letter| island.has_behind(letter.times(), self.latest);
+            let read = match is_mixed {
+                true => 0,
+                false => letters.partition_point(has_read).saturating_sub(1),
+            };
+            letters.range(read..).cloned().collect()
+        };
+        let letters = self.letters.iter().enumerate();
+        let letters = letters.map(|(k, of)| to_read(of, self.mixed.contains(&k)));
+        let weights = self.weights.iter();
+        let weights = weights.map(|(&k, of)| (k, to_read(of, false))).collect();
+        let shows = (owner == Owner::Main).then(|| {
+            let pictures = std::mem::take(self.pictures.get_mut().unwrap());
+            let texels = std::mem::take(self.texels.get_mut().unwrap());
+            (
+                pictures,
+                texels,
+                self.stands.get_mut().unwrap().go_with_a_tick(),
+            )
+        });
+        let (pictures, texels, stands) = shows.unwrap_or_default();
+        Post {
+            letters: letters.collect(),
+            weights,
+            mixed: self.mixed.clone(),
+            opened: self.opened.clone(),
+            store: self.store.clone(),
+            clock: self.clock.clone(),
+            went: self.went.clone(),
+            latest: self.latest,
+            pictures: Mutex::new(pictures),
+            texels: Mutex::new(texels),
+            stands: Mutex::new(stands),
+            ..Post::default()
+        }
+    }
+
+    /// That tick of this island is over: the sources that it has asked for something while nothing stood in them, and what
+    /// has gone with `main`.
+    pub(crate) fn takes_back(&mut self, owner: Owner, of: Post) {
+        let asked = of.asked.into_inner().unwrap();
+        self.asked.get_mut().unwrap().extend(asked);
+        if owner == Owner::Main {
+            (self.pictures, self.texels) = (of.pictures, of.texels);
+            let stands = of.stands.into_inner().unwrap();
+            self.stands.get_mut().unwrap().come_back(stands);
+        }
     }
 
     /// A tick of an island begins: it counts what it sends (ISLAND-08).
@@ -671,7 +725,7 @@ impl Post {
         &mut self,
         output: usize,
         sent: i128,
-        leaves: i128,
+        leaves: Moment,
         value: &Value,
     ) -> Result<(), &'static str> {
         let size = carried::load(value);
@@ -681,7 +735,7 @@ impl Post {
             number: self.sent,
             sent,
             leaves,
-            value: value.clone(),
+            value: Arc::new(value.clone()),
             size,
         };
         let letters = &mut self.letters[output];
@@ -702,20 +756,20 @@ impl Post {
     pub(crate) fn weigh(
         &mut self,
         output: usize,
-        at: i128,
+        (sent, leaves): Times,
         weights: &Value,
     ) -> Result<(), &'static str> {
         let letters = self.weights.entry(output).or_default();
-        if letters.back().is_some_and(|last| last.value == *weights) {
+        if letters.back().is_some_and(|last| *last.value == *weights) {
             return Ok(());
         }
         let size = carried::load(weights);
         self.held.take(size)?;
         letters.push_back(Letter {
             number: 0,
-            sent: at,
-            leaves: at,
-            value: weights.clone(),
+            sent,
+            leaves,
+            value: Arc::new(weights.clone()),
             size,
         });
         Ok(())
@@ -723,24 +777,24 @@ impl Post {
 
     /// The picture that this message has brought to an output, if it is one; as it came for a device that reads it so.
     fn picture_of(&self, output: usize, letter: &Letter, as_it_came: bool) -> Option<Raster> {
-        let size = match &letter.value {
+        let size = match &*letter.value {
             Value::Raster { size, .. } => Extent::of(size),
             Value::Medium(picture) if picture.is_seen() => Extent::of(&picture.size()),
             _ => return None,
         };
         let of_this = (letter.sent, letter.number);
-        let mut last = self.texels.borrow_mut();
+        let mut last = self.texels.lock().unwrap();
         if let Some((of, texels)) = last.get(&output)
             && *of == of_this
         {
-            return Some(Raster::new(size, Rc::clone(texels)));
+            return Some(Raster::new(size, Arc::clone(texels)));
         }
-        let texels = match &letter.value {
-            Value::Raster { texels, .. } => Rc::new(Data::of_texels(texels, &[])),
+        let texels = match &*letter.value {
+            Value::Raster { texels, .. } => Arc::new(Data::of_texels(texels, &[])),
             Value::Medium(picture) => picture.texels(as_it_came)?,
             _ => return None,
         };
-        last.insert(output, (of_this, Rc::clone(&texels)));
+        last.insert(output, (of_this, Arc::clone(&texels)));
         Some(Raster::new(size, texels))
     }
 
@@ -751,7 +805,7 @@ impl Post {
 
     /// What stands in the file of a source when the program begins; none where it is gone.
     pub(crate) fn begins_with_content(&mut self, device: usize, content: Option<Value>) {
-        self.opened[device].loaded = content;
+        self.opened[device].loaded = content.map(Arc::new);
     }
 
     /// Drops what no tick reads again: a message before one that every island has behind it,
@@ -841,7 +895,7 @@ impl Post {
 }
 
 /// Remembers that a message with these times is no longer there, beside the latest times of those before.
-fn is_dropped(last: &mut Option<(i128, i128)>, (sent, leaves): (i128, i128)) {
+fn is_dropped(last: &mut Option<Times>, (sent, leaves): Times) {
     let (s, l) = last.unwrap_or((sent, leaves));
     *last = Some((sent.max(s), leaves.max(l)));
 }
@@ -898,7 +952,7 @@ fn may_wait_at_main(
         let Some(now) = now.filter(|_| is_the_same && is_read_there) else {
             return Ok(is_the_same);
         };
-        let values = letters.iter().map(|letter| &letter.value);
+        let values = letters.iter().map(|letter| &*letter.value);
         let others: Vec<&Value> = values
             .filter(|value| !now.is_type_of_any(value, types))
             .collect();
@@ -1136,7 +1190,7 @@ impl Post {
     pub(crate) fn has_read_all_before(&self, time: i128, island: &Reads) -> bool {
         let gone = self.gone.values().map(|of| &of.letters);
         self.letters.iter().chain(gone).all(|letters| {
-            let mut before = letters.iter().filter(|letter| letter.leaves < time);
+            let mut before = letters.iter().filter(|letter| letter.leaves.due < time);
             let is_read = |letter: &Letter| island.has_behind(letter.times(), self.latest);
             before.next().is_none_or(is_read) && before.next().is_none()
         })
@@ -1145,7 +1199,7 @@ impl Post {
     /// What stands behind the `:offset` of the reads of events that have run in an island, by whom they read.
     pub(crate) fn offsets(&self, tree: &Tree<'_>, outside: &Outside, by: Owner) -> Offsets {
         let mut out = Offsets::new();
-        let heard = self.heard.borrow();
+        let heard = self.heard.lock().unwrap();
         for read in &outside.reads {
             if let Some(output) = read.output
                 && heard.contains(&(by, read.node))
@@ -1166,7 +1220,7 @@ impl Post {
 
     /// The last message that a run holds of an output.
     pub(crate) fn last(&self, output: usize) -> Option<&Value> {
-        self.letters[output].back().map(|letter| &letter.value)
+        self.letters[output].back().map(|letter| &*letter.value)
     }
 }
 
@@ -1283,16 +1337,18 @@ pub(crate) struct Turn<'r> {
     pub(crate) since: u64,
     /// The number of the run among those of the block (ID-03).
     pub(crate) run: u64,
-    pub(crate) clock: Clock,
+    pub(crate) clock: &'r Clock,
+    /// The time of the tick that the island computed before, if there was one (ISLAND-27).
+    pub(crate) last: Option<i128>,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
     /// What the island was before the last swap.
     pub(crate) before: &'r Before,
-    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
-    pub(crate) longest: Option<i128>,
+    /// How long its `tick-dt` can be (ISLAND-28).
+    pub(crate) limit: Limit,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: &'r [Option<Declared>],
-    pub(crate) post: &'r mut Post,
+    pub(crate) post: &'r Post,
     pub(crate) by: By<'r>,
     /// Who looks at what the expressions give in this tick; none where nobody does.
     pub(crate) glances: Option<&'r mut Glances>,
@@ -1321,16 +1377,18 @@ fn as_events(events: Events, active: &[bool]) -> Column {
 impl<'r> Turn<'r> {
     /// A tick of `show` that computes an expression of a declaration or a script: it reads nothing.
     pub(crate) fn of_show(post: &'r mut Post) -> Self {
+        static SHOW: Clock = Clock::SHOW;
         Turn {
             owner: Owner::Show,
             name: "show",
             k: 0,
             since: 0,
             run: 0,
-            clock: Clock::SHOW,
+            clock: &SHOW,
+            last: None,
             samples: false,
             before: &Before::Nothing,
-            longest: None,
+            limit: Limit::USUAL,
             elements: &[],
             post,
             by: By::Cpu(Blocks::NONE),
@@ -1341,9 +1399,9 @@ impl<'r> Turn<'r> {
 }
 
 impl Turn<'_> {
-    /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
-    pub(crate) fn tick_dt(&self) -> i128 {
-        self.clock.tick_dt(self.k, self.longest)
+    /// The time that ends with this tick of the island (ISLAND-27, ISLAND-28).
+    pub(crate) fn lapse(&self) -> Lapse {
+        self.clock.lapse(self.k, self.last, self.limit)
     }
 
     /// The island as it reads.
@@ -1370,7 +1428,10 @@ impl Turn<'_> {
         if is_of_one_version && !self.post.mixed.contains(&output) {
             // Then no later one comes to an earlier tick.
             let (clock, offset) = reader.counts(mail)?;
-            let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
+            let tick = |letter: &Letter| {
+                let at = clock.arrival(letter.sent, letter.leaves, offset);
+                self.clock.next_run(at)
+            };
             let end = letters.partition_point(|letter| tick(letter) <= self.k);
             let Some(last) = end.checked_sub(1).map(|last| tick(&letters[last])) else {
                 return Ok(None);
@@ -1379,11 +1440,11 @@ impl Turn<'_> {
             return Ok(Some((last.into(), (begin..end).collect())));
         }
         let mut found: Option<(i128, Vec<usize>)> = None;
-        let mut past: Option<i128> = None;
+        let mut past: Option<Moment> = None;
         for (k, letter) in letters.iter().enumerate().rev() {
             // One leaves when it was sent, or before (ISLAND-22): so what was sent before the time at which one left that
             // an earlier tick has read left before it, too, and came no later.
-            if past.is_some_and(|left| letter.sent <= left) {
+            if past.is_some_and(|left| letter.sent <= left.due) {
                 break;
             }
             let tick = reader.arrival(mail, letter.times())?;
@@ -1423,7 +1484,7 @@ impl Turn<'_> {
         let of = scoped.outside.sources.devices[device].there;
         let last = self.arrived(of, |_| false);
         last.map_or(self.post.opened[device].there, |letter| {
-            letter.value == Value::Bool(true)
+            *letter.value == Value::Bool(true)
         })
     }
 
@@ -1510,7 +1571,10 @@ impl Turn<'_> {
             let Ok((clock, offset)) = reader.counts(mail) else {
                 return self.k;
             };
-            let tick = |letter: &Letter| clock.arrival(letter.sent, letter.leaves, offset);
+            let tick = |letter: &Letter| {
+                let at = clock.arrival(letter.sent, letter.leaves, offset);
+                self.clock.next_run(at)
+            };
             let next = letters.partition_point(|letter| tick(letter) <= self.k);
             let last = next.checked_sub(1).map(|last| tick(&letters[last]));
             return match events && last == Some(self.k) {
@@ -1522,7 +1586,7 @@ impl Turn<'_> {
         let now = i128::from(self.k);
         let (mut next, mut past) = (u64::MAX, None);
         for letter in letters.iter().rev() {
-            if past.is_some_and(|left| letter.sent <= left) {
+            if past.is_some_and(|left: Moment| letter.sent <= left.due) {
                 break;
             }
             match reader.arrival(mail, letter.times()) {
@@ -1544,7 +1608,7 @@ impl Turn<'_> {
                 .output
                 .is_some_and(|of| scoped.outside.outputs[of].events)
         {
-            let mut heard = self.post.heard.borrow_mut();
+            let mut heard = self.post.heard.lock().unwrap();
             heard.insert((self.owner, read.node));
         }
     }
@@ -1555,7 +1619,12 @@ impl Turn<'_> {
             .output
             .is_some_and(|of| scoped.outside.outputs[of].events);
         !(self.samples && is_of_events)
-            || self.post.heard.borrow().contains(&(self.owner, read.node))
+            || self
+                .post
+                .heard
+                .lock()
+                .unwrap()
+                .contains(&(self.owner, read.node))
     }
 
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05) or the picture of a camera
@@ -1600,9 +1669,8 @@ impl Turn<'_> {
                 let rasters = Data::Raster(vec![raster; active.len()]);
                 Some(Column::new(rasters, active.to_vec()))
             }
-            Found::Message(Letter { value, .. }, None) | Found::Lasting(value) => {
-                Some(Column::of(value, active, &scoped.types))
-            }
+            Found::Message(letter, None) => Some(Column::of(&letter.value, active, &scoped.types)),
+            Found::Lasting(value) => Some(Column::of(value, active, &scoped.types)),
             Found::Events(events) => Some(as_events(events, active)),
         })
     }
@@ -1646,7 +1714,8 @@ impl Turn<'_> {
                 },
             };
             let is_seen = match &self.elements[output] {
-                None => false,
+                // What `main` sends has the type of its output, also where a hole leaves that open.
+                None => of.owner == Owner::Main,
                 // Which type a Control without a `:default` has, no rule says (#388), and one of a script may
                 // have another.
                 Some(element) => {
@@ -1681,7 +1750,10 @@ impl Turn<'_> {
             number: letter.number,
         };
         Ok(Found::Events(Events {
-            values: here.clone().map(|letter| letter.value.clone()).collect(),
+            values: here
+                .clone()
+                .map(|letter| Value::clone(&letter.value))
+                .collect(),
             at: here.map(position).collect(),
         }))
     }
@@ -1703,7 +1775,7 @@ impl Turn<'_> {
             None => Known::Nothing,
         };
         self.post.book.notes(self.owner, asked, known, answer);
-        match &found?.value {
+        match &*found?.value {
             Value::List(weights) => Some(weights.clone()),
             _ => None,
         }
@@ -1715,13 +1787,17 @@ impl Turn<'_> {
             return None;
         }
         let letters = self.post.weights.get(&output)?;
-        let arrives = |letter: &Letter| self.clock.arrival(letter.sent, letter.leaves, 0);
+        let arrives = |letter: &Letter| {
+            let at = self.clock.arrival(letter.sent, letter.leaves, 0);
+            self.clock.next_run(at)
+        };
         let last = letters.partition_point(|letter| arrives(letter) <= self.k);
         letters.get(last.checked_sub(1)?)
     }
 
     /// A start value is computed at every read (PORT-40) and has the type of its port (PORT-17). An output of
-    /// `main` carries only values without parts, and a Control without a `:default` any.
+    /// `main` carries only values without parts, unless only a hole may bring it: then nothing is sent there yet, and the
+    /// start value says what it is. A Control without a `:default` takes any.
     pub(crate) fn begins_with(
         &self,
         scoped: &Scoped,
@@ -1745,7 +1821,8 @@ impl Turn<'_> {
                     let value = start.value(lane);
                     match of.owner {
                         Owner::Main => {
-                            element.is_plain() && element.is_type_of(&value, &scoped.types)
+                            of.may_come
+                                || element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
                         Owner::Show if is_a_control => {
                             element.is_type_of_any(&value, &scoped.types)
@@ -1761,8 +1838,7 @@ impl Turn<'_> {
         };
         match &self.elements[output] {
             Some(element) if takes(element) => Ok(()),
-            None if of.owner == Owner::Show && of.first.is_none() => Ok(()),
-            // Nothing is sent there yet.
+            None if of.owner == Owner::Show && (of.first.is_none() || !holds_none) => Ok(()),
             None if of.may_come || of.is_unread => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
         }
@@ -1821,7 +1897,7 @@ impl Turn<'_> {
         let now = self.clock.time(self.k);
         // What was there when the run began, or with the swap that brought it, the source has read then (FILE-70, FILE-71,
         // MEDIA-02).
-        let is_event = |letter: &Letter| matches!(letter.value, Value::Bool(true));
+        let is_event = |letter: &Letter| matches!(*letter.value, Value::Bool(true));
         let heard = self.arrived(of.heard, is_event);
         let heard = heard.map(|letter| now - letter.sent);
         let heard = heard.or(loaded.as_ref().map(|_| now - since));
@@ -1900,8 +1976,8 @@ impl Turn<'_> {
             tick.is_ok_and(|tick| tick <= self.k.into())
         };
         match letters.partition_point(arrived).checked_sub(1) {
-            Some(last) => Some(&letters[last].value),
-            None => self.post.opened[device].loaded.as_ref(),
+            Some(last) => Some(&*letters[last].value),
+            None => self.post.opened[device].loaded.as_deref(),
         }
     }
 
@@ -1923,16 +1999,16 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         weights: BTreeMap::new(),
         mixed: HashSet::new(),
         sent: 0,
-        heard: RefCell::default(),
+        heard: Mutex::default(),
         microphones: Heard::default(),
         opened: Vec::new(),
         store: Store::default(),
-        pictures: RefCell::default(),
-        texels: RefCell::default(),
-        stands: RefCell::default(),
+        pictures: Mutex::default(),
+        texels: Mutex::default(),
+        stands: Mutex::default(),
         gone: HashMap::new(),
         went: HashMap::new(),
-        asked: RefCell::default(),
+        asked: Mutex::default(),
         book: Book::default(),
         latest: 0,
         behind: None,
@@ -1951,12 +2027,12 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         let (now, then) = (Clock::DISPLAY.begins(k), Clock::DISPLAY.begins(k + 1));
         for _ in 0..MOST_LETTERS / 32 {
             for output in 0..2 {
-                let sent = post.send(output, now, then, &Value::Int(k as i32));
+                let sent = post.send(output, now, Moment::at(then), &Value::Int(k as i32));
                 assert_eq!(sent, Ok(()), "in tick {k}");
             }
         }
         let there = || vec![reads(Clock::DISPLAY, k + 1)];
-        post.forget(there, Some(reads(to_come, 0)));
+        post.forget(there, Some(reads(to_come.clone(), 0)));
         for letters in &post.letters {
             assert_eq!(letters.back().map(|of| of.sent), Some(now));
         }

@@ -288,6 +288,39 @@ fn what_runs_in_several_places_says_how_many() {
     }
 }
 
+/// COLL-28: a step of a `fold` is given what the ones before it have put together, and the first what the `fold` begins with:
+/// so it is seen, whether the engine makes the steps one after the other or all at once.
+#[test]
+fn the_first_step_of_a_fold_sees_what_it_begins_with() {
+    let folds = [
+        (
+            "(fold E (range 5) (fn [so-far x] (append so-far [x])))",
+            "[n 7]",
+        ),
+        (
+            "(fold E [1 2] (fn [so-far x] (str so-far x)))",
+            "(str n \"<\")",
+        ),
+        (
+            "(fold E (range 5) (fn [so-far x] (if (> (count so-far) 9) so-far (append so-far [x]))))",
+            "[n 7]",
+        ),
+        (
+            "(for-each [k (range 3)] (fold E (range (+ k 2)) (fn [so-far x] (append so-far [x k]))))",
+            "[n k]",
+        ),
+    ];
+    for (around, part) in folds {
+        let text = counting(&around.replace('E', part));
+        let looks = plays(&text, Some(Mode::Develop));
+        assert!(looks.anew().count() > 3, "{text}");
+        for (tick, seen) in looks.anew() {
+            let [given, first] = ["so-far", part].map(|of| at(&text, of, seen).expect("it runs"));
+            assert_eq!(given.gives, first.gives, "tick {tick} of {text}");
+        }
+    }
+}
+
 /// An expression stands before those that lie in it, and none is there twice.
 #[test]
 fn they_stand_in_the_order_of_the_text() {

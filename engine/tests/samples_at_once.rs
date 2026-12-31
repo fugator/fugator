@@ -1,6 +1,8 @@
 //! Islands in the clock of samples whose ticks are computed as a kernel, many one after the other (`Blocks::samples`): a
 //! program gives what it gives without that. What that is, is not stated here (AGENTS.md rule 30).
 
+use std::time::Duration;
+
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, run_in_blocks};
 
@@ -13,6 +15,8 @@ const WALKED: Blocks = Blocks {
     stands: true,
     samples: false,
     ahead: true,
+    beside: Duration::ZERO,
+    apart: Duration::MAX,
 };
 
 const AT_ONCE: Blocks = Blocks {

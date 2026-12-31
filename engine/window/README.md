@@ -85,11 +85,15 @@ With Windows it is a program without a console, so where nobody reads its standa
 did not begin, and where there is no window either, the editor opens with the reason (`src/report.rs`). What standard
 error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
 
-**What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: 60 ticks of
-`main` a second, and with what `fugator-media play` reads and plays. What a clock of the screen would be, the model
-does not know (box `display-clock` of `60-islands`), nor does any rule say that the picture grows with the window. So
-its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
-over black. A window that is slower than the program leaves pictures out, never a tick.
+**What performs** is what `fugator play` performs, tick by tick, and with what `fugator-media play` reads and plays. `main`
+computes a tick for each picture that the screen shows on which its first output is seen, at 144 pictures a second as at
+50, or as many as the program says behind `:rate` (LAG-21, LAG-22). That is the screen of the projector that throws this
+output, of several the one with its first part, and without a projector the one with the desk. The window asks the system for
+that once a second, so the rate follows it to another screen (LAG-26), and it is 60 where the system names none and while the
+window is minimized (LAG-25). The ticks follow the clock
+of the computer and not the signal of the screen itself, of which `wgpu` says nothing: where the two run apart by a tiny
+part, once in many seconds a picture is shown twice or left out. No rule says that the picture grows with the window. So its size
+comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves pictures out, never a tick.
 
 **On several computers** windows show the same at the same time: one is called with `--lead`, the others with
 `--follow` and the address of its computer (`../README.md`, "On several computers").

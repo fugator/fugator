@@ -496,3 +496,59 @@ fn no_broken_form_in_a_control_aborts_the_engine() {
         }
     }
 }
+
+/// PLUG-20: a `NoteOff` for a note that is not held changes nothing for whoever reads the notes, also where the instrument
+/// was gone in between, which ends each (DEVICE-42).
+#[test]
+fn what_ends_no_note_does_not_arrive() {
+    let reads = [
+        "(count (port tasten notes))",
+        "(for-each [e (port tasten notes)] (match e ((NoteOn n s) n) ((NoteOff n) (- 0 n))))",
+        "(+ (prev n 0) (fold 0 (for-each [e (port tasten notes)] (match e ((NoteOn _ _) 1) ((NoteOff _) -1))) +))",
+    ];
+    let mut chance = 7_u32;
+    let mut next = |most: u32| {
+        chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (chance >> 16) % most
+    };
+    let mut dropped = 0;
+    for _ in 0..200 {
+        let (mut all, mut heard) = (String::new(), String::new());
+        let (mut held, mut is_there) = ([0_u32; 3], true);
+        for k in 0..12 {
+            let note = next(3);
+            let line = match next(8) {
+                0..3 if is_there => {
+                    held[note as usize] += 1;
+                    format!("notes (NoteOn {note} 0.5)")
+                }
+                3..7 if is_there => {
+                    let line = format!("notes (NoteOff {note})");
+                    match held[note as usize] {
+                        0 => {
+                            all += &format!("\n;; @ {k} tasten {line}");
+                            dropped += 1;
+                            continue;
+                        }
+                        _ => held[note as usize] -= 1,
+                    }
+                    line
+                }
+                7 => {
+                    held = [0; 3];
+                    is_there = !is_there;
+                    [":gone", ":back"][usize::from(is_there)].to_string()
+                }
+                _ => continue,
+            };
+            let line = format!("\n;; @ {k} tasten {line}");
+            all += &line;
+            heard += &line;
+        }
+        for read in reads {
+            let program = format!("(MidiIn tasten)\n(let [n {read}] n)");
+            assert_eq!(ticks(&(program.clone() + &all)), ticks(&(program + &heard)));
+        }
+    }
+    assert!(dropped > 100);
+}

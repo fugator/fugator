@@ -12,7 +12,6 @@ use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 
-use crate::part::FAULT;
 use crate::scope::{Dimensions, Holder, Role};
 
 /// How deep a type may be of which one use in a GPU body takes each part from either side.
@@ -108,8 +107,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether this holds values of the type. What hangs on a type with two definitions has no finding of its own (TYPE-36),
-    /// but the model takes what one of them says for it.
+    /// Whether this holds values of the type.
     pub(super) fn is_held(&mut self, by: Holder, of: Type) -> bool {
         let written = self.types.written(of);
         // A type that the program does not name yet may be held everywhere (TYPE-35).
@@ -117,11 +115,7 @@ impl Checker<'_, '_> {
         if is_open {
             return true;
         }
-        let is_held = written.map_or(Some(false), |of| self.scoped.is_held(by, &of));
-        if is_held.is_none() {
-            self.unstated.get_or_insert(FAULT);
-        }
-        is_held != Some(false)
+        written.is_some_and(|of| self.scoped.is_held(by, &of))
     }
 
     /// What stands as the texels of a raster at this node has a texel type (GPU-84). What the delegate of a
@@ -174,6 +168,29 @@ impl Checker<'_, '_> {
         if self.types.is_any(either) || self.has_an_image(&[want, either]) {
             self.expect(either, want, node, MISFIT);
         }
+    }
+
+    /// No other use has said what this one in a GPU body takes of the name: the name does; or what stands in a hole says it,
+    /// and then it is one value (TYPE-35).
+    pub(super) fn no_other_says_it(&mut self, want: Type, either: Type, node: usize) {
+        if self.hangs_on_a_hole(want) {
+            self.soon(Later::OneSays { want, either, node });
+        } else if self.types.has_open(want) {
+            self.expect(either, want, node, MISFIT);
+        }
+    }
+
+    /// Something has said it now, for the use or for the name. What the name of a parameter is that nobody gives anything may
+    /// lie on either side (GPU-79).
+    pub(super) fn one_says_it(&mut self, want: Type, either: Type, node: usize) {
+        let mut uses = self.scoped.uses.iter();
+        let binding = uses.find(|of| of.node == node).map(|of| of.binding);
+        let is_alone = binding.is_some_and(|binding| self.only_unused()[binding]);
+        let want = match self.types.root(want).is_none() && is_alone {
+            true => self.on_either_side(want, node),
+            false => want,
+        };
+        self.expect(either, want, node, MISFIT);
     }
 
     /// What nothing has shown to be a raster is one value of the CPU, first in the names in use: their uses say what they are

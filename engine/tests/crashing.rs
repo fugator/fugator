@@ -41,6 +41,10 @@ struct Breaks {
     has_read: Vec<String>,
     /// Another version, and from which tick of `show` on it is there.
     changes: Option<(u64, String)>,
+    /// How late the computer is there with which tick of `show`, and from which one on the screen shows how many pictures a
+    /// second.
+    hangs: &'static [(u64, Duration)],
+    screens: &'static [(u64, &'static str)],
     is_over: bool,
     left: Option<Snapshot>,
     /// How much came at once, each time.
@@ -66,7 +70,7 @@ impl Host for Breaks {
     }
 
     fn goes_on(&mut self, _: &[String], at: Duration) {
-        self.first = (at.as_secs_f64() * SHOW as f64).round() as u64;
+        self.first = (at.as_secs_f64() * SHOW as f64 - 1e-6).ceil() as u64;
     }
 
     fn forgets(&mut self, island: &str, why: &str) {
@@ -117,6 +121,18 @@ impl Host for Breaks {
         assert_eq!(read.bytes, contents(of).unwrap().bytes, "{source}");
         assert_eq!(fails.is_ok(), read.bytes.is_ok(), "{source}");
         self.has_read.push(source.to_string());
+    }
+
+    fn is_late(&mut self, k: u64) -> Duration {
+        let now = self.first + k;
+        let hangs = self.hangs.iter().find(|of| of.0 == now);
+        hangs.map_or(Duration::ZERO, |of| of.1)
+    }
+
+    fn shows(&mut self, _: &str) -> Option<String> {
+        let now = self.first + self.begun;
+        let shows = self.screens.iter().rev().find(|of| of.0 < now);
+        shows.map(|of| of.1.to_string())
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -321,6 +337,153 @@ fn an_island_goes_on_with_the_tick_behind_the_last() {
             assert_eq!(other.forgets, [""; 0]);
             assert_eq!(sent(&[&one, &other]), sent(&[&whole]), "{ends}\n{text}");
             assert!(state(&other) == state(&whole), "{ends}\n{text}");
+        }
+    }
+}
+
+/// STORE-22, STORE-27, LAG-24: so does one with a tick for each picture, however many of them the first output wants.
+#[test]
+fn an_island_that_counts_pictures_goes_on() {
+    // What comes from outside the island begins anew with a start, and so it looks there only before that.
+    for (rate, before) in [
+        ("60", 45),
+        ("50", 37),
+        ("24", 18),
+        ("59.94", 45),
+        ("7.3", 5),
+        ("144", 100),
+    ] {
+        let text = format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n\
+             (OscIn s :port 9000 :out [(x Float :init 0.5)])\n\
+             (OscOut q :address \"127.0.0.1\" :port 9)\n\
+             (defisland a :tick :display :resume true\n\
+             \u{20} (let [t (+ (prev t 0) 1) x (+ (prev x 0.0) (if (< t {before}) (port s x) 0.0))]\n\
+             \u{20}   (send (osc \"/a\" t x (seconds (time-true true)) (seconds tick-dt)) -> q)))\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n\
+             1"
+        );
+        let lines = [(3, "s x 0.25"), (40, "s x 0.75")];
+        let whole = ended(&text, &lines, 150, None);
+        assert!(sent(&[&whole]).len() > 8);
+        for ends in [96, 101, 120, 121, 122, 137] {
+            let one = until(&text, &lines, ends, None);
+            let other = ended(&text, &lines, 150, one.left.clone());
+            assert_eq!(other.forgets, [""; 0]);
+            // The run counts from the first tick of `main` on, so its end lies up to a tick of each of the two elsewhere.
+            let (all, both) = (sent(&[&whole]), sent(&[&one, &other]));
+            assert!(all.len().abs_diff(both.len()) <= 2, "{ends}\n{text}");
+            assert!(all.iter().zip(&both).all(|(a, b)| a == b), "{ends}\n{text}");
+            if all.len() == both.len() {
+                assert!(state(&other) == state(&whole), "{ends}\n{text}");
+            }
+        }
+    }
+}
+
+/// STORE-22, LAG-26: and behind a version that wants another number of pictures it goes on with their ticks.
+#[test]
+fn an_island_goes_on_behind_another_rate() {
+    let program = |rate: &str, more: &str| {
+        format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n\
+             (OscOut q :address \"127.0.0.1\" :port 9)\n\
+             (defisland a :tick :display :resume true\n\
+             \u{20} (let [t (+ (prev t 0) 1)]\n\
+             \u{20}   (send (osc \"/a\" t (seconds now) (seconds tick-dt)) -> q)))\n\
+             (output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n\
+             {more}"
+        )
+    };
+    for (one, other) in [
+        ("60", "60"),
+        ("30", "60"),
+        ("60", "30"),
+        ("50", "24"),
+        ("59.94", "144"),
+        ("7.3", "100"),
+    ] {
+        let (one, other) = (program(one, "1"), program(other, "2"));
+        for (at, ends) in [(60, 62), (60, 200), (61, 200), (75, 100), (75, 199)] {
+            let changes = |ends| Breaks {
+                ends,
+                changes: Some((at, other.clone())),
+                ..Breaks::default()
+            };
+            let whole = performed(&one, changes(260));
+            let first = performed(&one, changes(ends));
+            let then = until(&other, &[], 260, first.left.clone());
+            assert_eq!(then.forgets, [""; 0]);
+            let (all, both) = (sent(&[&whole]), sent(&[&first, &then]));
+            assert!(
+                all.len().abs_diff(both.len()) <= 2,
+                "{at} {ends}\n{one}\n{other}"
+            );
+            assert!(
+                all.iter().zip(&both).all(|(a, b)| a == b),
+                "{at} {ends}\n{one}\n{other}"
+            );
+        }
+    }
+}
+
+/// STORE-22, LAG-05, LAG-21, LAG-26: and behind a computer that hung, and a screen that showed another number of pictures.
+#[test]
+fn an_island_goes_on_behind_a_hang() {
+    const HANGS: &[(u64, Duration)] = &[
+        (21, Duration::from_millis(700)),
+        (113, Duration::from_millis(210)),
+        (145, Duration::from_millis(30)),
+        (160, Duration::from_secs(2)),
+    ];
+    let screens = &[
+        (12, "144"),
+        (108, "59.94"),
+        (120, "75"),
+        (170, "30"),
+        (450, "60"),
+    ];
+    let of = |ends| Breaks {
+        ends,
+        hangs: HANGS,
+        screens,
+        ..Breaks::default()
+    };
+    for (head, many) in [
+        (":tick 240", 20_000),
+        (":tick :display", 20_000),
+        (":tick :display", 2),
+        (":tick 100 :max-catchup 0", 20_000),
+        (":tick (block 4 :of 480)", 20_000),
+    ] {
+        let text = program(
+            "(Venue F (Output w :display 1))",
+            many,
+            "x (seconds (time-true true))",
+        );
+        let text = text.replace(":tick 240", head) + "\n";
+        let text = text.replace(
+            "\n1\n",
+            "\n(output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))\n1",
+        );
+        let whole = performed(&text, of(600));
+        for ends in [
+            13, 19, 106, 107, 110, 140, 142, 150, 156, 401, 440, 452, 520,
+        ] {
+            let one = performed(&text, of(ends));
+            // Whoever begins again knows its screen.
+            let other = Breaks {
+                finds: one.left.clone(),
+                first: ends,
+                ..of(600)
+            };
+            let other = performed(&text, other);
+            assert_eq!(other.forgets, [""; 0]);
+            let (all, both) = (sent(&[&whole]), sent(&[&one, &other]));
+            assert!(all.len().abs_diff(both.len()) <= 2, "{ends}\n{text}");
+            for (a, b) in all.iter().zip(&both) {
+                assert_eq!(a, b, "{ends}\n{text}");
+            }
         }
     }
 }

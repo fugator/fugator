@@ -292,6 +292,17 @@ impl Checker<'_, '_> {
         self.types.now(self.typ(last)) != UNIT
     }
 
+    /// The `for-each` without state in the body of which a voice plays (MEDIA-09).
+    fn playing(&mut self) -> HashSet<usize> {
+        let scoped = self.scoped;
+        let roles = scoped.roles.iter().enumerate();
+        let each = roles.filter(|(id, role)| {
+            matches!(role, Role::ForEach { .. }) && !scoped.state_of_elements[*id]
+        });
+        let each: Vec<usize> = each.map(|(id, _)| id).collect();
+        self.with_voices(&each)
+    }
+
     /// What is found by the kinds and the lengths of the collections, once every type is known.
     pub(super) fn each_by_kind(&mut self) {
         let scoped = self.scoped;
@@ -304,6 +315,8 @@ impl Checker<'_, '_> {
         let settled = self.lengths(Some(u64::MAX), 1);
         let events = self.shown_events();
         self.state_over_events(&events);
+        let playing = self.playing();
+        let lasts = |id: usize| scoped.state_of_elements[id] || playing.contains(&id);
         for (id, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
                 pairs, key, wrap, ..
@@ -318,7 +331,7 @@ impl Checker<'_, '_> {
             // Only a second collection, a `:key` and state on the index ask what the text does not show.
             let is_on_an_index = key.is_none()
                 && pairs.iter().any(|&(_, k)| settled[k].is_none())
-                && scoped.state_of_elements[id]
+                && lasts(id)
                 && !self.types.is_any(self.typ(first));
             let is_asked = key.is_some() || is_on_an_index;
             let known: Vec<Option<Kinds>> = (pairs.iter().zip(&shown).enumerate())
@@ -633,6 +646,8 @@ impl Checker<'_, '_> {
     pub(super) fn what_stands(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         let side_of_all_pools = self.side_of_all_pools();
+        let playing = self.playing();
+        let lasts = |id: usize| scoped.state_of_elements[id] || playing.contains(&id);
         let is_on_the_gpu = |collection: usize| {
             let of = self.typ(collection);
             let is_a_pool = || !self.types.is_any(of) && self.types.name(of) == Some(Name::Pool);
@@ -647,7 +662,10 @@ impl Checker<'_, '_> {
             let is_wrong = match scoped.roles[node] {
                 Role::Name(used) => self.is_like_a_hole(used),
                 // The name has its own finding, and not a call of it.
-                Role::Hole { of, .. } => tree.leaf(node).is_some() && of != scope::Hole::Anything,
+                Role::Hole { of, .. } => {
+                    let is_one = of != scope::Hole::Anything || scoped.is_of_a_definition(node);
+                    tree.leaf(node).is_some() && is_one
+                }
                 _ => false,
             };
             self.of[node].is_some() && self.types.is_any(self.typ(node)) && !is_wrong
@@ -656,6 +674,7 @@ impl Checker<'_, '_> {
             tree,
             scoped,
             &self.ways,
+            &self.meant,
             &self.places.bodies,
             &is_on_the_gpu,
             &is_from_a_hole,
@@ -672,7 +691,7 @@ impl Checker<'_, '_> {
             let may_stand = |as_the_model: bool| {
                 small.may_stand_for_each(body, each, &self.of_unread_signs, as_the_model)
             };
-            if scoped.state_of_elements[each] || may_stand(false) {
+            if lasts(each) || may_stand(false) {
                 continue;
             }
             match small.stands_for_each(body, each) {
@@ -699,7 +718,7 @@ impl Checker<'_, '_> {
             }
         }
         let every_tick = rates::every_tick(&small);
-        if is_unstated || small.follows_one_of_two() || small.takes_for_small() {
+        if is_unstated || small.takes_for_small() {
             self.unstated.get_or_insert(FAULT);
         }
         if let Some(node) = every_tick.misread {

@@ -3,6 +3,10 @@
 //! held against a rehearsal of the recording (ZS-10), or against one in which a line of a script says what stands in the
 //! file. A picture here is the grey that such a line stands for.
 
+#[path = "shared/device.rs"]
+mod device;
+
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read as _;
 use std::path::PathBuf;
@@ -11,11 +15,14 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use device::StepByStep;
+
 use fugator::Size;
 use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
 use fugator::figure::{Corner, Figure, Joint, Lie, Motion, Part};
+use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::media::{
     Camera, Does, Input, Instruments, Lies, Media, Microphone, Opened, Opening, Output, Played,
     SECOND, Samples, Sight, Sounding, Speaker, Stretch, Synth,
@@ -429,12 +436,24 @@ impl Folder {
         &self,
         text: &str,
         ticks: usize,
+        hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
+    ) -> Vec<Told> {
+        self.performed_by(None, text, ticks, hears)
+    }
+
+    /// The same where this device computes the rasters.
+    fn performed_by(
+        &self,
+        device: Option<&mut (dyn Device + 'static)>,
+        text: &str,
+        ticks: usize,
         mut hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
     ) -> Vec<Told> {
         let (send, lines) = channel();
         let (change, changes) = channel();
         let performance = Performance {
             size: SIZE,
+            keeps_up: false,
             ticks: Some(ticks),
             lines: &lines,
             writes: false,
@@ -454,7 +473,7 @@ impl Folder {
         perform(
             &self.project(text),
             &performance,
-            None,
+            device,
             in_short,
             None,
             &mut hear,
@@ -540,11 +559,16 @@ fn hints(told: &[Told]) -> Vec<Vec<u32>> {
 /// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
 fn is_as_recorded(text: &str, told: &[Told]) {
     let mut recording = text.to_string();
-    for of in told {
-        if let Told::Heard { at, line, .. } = of {
-            recording += "\n";
-            recording += &script_line(*at, line).unwrap();
-        }
+    let lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    let mut lines: Vec<_> = lines.collect();
+    // How long a tick has taken is told when it has ended.
+    lines.sort_by_key(|of| of.0);
+    for (at, line) in lines {
+        recording += "\n";
+        recording += &script_line(at, line).unwrap();
     }
     assert_eq!(
         rehearsed(&recording, values(told).len()),
@@ -657,6 +681,7 @@ fn a_file_that_no_one_can_read_is_told() {
                 let (_send, lines) = channel();
                 let performance = Performance {
                     size: SIZE,
+                    keeps_up: false,
                     ticks: Some(2),
                     lines: &lines,
                     writes: false,
@@ -993,6 +1018,43 @@ fn a_voice_ends_with_its_file() {
     assert!(first == second && second != third, "{voices:?}");
 }
 
+/// MEDIA-01: over a swap a voice goes on in the element with the same key, also where a function gives it there, and one
+/// whose key is new goes on with the one that is left.
+#[test]
+fn a_voice_finds_its_element_in_another_version() {
+    let folder = Folder::new("elements");
+    folder.write("a.wav", "Sound 30.0");
+    let sound = "(* (* 0.125 (float e)) (audio x))";
+    let versions = [("[1 2 3]", sound), ("[3 4 2]", sound), ("[2 5 3]", "(f e)")].map(|(keys, of)| {
+        format!(
+            "(Sound x :file \"a.wav\")\n(AudioOut boxen :channels 1)\n\
+             (let [f (fn [e] {sound})]\n  (output boxen (fold (silence) (for-each [e {keys} :key e] {of}) \
+             (fn [a b] (+ a b)))))"
+        )
+    });
+    performed_over(&folder, &versions);
+    let played = folder.media.played.lock().unwrap();
+    let voices = played.iter().map(|tick| {
+        let voices = tick
+            .voices
+            .iter()
+            .map(|of| ((8.0 * of.factor[1]) as u8, of.voice));
+        voices.collect::<BTreeMap<u8, u64>>()
+    });
+    let mut voices: Vec<_> = voices.collect();
+    voices.dedup();
+    let [first, second, third] = &voices[..] else {
+        panic!("{voices:?}");
+    };
+    assert_eq!(first.len(), 3);
+    for (before, after, [gone, new]) in [(first, second, [1, 4]), (second, third, [4, 5])] {
+        for key in [2, 3] {
+            assert_eq!(before[&key], after[&key], "{voices:?}");
+        }
+        assert_eq!(before[&gone], after[&new], "{voices:?}");
+    }
+}
+
 /// MEDIA-05, ZS-10: a picture that is not there in time is held by a line of the recording, and with it the rehearsal
 /// shows the same without the file.
 #[test]
@@ -1016,6 +1078,82 @@ fn a_recording_says_which_pictures_were_late() {
         assert!(late.into_iter().any(|of| of.ends_with(line)), "{told:?}");
         is_as_recorded(text, &told);
     }
+}
+
+/// A device that takes long for each raster.
+struct Slow;
+
+impl Device for Slow {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        std::thread::sleep(Duration::from_millis(12));
+        StepByStep::default().texels(kernel, sides, outside)
+    }
+}
+
+/// FILE-40, MEDIA-05, ZS-10: also where each picture takes so long that `show` goes on beside it. What it asks a file for is
+/// loaded, and the recording holds which pictures of a film were not there.
+#[test]
+fn a_long_picture_says_what_it_asks_the_files_for() {
+    let folder = Folder::new("long");
+    folder.write("a.mp4", "Video 2 2 25 100 late");
+    folder.write("b.wav", "Sound 1.5");
+    // Its ticks lie beside those of `main`, so someone notices how long these take.
+    let wall = "(defisland i :tick 240 :out [(o Int :init 0)] (send 1 -> o))\n\
+                (Venue F (Output wall :display 1))\n\
+                (output wall (generate (pixels 2 1) (fn [p] (rgb p.uv.x 0.0 0.0))))\n";
+    let has_gone_on = |told: &[Told]| told.iter().any(|of| matches!(of, Told::Lasted { .. }));
+    let text = format!("(Video x :file \"a.mp4\")\n{wall}[(texture x)]");
+    let late = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains(":late"));
+    // A version that takes longer to read may come while the picture before it still computes.
+    for lines_more in [0, 5, 10, 20, 40, 80, 160, 320] {
+        let more: String = (0..lines_more)
+            .map(|k| format!("(defop a{k} [(x Int)] -> Int (+ x {k}))\n"))
+            .collect();
+        let next = more + &text.replace("0.0 0.0", "0.0 1.0");
+        let told = folder.performed_by(Some(&mut Slow), &text, LONG, |told, lines, changes| {
+            if let Some(Told::Tick { .. }) = told.last() {
+                let is_new = |of: &Told| matches!(of, Told::Swapped { .. });
+                match told.iter().position(is_new) {
+                    None if values(told).len() == 10 => {
+                        changes.send(folder.version(&next)).unwrap();
+                    }
+                    Some(from) if values(&told[from..]).len() == 3 => {
+                        lines.send(Ok(END.to_string())).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        });
+        assert!(has_gone_on(&told) && told.iter().any(late), "{told:?}");
+        // The last picture of the first version is over when the next one comes, and all that it has said is told by then.
+        let mut of_each = told.split(|of| matches!(of, Told::Swapped { .. }));
+        is_as_recorded(&text, of_each.next().unwrap());
+        assert!(of_each.next().is_some(), "{told:?}");
+    }
+    let text = format!(
+        "(Control an :default 0.0)\n(Sound y :file \"b.wav\" :preload :on-use)\n{wall}\
+         (if (< (control an) 0.5) (seconds 9.0) (duration y))"
+    );
+    let told = folder.performed_by(Some(&mut Slow), &text, LONG, |told, lines, _| {
+        if let Some(Told::Tick { .. }) = told.last() {
+            match (values(told).len(), states(told, "y").len()) {
+                (5, _) => lines.send(Ok("an 1.0".to_string())).unwrap(),
+                (_, 2) => {
+                    let _ = lines.send(Ok(END.to_string()));
+                }
+                _ => {}
+            }
+        }
+    });
+    assert!(
+        has_gone_on(&told) && states(&told, "y").len() == 2,
+        "{told:?}"
+    );
 }
 
 /// MEDIA-05: such a line is read as each expression is, whatever stands between its words. While the program plays, no one

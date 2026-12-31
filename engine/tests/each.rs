@@ -546,3 +546,32 @@ fn what_nobody_calls_changes_no_hint_at_a_key() {
     }
     assert!(hinted > 0);
 }
+
+/// GPU-59, EACH-14: what a `readback` starts with stays with its element as long as that stays, also where a hole leaves
+/// open what it looks back at.
+#[test]
+fn a_start_value_over_a_hole_stays_with_its_element() {
+    let lists = [
+        "(if (< k 3) [1 7] [2 3 4])",
+        "(if (= (mod k 3) 0) [] [2])",
+        "(if (< (mod k 4) 2) [5] [5 6])",
+        "(if (< k 4) [1 7] [7 2 1])",
+    ];
+    let bodies = [
+        "?",
+        "(for-each [d (range (mod k 3))] ?)",
+        "(if (< e 3) ? k)",
+    ];
+    for (list, body) in lists.iter().flat_map(|of| bodies.map(|body| (of, body))) {
+        for key in ["", " :key e"] {
+            let with = |held: &str| {
+                let body = body.replace('?', held);
+                format!("(let [k (+ (prev k 0) 1)] (for-each [e {list}{key}] {body}))")
+            };
+            same(
+                &with("(readback _ (- k))"),
+                &with("(let [s (prev s (- k))] s)"),
+            );
+        }
+    }
+}

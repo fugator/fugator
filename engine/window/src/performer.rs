@@ -25,6 +25,7 @@ use fugator::mode::Mode;
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::Project;
+use fugator::refresh::Refresh;
 use fugator::sight::Sight;
 use fugator::sight::beside::Offer;
 use fugator::together::{Follower, Leader, Together};
@@ -235,11 +236,12 @@ impl View {
 impl Performer {
     /// Reads the program and lets it perform with these parts of the engine. Each time there is something new, it
     /// wakes the window. The error says why there is nothing to perform. The light of the program before goes on until the
-    /// show begins, and that of this one after it has ended.
+    /// show begins, and that of this one after it has ended. It computes as many pictures as the screen shows (LAG-21).
     pub fn of(
         call: &Call,
         parts: Parts,
         lighting: &Lighting,
+        refresh: &Refresh,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Performer, String> {
         let device = parts.device.map(|opens| opens()).transpose()?;
@@ -286,6 +288,7 @@ impl Performer {
             changes: changes_in,
             keyboard: keyboard.clone(),
             touch_screen: touch_screen.clone(),
+            refresh: refresh.clone(),
             news: news_out,
             latest: Arc::clone(&latest),
             walls: Arc::clone(&walls),
@@ -421,6 +424,7 @@ struct Stage {
     changes: Receiver<Changed>,
     keyboard: Keyboard,
     touch_screen: TouchScreen,
+    refresh: Refresh,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
     walls: Arc<Walls>,
@@ -455,6 +459,7 @@ impl Stage {
             self.tell(News::Begins(project.clone()));
             project = project.with_keyboard(Some(self.keyboard.clone()));
             project = project.with_touch_screen(Some(self.touch_screen.clone()));
+            project = project.with_refresh(Some(self.refresh.clone()));
             project = project.with_lighting(Some(self.lighting.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
@@ -518,6 +523,7 @@ impl Stage {
         let mut record = record.map(|to| Record::of(project, &to)).transpose()?;
         let performance = Performance {
             size: self.size.get(),
+            keeps_up: true,
             ticks: None,
             lines: &self.lines,
             writes: true,
@@ -539,15 +545,18 @@ impl Stage {
             looked.replace(Arc::new(seen));
         };
         let mut lateness = 0;
+        // What is told last holds for the picture of a tick, too, which has begun before that.
+        let mut is_put_out = false;
         let mut hear = |of: Told| {
             let lost = record.as_mut().map(|record| record.hear(&of));
             let lost = lost.transpose()?.flatten();
             match of {
                 Told::Tick {
                     number,
-                    shown,
+                    mut shown,
                     late,
                 } => {
+                    shown.is_dark = is_put_out;
                     lateness += usize::from(late.is_some());
                     // The window wakes with the tick itself.
                     let _ = self.news.send(News::Ticked {
@@ -557,7 +566,6 @@ impl Stage {
                     });
                     let picture = taken.take();
                     let now = Instant::now();
-                    self.walls.hear(|wall| wall.is_put_out(shown.is_dark));
                     if let Some((output, picture)) = shown.given.as_ref().zip(picture.clone()) {
                         held(&self.walls.first.wall).takes(output, picture, now);
                     }
@@ -584,6 +592,13 @@ impl Stage {
                     (self.wake)();
                 }
                 told => {
+                    if let Told::PutOut { is_dark } = told {
+                        is_put_out = is_dark;
+                        self.walls.hear(|wall| wall.is_put_out(is_dark));
+                        if let Some(latest) = held(&self.latest).as_mut() {
+                            latest.shown.is_dark = is_dark;
+                        }
+                    }
                     if matches!(&told, Told::Kept { reason, .. } if reason.says == ENDED) {
                         // It is what the files say now, and nobody else knows of it any more.
                         self.begins_anew.store(true, Ordering::Relaxed);

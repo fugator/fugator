@@ -5,7 +5,6 @@
 //! their list as `retain` does ([`super::retain`]).
 
 use std::collections::HashSet;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::{Entry, Key, Retained};
@@ -111,13 +110,13 @@ impl Walk<'_, '_, '_> {
                 (Data::Duration(spans.clone()), Data::Duration(spans))
             }
             Stateful::TimeScaled => {
-                let (by, length) = (floats(&given[0].data), self.length(instance, at.1));
+                let (by, length) = (floats(&given[0].data), self.whole_time(instance, at.1));
                 let later = |lane: usize, before| time::later(before, length[lane], by[lane]);
                 let times = Data::ShowTime(on_from(before.as_ref(), (&ran, &active), later));
                 (times.clone(), times)
             }
             Stateful::PulseRate => {
-                let (rate, length) = (floats(&given[0].data), self.length(instance, at.1));
+                let (rate, length) = (floats(&given[0].data), self.whole_time(instance, at.1));
                 let later = |lane: usize, before| before + length[lane];
                 let spans = on_from(before.as_ref(), (&ran, &active), later);
                 let beats = lanes().map(|lane| {
@@ -251,7 +250,7 @@ impl Walk<'_, '_, '_> {
         (ran, active): (&[bool], &[bool]),
         goes_on: impl Fn(usize, i64) -> bool,
     ) -> Result<Vec<i64>, &'static str> {
-        let length = self.length(instance, id);
+        let length = self.whole_time(instance, id);
         let mut spans = vec![0; active.len()];
         let Some(before) = before else {
             return Ok(spans);
@@ -285,7 +284,7 @@ impl Walk<'_, '_, '_> {
         if !goes.contains(&true) {
             return Ok(None);
         }
-        let length = self.length(instance, id);
+        let length = self.tick_dt(instance, id);
         let mut share = vec![1.0; active.len()];
         for lane in (0..active.len()).filter(|&lane| goes[lane]) {
             share[lane] = covered(length[lane], time[lane]);
@@ -370,7 +369,7 @@ impl Walk<'_, '_, '_> {
             _ => (None, vec![0; lanes], value.clone()),
         };
         let same = self.same_as_before(last, value, &both(ran, active))?;
-        let length = self.length(instance, id);
+        let length = self.whole_time(instance, id);
         let mut spans = vec![0; lanes];
         for lane in (0..lanes).filter(|&lane| same[lane]) {
             spans[lane] = stood[lane] + length[lane];
@@ -434,11 +433,11 @@ impl Walk<'_, '_, '_> {
             given.push((begin, depth));
             begin += depth;
         }
-        let of = Rc::new(joined(&pieces, value));
+        let of = Arc::new(joined(&pieces, value));
         let lists = |spans| {
             Data::List(Lists {
                 spans,
-                of: Rc::clone(&of),
+                of: Arc::clone(&of),
             })
         };
         Ok((lists(given), lists(kept)))
@@ -529,7 +528,7 @@ impl Walk<'_, '_, '_> {
             [Data::List(values), Data::List(ages)] => (values, ages),
             _ => unreachable!("its cell holds two lists"),
         });
-        let length = self.length(instance, id);
+        let length = self.whole_time(instance, id);
         // The older values that count in each lane, the newest first, and their ages.
         let is_partly = self.cells.partly.contains(&(instance, id));
         let is_whole = !self.is_one_on_the_gpu((instance, id));

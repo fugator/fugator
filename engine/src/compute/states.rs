@@ -11,7 +11,7 @@
 //! It needs only its `start`: without that it has no value and does not begin (STATES-33). A line that lacks a value
 //! does not count (STATES-31), and without what stands behind `:events` no event comes (STATES-32).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::cells::{Automaton, Key};
 use super::collections::{EXPRESSION, Loop};
@@ -23,6 +23,7 @@ use super::{Task, Walk, both};
 use crate::Value;
 use crate::column::{Column, Counts, Data, Mask, Piece};
 use crate::finite;
+use crate::island::Lapse;
 use crate::part::FAULT;
 use crate::row::Row;
 use crate::scope::{Line, Role, Timing};
@@ -43,8 +44,9 @@ pub(super) struct Turning {
     begins: Vec<bool>,
     /// Why it has no value in each lane whose `start` has none; those are not active any more.
     lacks: Lacks,
-    /// The length of the tick in each lane.
-    lengths: Vec<i128>,
+    /// What the tick takes in each lane, and what the lines had left of a gap before it (LAG-16).
+    lapses: Vec<Lapse>,
+    owed: Vec<i128>,
     /// What is computed now, and what for.
     needs: Vec<Task>,
     stage: Stage,
@@ -167,7 +169,8 @@ impl<'t> Walk<'t, '_, '_> {
             active: active.to_vec(),
             begins,
             lacks: vec![None; active.len()],
-            lengths: self.length(instance, id),
+            lapses: self.lapse(instance, id),
+            owed: vec![0; active.len()],
             needs,
             stage: Stage::Given,
             state: Data::Unit(Vec::new()),
@@ -286,7 +289,8 @@ impl<'t> Walk<'t, '_, '_> {
         let held = self.cells.automata.get_mut(&at);
         if let Some(held) = held {
             for lane in on(&without(&turning.active, &turning.begins)) {
-                turning.time[lane] = held.time[lane] + turning.lengths[lane];
+                turning.time[lane] = held.time[lane] + turning.lapses[lane].whole;
+                turning.owed[lane] = held.owed[lane];
                 turning.waiting[lane] = std::mem::take(&mut held.waiting[lane]);
             }
         }
@@ -362,13 +366,13 @@ impl<'t> Walk<'t, '_, '_> {
             let inside = group..self.scoped.ends[group];
             self.cells.begin_anew(instance, inside, &both(&new, anew));
             for (leaf, data) in caught {
-                let column = Rc::new(Column::new(data, new.clone()));
+                let column = Arc::new(Column::new(data, new.clone()));
                 if let Some(name) = self.scoped.cell_of(leaf) {
                     // The cell of this name takes everything in the model, against FINITE-05.
                     if self.is_guarded && !is_finite(&column.data, &column.active) {
                         return Err(FAULT);
                     }
-                    self.write((instance, name), Rc::clone(&column));
+                    self.write((instance, name), Arc::clone(&column));
                 }
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.set(leaf, column);
@@ -566,10 +570,10 @@ impl<'t> Walk<'t, '_, '_> {
                 here = self.having((instance, after), &here);
             }
             for lane in on(&here.clone()) {
-                // The time is over once at most half a tick is missing (STATES-10, STEP-09).
+                // The time is over once at most half a period is missing (STATES-10, LAG-17).
                 here[lane] = self
                     .missing_time(at, turning, arrow, lane)
-                    .is_none_or(|missing| 2 * missing <= turning.lengths[lane]);
+                    .is_none_or(|missing| 2 * missing <= turning.lapses[lane].beat);
             }
             if !here.contains(&true) {
                 continue;
@@ -623,10 +627,11 @@ impl<'t> Walk<'t, '_, '_> {
             lanes = without(&lanes, &self.are_the_same(&turning.state, &aim, &lanes)?);
         }
         for lane in on(&lanes) {
-            // What is over of the tick already counts for the new state (STATES-15).
+            // What is over of the tick already counts for the new state (STATES-15), also what the state had left of a gap
+            // (LAG-16).
             let missing = self.missing_time(at, turning, arrow, lane);
-            turning.since[lane] =
-                missing.map_or(0, |missing| (-missing).min(turning.lengths[lane]));
+            let most = turning.lapses[lane].whole + turning.owed[lane];
+            turning.since[lane] = missing.map_or(0, |missing| (-missing).min(most));
         }
         match lanes.contains(&true) {
             true => self.go_to(turning, arrow, Column::new(aim, lanes)),
@@ -687,7 +692,8 @@ impl<'t> Walk<'t, '_, '_> {
             let mut past = past.inspect(|_| steps += 1);
             let last = past.find(|(state, _)| self.fitting(pattern, state, &[true]).is_some());
             if let Some((state, time)) = last {
-                turning.since[lane] = time + turning.lengths[lane];
+                // In a gap it did not hold (LAG-15).
+                turning.since[lane] = time + turning.lapses[lane].beat;
                 turning.back[lane] = true;
                 found.push((lane, state.clone()));
             }
@@ -749,17 +755,22 @@ impl<'t> Walk<'t, '_, '_> {
             || turning.by_event.iter().any(goes_back)
             || turning.others.iter().any(goes_back);
         let held = self.cells.automata.remove(&at);
-        let (mut held, mut time, mut waiting, mut past) = match held {
-            Some(of) => (Some(of.state), of.time, of.waiting, of.past),
+        let (mut held, [mut time, mut owed], mut waiting, mut past) = match held {
+            Some(of) => (Some(of.state), [of.time, of.owed], of.waiting, of.past),
             None => (
                 None,
-                vec![0; lanes],
+                [vec![0; lanes], vec![0; lanes]],
                 vec![Vec::new(); lanes],
                 vec![Vec::new(); lanes],
             ),
         };
         for lane in on(&active) {
             time[lane] = turning.time[lane];
+            let to = turning.to.as_ref();
+            owed[lane] = match to.is_some_and(|to| to.active[lane]) && !turning.back[lane] {
+                true => (time[lane] - turning.lapses[lane].beat).max(0),
+                false => 0,
+            };
             waiting[lane] = std::mem::take(&mut turning.waiting[lane]);
             if self.is_guarded {
                 // An event does not wait with a number that is not finite (FINITE-27).
@@ -772,7 +783,7 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(to) = turning.to.as_ref().filter(|_| keeps) {
             for lane in on(&to.active) {
                 // For how long it had held when the last tick ended.
-                let last = before[lane] - turning.lengths[lane];
+                let last = before[lane] - turning.lapses[lane].whole;
                 past[lane].insert(0, (turning.state.pick(&[lane]), last));
                 past[lane].retain(|(state, _)| !are_alike((state, 0), (&to.data, lane)));
             }
@@ -801,6 +812,7 @@ impl<'t> Walk<'t, '_, '_> {
             time,
             waiting,
             past,
+            owed,
         };
         self.cells.automata.insert(at, automaton);
         Ok(state)

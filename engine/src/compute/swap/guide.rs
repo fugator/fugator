@@ -3,19 +3,20 @@
 //! (SWAP-37). It holds wherever the body runs in which its places begin (SWAP-47, SWAP-49).
 //!
 //! A [`Part`] is a pair of bodies, or of two expressions in them that a hint names. All of this says the text: which
-//! elements a `for-each` has and what an instance holds makes no difference to it.
+//! elements a `for-each` has and what an instance holds makes no difference to it. An element that a hint names by its key
+//! is in a part of its own (SWAP-42), and stands among the calls around it ([`crate::compute::keyed`]).
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::body::Led;
-use super::content::{Into as Leads, stands_in};
+use super::content::Into as Leads;
 use super::forms::{Given, Version};
 use super::hints::{Hints, Into, Named, Start, Step};
 use super::kept::{Cells, Kept};
 use super::steps::Both;
 use super::{NEW, OLD, Side, Swap, Whose};
-use crate::part::HINTS;
+use crate::moved::Key;
 use crate::scope::Role;
 
 /// The part that is the body of the island.
@@ -41,7 +42,7 @@ pub(super) struct Context {
 }
 
 /// A hint, on the way to what it names.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Guide {
     pub(super) of: usize,
     /// How many steps of its way in the old version lie behind.
@@ -49,8 +50,11 @@ pub(super) struct Guide {
     /// How many steps of each of its ways lead to the two bodies in which it is looked at first.
     begins: [usize; 2],
     /// The calls around the one of these bodies that is of the new version, and their context.
-    calls: usize,
+    pub(super) calls: usize,
     context: usize,
+    /// For each step on its way so far that leads to each element, the number of the key of the one to which it went; none
+    /// for one that no hint names.
+    keys: Rc<[Option<usize>]>,
 }
 
 /// A body of the old version and the one of the new version that the swap finds for it, or two expressions in them that
@@ -89,9 +93,17 @@ pub(super) enum Where {
     Cell(Option<(usize, usize)>),
 }
 
+/// How many steps on this way lead to each element.
+fn each_in(way: &[Step]) -> usize {
+    let each = way.iter().filter(|step| step.into == Into::EachElement);
+    each.count()
+}
+
 /// What the swap knows of its hints.
 pub(super) struct Guides<'v> {
     pub(super) hints: Rc<Hints>,
+    /// The keys of the elements that they name.
+    keys: Vec<Key>,
     /// Where the bodies of the island begin.
     pub(super) island: [Start; 2],
     pub(super) contexts: Vec<Context>,
@@ -99,8 +111,8 @@ pub(super) struct Guides<'v> {
     pub(super) parts: Vec<Rc<Part>>,
     /// The part to which each of the guides of another one leads.
     named: HashMap<(usize, usize), usize>,
-    /// The part of each call, `for-each` or step in another one.
-    below: HashMap<(usize, usize), usize>,
+    /// The part of each call, `for-each` or step in another one, and of each element that hints name by the number of its key.
+    below: HashMap<(usize, usize, Option<usize>), usize>,
     /// The versions as they are compared in a context, in these two bodies.
     pub(super) read: HashMap<(usize, [Start; 2]), Reads<'v>>,
     /// The versions as they are compared in the body of the island, but for the names in operators.
@@ -118,6 +130,7 @@ pub(super) struct Reads<'v> {
 
 /// How the names in a body are read of which this part is the innermost one around it.
 pub(super) struct Level<'v> {
+    pub(super) part: usize,
     /// The calls around the part, the outermost first.
     pub(super) calls: [Vec<usize>; 2],
     pub(super) reads: Reads<'v>,
@@ -156,6 +169,7 @@ impl Guides<'_> {
         let island =
             [OLD, NEW].map(|side| heads[side].map_or(Start::Main, |node| sides[side].home(node)));
         let mut out = Guides {
+            keys: hints.keys(),
             hints,
             island,
             contexts: vec![Context::default()],
@@ -199,6 +213,11 @@ impl Guides<'_> {
         })
     }
 
+    /// The number of this key among those of the elements that hints name.
+    pub(super) fn number_of(&self, key: &Key) -> Option<usize> {
+        self.keys.iter().position(|of| of == key)
+    }
+
     pub(super) fn named(&self, side: usize, of: Seen) -> &Named {
         &self.hints.moves[of.of].named[side]
     }
@@ -223,6 +242,7 @@ impl Guides<'_> {
             begins: [old.gone, new.gone],
             calls,
             context,
+            keys: Rc::default(),
         });
         guides.collect()
     }
@@ -248,7 +268,9 @@ impl Guides<'_> {
 
     /// The same seen from the end of this way; none where it does not lie behind that.
     fn farther(&self, side: usize, of: Seen, way: &[Step]) -> Option<Seen> {
-        self.left(side, of).starts_with(way).then(|| Seen {
+        let left = self.left(side, of);
+        let goes = left.len() >= way.len() && left.iter().zip(way).all(|(a, b)| a.goes(b));
+        goes.then(|| Seen {
             gone: of.gone + way.len(),
             ..of
         })
@@ -302,7 +324,7 @@ impl<'v> Swap<'v, '_> {
             for (k, guide) in of.guides.iter().enumerate() {
                 let hints = Rc::clone(&self.guides.hints);
                 let [old, new] = &hints.moves[guide.of].named;
-                others.push(*guide);
+                others.push(guide.clone());
                 if !guide.is_there(&hints) {
                     continue;
                 }
@@ -329,16 +351,69 @@ impl<'v> Swap<'v, '_> {
     /// The calls around what this hint names in the new version.
     pub(super) fn calls_behind(&mut self, guide: &Guide) -> usize {
         let hints = Rc::clone(&self.guides.hints);
-        let way = &hints.moves[guide.of].named[NEW].way[guide.begins[NEW]..];
-        self.calls_on(NEW, guide.calls, way)
+        let (before, way) = (hints.moves[guide.of].named[NEW].way).split_at(guide.begins[NEW]);
+        let keys = guide.keys.get(each_in(before)..).unwrap_or_default();
+        self.calls_on(NEW, guide.calls, (way, keys))
     }
 
-    /// The calls on this way, with these around it.
-    pub(super) fn calls_on(&mut self, side: usize, calls: usize, way: &[Step]) -> usize {
-        let steps = way.iter().filter(|step| step.into == Into::Call);
-        steps.fold(calls, |calls, step| {
-            self.ways[side].calls.within(calls, step.node)
+    /// The calls on this way, with these around it, where a step to each element goes to those with these keys.
+    pub(super) fn calls_on(
+        &mut self,
+        side: usize,
+        calls: usize,
+        (way, keys): (&[Step], &[Option<usize>]),
+    ) -> usize {
+        let mut keys = keys.iter();
+        way.iter().fold(calls, |calls, step| {
+            let ways = &mut self.ways[side].calls;
+            let k = match &step.into {
+                Into::Call => return ways.within(calls, step.node),
+                Into::EachElement => keys.next().copied().flatten(),
+                Into::Element(key) => self.guides.number_of(key),
+            };
+            k.map_or(calls, |k| ways.within_an_element(calls, step.node, k))
         })
+    }
+
+    /// The keys that a step to each element takes on this way from the one of these calls to the other one; none where that
+    /// does not lead there, and the calls behind it.
+    pub(super) fn keys_on(
+        &self,
+        side: usize,
+        [calls, to]: [usize; 2],
+        way: &[Step],
+    ) -> Option<(Vec<Option<usize>>, usize)> {
+        // What leads there, each with the calls behind it, the outermost at the end.
+        let mut steps = Vec::new();
+        let mut now = to;
+        while now != calls {
+            let (node, k, around) = self.ways[side].calls.last(now)?;
+            steps.push((node, k, now));
+            now = around;
+        }
+        let (mut keys, mut behind) = (Vec::new(), calls);
+        for step in way {
+            let next = steps.last().copied();
+            let next = next.filter(|(node, ..)| *node == step.node);
+            let goes = match (&step.into, next) {
+                (Into::Call, Some((_, None, _))) => true,
+                (Into::EachElement, next) => {
+                    let k = next.and_then(|(_, k, _)| k);
+                    keys.push(k);
+                    if k.is_none() {
+                        continue;
+                    }
+                    true
+                }
+                (Into::Element(key), Some((_, k @ Some(_), _))) => k == self.guides.number_of(key),
+                _ => false,
+            };
+            if !goes {
+                return None;
+            }
+            (_, _, behind) = steps.pop().expect("the next one");
+        }
+        Some((keys, behind))
     }
 
     /// The two expressions that this one of the guides of a part names.
@@ -347,7 +422,7 @@ impl<'v> Swap<'v, '_> {
             return Ok(known);
         }
         let around = Rc::clone(&self.guides.parts[part]);
-        let guide_of = around.guides[guide];
+        let guide_of = &around.guides[guide];
         let sides = self.versions.each_ref().map(|of| of.side);
         let hints = Rc::clone(&self.guides.hints);
         let ways = [OLD, NEW]
@@ -381,14 +456,28 @@ impl<'v> Swap<'v, '_> {
         }
         let holds = |of: &&[Seen; 2]| guides.holds(sides[OLD], OLD, guide_of.of, of[OLD]);
         let begun: Vec<[Seen; 2]> = begun.iter().filter(holds).copied().collect();
-        let calls = [around.calls[OLD], self.calls_behind(&guide_of)];
+        let calls = [around.calls[OLD], self.calls_behind(guide_of)];
         let context = self.guides.number(context);
+        let mut guides = self.guides.guides(&begun, calls[NEW], context);
+        // They have already gone into the elements behind that call.
+        let whole = &hints.moves[guide_of.of].named[OLD].way;
+        let begins = guide_of.begins[OLD] + last[OLD].map_or(0, |last| last + 1);
+        for guide in &mut guides {
+            let way = &hints.moves[guide.of].named[OLD].way[..guide.gone];
+            let each = way.iter().enumerate();
+            let each = each.filter(|(_, step)| step.into == Into::EachElement);
+            let key = |(k, _): (usize, _)| match &whole[begins + k].into {
+                Into::Element(key) => self.guides.number_of(key),
+                _ => guide_of.keys.get(each_in(&whole[..begins + k])).copied()?,
+            };
+            guide.keys = each.map(key).collect();
+        }
         let number = self.guides.add(Part {
             codes: [Whose::Named(guide_of.of); 2],
             calls,
             around: Some(part),
             context,
-            guides: self.guides.guides(&begun, calls[NEW], context),
+            guides,
         });
         self.guides.named.insert((part, guide), number);
         Ok(number)
@@ -396,8 +485,12 @@ impl<'v> Swap<'v, '_> {
 
     /// The part that is behind this call in a body, or in the elements of this `for-each`: where the new version has
     /// nothing for it, only hints lead away from there.
-    pub(super) fn below(&mut self, body: usize, call: usize) -> Result<usize, &'static str> {
-        if let Some(&known) = self.guides.below.get(&(body, call)) {
+    pub(super) fn below(
+        &mut self,
+        body: usize,
+        (call, k): (usize, Option<usize>),
+    ) -> Result<usize, &'static str> {
+        if let Some(&known) = self.guides.below.get(&(body, call, k)) {
             return Ok(known);
         }
         let (Where::Part(part), others) = self.leads(body, call, What::Inside)? else {
@@ -405,14 +498,19 @@ impl<'v> Swap<'v, '_> {
         };
         let around = Rc::clone(&self.guides.parts[part]);
         let hints = Rc::clone(&self.guides.hints);
-        let leads_on = |guide: &Guide| {
-            let step = hints.moves[guide.of].named[OLD].way.get(guide.gone);
-            step.is_some_and(|step| step.node == call)
-        };
-        let passing = others.into_iter().filter(leads_on);
-        let passing = passing.map(|guide| Guide {
-            gone: guide.gone + 1,
-            ..guide
+        let passing = others.into_iter().filter_map(|guide| {
+            let step = hints.moves[guide.of].named[OLD].way.get(guide.gone)?;
+            let keys = match &step.into {
+                _ if step.node != call => return None,
+                Into::Element(key) if self.guides.number_of(key) != k => return None,
+                Into::EachElement => guide.keys.iter().copied().chain([k]).collect(),
+                Into::Element(_) | Into::Call => guide.keys,
+            };
+            Some(Guide {
+                gone: guide.gone + 1,
+                keys,
+                ..guide
+            })
         });
         let mut guides: Vec<Guide> = passing.collect();
         let there = match around.codes[NEW] {
@@ -434,6 +532,9 @@ impl<'v> Swap<'v, '_> {
         let mut calls = [around.calls[OLD], super::NO_CALL];
         if sides[OLD].operator_at(call).is_some() {
             calls[OLD] = self.ways[OLD].calls.within(calls[OLD], call);
+        } else if let Some(k) = k {
+            let ways = &mut self.ways[OLD].calls;
+            calls[OLD] = ways.within_an_element(calls[OLD], call, k);
         }
         let mut context = NONE;
         if let (Some(there), Some(operators)) = (there, operators) {
@@ -449,7 +550,12 @@ impl<'v> Swap<'v, '_> {
                 [None, None] if is_a_loop(sides[OLD], call) && is_a_loop(sides[NEW], there) => {
                     codes[NEW] = Whose::Form(there);
                     calls[NEW] = around.calls[NEW];
-                    into = Some(Into::EachElement);
+                    if let Some(k) = k {
+                        let ways = &mut self.ways[NEW].calls;
+                        calls[NEW] = ways.within_an_element(calls[NEW], there, k);
+                    }
+                    let key = k.map(|k| self.guides.keys[k].clone());
+                    into = Some(key.map_or(Into::EachElement, Into::Element));
                 }
                 // An element finds no body of an operator, nor the reverse.
                 _ => {}
@@ -472,13 +578,13 @@ impl<'v> Swap<'v, '_> {
             context,
             guides,
         });
-        self.guides.below.insert((body, call), number);
+        self.guides.below.insert((body, call, k), number);
         Ok(number)
     }
 
     /// The part that is this step of a sequence in a body, in which that can stand.
     pub(super) fn step_below(&mut self, body: usize, step: usize) -> Result<usize, &'static str> {
-        if let Some(&known) = self.guides.below.get(&(body, step)) {
+        if let Some(&known) = self.guides.below.get(&(body, step, None)) {
             return Ok(known);
         }
         let sequence = self.sequences[&step];
@@ -510,25 +616,18 @@ impl<'v> Swap<'v, '_> {
             context: around.context,
             guides,
         });
-        self.guides.below.insert((body, step), number);
+        self.guides.below.insert((body, step, None), number);
         Ok(number)
     }
 
     /// The part in which one begins to look for what stands at this node in these calls of the old version.
     pub(super) fn part_at(&mut self, node: usize, calls: usize) -> Result<usize, &'static str> {
-        let around = self.ways[OLD].calls.seen_from_outside(calls);
         let mut part = WHOLE;
-        let nodes = around.iter().map(|&call| (call, true));
-        for (node, is_a_call) in nodes.chain([(node, false)]) {
-            for (form, into) in stands_in(self.versions[OLD].side, node) {
-                part = match into {
-                    Leads::Step => self.step_below(part, form)?,
-                    _ => self.below(part, form)?,
-                };
-            }
-            if is_a_call {
-                part = self.below(part, node)?;
-            }
+        for (form, k, into) in self.way_in(OLD, (calls, node)) {
+            part = match into {
+                Leads::Step => self.step_below(part, form)?,
+                _ => self.below(part, (form, k))?,
+            };
         }
         Ok(part)
     }
@@ -540,6 +639,7 @@ impl<'v> Swap<'v, '_> {
         while let Some(part) = next {
             let of = Rc::clone(&self.guides.parts[part]);
             out.push(Level {
+                part,
                 calls: [OLD, NEW]
                     .map(|side| self.ways[side].calls.seen_from_outside(of.calls[side])),
                 reads: self.read_in(part),
@@ -578,7 +678,10 @@ impl<'v> Swap<'v, '_> {
             let Some(node) = named.node else {
                 continue;
             };
-            let calls = self.calls_on(side, super::NO_CALL, &way);
+            let calls = way.iter().filter(|step| step.into == Into::Call);
+            let calls = calls.fold(super::NO_CALL, |calls, step| {
+                self.ways[side].calls.within(calls, step.node)
+            });
             let home = match code {
                 Whose::Island => self.guides.island[side],
                 Whose::Form(node) | Whose::Step(node) | Whose::Sequence(node) => {
@@ -619,14 +722,8 @@ impl<'v> Swap<'v, '_> {
         })
     }
 
-    /// Finds out where the hints lead the cells that they name; the reason to stop where one names an element by its key:
-    /// the engine follows the elements of a `for-each` together.
+    /// Finds out where the hints lead the cells that they name.
     pub(super) fn follows_the_hints(&mut self) -> Result<(), &'static str> {
-        let moves = self.guides.hints.moves.iter();
-        let mut steps = moves.flat_map(|of| of.named.iter().flat_map(|of| &of.way));
-        if steps.any(|step| matches!(step.into, Into::Element(_))) {
-            return Err(HINTS);
-        }
         self.gathers_the_kept();
         self.follows_the_cells()
     }

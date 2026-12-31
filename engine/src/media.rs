@@ -259,6 +259,9 @@ pub trait Instruments: Send {
     fn problem(&mut self) -> Option<String>;
 }
 
+/// How long a [`Synth`] can take until it knows that it is gone. What it was given in that time may not have arrived.
+pub const NOTICED: Duration = Duration::from_millis(500);
+
 /// What comes from an instrument. Each has a number of its own as long as it is there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Midi {
@@ -269,6 +272,7 @@ pub enum Midi {
 }
 
 /// A device that takes MIDI and is open. When it is dropped, what it was given last still goes out.
+/// At the latest [`NOTICED`] after it is gone it has a problem.
 pub trait Synth: Send {
     /// What it is, for a person.
     fn says(&self) -> String;

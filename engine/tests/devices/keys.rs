@@ -1,7 +1,6 @@
 //! `Keyboard`: what happens to the keys of a window comes in (DEVICE-28 to DEVICE-31, DEVICE-42, DEVICE-61).
 
 use fugator::keys::{Keyboard, Stroke};
-use fugator::play::script_line;
 
 use super::*;
 
@@ -96,11 +95,7 @@ fn a_key_is_let_go_as_it_was_pressed() {
     let untouched = struck(&text, 12, Vec::new());
     assert_eq!(in_the_end(&told), in_the_end(&untouched));
     // The same evening, as its recording gives it (ZS-10).
-    let lines = told.iter().filter_map(|of| match of {
-        Told::Heard { at, line, .. } => Some(script_line(*at, line)? + "\n"),
-        _ => None,
-    });
-    let recorded = project(&format!("{text}\n{}", lines.collect::<String>()));
+    let recorded = project(&format!("{text}\n{}", script_of(&told)));
     let rehearsal = Rehearsal {
         ticks: 12,
         size: Size::Unknown,

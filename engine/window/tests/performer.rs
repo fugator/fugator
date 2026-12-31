@@ -1,15 +1,19 @@
 //! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
 //! rehearsal of the recording (ZS-10).
 
+#[path = "../../tests/shared/device.rs"]
+mod device;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use device::StepByStep;
 use fugator::command::{self, Opened, Opens, State, Told, in_short};
 use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
@@ -18,6 +22,7 @@ use fugator::lighting::Lighting;
 use fugator::media::Media;
 use fugator::mode::Mode;
 use fugator::picture::Picture;
+use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader};
 use fugator::touch::{Place, Touched};
 use fugator::{Outcome, Program, Recording, run};
@@ -46,6 +51,7 @@ struct Performance {
     call: Call,
     /// As the window has it.
     lighting: Lighting,
+    refresh: Refresh,
     performer: Performer,
     woken: Receiver<()>,
     news: Vec<News>,
@@ -114,8 +120,8 @@ impl Performance {
             std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
-        let lighting = Lighting::default();
-        let performer = Performer::of(&call, parts, &lighting, move || {
+        let (lighting, refresh) = (Lighting::default(), Refresh::default());
+        let performer = Performer::of(&call, parts, &lighting, &refresh, move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
@@ -123,6 +129,7 @@ impl Performance {
             folder,
             call,
             lighting,
+            refresh,
             performer,
             woken,
             news: Vec::new(),
@@ -378,6 +385,7 @@ fn played(call: &Call, count: usize) -> Vec<Picture> {
     let (_lines, lines) = channel();
     let performance = command::Performance {
         size: call.size,
+        keeps_up: false,
         ticks: None,
         lines: &lines,
         writes: false,
@@ -478,7 +486,13 @@ fn what_cannot_begin_says_why() {
         follow: None,
     };
     let problem = |call: &Call| {
-        let performer = Performer::of(call, Parts::default(), &Lighting::default(), || {});
+        let performer = Performer::of(
+            call,
+            Parts::default(),
+            &Lighting::default(),
+            &Refresh::default(),
+            || {},
+        );
         performer.err().unwrap()
     };
     assert!(problem(&call).contains("a.fuga"));
@@ -669,6 +683,96 @@ fn a_wall_without_new_pictures_falls_back() {
     assert!(
         performance.performer.shows().is_none() && performance.performer.shows_again().is_none()
     );
+    performance.closed();
+}
+
+/// Whether the device of [`held`] is to compute on, and whether it waits for that.
+static HOLDS: AtomicBool = AtomicBool::new(false);
+static WAITS: AtomicBool = AtomicBool::new(false);
+
+/// A device that takes a while for each picture, and longer when it is held.
+struct Held;
+
+impl Device for Held {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        std::thread::sleep(Duration::from_millis(20));
+        while HOLDS.load(Ordering::Relaxed) {
+            WAITS.store(true, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        WAITS.store(false, Ordering::Relaxed);
+        StepByStep::default().texels(kernel, sides, outside)
+    }
+}
+
+/// Lets the device go on, also where the test fails: else nobody could wait for the end of the performance.
+struct LetsGo;
+
+impl Drop for LetsGo {
+    fn drop(&mut self) {
+        HOLDS.store(false, Ordering::Relaxed);
+    }
+}
+
+/// CUE-49: whoever presses Panic while a picture computes for long does not wait for it. The walls are black at once, and
+/// behind that they show the picture again that they had.
+#[test]
+fn panic_does_not_wait_for_a_picture() {
+    // With one processor everyone waits for the picture.
+    if std::thread::available_parallelism().is_ok_and(|of| of.get() < 2) {
+        return;
+    }
+    let mut performance = Performance::on("panic", PROGRAM, Some(|| Ok(Box::new(Held))));
+    performance.until(|_, latest| latest.is_some_and(|of| of.number > 3));
+    // One tick more, which nobody has looked at yet.
+    let (view, mut seen) = (performance.performer.view("main"), 0);
+    let ends = Instant::now() + PATIENCE;
+    for _ in 0..2 {
+        while view.shows(&mut seen).is_none() {
+            assert!(Instant::now() < ends, "no picture came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let held = LetsGo;
+    HOLDS.store(true, Ordering::Relaxed);
+    while !WAITS.load(Ordering::Relaxed) {
+        assert!(Instant::now() < ends, "it computes nothing");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // Time for the window to take the picture before that.
+    std::thread::sleep(Duration::from_millis(50));
+    let performer = &performance.performer;
+    let before = performer.view("main").shows(&mut 0).unwrap().rgba();
+    let black = rehearsed("(generate (rel 1.0) (fn [p] 0.0))", 1).remove(0);
+    let black = black.unwrap().rgba();
+    assert_ne!(before, black);
+    performer.shows();
+    for seen in [&black, &before] {
+        performer.send("(Panic)".to_string());
+        assert_eq!(shown_until(performer, seen).len(), 1);
+    }
+    assert!(WAITS.load(Ordering::Relaxed), "it still computes");
+    let is_put_out = |news: &News| match news {
+        News::Told(Told::PutOut { is_dark }) => Some(*is_dark),
+        _ => None,
+    };
+    let told: Vec<bool> = performer.news().filter_map(|of| is_put_out(&of)).collect();
+    assert_eq!(told, [true, false]);
+    // The desk says why the picture is black, also with the tick before that and with the next one.
+    performer.send("(Panic)".to_string());
+    while performer.news().all(|of| is_put_out(&of).is_none()) {
+        assert!(Instant::now() < ends, "nobody has heard of it");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(performer.latest().unwrap().shown.is_dark);
+    drop(held);
+    let latest = performance.until(|_, latest| latest.is_some());
+    assert!(latest.unwrap().shown.is_dark);
     performance.closed();
 }
 
@@ -922,4 +1026,24 @@ fn a_window_follows_another() {
     let begun = Instant::now();
     follows.closed();
     assert!(begun.elapsed() < PATIENCE / 2);
+}
+
+/// LAG-21, LAG-26, LAG-29: `main` computes as many pictures as the window says that its screen shows, also where that
+/// changes, and the recording says it, too.
+#[test]
+fn the_window_says_how_many_pictures_a_second_there_are() {
+    let program = "(Venue F (Output wall :display 1))
+(output wall (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(round-int (/ 1.0 (seconds tick-dt)))";
+    let mut performance = Performance::of("refresh", program);
+    for rate in [240, 24] {
+        performance.refresh.is(Some(1000 * rate), Vec::new());
+        let rate = rate.to_string();
+        performance
+            .until(|_, latest| latest.is_some_and(|of| of.shown.value.as_deref() == Some(&*rate)));
+    }
+    let record = performance.closed();
+    let lines = record.lines().filter_map(|line| line.split_once(":shows "));
+    let lines: Vec<&str> = lines.map(|(_, rate)| rate).collect();
+    assert_eq!(lines, ["240", "24"], "{record}");
 }

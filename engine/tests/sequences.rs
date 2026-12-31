@@ -432,6 +432,55 @@ fn a_sequence_with_values_never_ends_after_a_swap() {
     assert_eq!(refused, given(done));
 }
 
+/// STEP-61: a step before which a sequence stands for its hole goes into an action with something that has happened. Then it
+/// would happen again, so a swap needs a word that confirms it, and with that the sequence begins anew. Where the
+/// action has only what is new, the sequence goes on as if it had always stood before it.
+#[test]
+fn what_has_happened_does_not_happen_again() {
+    let actions = [
+        "(do # _)",
+        "(do (send 8 -> r) # (when (< 1 0) _))",
+        "(let [x 1] # (when (< x 0) _))",
+        "(if (< 1 2) (do # _) (send 2 -> r))",
+        "(do # (send _ -> r))",
+    ];
+    for hole in ["_", "(send _ -> r)", "(do (send 3 -> r) _)"] {
+        let old = format!("(sequence (wait 0.03) (send 1 -> q) {hole} (send 5 -> s))");
+        let plain = ticks(&old);
+        for action in actions {
+            let again = action.replace('#', "(send 1 -> q)");
+            let new = format!("(sequence (wait 0.03) {again} (send 5 -> s))");
+            for k in [4, 7] {
+                let refused = versions(&[&old, &new], &[&k.to_string()]);
+                assert_eq!(refused, plain, "{old} {new} {k}");
+                let confirmed = versions(&[&old, &new], &[&format!("{k} confirm")]);
+                assert_eq!(confirmed[..k], plain[..k], "{old} {new} {k}");
+                let anew = ticks(&format!("(if (< n {k}) (nothing) {new})"));
+                assert_eq!(confirmed[k..], anew[k..], "{old} {new} {k}");
+            }
+            if action.contains("when") {
+                // It comes to no hole.
+                continue;
+            }
+            // What stands before the action, too, has happened there, and the one in it is another one.
+            for other in ["(send 1 -> q)", "(send 7 -> q)"] {
+                let of = |action: &str| {
+                    let action = action.replace('#', other);
+                    format!("(sequence (wait 0.03) (send 1 -> q) {action} (send 5 -> s))")
+                };
+                let filled = action
+                    .replace('_', "(nothing)")
+                    .replace("(send (nothing)", "(send 9");
+                let (waits, goes_on) = (of(action), of(&filled));
+                let given = versions(&[&old, &waits, &goes_on], &["4", "7"]);
+                assert_eq!(given[..7], ticks(&waits)[..7], "{old} {waits}");
+                let never = versions(&[&waits, &goes_on], &["7"]);
+                assert_eq!(given, never, "{old} {waits} {goes_on}");
+            }
+        }
+    }
+}
+
 /// ADR-0053 sentence 5: no depth and no number of steps makes the engine abort, also at a swap.
 #[test]
 fn no_depth_of_steps_aborts() {
@@ -465,5 +514,77 @@ fn no_depth_of_steps_aborts() {
             let answer = answer(&of, 4);
             assert!(matches!(answer, Outcome::Values { .. }), "{answer:?}");
         }
+    }
+}
+
+/// STEP-24, STEP-25: whether a round has waited each `repeat` knows for itself. A part of a `together` that comes to a hole
+/// says nothing about the other one, which goes on as it does alone.
+#[test]
+fn a_part_before_a_hole_holds_no_other_one_up() {
+    let stands = "(repeat (when (> n 1) _) (wait 0.0))";
+    for goes in [
+        "(repeat (wait 0.0) (send (if (< n 2) _ n) -> p))",
+        "(repeat (wait 0.0) (send n -> p))",
+        "(repeat (repeat :times 2 (wait 0.0)) (send n -> p))",
+    ] {
+        let sends = |steps: &str| {
+            let ticks = ticks(&format!("(sequence {steps})")).into_iter();
+            ticks.map(|tick| tick.effects).collect::<Vec<_>>()
+        };
+        let alone = sends(&format!("(together {goes} (repeat (wait 0.0)))"));
+        assert_eq!(
+            sends(&format!("(together {stands} {goes})")),
+            alone,
+            "{goes}"
+        );
+        assert_eq!(
+            sends(&format!("(together {goes} {stands})")),
+            alone,
+            "{goes}"
+        );
+    }
+}
+
+/// STEP-25: where one way through a `repeat` never waits, a hole on another one must not keep the run in one tick for ever,
+/// whatever the engine says about the program; and a sequence that stands before a hole on every way does stand there.
+#[test]
+fn a_repeat_with_a_hole_does_not_run_for_ever() {
+    let ways = [
+        "(when (< n 1) #)",
+        "(if (< n 1) # (nothing))",
+        "(if false (nothing) (do (send n -> p) (when (> n 2) #)))",
+        "(match (if (< n 1) (Halt) (Geh 1)) ((Halt) #) ((Geh k) (send k -> p)))",
+        "(repeat :times n #)",
+        "(let [x #] (nothing))",
+        "(let [x 1] (when (< n x) #))",
+        "(sequence (when (< n 1) #))",
+        "(together (when (< n 1) #) (nothing))",
+        "(repeat :times 2 (let [x #] (send n -> p)))",
+        // Whether it fails only the run shows.
+        "(if (raise \"a\") # #)",
+        "(if (if (< n 2) true (raise \"a\")) # #)",
+        "(match (if (< n 1) (Halt) (raise \"a\")) ((Halt) #) ((Geh k) #))",
+    ];
+    for way in ways {
+        for hole in ["_", "(wait _)", "(when _ (wait 0.02))", "(do # _)"] {
+            let steps = way.replace('#', &hole.replace('#', "(send 7 -> p)"));
+            // It comes back; the comparison with the model says with what.
+            answer(
+                &format!(
+                    "(defenum Weg (Halt) (Geh Int))\n\
+                     (let [n (+ (prev n -1) 1)]\n  (sequence (repeat {steps})))"
+                ),
+                TICKS,
+            );
+        }
+    }
+    for steps in [
+        "(if (< n 1) _ (wait 0.02))",
+        "(if (< n 1) _ _)",
+        "(do (when (> n 9) (nothing)) _)",
+    ] {
+        let around = ticks(&format!("(sequence (repeat {steps}))"));
+        let alone = ticks(&format!("(sequence {steps} (repeat _))"));
+        assert_eq!(around[0], alone[0], "{steps}");
     }
 }

@@ -8,6 +8,7 @@ use super::{Checker, FieldRead, MISFIT, OwnField};
 use crate::column::FIELDS_OF_A_PAIR;
 use crate::leaf;
 use crate::library::Vector;
+use crate::module;
 use crate::read::apart;
 use crate::scope::Role;
 
@@ -57,6 +58,20 @@ impl<'a> Checker<'_, 'a> {
     pub(super) fn is_like_a_hole(&self, used: usize) -> bool {
         let used = &self.scoped.uses[used];
         used.is_too_early() || self.scoped.on_circle[used.binding] || self.twice[used.binding]
+    }
+
+    /// Whether a name stands here whose type says nothing.
+    pub(super) fn is_a_name_like_a_hole(&self, node: usize) -> bool {
+        match (self.tree.leaf(node), &self.scoped.roles[node]) {
+            (None, _) => false,
+            (_, &Role::Name(used)) => self.is_like_a_hole(used),
+            // Also a word with a prefix that means nothing (MOD-23).
+            (Some(name), Role::Hole { .. } | Role::Apart(_)) => {
+                let holes = &self.scoped.like_holes;
+                holes.contains_key(module::without_fields(name))
+            }
+            _ => self.scoped.is_of_a_definition(node),
+        }
     }
 
     /// A name, or a field path that begins with one (LET-07): its type, with what is open in it open for

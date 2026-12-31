@@ -1,7 +1,6 @@
 //! One pass of the card: a shader that computes something for every lane, what it is given, and where its results go.
 
 use std::any::Any;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::kernel::{Channel, Computed, Refusal, Slice, There};
@@ -107,13 +106,13 @@ impl Card {
                 self.answer(&[], |_| ())?;
             }
             let words = if pass.asks { of_all() } else { Vec::new() };
-            let result = Rc::new(Words {
+            let result = Arc::new(Words {
                 there: result,
                 said,
             });
             let results = results.iter().enumerate().map(|(k, &kind)| OnTheCard {
                 card: Arc::clone(self),
-                result: Rc::clone(&result),
+                result: Arc::clone(&result),
                 first: k * lanes,
                 len: lanes,
                 kind,
@@ -197,7 +196,7 @@ impl Card {
         rasters: &[(Slice<'_>, usize)],
         stages: &[Stage],
         words: usize,
-    ) -> Result<Rc<Words>, Error> {
+    ) -> Result<Arc<Words>, Error> {
         self.ask(|| self.all(given, rasters, stages, words))
     }
 
@@ -207,7 +206,7 @@ impl Card {
         rasters: &[(Slice<'_>, usize)],
         stages: &[Stage],
         words: usize,
-    ) -> Result<Rc<Words>, Error> {
+    ) -> Result<Arc<Words>, Error> {
         const SAYS: usize = 3;
         let bytes = 4 * words as u64;
         if self.is_too_large(bytes) {
@@ -251,7 +250,7 @@ impl Card {
             }
         })?;
         self.is_filled(given.filled + own.size())?;
-        Ok(Rc::new(Words {
+        Ok(Arc::new(Words {
             there: result,
             said,
         }))
@@ -272,7 +271,7 @@ impl Card {
                 continue;
             }
             let texels = match of.as_any().downcast_ref::<Channel>() {
-                Some(channel) => Computed::There(Rc::new(self.of_a_picture(channel)?)),
+                Some(channel) => Computed::There(Arc::new(self.of_a_picture(channel)?)),
                 None => Computed::Here(of.read().map_err(Refusal::Lost)?),
             };
             brought.push((place, texels));
@@ -283,7 +282,7 @@ impl Card {
     /// A channel of a picture that came from outside, on this card. It goes there once, as it came, for all kernels that
     /// read it.
     fn of_a_picture(self: &Arc<Card>, channel: &Channel) -> Result<OnTheCard, Refusal> {
-        let is_there = |kept: &Rc<Words>| kept.is_on(self) && !kept.are_gone();
+        let is_there = |kept: &Arc<Words>| kept.is_on(self) && !kept.are_gone();
         if let Some((picture, number)) = channel.packed() {
             let kept = channel.all_kept();
             let kept = kept.and_then(|kept| kept.downcast::<Words>().ok());
@@ -293,7 +292,7 @@ impl Card {
             };
             match made {
                 Ok(made) => {
-                    channel.keep_all(Rc::clone(&made) as Rc<dyn Any>);
+                    channel.keep_all(Arc::clone(&made) as Arc<dyn Any + Send + Sync>);
                     return Ok(self.of_a_channel(made, number, channel.len()));
                 }
                 // Then the CPU unpacks it.
@@ -308,8 +307,8 @@ impl Card {
             Some(kept) => kept,
             None => {
                 let made = self.ask(|| came::unpacked(self, channel.halves()));
-                let made = Rc::new(made.map_err(refused)?);
-                channel.keep(Rc::clone(&made) as Rc<dyn Any>);
+                let made = Arc::new(made.map_err(refused)?);
+                channel.keep(Arc::clone(&made) as Arc<dyn Any + Send + Sync>);
                 made
             }
         };
@@ -317,7 +316,7 @@ impl Card {
     }
 
     /// The channel of this number among those that lie there one after the other, each of so many texels.
-    fn of_a_channel(self: &Arc<Card>, result: Rc<Words>, number: usize, len: usize) -> OnTheCard {
+    fn of_a_channel(self: &Arc<Card>, result: Arc<Words>, number: usize, len: usize) -> OnTheCard {
         OnTheCard {
             card: Arc::clone(self),
             result,
@@ -365,7 +364,7 @@ impl Results {
             }
             Results::There(results) => {
                 let results = results.into_iter();
-                results.map(|of| Computed::There(Rc::new(of))).collect()
+                results.map(|of| Computed::There(Arc::new(of))).collect()
             }
         }
     }

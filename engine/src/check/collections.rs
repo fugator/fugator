@@ -398,9 +398,11 @@ impl Checker<'_, '_> {
 
     fn given_by_an_aggregate(&mut self, of: Type, node: usize, over: usize) -> Type {
         let out = self.types.near(self.line(node), of);
+        let collection = self.typ(over);
+        self.followers.push((collection, vec![out]));
         self.soon(Later::Aggregate {
             of,
-            collection: self.typ(over),
+            collection,
             over,
             node,
             out,
@@ -489,8 +491,9 @@ impl Checker<'_, '_> {
                 element
             }
             None => {
-                // The type may still come (HOLE-05); a call is none, whatever its head is.
-                if !self.tree.is_blank(written) {
+                // The type may still come (HOLE-05), and a name whose fault is reported elsewhere says nothing (FIND-12); a call is
+                // none, whatever its head is.
+                if !self.tree.is_blank(written) && !self.is_a_name_like_a_hole(written) {
                     self.report("E-TYP-03", self.line(written));
                 }
                 ANY

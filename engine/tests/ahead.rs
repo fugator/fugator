@@ -1,6 +1,8 @@
 //! Ticks of `main` and of islands in a slow clock that are computed ahead of the walk as a list of small steps
 //! (`Blocks::ahead`): a program gives what it gives without that. What that is, is not stated here (AGENTS.md rule 30).
 
+use std::time::Duration;
+
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, run_in_blocks};
 
@@ -13,6 +15,8 @@ const WALKED: Blocks = Blocks {
     stands: true,
     samples: true,
     ahead: false,
+    beside: Duration::ZERO,
+    apart: Duration::MAX,
 };
 
 const AHEAD: Blocks = Blocks {

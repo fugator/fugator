@@ -1,6 +1,6 @@
 //! Columns as bytes ([`crate::bytes`]).
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::{
     Away, Column, Data, Extent, Function, Lists, Names, Of, Origin, Past, Place, Pools, Raster,
@@ -64,7 +64,7 @@ impl InBytes for Raster {
         Some(Raster {
             size: InBytes::takes(from)?,
             whole: InBytes::takes(from)?,
-            known: Rc::default(),
+            known: Arc::default(),
             fields: InBytes::takes(from)?,
             other: InBytes::takes(from)?,
             laid: InBytes::takes(from)?,

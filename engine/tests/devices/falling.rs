@@ -102,6 +102,7 @@ fn swapped(first: &str, ticks: usize, versions: &[(usize, String)], mut hears: i
     let (change, changing) = channel();
     let performance = Performance {
         size: Size::Unknown,
+        keeps_up: false,
         ticks: Some(ticks + LONG),
         lines: &lines,
         writes: false,
@@ -527,6 +528,7 @@ fn a_lamp_falls_back_before_the_first_tick_is_there() {
         send.send(Ok("no line".to_string())).unwrap();
         let performance = Performance {
             size: Size::Unknown,
+            keeps_up: false,
             ticks: Some(3),
             lines: &lines,
             writes: false,
