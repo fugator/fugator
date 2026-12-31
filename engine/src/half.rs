@@ -49,6 +49,7 @@ pub(crate) fn nearest(x: f32) -> u16 {
 }
 
 /// The number with these bits, which is finite.
+#[inline]
 pub(crate) fn from_bits(bits: u16) -> f32 {
     let [bits, sign] = [bits & 0x7fff, bits & 0x8000].map(u32::from);
     // Its digits in their places in binary32, where the same power stands for another one: also for the smallest.
@@ -56,26 +57,70 @@ pub(crate) fn from_bits(bits: u16) -> f32 {
     f32::from_bits(size.to_bits() | sign << 16)
 }
 
+/// The sixteen bits of a number that binary16 has, of infinity or of NaN, of which the first digits stay.
+#[inline]
+pub fn narrowed(x: f32) -> u16 {
+    debug_assert!(
+        x.is_nan() || half(x).to_bits() == x.to_bits(),
+        "{x} is no number of binary16"
+    );
+    let bits = x.to_bits();
+    let size = bits & 0x7fff_ffff;
+    let common = (size >> 13).wrapping_sub(112 << 10);
+    // See [`nearest`].
+    let smallest = (f32::from_bits(size) + 0.5).to_bits() - 0.5f32.to_bits();
+    let of_none = u32::from(size > 0x7f80_0000) << 9;
+    let beyond = 0x7c00 | (size >> 13 & 0x3ff) | of_none;
+    let finite = if size < 113 << 23 { smallest } else { common };
+    let size = if size < 0x7f80_0000 { finite } else { beyond };
+    (bits >> 16 & 0x8000 | size) as u16
+}
+
+/// The number with these bits, also where it is infinite or none.
+#[inline]
+pub fn widened(bits: u16) -> f32 {
+    let [size, sign] = [bits & 0x7fff, bits & 0x8000].map(u32::from);
+    let finite = from_bits(size as u16).to_bits();
+    let beyond = 0x7f80_0000 | size << 13;
+    let size = if size < 0x7c00 { finite } else { beyond };
+    f32::from_bits(size | sign << 16)
+}
+
 /// The numbers with these bits, which are finite, in rows as long as these.
 pub(crate) fn floats<const N: usize>(rows: [&[u16]; N]) -> [Row<f32>; N] {
+    let mut floats = rows.map(|row| Row::any(0.0, row.len()));
+    let of_each = floats.iter_mut().map(|floats| &mut **floats).zip(rows);
+    write(of_each.collect(), |&bits| from_bits(bits));
+    floats
+}
+
+/// The numbers whose bits begin at this byte of each of these words.
+pub fn widened_in(words: &[[u8; 4]], at: usize) -> Vec<f32> {
+    let mut floats = vec![0.0; words.len()];
+    let bits = |word: &[u8; 4]| u16::from_le_bytes([word[at], word[at + 1]]);
+    write(vec![(&mut floats, words)], |word| widened(bits(word)));
+    floats
+}
+
+/// Writes into each of these rows the numbers that this makes of the other one, which is as long.
+fn write<T: Sync>(rows: Vec<(&mut [f32], &[T])>, float: impl Fn(&T) -> f32 + Copy + Send) {
     /// For so many numbers more a thread more is worth its beginning.
     const FOR_A_THREAD: usize = 1 << 18;
-    let all: usize = rows.iter().map(|row| row.len()).sum();
+    let all: usize = rows.iter().map(|(_, row)| row.len()).sum();
     let threads = Blocks::default().threads.min(all / FOR_A_THREAD).max(1);
-    let part = |row: &[u16]| row.len().div_ceil(threads).max(1);
-    let mut floats = rows.map(|row| Row::any(0.0, row.len()));
-    let mut parts: Vec<Vec<(&mut [f32], &[u16])>> = (0..threads).map(|_| Vec::new()).collect();
-    for (floats, row) in floats.iter_mut().zip(rows) {
-        let of_a_row = floats.chunks_mut(part(row)).zip(row.chunks(part(row)));
+    let mut parts: Vec<Vec<(&mut [f32], &[T])>> = (0..threads).map(|_| Vec::new()).collect();
+    for (floats, row) in rows {
+        let part = row.len().div_ceil(threads).max(1);
+        let of_a_row = floats.chunks_mut(part).zip(row.chunks(part));
         parts
             .iter_mut()
             .zip(of_a_row)
             .for_each(|(parts, of)| parts.push(of));
     }
-    let write = |parts: Vec<(&mut [f32], &[u16])>| {
-        for (floats, bits) in parts {
-            let pairs = floats.iter_mut().zip(bits);
-            pairs.for_each(|(float, &bits)| *float = from_bits(bits));
+    let write = move |parts: Vec<(&mut [f32], &[T])>| {
+        for (floats, row) in parts {
+            let pairs = floats.iter_mut().zip(row);
+            pairs.for_each(|(there, of)| *there = float(of));
         }
     };
     let mine = parts.pop();
@@ -85,7 +130,6 @@ pub(crate) fn floats<const N: usize>(rows: [&[u16]; N]) -> [Row<f32>; N] {
         }
         mine.into_iter().for_each(write);
     });
-    floats
 }
 
 /// The largest number of binary16.
@@ -164,6 +208,30 @@ mod tests {
                 assert!(due.map(f32::to_bits).eq(given.iter().map(|x| x.to_bits())));
             }
         }
+    }
+
+    /// Every number of binary16 comes back from its bits, the infinite ones too, and each NaN with its first digits: that of a
+    /// cell that was never finite is still the same.
+    #[test]
+    fn a_number_comes_back_from_its_bits() {
+        for bits in 0..=u16::MAX {
+            let is_none = bits & 0x7fff > 0x7c00;
+            // One that says that it is a fault of its own becomes a common one.
+            let due = bits | u16::from(is_none) << 9;
+            assert_eq!(narrowed(widened(bits)), due, "{bits:#x}");
+            assert_eq!(widened(bits).is_nan(), is_none);
+            if bits & 0x7fff < 0x7c00 {
+                assert_eq!(widened(bits).to_bits(), from_bits(bits).to_bits());
+            }
+        }
+        assert_eq!(
+            [0x7c00, 0xfc00].map(widened),
+            [f32::INFINITY, -f32::INFINITY]
+        );
+        assert_eq!(narrowed(f32::from_bits(0x7f80_0001)), 0x7e00);
+        let never = f32::from_bits(crate::kernel::NEVER);
+        assert_eq!(widened(narrowed(never)).to_bits(), crate::kernel::NEVER);
+        assert_ne!(narrowed(never), narrowed(f32::NAN));
     }
 
     /// `x` rounded in units of its last place.

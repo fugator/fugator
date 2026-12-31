@@ -17,7 +17,9 @@ const BEGINS: &str = "(let [t (+ (prev t 0) 1) h (float t) even (= (mod t 2) 0)
     v (generate (pixels 512 512) (fn [p] (vec3 (float p.px.x) (float p.px.y) 7.0)))
     m (generate (pixels 512 512) (fn [p] (+ h (float p.px.x))))
     n (* 2.0 m) f (fill (pixels 9 9) h)
-    w (if even v.x v.y) d (if even a b) e (if even b a)]";
+    w (if even v.x v.y) d (if even a b) e (if even b a)
+    i (generate (pixels 512 512) (fn [p] (rgba (* 0.1 h) p.uv.x p.uv.y 0.5)))
+    j (generate (pixels 512 512) (fn [p] (rgba p.uv.y 0.25 p.uv.x 1.0)))]";
 
 /// GPU-09: a kernel gives the same whether its rasters stand, some of them move, or they change places, and once the first
 /// ticks are over, only those are copied that are other ones than before, whatever else other kernels read.
@@ -134,6 +136,26 @@ fn what_one_pass_has_given_is_not_copied() {
             "(fold m (range 5) (fn [r i] (generate (pixels 512 512) (fn [p]
                 (+ (* 0.5 (texel r p.px)) (texel a (ivec2 p.px.y (+ i p.px.x)) :edge :wrap))))))",
             0,
+        ),
+        // Of a colour one channel, two of which none shares its words with the other, and all but one.
+        (
+            "(generate (pixels 16 8) (fn [p] (let [q (texel i (* 9 p.px))] q.g)))",
+            0,
+        ),
+        (
+            "(generate (pixels 16 8) (fn [p] (let [q (texel i (* 9 p.px))] (- q.r q.a))))",
+            0,
+        ),
+        (
+            "(generate (pixels 512 512) (fn [p] (let [q (texel i p.px) r (texel j p.px)]
+                (rgba (* q.r r.b) (* q.g r.g) (* q.b r.r) 1.0))))",
+            0,
+        ),
+        // Each texel chooses between two colours, of which one stands: the other one has two words for its four numbers.
+        (
+            "(let [all [i j]] (generate (pixels 16 8) (fn [p]
+                (let [q (texel (or-else (at all (mod p.px.x 2)) i) p.px)] (+ q.r q.g q.b q.a)))))",
+            2,
         ),
         // Each texel chooses between two of them, and reads one where it lies, too.
         (

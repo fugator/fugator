@@ -28,6 +28,7 @@ use crate::op::Op;
 
 pub use crate::came::Channel;
 pub use crate::compute::Traced;
+pub use crate::half::{narrowed, widened, widened_in};
 pub use crate::reading::Edge;
 
 /// One of the functions whose exact result the CPU rounds (NUM-20), as a device computes it: near to that
@@ -316,6 +317,8 @@ impl Chosen {
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
     pub(crate) wholes: Vec<Range<usize>>,
+    pub(crate) colors: Vec<[usize; 4]>,
+    pub(crate) gives_colors: Vec<usize>,
 }
 
 /// Who needs the value of a step, and under which condition: a step, in the texels in which it is
@@ -339,6 +342,17 @@ impl Kernel {
     /// time the same pass of a device has given all of them, and then they lie there side by side.
     pub fn wholes(&self) -> &[Range<usize>] {
         &self.wholes
+    }
+
+    /// The numbers of those rasters from outside that hold the reds, the greens, the blues and the opacities of colours, for
+    /// each colour that a raster has. All of these are numbers of binary16 (RASTER-50), or no finite ones.
+    pub fn colors(&self) -> &[[usize; 4]] {
+        &self.colors
+    }
+
+    /// At which of the values that it gives for a texel the four channels of a colour begin that are such numbers.
+    pub fn gives_colors(&self) -> &[usize] {
+        &self.gives_colors
     }
 
     /// The steps whose values it gives for a texel, and its notes.
@@ -634,8 +648,8 @@ impl Beyond {
     }
 }
 
-/// The bits of a number in a cell that was never finite there: a NaN that no computation gives.
-pub const NEVER: u32 = 0x7FED_5EAF;
+/// The bits of a number in a cell that was never finite there: a NaN that no computation gives, and that binary16 has too.
+pub const NEVER: u32 = 0x7FED_4000;
 
 /// So many texels that were on a device and went with it before they were computed.
 #[derive(Debug)]
@@ -680,6 +694,9 @@ pub struct Parts<'a> {
     pub others: Option<&'a [Slice<'a>]>,
     /// Else each of its numbers is this one.
     pub instead: f32,
+    /// Whether they are the reds, the greens, the blues and the opacities of colours, whose numbers are those of binary16
+    /// (RASTER-50).
+    pub are_colors: bool,
 }
 
 /// Which parts go.

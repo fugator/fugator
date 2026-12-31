@@ -194,6 +194,31 @@ impl Held {
         }
     }
 
+    /// Where among its leaves the channels of each colour begin that is no part of a payload.
+    pub(super) fn colors_among(&self, leaves: &[usize]) -> Vec<usize> {
+        let (mut colors, mut next) = (Vec::new(), 0);
+        let mut todo = vec![self];
+        while let Some(held) = todo.pop() {
+            let What::Record(of) = &held.what else {
+                continue;
+            };
+            if of.names != Vector::COLOR.names() {
+                todo.extend(of.fields.iter().rev());
+                continue;
+            }
+            let channels: Option<Vec<usize>> =
+                of.fields.iter().map(|channel| channel.step).collect();
+            let channels = channels.unwrap_or_default();
+            let behind = leaves[next..].windows(4).position(|of| *of == channels[..]);
+            debug_assert!(behind.is_some(), "a colour is given channel by channel");
+            if let Some(behind) = behind {
+                colors.push(next + behind);
+                next += behind + 4;
+            }
+        }
+        colors
+    }
+
     /// Of how many values it is made ([`crate::column::Data::size`]).
     pub(super) fn size(&self) -> usize {
         match &self.what {

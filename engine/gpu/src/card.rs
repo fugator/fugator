@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use fugator::Texels;
-use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed};
+use fugator::kernel::{Beyond, Meter, Parts, Slice, There, Timed, narrowed, widened_in};
 use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
-use crate::own;
+use crate::own::{self, Put};
 use crate::pass::OF_EACH;
 use crate::standing::Standing;
 use crate::wgsl::Shader;
@@ -111,8 +111,6 @@ const MOST_AT_ONCE: u64 = 1 << 28;
 struct Made {
     /// Those that lie as `layouts` says.
     pipelines: HashMap<Shader, wgpu::ComputePipeline>,
-    /// What makes words of a channel of a picture that came from outside, once there was one.
-    unpacks: Option<wgpu::ComputePipeline>,
 }
 
 /// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
@@ -268,19 +266,6 @@ impl Card {
             known.clear();
         }
         known.insert(shader, pipeline);
-    }
-
-    /// What makes words of a channel, which this compiles where it is not yet.
-    pub(crate) fn unpacks(
-        &self,
-        compiled: impl FnOnce(&wgpu::Device) -> wgpu::ComputePipeline,
-    ) -> wgpu::ComputePipeline {
-        let known = self.made().unpacks.clone();
-        known.unwrap_or_else(|| {
-            let pipeline = compiled(&self.device);
-            self.made().unpacks = Some(pipeline.clone());
-            pipeline
-        })
     }
 
     /// How many shaders are compiled.
@@ -624,42 +609,65 @@ impl Card {
         self.has_travelled(bytes.len() as u64, 0);
     }
 
-    /// Writes these numbers of binary16 there, two to a word, from this word on, before the next work begins.
-    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, first: usize, numbers: &[u16]) {
-        let (pairs, last) = numbers.as_chunks();
-        let last = last.first().map(|&last| [last, 0]);
-        let of = |[one, other]: [u16; 2]| u32::from(one) | u32::from(other) << 16;
-        let bytes = 4 * pairs.len();
-        let all = bytes + 4 * last.iter().len();
-        let Some(size) = wgpu::BufferSize::new(all as u64) else {
-            return;
-        };
-        let there = self.queue.write_buffer_with(to, 4 * first as u64, size);
-        let mut there = there.expect("the buffer takes them");
-        copy(pairs, |pair| of(pair).to_le_bytes(), there.slice(..bytes));
-        copy(
-            last.as_slice(),
-            |pair| of(pair).to_le_bytes(),
-            there.slice(bytes..),
-        );
-        self.has_travelled(all as u64, 0);
+    /// Writes these numbers of binary16 there, two to a word, of which the first one has the lower half, from this word on,
+    /// before the next work begins.
+    pub(crate) fn write_halves(&self, to: &wgpu::Buffer, first: usize, two: [&[u16]; 2]) {
+        self.write_two(to, first, two, |half| half);
     }
 
-    /// Writes these texels there, from this word on, before the next work begins.
-    pub(crate) fn write(&self, to: &wgpu::Buffer, first: usize, texels: Slice<'_>) {
-        let bytes = 4 * texels.len() as u64;
+    /// The same for numbers that this makes such ones of, or for none in the place of one of the two.
+    fn write_two<T: Copy>(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        [low, high]: [&[T]; 2],
+        half: impl Fn(T) -> u16,
+    ) {
+        let low_of = |x: T| u32::from(half(x));
+        let high_of = |x: T| u32::from(half(x)) << 16;
+        let len = low.len().max(high.len());
+        self.write_there(to, first, len, |there| match (low, high) {
+            (low, []) => copy(low.iter(), |&x| low_of(x).to_le_bytes(), there),
+            ([], high) => copy(high.iter(), |&x| high_of(x).to_le_bytes(), there),
+            (low, high) => {
+                let two = low.iter().zip(high);
+                copy(
+                    two,
+                    |(&x, &y)| (low_of(x) | high_of(y)).to_le_bytes(),
+                    there,
+                );
+            }
+        });
+    }
+
+    /// Writes these words there, from this one on, before the next work begins.
+    pub(crate) fn write(&self, to: &wgpu::Buffer, first: usize, words: Put<'_>) {
+        let texels = match words {
+            Put::One(texels) => texels,
+            Put::Two(two) => return self.write_two(to, first, two, narrowed),
+        };
+        self.write_there(to, first, texels.len(), |there| match texels {
+            Slice::Int(of) => copy(of.iter(), |x| x.to_le_bytes(), there),
+            Slice::Float(of) => copy(of.iter(), |x| x.to_bits().to_le_bytes(), there),
+            Slice::Bool(of) => copy(of.iter(), |&x| u32::from(x).to_le_bytes(), there),
+            Slice::There(_) => unreachable!("what lies there needs no way"),
+        });
+    }
+
+    /// Lets this write so many words there, from this one on.
+    fn write_there(
+        &self,
+        to: &wgpu::Buffer,
+        first: usize,
+        words: usize,
+        write: impl FnOnce(wgpu::WriteOnly<'_, [u8]>),
+    ) {
+        let bytes = 4 * words as u64;
         let Some(size) = wgpu::BufferSize::new(bytes) else {
             return;
         };
         let there = self.queue.write_buffer_with(to, 4 * first as u64, size);
-        let mut there = there.expect("the buffer takes them");
-        let there = there.slice(..);
-        match texels {
-            Slice::Int(of) => copy(of, |x| x.to_le_bytes(), there),
-            Slice::Float(of) => copy(of, |x| x.to_bits().to_le_bytes(), there),
-            Slice::Bool(of) => copy(of, |x| u32::from(x).to_le_bytes(), there),
-            Slice::There(_) => unreachable!("what lies there needs no way"),
-        }
+        write(there.expect("the buffer takes them").slice(..));
         self.has_travelled(bytes, 0);
     }
 
@@ -981,28 +989,29 @@ fn read<T>((bytes, from): (u64, &wgpu::Buffer), take: impl FnOnce(&[[u8; 4]]) ->
 }
 
 /// Writes these there, each as a word.
-fn copy<T: Copy>(of: &[T], word: impl Fn(T) -> [u8; 4], mut there: wgpu::WriteOnly<'_, [u8]>) {
+fn copy<T>(
+    of: impl ExactSizeIterator<Item = T>,
+    word: impl Fn(T) -> [u8; 4],
+    mut there: wgpu::WriteOnly<'_, [u8]>,
+) {
     const AT_ONCE: usize = 1 << 10;
     let mut words = [[0; 4]; AT_ONCE];
-    for (k, some) in of.chunks(AT_ONCE).enumerate() {
-        for (word_there, &x) in words.iter_mut().zip(some) {
-            *word_there = word(x);
-        }
-        let first = 4 * AT_ONCE * k;
-        let bytes = words[..some.len()].as_flattened();
+    let all = of.len();
+    let mut of = of.map(word);
+    for first in (0..all).step_by(AT_ONCE) {
+        let some = &mut words[..AT_ONCE.min(all - first)];
+        some.iter_mut()
+            .zip(&mut of)
+            .for_each(|(there, word)| *there = word);
+        let bytes = some.as_flattened();
         there
-            .slice(first..first + bytes.len())
+            .slice(4 * first..4 * first + bytes.len())
             .copy_from_slice(bytes);
     }
 }
 
-/// The values of these words.
-pub(crate) fn lanes_of(kind: Kind, words: &[[u8; 4]]) -> Lanes {
-    Lanes::from_bits(kind, words.iter().map(|&word| u32::from_le_bytes(word)))
-}
-
 /// The texels that these lanes are.
-pub(crate) fn texels_of(lanes: Lanes) -> Texels {
+fn texels_of(lanes: Lanes) -> Texels {
     match lanes {
         Lanes::Int(texels) => Texels::Int(texels),
         Lanes::Float(texels) => Texels::Float(texels),
@@ -1039,7 +1048,34 @@ impl Words {
     }
 }
 
-/// Texels that lie on the device: some of the words that a pass gives.
+/// How the numbers of a raster lie in words, one word for each texel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lay {
+    /// In all 32 bits.
+    Whole,
+    /// In binary16, in the lower half or in the upper one.
+    Low,
+    High,
+}
+
+impl Lay {
+    /// The first or the second one of two in a word.
+    pub(crate) const HALVES: [Lay; 2] = [Lay::Low, Lay::High];
+
+    /// The values of this type that lie so in these words.
+    pub(crate) fn texels(self, kind: Kind, words: &[[u8; 4]]) -> Texels {
+        match self {
+            Lay::Whole => {
+                let bits = words.iter().map(|&word| u32::from_le_bytes(word));
+                texels_of(Lanes::from_bits(kind, bits))
+            }
+            Lay::Low => Texels::Float(widened_in(words, 0)),
+            Lay::High => Texels::Float(widened_in(words, 2)),
+        }
+    }
+}
+
+/// Texels that lie on the device, in some of the words that a pass gives.
 #[derive(Debug)]
 pub(crate) struct OnTheCard {
     pub(crate) card: Arc<Card>,
@@ -1047,28 +1083,74 @@ pub(crate) struct OnTheCard {
     pub(crate) first: usize,
     pub(crate) len: usize,
     pub(crate) kind: Kind,
+    pub(crate) lay: Lay,
+    /// The same in all 32 bits, once a shader has asked for that.
+    pub(crate) whole: OnceLock<Arc<OnTheCard>>,
 }
 
 impl OnTheCard {
+    pub(crate) fn new(
+        card: &Arc<Card>,
+        result: &Arc<Words>,
+        first: usize,
+        len: usize,
+        (kind, lay): (Kind, Lay),
+    ) -> OnTheCard {
+        OnTheCard {
+            card: Arc::clone(card),
+            result: Arc::clone(result),
+            first,
+            len,
+            kind,
+            lay,
+            whole: OnceLock::new(),
+        }
+    }
+
     /// Whether they lie on this device.
     pub(crate) fn is_on(&self, card: &Arc<Card>) -> bool {
         Arc::ptr_eq(&self.card, card)
     }
 
+    /// Whether they lie in the same words.
+    pub(crate) fn shares_words(&self, other: &OnTheCard) -> bool {
+        let words = |of: &OnTheCard| (Arc::as_ptr(&of.result), of.first, of.len);
+        words(self) == words(other)
+    }
+
+    /// Those of these that lie in words of their own, and for each of these which of them has its words.
+    fn apart<'t>(all: &[&'t OnTheCard]) -> (Vec<&'t OnTheCard>, Vec<usize>) {
+        let mut apart: Vec<&OnTheCard> = Vec::new();
+        let places = all.iter().map(|of| {
+            let known = apart.iter().position(|other| of.shares_words(other));
+            known.unwrap_or_else(|| {
+                apart.push(of);
+                apart.len() - 1
+            })
+        });
+        let places = places.collect();
+        (apart, places)
+    }
+
     /// All of these, which lie on this card.
     fn read(card: &Arc<Card>, all: &[&OnTheCard]) -> Result<Vec<Texels>, String> {
+        let (apart, places) = OnTheCard::apart(all);
         let read = card.ask(|| {
-            let from = all
+            let from = apart
                 .iter()
                 .map(|of| Ok((of.result.buffer()?, of.first, of.len)));
             let from: Vec<_> = from.collect::<Result<_, _>>()?;
             card.answer(&from, |mut words| {
-                let texels = all.iter().map(|of| {
+                let apart = apart.iter().map(|of| {
                     let (these, others) = words.split_at(of.len);
                     words = others;
-                    texels_of(lanes_of(of.kind, these))
+                    these
                 });
-                texels.collect()
+                let apart: Vec<_> = apart.collect();
+                let texels = all.iter().zip(&places);
+                texels
+                    .map(|(of, &place)| of.lay.texels(of.kind, apart[place]))
+                    .collect()
             })
         });
         read.map_err(|error| match error {
@@ -1096,7 +1178,8 @@ impl There for OnTheCard {
     fn read_all(&self, all: &[&Arc<dyn There>]) -> Result<Vec<Texels>, String> {
         let these = all.iter().map(|of| of.as_any().downcast_ref::<OnTheCard>());
         let these: Vec<&OnTheCard> = these.flatten().filter(|of| of.is_on(&self.card)).collect();
-        let bytes: u64 = these.iter().map(|of| 4 * of.len as u64).sum();
+        let (apart, _) = OnTheCard::apart(&these);
+        let bytes: u64 = apart.iter().map(|of| 4 * of.len as u64).sum();
         match these.len() == all.len() && bytes <= MOST_AT_ONCE {
             true => OnTheCard::read(&self.card, &these),
             false => all.iter().map(|of| of.read()).collect(),

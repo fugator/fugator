@@ -418,7 +418,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Data::Record(of) => {
                 let fields = 0..raster.texels().fields().len();
                 let fields = fields.map(|k| self.shape_of_a_raster(&raster.part(k)));
-                Shape::Record(Arc::clone(of.names()), fields.collect::<Result<_, _>>()?)
+                let fields = fields.collect::<Result<Vec<_>, _>>()?;
+                if let [
+                    Shape::Value(r),
+                    Shape::Value(g),
+                    Shape::Value(b),
+                    Shape::Value(a),
+                ] = fields[..]
+                    && *of.names() == Vector::COLOR.names()
+                {
+                    self.colors.push([r, g, b, a]);
+                }
+                Shape::Record(Arc::clone(of.names()), fields)
             }
             texels => {
                 let (names, cases) = texels
