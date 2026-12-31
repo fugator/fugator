@@ -23,7 +23,7 @@ use super::meshes::Meshes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
 use super::resized::Unread;
-use super::stands::{Restless, Stood};
+use super::stands::{Coming, Restless, Stood};
 use super::ways;
 use crate::Value;
 use crate::column::{Column, Data, Names};
@@ -344,6 +344,8 @@ pub(crate) struct Cells {
     pub(super) open: Option<Open>,
     /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
     pub(super) stood: BTreeMap<Key, Stood>,
+    /// What stands as soon as the tick has ended.
+    pub(super) coming: BTreeMap<Key, Coming>,
     /// What was found changed each time.
     pub(super) restless: BTreeMap<Key, Restless>,
     /// The last picture of each drawing of strokes. It is no state either.
@@ -831,7 +833,10 @@ impl Cells {
             }
             if end {
                 self.stood
-                    .extract_if(range, |_, stood| stood.ends_in(&lanes))
+                    .extract_if(range.clone(), |_, stood| stood.ends_in(&lanes))
+                    .for_each(drop);
+                self.coming
+                    .extract_if(range, |_, coming| coming.ends_in(&lanes))
                     .for_each(drop);
             }
         }
@@ -1030,6 +1035,9 @@ impl Cells {
             for (_, stood) in self.stood.range_mut(range.clone()) {
                 stood.move_lanes(from);
             }
+            self.coming
+                .extract_if(range.clone(), |_, _| true)
+                .for_each(drop);
             for (_, bits) in self.branches.range_mut(range) {
                 let bit = |&lane: &usize| bits.get(lane).copied().unwrap_or_default();
                 *bits = from.iter().map(bit).collect();

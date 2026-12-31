@@ -29,8 +29,8 @@ const MUCH: usize = 1 << 16;
 const LONGEST: usize = 1 << 23;
 
 impl Walk<'_, '_, '_> {
-    /// Fewer values over which this aggregate gives the same as over all texels of this raster, which lie on a device, or the
-    /// sum of which is theirs; none where the CPU takes all.
+    /// Few values on the device over which this aggregate gives the same as over all texels of this raster, which lie there, or
+    /// the sum of which is theirs; none where the CPU takes all.
     pub(super) fn gathered(
         &self,
         of: Operation,
@@ -62,9 +62,6 @@ impl Walk<'_, '_, '_> {
                 break;
             };
             left = Some(fewer);
-        }
-        if let Some(left) = &left {
-            left.bring()?;
         }
         Ok(left)
     }
@@ -114,20 +111,21 @@ impl Walk<'_, '_, '_> {
         })
     }
 
-    /// What a `texel` or a `sample` reads of a raster on a device at some places, in each lane of these; none where the CPU
-    /// reads it.
+    /// What a `texel` or a `sample` reads of a raster on a device at some places, in each lane of these, where that stays or comes
+    /// at once; none where the CPU reads it.
     pub(super) fn some_texels(
         &self,
         raster: &Raster,
         place: &[Data],
         how: Reading,
+        stays: bool,
     ) -> Result<Option<Data>, &'static str> {
         let lanes = place[0].len();
         let is_worth_it = raster.texels().len() >= MUCH && lanes <= FEW;
         if !is_worth_it || !self.turn.by.is_a_device() || !raster.texels().gives_some() {
             return Ok(None);
         }
-        self.given_there(lanes, false, |builder| {
+        self.given_there(lanes, stays, |builder| {
             let image = builder.image(raster.clone())?;
             let shape = Arc::clone(&builder.image_of(image).shape);
             let place = place.iter().map(|of| {

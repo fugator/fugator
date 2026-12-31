@@ -100,6 +100,7 @@ mod instances;
 mod kernel;
 mod keyed;
 mod lacking;
+mod late;
 mod lettering;
 mod library;
 mod lifted;
@@ -186,6 +187,7 @@ use fade::Share;
 use function::Applied;
 use instances::{Frames, Lanes, TOP};
 use lacking::Lacks;
+use late::{Late, Waiting};
 use limits::Limits;
 use mixing::mixes;
 use raster::Generated;
@@ -300,6 +302,11 @@ struct Walk<'t, 'a, 'r> {
     is_guarded: bool,
     /// What the cells hold once the tick has ended.
     written: Vec<Written>,
+    /// The same for values that come late.
+    written_late: Vec<(Key, Arc<Late>)>,
+    /// The values of this tick that come late, and the one that the expression which computes now gives.
+    late: Arc<Waiting>,
+    is_late: Option<Arc<Late>>,
     /// The expressions whose names have not shown what these gave alone, but also what their cells hold (FINITE-16):
     /// they do not stand.
     strays: BTreeSet<Key>,
@@ -457,7 +464,7 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
-        value.data.bring_in(&[true])?;
+        walk.late.come(Some(&value.data))?;
         let size = match value.data {
             Data::Raster(_) => 1,
             _ => value.size(0),
@@ -625,6 +632,9 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             texels: Cell::new(0),
             folders: RefCell::default(),
             aggregates: RefCell::default(),
+            written_late: Vec::new(),
+            late: Arc::default(),
+            is_late: None,
             strangers: RefCell::default(),
             makers: RefCell::default(),
             lost: BTreeMap::new(),
@@ -681,7 +691,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.turns_to(Some(at));
             let mut is_new = std::mem::take(&mut next.is_new);
             let waits_in = next.waits_in.take();
-            let mut active: Mask = match self.column(at) {
+            let mut active: Mask = match self.frames[&at.0].computed(at.1) {
                 None if !self.lacks_any => next.task.active.clone(),
                 _ => self.missing(at, &next.task.active).into(),
             };
@@ -793,6 +803,16 @@ impl<'t> Walk<'t, '_, '_> {
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
+            if let Some(late) = self.late_of_another(at, &active) {
+                if let Role::Body { bound, .. } = &self.scoped.roles[at.1] {
+                    self.write_bound(at.0, bound);
+                }
+                self.gives_late(at, late, may_stand);
+                if !self.reaches_the_limit {
+                    todo.pop();
+                }
+                continue;
+            }
             if let Some(column) = self.of_another(at, &active) {
                 // It counts like one of its own: where lanes come to it later, it becomes one.
                 self.weigh(at, &column)?;
@@ -817,7 +837,21 @@ impl<'t> Walk<'t, '_, '_> {
             let compared = self.compared(at);
             self.more_steps(compared.saturating_mul(active.len()))?;
             self.parts += compared;
-            let column = self.compute(at, active.clone())?;
+            let mut column = self.compute(at, active.clone())?;
+            if let Some(late) = self.is_late.take() {
+                if !self.shows_a_cell(at) {
+                    let late = match self.has_a_format(at) {
+                        true => self.late.in_format(late),
+                        false => late,
+                    };
+                    self.gives_late(at, late, may_stand);
+                    if !self.reaches_the_limit {
+                        todo.pop();
+                    }
+                    continue;
+                }
+                column = Column::clone(late.column());
+            }
             let active = match self.failed.take() {
                 None => active,
                 Some(why) => {
@@ -835,7 +869,7 @@ impl<'t> Walk<'t, '_, '_> {
                     ..column
                 },
             };
-            let column = self.in_its_format(at, column)?;
+            let column = self.in_its_format(at, column);
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
             self.weigh(at, &column)?;
@@ -872,10 +906,39 @@ impl<'t> Walk<'t, '_, '_> {
     /// of the last expression of a body or of an operator that is called.
     fn of_another(&self, at: Key, active: &Mask) -> Option<Arc<Column>> {
         let (instance, id) = at;
-        if self.frames[&instance].column(id).is_some() || self.is_an_unfinished_kernel(id) {
+        if self.frames[&instance].computed(id).is_some() || self.is_an_unfinished_kernel(id) {
             return None;
         }
-        let (owner, node) = match &self.scoped.roles[id] {
+        if let Role::Prev {
+            target: Target::Name(used),
+            delay: None,
+            ..
+        } = &self.scoped.roles[id]
+        {
+            return self.held_as_it_is(at, *used, active);
+        }
+        let (owner, node) = self.other_node(at)?;
+        let column = self.frames[&owner].shared(node)?;
+        (column.active == *active).then(|| Arc::clone(column))
+    }
+
+    /// The same, where the value of the other node comes late.
+    fn late_of_another(&self, at: Key, active: &[bool]) -> Option<Arc<Late>> {
+        if self.late.is_empty()
+            || active != [true]
+            || self.shows_a_cell(at)
+            || self.is_an_unfinished_kernel(at.1)
+        {
+            return None;
+        }
+        let (owner, node) = self.other_node(at)?;
+        self.frames[&owner].late(node).cloned()
+    }
+
+    /// The node whose value this one takes as it is, if it is no `prev`.
+    fn other_node(&self, at: Key) -> Option<Key> {
+        let (instance, id) = at;
+        Some(match &self.scoped.roles[id] {
             Role::Name(used) => {
                 let Item::Leaf(text) = self.tree.nodes()[id].item else {
                     return None;
@@ -890,11 +953,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             Role::Body { body, .. } => (instance, *body.last()?),
-            Role::Prev {
-                target: Target::Name(used),
-                delay: None,
-                ..
-            } => return self.held_as_it_is(at, *used, active),
             Role::Call { .. } if !self.generated.contains_key(&at) => {
                 let result = self.result_of(self.called(at)?);
                 // What a GPU body gives has the format of its colours only outside of that (RASTER-50).
@@ -904,9 +962,16 @@ impl<'t> Walk<'t, '_, '_> {
                 result
             }
             _ => return None,
-        };
-        let column = self.frames[&owner].shared(node)?;
-        (column.active == *active).then(|| Arc::clone(column))
+        })
+    }
+
+    /// This value of the expression at this place comes late.
+    fn gives_late(&mut self, at: Key, late: Arc<Late>, may_stand: bool) {
+        let frame = self.frames.get_mut(&at.0).expect("it computes");
+        frame.comes_late(at.1, late);
+        if may_stand {
+            self.stands_from_now_on(at);
+        }
     }
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
@@ -1262,8 +1327,12 @@ impl<'t> Walk<'t, '_, '_> {
         match self.scoped.roles[id] {
             Role::Operator(Op::Equal | Op::Library(Head::NotEqual)) => size(self.arguments(id)[0]),
             Role::Operator(Op::Less | Op::Library(_)) => {
-                // A number and a vector have few parts, whatever the program says.
-                let first = &self.computed((instance, self.arguments(id)[0])).data;
+                // A number and a vector have few parts, whatever the program says, and nothing else comes late.
+                let first = self.arguments(id)[0];
+                if self.frames[&instance].late(first).is_some() {
+                    return 0;
+                }
+                let first = &self.computed((instance, first)).data;
                 match first.size() > 1 && first.vector().is_none() {
                     true => first.size(),
                     false => 0,
@@ -1352,7 +1421,10 @@ impl<'t> Walk<'t, '_, '_> {
                 self.compute_generate(at, active)
             }
             Role::Call { .. } => self.compute_call(at, active),
-            Role::Apply(_) => self.applied(at, &active),
+            Role::Apply(_) => match self.late_of_the_applied(at) {
+                Some(late) => self.comes_late(late),
+                None => self.applied(at, &active),
+            },
             Role::List(items) => self.compute_list(instance, items, active)?,
             Role::Map(items) => self.compute_map(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
@@ -1451,20 +1523,21 @@ impl<'t> Walk<'t, '_, '_> {
         })
     }
 
-    /// The column of a node as a value on the GPU holds it: colours in fewer digits (RASTER-50), which only what
-    /// computes on the GPU has all.
-    fn in_its_format(&self, at: Key, column: Column) -> Result<Column, &'static str> {
-        let of = self.typed.gpu_values.get(&at.1);
-        let Some(of) = of.filter(|_| !self.is_on_the_gpu(at)) else {
-            return Ok(column);
-        };
-        match self.stands_for(at.0, of) {
-            Declared::Raster(Dimensions::Zero, _) => {
-                let data = in_format(column.data, &column.active);
-                Ok(Column::new(data, column.active))
-            }
-            _ => Ok(column),
+    /// The column of a node as a value on the GPU holds it.
+    fn in_its_format(&self, at: Key, column: Column) -> Column {
+        match self.has_a_format(at) {
+            true => Column::new(in_format(column.data, &column.active), column.active),
+            false => column,
         }
+    }
+
+    /// Whether this node gives a value on the GPU outside of what computes there: that holds colours in fewer digits
+    /// (RASTER-50).
+    fn has_a_format(&self, at: Key) -> bool {
+        let of = self.typed.gpu_values.get(&at.1);
+        let of = of.filter(|_| !self.is_on_the_gpu(at));
+        let of = of.map(|of| self.stands_for(at.0, of));
+        matches!(of, Some(Declared::Raster(Dimensions::Zero, _)))
     }
 
     /// Writes down what a cell takes once the tick has ended.
@@ -1487,6 +1560,10 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The same for the value of this node.
     fn write_the_value(&mut self, place: Key, (instance, node): Key) {
+        if let Some(late) = self.frames[&instance].late(node) {
+            self.written_late.push((place, Arc::clone(late)));
+            return;
+        }
         // Without a value the cell keeps the one it has (FAIL-07).
         if let Some(column) = self.frames[&instance].shared(node) {
             self.write(place, Arc::clone(column));
@@ -1497,20 +1574,28 @@ impl<'t> Walk<'t, '_, '_> {
     fn end(mut self) -> Result<(), &'static str> {
         self.leave_what_is_ahead();
         self.keep_readbacks();
+        let mut written = std::mem::take(&mut self.written);
+        written
+            .iter_mut()
+            .for_each(|of| self.takes_what_is_finite(of));
+        // The device has all work of the tick now, and the CPU waits for it only once.
+        self.late.come(None)?;
+        self.stand_with_what_came();
+        for (place, late) in std::mem::take(&mut self.written_late) {
+            let mut late = Written {
+                place,
+                column: Arc::clone(late.column()),
+                is_taken: false,
+            };
+            self.takes_what_is_finite(&mut late);
+            written.push(late);
+        }
         for Written {
             place,
-            mut column,
-            mut is_taken,
-        } in self.written
+            column,
+            is_taken,
+        } in written
         {
-            if self.is_guarded && !is_taken {
-                let held = || self.cells.values.get(&place).map(|cell| &**cell);
-                if let Some(data) = taken(&column, held) {
-                    let active = column.active.clone();
-                    column = Arc::new(Column { data, active });
-                    is_taken = true;
-                }
-            }
             let Column { data, active } = &*column;
             // What the device has taken it says only once it has done it. Whoever reads the cell looks again.
             let is_partly = is_taken && (data.has_away(active) || has_never(data, active));
@@ -1550,6 +1635,19 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
+    /// The cell takes the parts of this that are finite (FINITE-08).
+    fn takes_what_is_finite(&self, of: &mut Written) {
+        if !self.is_guarded || of.is_taken {
+            return;
+        }
+        let held = || self.cells.values.get(&of.place).map(|cell| &**cell);
+        if let Some(data) = taken(&of.column, held) {
+            let active = of.column.active.clone();
+            of.column = Arc::new(Column { data, active });
+            of.is_taken = true;
+        }
+    }
+
     /// The column of a node of the code of this instance, if it has been computed in any lane.
     fn column(&self, (instance, node): Key) -> Option<&Column> {
         self.frames[&instance].column(node)
@@ -1562,9 +1660,9 @@ impl<'t> Walk<'t, '_, '_> {
     /// The lanes of `active` in which this node of the code of the instance is not computed.
     fn missing(&self, (instance, node): Key, active: &[bool]) -> Vec<bool> {
         let frame = &self.frames[&instance];
-        let mut missing = match frame.column(node) {
-            Some(column) => {
-                let lanes = active.iter().zip(&*column.active);
+        let mut missing = match frame.computed(node) {
+            Some(computed) => {
+                let lanes = active.iter().zip(computed);
                 lanes.map(|(&a, &computed)| a && !computed).collect()
             }
             None => active.to_vec(),
@@ -1579,8 +1677,8 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Whether this node of the code of the instance has a value in all of these lanes.
     fn has(&self, at: Key, active: &[bool]) -> bool {
-        self.column(at)
-            .is_some_and(|column| within(active, &column.active))
+        let computed = self.frames[&at.0].computed(at.1);
+        computed.is_some_and(|computed| within(active, computed))
     }
 
     /// The task for the instance whose code holds the node, in the lanes there that these need.

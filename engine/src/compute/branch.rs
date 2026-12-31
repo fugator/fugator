@@ -98,7 +98,7 @@ impl Walk<'_, '_, '_> {
     }
 
     pub(super) fn compute_if(
-        &self,
+        &mut self,
         (instance, _): Key,
         condition: usize,
         [then, otherwise]: [usize; 2],
@@ -107,6 +107,12 @@ impl Walk<'_, '_, '_> {
         let Data::Bool(condition) = &self.computed((instance, condition)).data else {
             unreachable!("the checker gives a condition the type Bool")
         };
+        if active == [true] {
+            let taken = if condition[0] { then } else { otherwise };
+            if let Some(late) = self.frames[&instance].late(taken).cloned() {
+                return self.comes_late(late);
+            }
+        }
         Column::select(
             condition,
             self.column((instance, then)),

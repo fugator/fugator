@@ -656,10 +656,19 @@ a GPU body, the device computes that (`src/compute/gathered.rs`), so also for a 
 `mean` add neighbours in pairs, step by step (COLL-52): in one pass each lane takes sixteen texels that lie
 side by side, which is four of these steps, the next pass goes on with what they gave, and the last 256 at
 most come to the CPU, which takes the steps that are left. The other aggregates go the same way. A place that
-is read becomes a lane of a small kernel. Each time the CPU waits for the device, so from the ninth read of
-one raster on, in this tick or a later one, with more than 256 places at once or with places in several
-rasters, it takes all texels, and so it does with a raster of fewer than 65,536, where a pass costs more than
-it saves. A picture of a file or a camera that only a `texel` or a `sample` reads the CPU reads itself, as it
+is read becomes a lane of a small kernel. From the ninth read of one raster on, in this tick or a later one,
+with more than 256 places at once or with places in several rasters, all its texels come instead, and so they
+do from a raster of fewer than 65,536, where a pass costs more than it saves.
+
+For such a value in one lane the CPU does not ask at once (`src/compute/late.rs`): it notes what is to be
+computed of it, also by operators, an `if`, a field of a vector or a call. Once an expression needs the number,
+the CPU asks for all that has not come yet in one go, and waits. What only a cell or a `readback` holds comes
+when the tick ends, where the CPU waits for the device anyway. So a picture that depends on its own brightness
+of the tick before makes nobody wait (GPU-53). The number is needed at once in several lanes, as for the
+elements of a `for-each`, in the body of a `reset-when` or an `every-when`, in a record or a list, of texels
+of an `enum`, and where a `prev` looks back at its name (FINITE-16).
+
+A picture of a file or a camera that only a `texel` or a `sample` reads the CPU reads itself, as it
 has it. What nobody reads stays there and is gone with its last reader. Whether one of them is not finite the
 device says at once (`There::beyond`), so a cell asks for no texel to know that it takes all.
 What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
