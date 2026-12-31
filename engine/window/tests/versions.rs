@@ -14,7 +14,7 @@ use fugator::{Size, Texels, Value};
 use fugator_window::areas::{Area, Areas};
 use fugator_window::desk::{Desk, SHOW};
 use fugator_window::performer::{Latest, News};
-use fugator_window::versions::{GOES, NOW, Versions as Shows};
+use fugator_window::versions::{GOES, NOW};
 
 const FIRST: &str = "(let [a 1.0]\n  (+ a 2.0))\n";
 const SECOND: &str = "(let [a 1.0]\n  (+ a 3.0))\n";
@@ -342,7 +342,7 @@ fn the_window_closes_without_an_answer() {
     assert!(made.unwrap().success());
     let (name, text) = (pipe.to_str().unwrap().to_string(), FIRST.to_string());
     let project = Project::new(File { name, text }, Vec::new()).unwrap();
-    let mut versions = Shows::of(&pipe, Duration::ZERO);
+    let mut versions = fugator_window::versions::Versions::of(&pipe, Duration::ZERO);
     versions.performs(&project);
     let begin = Instant::now();
     drop(versions);
