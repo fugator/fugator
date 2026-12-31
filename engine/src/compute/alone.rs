@@ -12,7 +12,7 @@ use super::kernel::NO_KERNEL;
 use super::small::{Code, Small, bits_of, compute, go, kind_of, small_of};
 use super::trace::Guesses;
 use crate::column::Data;
-use crate::kernel::{Field, Kernel, Kind, Outside, Raster, Read, Scalar, Slice, Step};
+use crate::kernel::{Field, Kernel, Kind, Outside, Raster, Read, Scalar, Slice, Step, Words};
 use crate::reading;
 
 /// Where the row has the number of a step, of which kind it is, and whether it is the same however often the list is gone
@@ -102,7 +102,7 @@ impl<'k> List<'k> {
     }
 
     fn puts(&mut self, code: Code, [a, b, c]: [u32; 3], to: u32) {
-        let from = [a, b, c, 0];
+        let from = [a, b, c, 0, 0, 0];
         self.each.push(Small { code, from, to });
     }
 
@@ -215,13 +215,15 @@ impl<'k> List<'k> {
                     (Some(place), of) if !matches!(of, Step::Read(_)) => place,
                     (reads, _) => {
                         let to = self.place(0);
-                        let mut is_the_same = !matches!(step, Step::Read(_));
+                        // What stands in a source is not there yet as the list is made.
+                        let mut is_the_same =
+                            !matches!(step, Step::Read(_) | Step::Words(Words::Sound(..), _));
                         let small = match step {
                             Step::Read(read) => {
                                 let (_, kind, _) = reads.ok_or(NO_KERNEL)?;
                                 let at = read.at.iter().map(|&(at, _)| (of(at).0, of(at).1));
                                 self.reads.push((read, at.collect()));
-                                let from = [(self.reads.len() - 1) as u32, 0, 0, 0];
+                                let from = [(self.reads.len() - 1) as u32, 0, 0, 0, 0, 0];
                                 let code = Code::Read;
                                 Some((Small { code, from, to }, kind))
                             }
@@ -292,12 +294,12 @@ impl<'k> List<'k> {
 }
 
 /// Goes through these steps. Each round of a loop takes from `left` how many it has; where there are not as many, it gives
-/// up. `read` gives the texel that a step reads, by its number.
+/// up. `read` gives what a [`Code::Read`] reads.
 pub(super) fn run(
     steps: &[Small],
     row: &mut [u32],
     left: &mut u64,
-    read: impl Fn(usize, &[[u32; 1]]) -> u32,
+    read: impl Fn(&Small, &[[u32; 1]]) -> u32,
 ) -> bool {
     let row = row.as_chunks_mut().0;
     let mut at = 0;
@@ -317,7 +319,7 @@ pub(super) fn run(
                 *left -= many;
                 at -= step.to as usize;
             }
-            Code::Read => row[step.to as usize] = [read(step.from[0] as usize, row)],
+            Code::Read => row[step.to as usize] = [read(step, row)],
             _ => compute(step, row),
         }
     }
@@ -381,8 +383,8 @@ pub(super) fn one(
         in_doubt,
     } = list;
     go::<1>(&once, row.as_chunks_mut().0);
-    let read = |number: usize, row: &[[u32; 1]]| {
-        let (read, at) = &reads[number];
+    let read = |step: &Small, row: &[[u32; 1]]| {
+        let (read, at) = &reads[step.from[0] as usize];
         let raster = &outside.rasters[read.raster];
         let index = at.iter().zip(&read.at).map(|(&(place, kind), &(_, next))| {
             let [bits] = row[place as usize];

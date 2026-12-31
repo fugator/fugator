@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::composed::Steps;
+use super::in_words::{are_of_a_time, of_parts};
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::outside::Type;
@@ -802,6 +803,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         b: &Held,
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
+        if let Some([x, y]) = self.both_in_words(a, b)? {
+            return self.either(condition, &x, &y);
+        }
         let what = match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => What::Unknown,
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -897,6 +901,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether the two agree in this way.
     pub(super) fn agree(&mut self, a: &Held, b: &Held, how: Agree) -> Result<usize, &'static str> {
         self.more_parts(1)?;
+        if let Some([a, b]) = self.both_in_words(a, b)? {
+            return self.agree(&a, &b, how);
+        }
         match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => Ok(0),
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
@@ -1114,7 +1121,10 @@ impl Walk<'_, '_, '_> {
             What::Record(of) => {
                 let fields = of.fields.iter();
                 let fields = fields.map(|field| self.data_of(field, texels, lanes));
-                Data::record(&of.names, fields.collect(), lanes)
+                match are_of_a_time(&of.names) {
+                    true => of_parts(&of.names, fields.collect(), 1),
+                    false => Data::record(&of.names, fields.collect(), lanes),
+                }
             }
             What::Case(of) => {
                 let cases = texels.next().expect("the kernel gives it");

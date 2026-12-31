@@ -19,7 +19,7 @@ use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
 use super::outside::Shape;
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
-use crate::kernel::{Field, Kind, Scalar, Step};
+use crate::kernel::{Field, Kind, Scalar, Step, Words};
 use crate::library::Head;
 use crate::op::Op;
 use crate::reading::Edge;
@@ -1067,6 +1067,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::Side(..) | Step::Place(Field::Uv, _) => float,
             Step::HashFloat(_) | Step::Noise(..) | Step::Half(_) => float,
             Step::Place(..) | Step::Hash(..) => int,
+            Step::Words(of, _) => match of {
+                Words::Carry | Words::Borrow | Words::Sign | Words::OfSeconds(_) => int,
+                Words::Below => bool,
+                Words::Seconds | Words::Cycle | Words::Sound(..) => float,
+            },
             Step::Same(..) => bool,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {
