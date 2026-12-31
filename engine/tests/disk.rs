@@ -825,7 +825,7 @@ fn a_program_that_is_not_to_write_writes_nothing() {
 /// FILE-72: a hint at each source whose file is missing; what a program writes does not have to be there.
 #[test]
 fn a_file_that_is_missing_is_a_hint() {
-    let folder = Folder::new("missing");
+    let folder = Folder::new("missing-hint");
     folder.write("a.json", "1");
     let source = |name: &str, path: &str| {
         format!("(File {name} :file \"{path}\" :type Int :else 0 :watch true)\n")

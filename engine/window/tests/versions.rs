@@ -64,8 +64,10 @@ impl Table {
         table
     }
 
-    /// Opens the program as its file is now.
+    /// Opens the program as its file is now. As in the window the one before goes first, and what it keeps in the end is there
+    /// then.
     fn opens(&mut self, stands: Duration) {
+        self.desk = None;
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
         desk.keeps_versions(&self.folder.join("a.fuga"), stands);
         desk.hears(News::Begins(self.project()));
@@ -175,7 +177,22 @@ impl Table {
         let all = self.texts.iter();
         let mut there = all.filter(|(of, _)| of == word);
         let at = there.next().unwrap_or_else(|| panic!("no {word}")).1;
-        self.clicks(at.center());
+        self.clicks_once(at.center());
+    }
+
+    /// Clicks on the version with this text. Its time does not tell it from others here, as all begin within a second.
+    fn clicks_on_version(&mut self, text: &str) {
+        let versions = Versions::of(&self.folder.join("a.fuga"));
+        let mut all = versions.all().unwrap().into_iter().rev();
+        let is_it = |of| versions.files(&of).unwrap()[0].text == text;
+        let number = all.position(is_it).expect("it is kept");
+        let mut times = self.texts.iter().filter(|(of, _)| is_time(of));
+        let at = times.nth(number).expect("it is seen").1.center();
+        self.clicks_once(at);
+    }
+
+    fn clicks_once(&mut self, at: Pos2) {
+        self.clicks(at);
         // A click that follows at once would count as the second of two.
         self.time += 1.0;
         self.settles();
@@ -183,10 +200,9 @@ impl Table {
 
     /// The words below the pictures, the newest first.
     fn times(&self) -> Vec<&str> {
-        let is_time = |of: &&str| of.len() >= 8 && of.as_bytes()[2] == b':';
         // The log has some, too, but it lies behind them.
         let texts = self.texts.iter().map(|(of, _)| of.as_str());
-        texts.filter(is_time).collect()
+        texts.filter(|of| is_time(of)).collect()
     }
 
     fn shows(&self, text: &str) -> bool {
@@ -209,6 +225,10 @@ impl Table {
         texts.sort();
         texts
     }
+}
+
+fn is_time(text: &str) -> bool {
+    text.len() >= 8 && text.as_bytes()[2] == b':'
 }
 
 fn button(pos: Pos2, pressed: bool) -> Event {
@@ -378,8 +398,9 @@ fn what_performs_only_for_a_moment_is_not_kept() {
     table.writes(FIRST);
     table.opens(Duration::from_secs(3600));
     table.writes(SECOND);
-    let time = table.times()[0].to_string();
-    table.clicks_on(&time);
+    assert_eq!(table.kept(), [FIRST, THIRD]);
+    assert_eq!(table.times().len(), 2);
+    table.clicks_on_version(THIRD);
     table.clicks_on(GOES);
     assert_eq!(table.text(), THIRD);
     assert!(table.kept().contains(&SECOND.to_string()));
