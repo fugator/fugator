@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+use super::without::declared_by_a_chain;
 use super::{Change, Kept, Refusal, Splice, ways};
 use crate::block::divides;
 use crate::leaf::{self, Kind};
@@ -104,6 +105,8 @@ pub(super) struct Draft<'t, 'a> {
     pub(super) words: HashSet<String>,
     /// The call that is dissolved: its state goes to the copy.
     pub(super) dissolved: Option<usize>,
+    /// Whether a `let` goes with the only expression in it, where that is deleted beside others.
+    pub(super) takes_along: bool,
     /// The `let` whose only binding goes.
     emptied: Option<usize>,
     cuts: Vec<Cut>,
@@ -138,6 +141,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             dropped: Vec::new(),
             words: words(tree).collect(),
             dissolved: None,
+            takes_along: false,
             emptied: None,
             cuts: Vec::new(),
             bindings: Vec::new(),
@@ -394,7 +398,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     }
 
     /// Whether a `let` binds this name.
-    fn binds(&self, form: usize, text: &str) -> bool {
+    pub(super) fn binds(&self, form: usize, text: &str) -> bool {
         let pairs = self.pairs(form);
         let mut names = pairs.iter().flat_map(|&(of, _)| self.meanings.names_in(of));
         names.any(|name| self.tree.leaf(name) == Some(text))
@@ -603,7 +607,13 @@ impl<'t, 'a> Draft<'t, 'a> {
         }
         match slot {
             Slot::Result | Slot::Top => {
-                let alike = |&&k: &&usize| self.meanings.slot(k) == slot;
+                // MOD-25: a declaration can be written as a chain, too.
+                let declares = |k: usize| {
+                    let is_a_chain = slot == Slot::Top && self.tree.head(k) == Some("|>");
+                    let is_one = || declared_by_a_chain(self.text, &self.range(k)).is_some();
+                    k != node && is_a_chain && is_one()
+                };
+                let alike = |&&k: &&usize| self.meanings.slot(k) == slot && !declares(k);
                 around.iter().filter(alike).copied().collect()
             }
             Slot::Body { first, last } => around[first..=last].to_vec(),
@@ -855,6 +865,26 @@ impl<'t, 'a> Draft<'t, 'a> {
             self.cut(end..end, [vec![next], pieces].concat());
         }
         Ok(())
+    }
+
+    /// Puts what stands in a form around one expression in it around another expression.
+    pub(super) fn put_around(&mut self, node: usize, form: usize, inner: usize) {
+        let [own, form, inner] = [node, form, inner].map(|of| self.range(of));
+        let before = form.start..inner.start;
+        let mut pieces = match self.is_broken(own.clone()) && !self.is_broken(before.clone()) {
+            true => {
+                let end = before.start + self.text[before.clone()].trim_end().len();
+                let next = Piece::Line(self.column(own.start) + 2);
+                vec![Piece::Old(before.start..end), next]
+            }
+            false => vec![Piece::Old(before)],
+        };
+        pieces.extend([Piece::Around(own.clone()), Piece::Old(inner.end..form.end)]);
+        self.cuts.push(Cut {
+            range: own,
+            pieces,
+            around: true,
+        });
     }
 
     /// Takes an effect out of its body, where others stand beside it, and says whether it did.
