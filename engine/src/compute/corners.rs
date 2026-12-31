@@ -3,7 +3,7 @@
 //! (DRAW-26, DRAW-29), and that stays there: the corners of the triangles do not come to the CPU, nor do such instances. It does
 //! so only where each step of the slot gives the bits of the CPU, on a graphics card too.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::fragment::is_made_of_numbers;
 use super::kernel::Built;
@@ -57,7 +57,7 @@ impl Walk<'_, '_, '_> {
             Err(Refusal::Lost(_)) => return Err(LOST),
             Err(_) => return Ok(Corners::Here),
         };
-        let mut leaves = texels.into_iter().map(Data::computed).map(Rc::new);
+        let mut leaves = texels.into_iter().map(Data::computed).map(Arc::new);
         Ok(Corners::There(self.data_of(&of.value, &mut leaves, lanes)))
     }
 }

@@ -249,6 +249,8 @@ class Model:
         names['followed'], names['next_instant'] = heard, seen
         try:
             played = played(text, voices.OUTPUT, ticks, swaps)
+        except ns['Unspecified'] as stop:              # at a swap to one of the versions
+            return ['open', stop.question, found]
         finally:
             names['followed'], names['next_instant'] = followed, next_instant
         places = iter(places)

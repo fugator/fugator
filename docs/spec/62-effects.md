@@ -404,6 +404,7 @@ def scan_output(node, scope, owner, facts):
     if len(items) not in (3, 5) or is_keyword(items[2]) or not (is_name(items[1]) or begins_with_name(items[1])) or len(items) == 5 and not (
             text_of(items[3]) == ':fit' and text_of(items[4]) in FITS):
         leave_open(facts, 'signatures', f'output in Zeile {node.line} ist nicht (output ziel wert) oder (output ziel wert :fit art)')
+        facts.note('unread-outputs', node)
         return                                           # what stands under it is not read
     facts.note('outputs', node)
     facts.note('effects', node)
@@ -475,12 +476,15 @@ def no_effect_may_stand(node, facts):
 
 
 def may_act(hole, facts):
-    """May this hole become an effect? At the head of a call it becomes an operator (HOLE-03), and where a call asks for
-    something in the text, a number, a text, a type or a word (HOLE-05)."""
+    """May this hole become an effect?"""
+    return takes_any(hole, facts) and not no_effect_may_stand(hole, facts)
+
+
+def may_show(hole, facts):
+    """May an output come with this hole: one that is written there, or one in the operator that is missing at the head of a call
+    and that the program still defines (FIND-17)? A send in it would be none of main (PORT-32)."""
     call = tree_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
-    if call is not None and is_call(call) and (hole is call.items[0] or hole.path in unwritten(call)):
-        return False
-    return not no_effect_may_stand(hole, facts)
+    return may_act(call if call is not None and is_call(call) and hole is call.items[0] else hole, facts)
 
 
 def acts_in_main(hole, facts):

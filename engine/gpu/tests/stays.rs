@@ -6,8 +6,8 @@
 mod gpus;
 
 use std::any::Any;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use fugator::kernel::{
     Beyond, Computed, Device, Given, Kept, Kernel, Kind, Outside, Parts, Refusal, There,
@@ -446,17 +446,17 @@ fn much_that_goes_up_does_not_wait() {
 
 /// Lets go of the GPU before it is asked once more than this, for a raster or for the texels of one.
 struct Goes {
-    gpu: Rc<RefCell<Gpu>>,
+    gpu: Arc<Mutex<Gpu>>,
     /// Whether it counts, too, when it is asked for what a pass says, and at the end of a tick.
     counts_all: bool,
     after: usize,
-    asked: Rc<Cell<usize>>,
+    asked: Arc<AtomicUsize>,
 }
 
 /// A raster of [`Goes`].
 #[derive(Debug)]
 struct Read {
-    there: Rc<dyn There>,
+    there: Arc<dyn There>,
     goes: Goes,
 }
 
@@ -468,21 +468,20 @@ impl std::fmt::Debug for Goes {
 
 impl Goes {
     fn is_asked(&self) {
-        if self.asked.get() == self.after {
-            self.gpu.borrow().destroy();
+        if self.asked.fetch_add(1, Ordering::Relaxed) == self.after {
+            self.gpu.lock().unwrap().destroy();
         }
-        self.asked.update(|asked| asked + 1);
     }
 
-    fn reads(&self, there: Rc<dyn There>) -> Rc<dyn There> {
+    fn reads(&self, there: Arc<dyn There>) -> Arc<dyn There> {
         let goes = self.too();
-        Rc::new(Read { there, goes })
+        Arc::new(Read { there, goes })
     }
 
     fn too(&self) -> Goes {
         Goes {
-            gpu: Rc::clone(&self.gpu),
-            asked: Rc::clone(&self.asked),
+            gpu: Arc::clone(&self.gpu),
+            asked: Arc::clone(&self.asked),
             ..*self
         }
     }
@@ -509,7 +508,7 @@ impl There for Read {
         self.there.beyond()
     }
 
-    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Rc<dyn There>>, String>> {
+    fn settled(&self, parts: Parts<'_>) -> Option<Result<Vec<Arc<dyn There>>, String>> {
         let settled = self.there.settled(parts)?;
         Some(settled.map(|all| {
             let all = all.into_iter().map(|there| self.goes.reads(there));
@@ -530,7 +529,7 @@ impl Device for Goes {
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
         self.is_asked();
-        self.gpu.borrow_mut().texels(kernel, sides, outside)
+        self.gpu.lock().unwrap().texels(kernel, sides, outside)
     }
 
     fn keep(
@@ -540,10 +539,10 @@ impl Device for Goes {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.is_asked();
-        let mut kept = self.gpu.borrow_mut().keep(kernel, sides, outside)?;
+        let mut kept = self.gpu.lock().unwrap().keep(kernel, sides, outside)?;
         for of in &mut kept.texels {
             if let Computed::There(there) = of {
-                *of = Computed::There(self.reads(Rc::clone(there)));
+                *of = Computed::There(self.reads(Arc::clone(there)));
             }
         }
         Ok(kept)
@@ -553,7 +552,7 @@ impl Device for Goes {
         if self.counts_all {
             self.is_asked();
         }
-        self.gpu.borrow_mut().end_a_tick()
+        self.gpu.lock().unwrap().end_a_tick()
     }
 }
 
@@ -561,13 +560,13 @@ impl Device for Goes {
 fn asked_until(after: usize, counts_all: bool, program: &Program<'_>) -> (Outcome, usize) {
     let gpu = Gpu::best(|_| {}).expect("this computer has a GPU, if only one made of software");
     let mut goes = Goes {
-        gpu: Rc::new(RefCell::new(gpu)),
+        gpu: Arc::new(Mutex::new(gpu)),
         counts_all,
         after,
-        asked: Rc::default(),
+        asked: Arc::default(),
     };
     let outcome = run_on(program, &Recording::ticks(3), &mut goes);
-    (outcome, goes.asked.get())
+    (outcome, goes.asked.load(Ordering::Relaxed))
 }
 
 /// GPU-09: a GPU that goes between a kernel and the CPU that reads its raster stops the program with its

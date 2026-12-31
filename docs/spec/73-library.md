@@ -742,12 +742,12 @@ def eval_merge(node, env, run):
     return events_at(events_of(None), [v for at, v in merged], [at for at, v in merged])
 ```
 
-Von welchem Typ die Events eines Stifts sind, weiß der Prüfer nicht; dann sagt es das nächste Argument, und `(+ x 1)` nimmt kein `Bool`:
+Sendet `main` ein Loch, weiß der Prüfer nicht, von welchem Typ die Events sind; dann sagt es das nächste Argument, und `(+ x 1)` nimmt kein `Bool`:
 
-```fuga clean open=signatures
-(Pen stift)
+```fuga clean open=signatures unfinished=1
+(send _ -> p)
 (send true -> b)
-(for-each [x (merge (port stift pen) (port main b :read :all))] (+ x 1))
+(for-each [x (merge (port main p :read :all) (port main b :read :all))] (+ x 1))
 ```
 
 Auch eine Zahl, die ein Loch daneben noch zu einem `Float` machen kann, passt nicht zu einem Text, und der Prüfer sagt es auch im Zweig, der nicht läuft ([[IF-03]]):
@@ -798,16 +798,35 @@ Was in einem Argument offen ist, sagt vielleicht ein anderes, hier den Typ der l
   (merge es (for-each [x es] [])))
 ```
 
-Was der Prüfer von einem Argument nicht kennt, wie die Events eines Stifts, sagt über die anderen nichts. Hier sagt erst der Aufruf, dass `a` Events von `Bool` sind, und mit denen wäre das `+` ein Fehler:
+Was der Prüfer von einem Argument nicht kennt, wie die Events, für die `main` ein Loch sendet, sagt über die anderen nichts. Hier sagt erst der Aufruf, dass `a` Events von `Bool` sind, und mit denen wäre das `+` ein Fehler:
+
+```fuga clean open=signatures unfinished=1
+(send _ -> p)
+(defisland takt :tick 60 :out [(e (Events Bool))] (send true -> e))
+(let [f (fn [a] (for-each [x (merge a (port main p :read :all))] (+ x 1)))]
+  (f (port takt e)))
+```
+
+Auch hier legt nur, was in das Loch kommt, fest, wovon die leere Liste eine ist:
+
+```fuga clean open=signatures unfinished=1
+(send _ -> p)
+(merge (port main p :read :all) (for-each [x (port main p :read :all)] []))
+```
+
+Ebenso ohne Loch: Was ein `merge` ohne Argument gibt, sagte nur seine Signatur, und die kennt das Modell nicht. Der Prüfer meldet deshalb nicht, dass nichts den Typ der leeren Liste festlegt:
+
+```fuga clean open=signatures
+(merge (merge) (for-each [x (merge)] []))
+```
+
+Von einem Stift weiß er es ([[SRC-04]]); ein `PenEvent` und ein `Bool` passen nicht zusammen, und eine leere Liste ist kein `PenEvent`:
 
 ```fuga clean open=signatures
 (Pen stift)
 (defisland takt :tick 60 :out [(e (Events Bool))] (send true -> e))
-(let [f (fn [a] (for-each [x (merge a (port stift pen))] (+ x 1)))]
-  (f (port takt e)))
+(merge (port takt e) (port stift pen))
 ```
-
-Auch hier legt nur der Typ des Stifts fest, wovon die leere Liste eine ist, und den kennt der Prüfer nicht:
 
 ```fuga clean open=signatures
 (Pen stift)

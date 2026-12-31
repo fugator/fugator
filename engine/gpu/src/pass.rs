@@ -1,6 +1,5 @@
 //! One pass of the card: a shader that computes something for every lane, what it is given, and where its results go.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::Texels;
@@ -133,7 +132,7 @@ impl Card {
         let own = own.collect::<Result<Vec<_>, _>>()?;
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipeline = self.pipeline(&pass.shader);
-        let said = self.add_a_pass(pass.together, |work, said| {
+        let said = self.add_a_pass(pass.together, |work, said, how| {
             self.copy(&mut given, work);
             // The shader counts its lanes by how much it gets.
             let there: Part<'_> = (&given.there, 0, given.bytes);
@@ -144,7 +143,7 @@ impl Card {
             ];
             let own = own.iter().map(|of| of.unwrap_or(there));
             let group = self.bound(&first.into_iter().chain(own).collect::<Vec<_>>());
-            let mut pass = work.begin_compute_pass(&Default::default());
+            let mut pass = work.begin_compute_pass(how);
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.dispatch_workgroups(across, down, 1);
@@ -156,7 +155,7 @@ impl Card {
                 self.answer(&[], |_| ())?;
             }
             let words = if pass.asks { of_all() } else { Vec::new() };
-            let result = Rc::new(Words {
+            let result = Arc::new(Words {
                 there: result,
                 said,
             });
@@ -318,7 +317,7 @@ impl Card {
         rasters: &[(Put<'_>, usize)],
         stages: &[Stage],
         words: usize,
-    ) -> Result<Rc<Words>, Error> {
+    ) -> Result<Arc<Words>, Error> {
         self.ask(|| self.all(given, rasters, stages, words))
     }
 
@@ -328,7 +327,7 @@ impl Card {
         rasters: &[(Put<'_>, usize)],
         stages: &[Stage],
         words: usize,
-    ) -> Result<Rc<Words>, Error> {
+    ) -> Result<Arc<Words>, Error> {
         const SAYS: usize = 3;
         let bytes = 4 * words as u64;
         if self.is_too_large(bytes) {
@@ -357,9 +356,9 @@ impl Card {
         let result = self.lend(BufferUsages::STORAGE | BufferUsages::COPY_SRC, bytes)?;
         let pipelines = stages.iter().map(|stage| self.pipeline(&stage.shader));
         let pipelines: Vec<_> = pipelines.collect();
-        let said = self.add_a_pass(SAYS, |work, said| {
+        let said = self.add_a_pass(SAYS, |work, said, how| {
             self.copy(&mut given, work);
-            let mut pass = work.begin_compute_pass(&Default::default());
+            let mut pass = work.begin_compute_pass(how);
             for ((place, pipeline), &(across, down)) in places.iter().zip(&pipelines).zip(&groups) {
                 let given = match place {
                     Some((begin, bytes)) => (&*own, *begin, *bytes),
@@ -372,7 +371,7 @@ impl Card {
             }
         })?;
         self.is_filled(given.filled + own.size())?;
-        Ok(Rc::new(Words {
+        Ok(Arc::new(Words {
             there: result,
             said,
         }))
@@ -413,7 +412,7 @@ impl Results {
             Results::Here(results) => results.into_iter().map(Computed::Here).collect(),
             Results::There(results) => {
                 let results = results.into_iter();
-                results.map(|of| Computed::There(Rc::new(of))).collect()
+                results.map(|of| Computed::There(Arc::new(of))).collect()
             }
         }
     }

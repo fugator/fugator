@@ -24,13 +24,17 @@ pub(super) fn is_computed(tree: &Tree<'_>, (_, node): Key, lanes: &[bool]) {
     COMPUTED.set(Some(computed));
 }
 
-/// For each of so many ticks what of this program is computed that may stand.
+/// For each of so many ticks what of this program the walk computes that may stand. No tick computes anything ahead of it.
 fn computed(text: &str, ticks: usize) -> Vec<Vec<Computed>> {
     let mut before = 0;
     let of_a_tick = (1..=ticks).map(|ticks| {
         COMPUTED.set(Some(Vec::new()));
         let recording = Recording::of_block(text, ticks);
-        let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
+        let blocks = Blocks {
+            ahead: false,
+            ..Blocks::default()
+        };
+        let outcome = run_in_blocks(&Program::new(text), &recording, blocks);
         assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
         // The ticks before the last one compute the same as without it.
         let mut all = COMPUTED.take().expect("it is there");

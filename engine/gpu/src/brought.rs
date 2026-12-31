@@ -3,7 +3,6 @@
 //! card makes one.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use fugator::kernel::{Channel, Computed, Refusal, Slice, There};
@@ -63,7 +62,7 @@ fn compute(@builtin(global_invocation_id) place: vec3u, @builtin(num_workgroups)
 ";
 
 /// What stands in the place of some rasters, by their numbers.
-type Brought = Vec<(usize, Rc<Computed>)>;
+type Brought = Vec<(usize, Arc<Computed>)>;
 
 fn channel(of: Slice<'_>) -> Option<&Channel> {
     match of {
@@ -72,8 +71,8 @@ fn channel(of: Slice<'_>) -> Option<&Channel> {
     }
 }
 
-fn same(of: &Rc<OnTheCard>) -> Rc<Computed> {
-    Rc::new(Computed::There(Rc::clone(of) as Rc<dyn There>))
+fn same(of: &Arc<OnTheCard>) -> Arc<Computed> {
+    Arc::new(Computed::There(Arc::clone(of) as Arc<dyn There>))
 }
 
 impl Card {
@@ -111,7 +110,7 @@ impl Card {
                 None => known.entry(key).or_insert(self.both(two, &read)?),
             };
             let found = pair.iter().zip(found);
-            brought.extend(found.filter_map(|(&k, of)| Some((k, Rc::clone(of.as_ref()?)))));
+            brought.extend(found.filter_map(|(&k, of)| Some((k, Arc::clone(of.as_ref()?)))));
         }
         let mut known = HashMap::new();
         for (k, &of) in rasters.iter().enumerate() {
@@ -123,7 +122,7 @@ impl Card {
                 Some(found) => found,
                 None => known.entry(key).or_insert(self.alone(of, &read)?),
             };
-            brought.extend(found.iter().map(|of| (k, Rc::clone(of))));
+            brought.extend(found.iter().map(|of| (k, Arc::clone(of))));
         }
         Ok(brought)
     }
@@ -133,9 +132,9 @@ impl Card {
         self: &Arc<Card>,
         two: [Slice<'_>; 2],
         read: &impl Fn(&Channel) -> [bool; 2],
-    ) -> Result<[Option<Rc<Computed>>; 2], Refusal> {
+    ) -> Result<[Option<Arc<Computed>>; 2], Refusal> {
         let is_there = two.map(|of| !of.is_empty());
-        let only = |two: [Rc<Computed>; 2]| {
+        let only = |two: [Arc<Computed>; 2]| {
             let mut two = two.map(Some);
             for (of, is_there) in two.iter_mut().zip(is_there) {
                 of.take_if(|_| !is_there);
@@ -173,7 +172,7 @@ impl Card {
                 && is_there[k]
             {
                 let texels = there.read().map_err(Refusal::Lost)?;
-                brought[k] = Some(Rc::new(Computed::Here(texels)));
+                brought[k] = Some(Arc::new(Computed::Here(texels)));
             }
         }
         Ok(brought)
@@ -184,7 +183,7 @@ impl Card {
         self: &Arc<Card>,
         of: Slice<'_>,
         read: &impl Fn(&Channel) -> [bool; 2],
-    ) -> Result<Option<Rc<Computed>>, Refusal> {
+    ) -> Result<Option<Arc<Computed>>, Refusal> {
         if let Some(there) = self.here(of) {
             return match there.lay {
                 Lay::Whole => Ok(None),
@@ -199,7 +198,7 @@ impl Card {
         match of {
             Slice::There(there) => {
                 let texels = there.read().map_err(Refusal::Lost)?;
-                Ok(Some(Rc::new(Computed::Here(texels))))
+                Ok(Some(Arc::new(Computed::Here(texels))))
             }
             _ => Ok(None),
         }
@@ -215,14 +214,14 @@ impl Card {
     }
 
     /// The numbers of this channel of a colour with a word for each. They come of it once.
-    fn whole(self: &Arc<Card>, half: &OnTheCard) -> Result<Rc<OnTheCard>, Refusal> {
+    fn whole(self: &Arc<Card>, half: &OnTheCard) -> Result<Arc<OnTheCard>, Refusal> {
         if let Some(whole) = half.whole.get().filter(|whole| whole.result.are_on(self)) {
-            return Ok(Rc::clone(whole));
+            return Ok(Arc::clone(whole));
         }
         let word = |of: usize| u32::try_from(of).map_err(|_| Refusal::TooLarge);
         let bit = if half.lay == Lay::High { 16 } else { 0 };
         let lying = Lying {
-            words: Rc::clone(&half.result),
+            words: Arc::clone(&half.result),
             end: half.first + half.len,
         };
         let text = SHADER.replace("WORKGROUP", &WORKGROUP.to_string());
@@ -243,18 +242,16 @@ impl Card {
             stay: true,
         });
         let (results, _) = passed.map_err(refused)?;
-        let whole = Rc::new(results.there().remove(0));
+        let whole = Arc::new(results.there().remove(0));
         // Where those that came first are gone others come each time.
-        let _ = half.whole.set(Rc::clone(&whole));
+        let _ = half.whole.set(Arc::clone(&whole));
         Ok(whole)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use fugator::Texels;
     use fugator::kernel::{Computed, Slice, There, narrowed, widened};
@@ -334,24 +331,24 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
     }
 
     /// The texels that the last kernel of this body gives in its first tick, on 5 by 3 texels, and the card where they lie.
-    fn there(gpu: Gpu, body: &str) -> (Vec<Rc<dyn There>>, Arc<Card>) {
-        let kept = Rc::new(RefCell::new((Vec::new(), None)));
-        let keeps = Rc::clone(&kept);
+    fn there(gpu: Gpu, body: &str) -> (Vec<Arc<dyn There>>, Arc<Card>) {
+        let kept = Arc::new(Mutex::new((Vec::new(), None)));
+        let keeps = Arc::clone(&kept);
         let looks = move |gpu: &mut Gpu, given: fugator::kernel::Kept| {
             let texels = given.texels.iter().map(|of| match of {
-                Computed::There(there) => Rc::clone(there),
+                Computed::There(there) => Arc::clone(there),
                 Computed::Here(_) => panic!("they did not stay there"),
             });
-            *keeps.borrow_mut() = (texels.collect(), Some(gpu.card.clone()));
+            *keeps.lock().unwrap() = (texels.collect(), Some(gpu.card.clone()));
             Some(given)
         };
         let [given, due] = ticks(1, body, &mut Then(gpu, looks));
         assert_eq!(given, due, "{body}");
-        let (texels, card) = kept.replace(Default::default());
+        let (texels, card) = std::mem::take(&mut *kept.lock().unwrap());
         (texels, card.expect("a kernel gives some"))
     }
 
-    fn on_the_card(of: &Rc<dyn There>) -> &OnTheCard {
+    fn on_the_card(of: &Arc<dyn There>) -> &OnTheCard {
         of.as_any().downcast_ref().expect("a pass gives them")
     }
 
@@ -427,7 +424,7 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
         let body = "(generate (rel 1.0) (fn [p] (rgba (/ p.uv.x (- 0.5 p.uv.y)) p.uv.y (- p.uv.x) 0.125)))";
         for gpu in Gpu::all() {
             let (texels, card) = there(gpu.unwrap(), body);
-            let read = |of: &Rc<dyn There>| {
+            let read = |of: &Arc<dyn There>| {
                 let bits = floats(&of.read().unwrap()).into_iter();
                 bits.map(f32::to_bits).collect::<Vec<_>>()
             };
@@ -440,10 +437,10 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
                     let Computed::There(there) = &*brought.remove(0).1 else {
                         panic!("it stays there");
                     };
-                    Rc::clone(there)
+                    Arc::clone(there)
                 };
                 let [first, second] = [alone(), alone()];
-                assert!(Rc::ptr_eq(&first, &second));
+                assert!(Arc::ptr_eq(&first, &second));
                 assert_eq!(on_the_card(&first).lay, Lay::Whole);
                 assert_eq!(&read(&first), due);
             }
@@ -486,7 +483,9 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
                                 result, first, len, ..
                             } = on_the_card(there);
                             let lies = (Kind::Float, Lay::HALVES[k]);
-                            read(&(Rc::new(OnTheCard::new(&card, result, *first, *len, lies)) as _))
+                            read(
+                                &(Arc::new(OnTheCard::new(&card, result, *first, *len, lies)) as _),
+                            )
                         }
                         other => panic!("{other:?}"),
                     };

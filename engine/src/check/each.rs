@@ -14,9 +14,7 @@ use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{
-    self, Declared, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates,
-};
+use crate::scope::{self, Elsewhere, Given, Kinds, Role, Scoped, Shown, Small, Target, rates};
 use crate::stateful::Stateful;
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
@@ -50,7 +48,7 @@ impl SidesOfPools {
         });
         let mut nodes = 0..scoped.roles.len();
         SidesOfPools {
-            shown: scope::sides_of_pools(tree, scoped, None),
+            shown: scope::sides_of_pools(tree, scoped),
             all: made.fold(Kinds::NONE, |all, &side| all.or(side)),
             may_be_more: !scoped.blanks.is_empty()
                 || nodes.any(|node| scoped.is_unfinished(tree, node)),
@@ -62,10 +60,16 @@ impl SidesOfPools {
         self.shown[pool]
     }
 
-    /// Whether no hole of the program can bring a pool of either side here (FIND-17).
+    /// Whether the text shows which pools can come here, or the program has no hole that may bring one of either side
+    /// (FIND-17).
     pub(super) fn is_told(&self, pool: usize) -> bool {
         let shown = self.shown[pool];
         shown != Kinds::NONE && !(shown.holds(Kinds::UNKNOWN) && self.may_be_more)
+    }
+
+    /// Whether a hole may bring the pool here.
+    pub(super) fn may_be_of_a_hole(&self, pool: usize) -> bool {
+        self.may_be_more && !self.is_told(pool)
     }
 
     /// The sides on which the pool here can lie. Where the text does not show them all, all pools of the program count.
@@ -288,6 +292,17 @@ impl Checker<'_, '_> {
         self.types.now(self.typ(last)) != UNIT
     }
 
+    /// The `for-each` without state in the body of which a voice plays (MEDIA-09).
+    fn playing(&mut self) -> HashSet<usize> {
+        let scoped = self.scoped;
+        let roles = scoped.roles.iter().enumerate();
+        let each = roles.filter(|(id, role)| {
+            matches!(role, Role::ForEach { .. }) && !scoped.state_of_elements[*id]
+        });
+        let each: Vec<usize> = each.map(|(id, _)| id).collect();
+        self.with_voices(&each)
+    }
+
     /// What is found by the kinds and the lengths of the collections, once every type is known.
     pub(super) fn each_by_kind(&mut self) {
         let scoped = self.scoped;
@@ -300,6 +315,8 @@ impl Checker<'_, '_> {
         let settled = self.lengths(Some(u64::MAX), 1);
         let events = self.shown_events();
         self.state_over_events(&events);
+        let playing = self.playing();
+        let lasts = |id: usize| scoped.state_of_elements[id] || playing.contains(&id);
         for (id, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
                 pairs, key, wrap, ..
@@ -314,7 +331,7 @@ impl Checker<'_, '_> {
             // Only a second collection, a `:key` and state on the index ask what the text does not show.
             let is_on_an_index = key.is_none()
                 && pairs.iter().any(|&(_, k)| settled[k].is_none())
-                && scoped.state_of_elements[id]
+                && lasts(id)
                 && !self.types.is_any(self.typ(first));
             let is_asked = key.is_some() || is_on_an_index;
             let known: Vec<Option<Kinds>> = (pairs.iter().zip(&shown).enumerate())
@@ -334,7 +351,12 @@ impl Checker<'_, '_> {
                 if known[0] == Some(Kinds::POOL) {
                     self.found_there("E-SAMMLUNG-03", line);
                 }
-                if let Some(Kinds::GPU_POOL | Kinds::EITHER_POOL) = pools_here[0] {
+                // One that a hole may bring from either side has a finding on both (FIND-18).
+                let is_wrong = match pools_here[0] {
+                    Some(Kinds::UNKNOWN) => self.sides_of_pools().all == Kinds::GPU_POOL,
+                    of => matches!(of, Some(Kinds::GPU_POOL | Kinds::EITHER_POOL)),
+                };
+                if is_wrong {
                     self.found_there("E-GPU-01", line);
                 }
             }
@@ -419,7 +441,8 @@ impl Checker<'_, '_> {
     fn shown_events(&mut self) -> Vec<Option<bool>> {
         let scoped = self.scoped;
         let mut of = vec![Some(false); scoped.roles.len()];
-        let mut no_events: Option<Vec<bool>> = None;
+        let on_a_hole = std::mem::take(&mut self.on_a_hole);
+        let mut without: Option<Vec<bool>> = None;
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
@@ -442,17 +465,17 @@ impl Checker<'_, '_> {
                 }
                 Role::ForEach { pairs, .. } => of[pairs[0].1],
                 role => self.events_by_type(id, role, &of).or_else(|| {
-                    let Role::Name(used) = role else {
-                        return None;
-                    };
-                    // A name in a pattern, where the value that is matched is none.
-                    let form = scoped.bindings[scoped.uses[*used].binding].form();
-                    let is_matched = matches!(scoped.roles[form], Role::Branch { .. });
-                    let none = || scoped.no_events(self.tree, |node| self.shown_by_type(node));
-                    (is_matched && no_events.get_or_insert_with(none)[id]).then_some(false)
+                    // That a hole does not say it is no fault (TYPE-35).
+                    let mut holes = scoped.blanks.range(id..scoped.ends[id]);
+                    let is_beside = on_a_hole.contains_key(&id) || holes.next().is_some();
+                    let tree = self.tree;
+                    let none =
+                        || scoped.no_events(tree, &on_a_hole, |node| self.shown_by_type(node));
+                    (is_beside && without.get_or_insert_with(none)[id]).then_some(false)
                 }),
             };
         }
+        self.on_a_hole = on_a_hole;
         of
     }
 
@@ -470,11 +493,13 @@ impl Checker<'_, '_> {
     pub(super) fn events_elsewhere(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         self.events_in_a_delay();
+        let on_a_hole = std::mem::take(&mut self.on_a_hole);
         let Elsewhere {
             found,
             open,
             unstated,
-        } = scoped.events_elsewhere(tree, |node| self.shown_by_type(node));
+        } = scoped.events_elsewhere(tree, &on_a_hole, |node| self.shown_by_type(node));
+        self.on_a_hole = on_a_hole;
         for (code, node) in found {
             self.found_there(code, self.line(node));
         }
@@ -505,36 +530,20 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The same of a name, and of what only its type shows.
+    /// The same of a name that a `let` binds, and of what only its type shows.
     fn events_by_type(&self, id: usize, role: &Role, of: &[Option<bool>]) -> Option<bool> {
         let scoped = self.scoped;
-        let name = match role {
-            Role::Name(used) if !self.is_a_path(id) => {
-                let binding = &scoped.bindings[scoped.uses[*used].binding];
-                Some((&scoped.roles[binding.form()], of[binding.expression]))
-            }
-            _ => None,
-        };
-        if let Some((form, value)) = name
-            && form.is_let()
+        if let Role::Name(used) = role
+            && !self.is_a_path(id)
         {
-            return value;
+            let binding = &scoped.bindings[scoped.uses[*used].binding];
+            if scoped.roles[binding.form()].is_let() {
+                return of[binding.expression];
+            }
         }
         let typ = self.typ(id);
-        if !self.types.is_any(typ) {
-            return Some(self.types.name(typ) == Some(Name::Events));
-        }
-        // That a hole does not say it is no fault (TYPE-07).
-        if scoped.blanks.range(id..scoped.ends[id]).next().is_some() {
-            return Some(false);
-        }
-        match (role, name) {
-            (_, Some((Role::Island, value))) => value,
-            (Role::Bare { defop, .. }, _) => {
-                Some(matches!(scoped.defops[*defop].result, Declared::Events(_)))
-            }
-            _ => None,
-        }
+        let is_known = !self.types.is_any(typ);
+        is_known.then(|| self.types.name(typ) == Some(Name::Events))
     }
 
     /// EACH-31, EACH-32: no state in the body of a `for-each` over events, which live one tick. The cell of a
@@ -637,6 +646,8 @@ impl Checker<'_, '_> {
     pub(super) fn what_stands(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         let side_of_all_pools = self.side_of_all_pools();
+        let playing = self.playing();
+        let lasts = |id: usize| scoped.state_of_elements[id] || playing.contains(&id);
         let is_on_the_gpu = |collection: usize| {
             let of = self.typ(collection);
             let is_a_pool = || !self.types.is_any(of) && self.types.name(of) == Some(Name::Pool);
@@ -651,7 +662,10 @@ impl Checker<'_, '_> {
             let is_wrong = match scoped.roles[node] {
                 Role::Name(used) => self.is_like_a_hole(used),
                 // The name has its own finding, and not a call of it.
-                Role::Hole { of, .. } => tree.leaf(node).is_some() && of != scope::Hole::Anything,
+                Role::Hole { of, .. } => {
+                    let is_one = of != scope::Hole::Anything || scoped.is_of_a_definition(node);
+                    tree.leaf(node).is_some() && is_one
+                }
                 _ => false,
             };
             self.of[node].is_some() && self.types.is_any(self.typ(node)) && !is_wrong
@@ -660,6 +674,7 @@ impl Checker<'_, '_> {
             tree,
             scoped,
             &self.ways,
+            &self.meant,
             &self.places.bodies,
             &is_on_the_gpu,
             &is_from_a_hole,
@@ -676,7 +691,7 @@ impl Checker<'_, '_> {
             let may_stand = |as_the_model: bool| {
                 small.may_stand_for_each(body, each, &self.of_unread_signs, as_the_model)
             };
-            if scoped.state_of_elements[each] || may_stand(false) {
+            if lasts(each) || may_stand(false) {
                 continue;
             }
             match small.stands_for_each(body, each) {
@@ -703,7 +718,7 @@ impl Checker<'_, '_> {
             }
         }
         let every_tick = rates::every_tick(&small);
-        if is_unstated || small.follows_one_of_two() || small.takes_for_small() {
+        if is_unstated || small.takes_for_small() {
             self.unstated.get_or_insert(FAULT);
         }
         if let Some(node) = every_tick.misread {
@@ -765,12 +780,25 @@ impl Checker<'_, '_> {
 
     /// Whether the pool here lies on the GPU; none where nobody knows it.
     pub(super) fn pool_on_the_gpu(&mut self, pool: usize) -> Option<bool> {
+        if self.is_brought_by_a_hole(pool) {
+            return None;
+        }
         self.side_of_the_pool(pool)?.lies_there()
     }
 
+    /// Whether only a hole can bring the pool here.
+    pub(super) fn is_brought_by_a_hole(&mut self, pool: usize) -> bool {
+        self.sides_of_pools().may_be_of_a_hole(pool) && self.arriving_at(pool).is_only_a_hole()
+    }
+
+    /// Whether a pool on the GPU can come here where a hole leaves the side of the pool open ([`Self::pool_on_the_gpu`]).
+    pub(super) fn may_run_over_one_on_the_gpu(&mut self, pool: usize) -> bool {
+        let sides = self.sides_of_pools().at(pool);
+        sides.holds(Kinds::GPU_POOL) && !self.arriving_at(pool).is_only_a_hole()
+    }
+
     /// The kind of the pool here, also where only its type says that it is one; none for what is none, and
-    /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole of the program may bring a pool of either
-    /// (FIND-17).
+    /// [`Kinds::UNKNOWN`] where the text does not show the side and a hole may bring a pool of either here (FIND-17).
     pub(super) fn kind_of_the_pool(&mut self, node: usize) -> Option<Kinds> {
         if self.is_said_to_loop_there(node) {
             return Some(Kinds::GPU_POOL);
@@ -779,8 +807,12 @@ impl Checker<'_, '_> {
             // Beside an error the type may be missing.
             return self.kinds[node].only().filter(|kind| kind.is_a_pool());
         }
-        let sides = self.sides_of_pools();
-        match sides.is_told(node) {
+        let shown = self.sides_of_pools().shown(node);
+        let is_shown = match shown.holds(Kinds::UNKNOWN) {
+            true => !(self.sides_of_pools().may_be_more && self.arriving_at(node).is_from_a_hole()),
+            false => shown != Kinds::NONE,
+        };
+        match is_shown {
             true => self.side_of_the_pool(node),
             false => Some(Kinds::UNKNOWN),
         }
@@ -799,10 +831,6 @@ impl Checker<'_, '_> {
             self.leave_open_at(node, DOMAINS);
         }
         side == Some(Kinds::GPU_POOL)
-    }
-
-    pub(super) fn is_on_the_gpu(&mut self, pool: usize) -> bool {
-        self.pool_on_the_gpu(pool) == Some(true)
     }
 
     pub(super) fn makes_a_pool(&mut self) -> bool {

@@ -62,4 +62,13 @@ def context_of(node, run):
     """The nearest branch around the node; the top level if there is none."""
     around = [place for place, name in run.fresh if name == ENTRY and lies_in(node.path, place)]
     return max(around, key=len, default=TOP)
+
+
+def begins_now(place, body, run):
+    """Does a branch around the place, in the body of an every-when at that place, begin to compute in this tick (LAG-15)?"""
+    return any(name == ENTRY and lies_in(place, p) and lies_in(p, body) and p != body and run.cells.get((p, name)) is not True
+               for p, name in run.fresh)
+
+
+BEGINS.append(begins_now)
 ```

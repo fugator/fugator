@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use fugator::command::{State, Told};
 use fugator::medium::{Fit, Onto, Picture, Placed};
+use fugator::named::Named;
 
 use super::{Next, Room, heard, is_as_recorded, is_as_with, states, values};
 
@@ -85,7 +86,7 @@ fn a_camera_is_opened_as_the_program_says() {
     );
     assert_eq!(
         *room.asked.lock().unwrap(),
-        [None, Some("C920".to_string())]
+        [None, Some(Named::By("C920".to_string()))]
     );
 }
 
