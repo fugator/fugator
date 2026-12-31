@@ -2,36 +2,28 @@
 //! goes on after it (STORE-23). It is written as bytes, for a rehearsal with a line `;; === restart k`, too: so that shows
 //! the same as a program that plays, stops and begins again.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use super::{Running, Session, TIME_VALUES, Version};
+use super::{Running, Session, Version};
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes, puts_all};
 use crate::civil::Setting;
 use crate::compute::Cells;
 use crate::earlier::Before;
-use crate::island::{Clock, Display};
+use crate::island::Display;
 use crate::kept::Saved;
 use crate::kernel::By;
 use crate::module::Called;
 use crate::pace::{Computer, Rate};
 use crate::play::Snapshot;
 use crate::port::{Outside, Owner, Post};
-use crate::source::Show;
 use crate::{Size, Value};
-
-/// Within how many ticks of `main` all islands have to begin together, or none goes on: two seconds. What the others compute
-/// until then goes out at once, as if the program had stopped that much later.
-const FAR: u64 = 60 * 2;
 
 /// Why a program does not go on.
 const OTHER_SIZE: &str = "its picture had another size";
 const BROKEN: &str = "what was left cannot be read";
 /// The same where a run could not leave the state of an island ([`Left::unkept`]).
 pub(super) const UNKEPT: &str = "the run before could not keep it";
-/// Where the ticks of an island that begins anew lie no sentence says (#1048).
-pub(super) const NOT_TOGETHER: &str =
-    "no island beside it has a tick together with `main` within two seconds";
 
 in_bytes!(Size: 0 Of(width, height), 1 Without, 2 Unknown);
 
@@ -176,33 +168,6 @@ impl Version<'_> {
         let islands = islands.filter(|island| island.resumes(&self.tree));
         islands.map(|island| &*island.name)
     }
-
-    /// Whether `show` computes something itself, a fader or a desk. Of what only comes in there, no tick of it makes a
-    /// difference but the one with which it comes.
-    fn moves_at_show(&self) -> bool {
-        let sources = &self.scoped.outside.sources;
-        !sources.controls.is_empty() || sources.board.has_a_desk
-    }
-
-    /// The first time from this one on at which `main` and every island but these has a tick: where they begin otherwise no
-    /// sentence says (box `time-values`).
-    fn begins_together(
-        &self,
-        computer: &Computer,
-        from: i128,
-        but: &BTreeSet<&str>,
-    ) -> Option<i128> {
-        let islands = self.scoped.outside.islands.iter();
-        let anew = islands.filter(|island| !but.contains(&*island.name));
-        let clocks = anew.map(|island| computer.clock(&island.name, &island.clock, 0));
-        let clocks: Vec<Clock> = clocks.collect();
-        let main = computer.clock("main", &Clock::DISPLAY, 0);
-        let first = main.first_from(from);
-        let times = (first..first + FAR).map(|k| main.due(k));
-        let begins = |clock: &Clock, now| clock.due(clock.first_from(now)) == now;
-        let mut times = times.filter(|&now| !self.moves_at_show() || begins(&Clock::SHOW, now));
-        times.find(|&now| clocks.iter().all(|clock| begins(clock, now)))
-    }
 }
 
 impl Session {
@@ -315,23 +280,12 @@ impl Session {
             computer.shows(&output, rate, at);
         }
         let computer = version.on(&computer, at);
-        let go_on: BTreeSet<&str> = islands.iter().map(|name| &**name).collect();
-        let now = version
-            .begins_together(&computer, at, &go_on)
-            .ok_or(NOT_TOGETHER)?;
-        let should = version.to_resume().filter(|name| !go_on.contains(name));
-        let unkept = should.map(String::from).collect();
-        let mut session = Session::begin(version, number(run), now, true, &computer)?;
+        let goes_on = |name: &&str| islands.iter().any(|of| of == name);
+        let unkept = version.to_resume().filter(|name| !goes_on(name));
+        let unkept = unkept.map(String::from).collect();
+        // An island that begins anew does so with the first tick of its clock from then on (STORE-33).
+        let mut session = Session::begin(version, number(run), at, true, &computer)?;
         session.takes_up(rests).ok_or(BROKEN)?;
-        session.begins_at(version, now)?;
-        // What comes from outside is there for the ticks before that, too.
-        session.show = Show::begin(
-            &version.tree,
-            &version.scoped,
-            &version.checked,
-            at,
-            computer.clock_of_show(),
-        )?;
         session.show.has_the_clock(clock.clone());
         session.post.clock = clock;
         Ok(GoesOn {
@@ -355,14 +309,5 @@ impl Session {
             self.post.goes_on(rest.went)?;
         }
         Some(())
-    }
-
-    /// Where the ticks of an island that begins anew lie when none begins at this time, no sentence says; those of `show`
-    /// make a difference only where it has something to compute.
-    pub(super) fn begins_at(&self, version: &Version<'_>, now: i128) -> Result<(), &'static str> {
-        let mut anew = self.running.iter().filter(|island| !island.resumed);
-        let is_so = anew.all(|island| island.pulse.is_due() == now);
-        let is_so = is_so && (!version.moves_at_show() || self.show.is_due() == now);
-        is_so.then_some(()).ok_or(TIME_VALUES)
     }
 }

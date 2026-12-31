@@ -62,8 +62,6 @@ use live::Onlooker;
 pub(crate) use live::{After, Judged, Loaded, play};
 use together::{Lent, Together};
 
-/// The box of the model where an island would begin after a restart at another time than the restart.
-const TIME_VALUES: &str = "time-values";
 /// The reason to stop at a restart of the computer while a script says that it stands still.
 const IN_A_STANDSTILL: &str = "a restart while the computer stands still";
 /// The same while a tick computes for so long as a script says.
@@ -327,8 +325,8 @@ pub(crate) fn run<'v>(
         let (mut version, mut number) = (&versions[0], 0);
         let computer = Computer::of(computer);
         let mut session = Session::begin(version, 0, 0, !stages.is_empty(), &computer)?;
-        let show = &mut session.show;
-        show.follow(script, version)?;
+        let store = &mut session.post.store;
+        session.show.follow(script, version, store)?;
         let (mut stages, mut gap) = (stages, Gap::default());
         // Where a swap was refused the next one comes after another version than the one before it in the text.
         let mut reads = |stage: &Stage, version: &Version<'v>| {
@@ -818,7 +816,6 @@ impl Session {
         let taken = session.takes_up(rests.collect());
         taken.expect("they are the islands of this version");
         session.post.store = self.post.store.left();
-        session.begins_at(version, now)?;
         Ok(session)
     }
 }

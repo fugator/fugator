@@ -21,9 +21,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- a `Moved` that names one element of a `for-each` by its key, or something in an operator that an `every-when` calls for
-  some of its calls only, where nothing else in the body of the `every-when` differs, and two that bring different values
-  of the same tick to one name (`69-swap`, SWAP-42, SWAP-46, SWAP-67; #1057, #1065).
+- a `Moved` that names something in one element of a `for-each` and leads out of it, where in the new version a name in
+  every element holds that value, too, and two that bring different values of one expression to one name, as it had them
+  in two elements or two calls (`69-swap`, SWAP-36, SWAP-51, SWAP-72; #1244, #1281).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -320,7 +320,8 @@ Where a pool in a cell changes from the CPU to the GPU or back without a swap, t
 (NR-247; `src/compute/sides.rs`). A `(Moved [old] [new])` in the new version tells a swap what a place of the old one is
 now (SWAP-35 to SWAP-52). That goes before all of this: what it names goes there with all that stands in it, also into
 an operator and out of it, in each element or in the one with a key (SWAP-42), and in each instance, and what an input of
-such an operator held goes to the wire that it reads (SWAP-56); of several values the one that was computed last (SWAP-67). Two texts are the same where
+such an operator held goes to the wire that it reads (SWAP-56); of several values the one that was computed last, of those of one tick that for which a hint names just this place, and
+without one that of the expression that stands furthest back in the old version (SWAP-67, SWAP-72). Two texts are the same where
 they differ only in names that a hint gives (SWAP-46), so an `every-when` does not run again for a new name; the body of
 an operator in which a hint names something for one of its calls only has another text in each of them. A hint that
 has no effect says so (`W-SWAP-01`), and one that the version before had already can go (`W-HINWEIS-28`). A `hold-when`
@@ -743,15 +744,11 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   outside is one of the GPU still, which it does not compare (STATE-41);
 - `side of a pool beside a hole` (#1053): a number that is counted over a pool on the GPU, where a hole behind the `:domain`
   of another pool leaves open which of the two comes there (GPU-03, GPU-61);
-- `hint for a swap` (#1122): two `Moved` that bring different values to one name which the same tick computed (SWAP-51,
-  SWAP-67); which of them counts SWAP-72 says, as the engine does not yet;
+- `hint for a swap` (#1281): two `Moved` that bring different values to one name which one expression had in the same tick,
+  in two elements of a `for-each` or two calls of an operator. Neither stands further back than the other (SWAP-72);
 - `hint out of an element` (#1244): a `Moved` that names something in one element of a `for-each` and leads out of it, as
   from `[main for-each (key 2) m]` to `[main w]`, where in the new version a name in every element holds that value, too
   (SWAP-36, SWAP-51);
-- `a line of a script on what was stored` (#1122): `;; @ 0 x :stored 0.5`, which says what a `Stored` read at the start
-  (STORE-34);
-- `time-values` (#1122): a swap or a restart at a tick at which not all islands have one; at a restart each begins with its next
-  one (STORE-33);
 - `a repeat that never waits` (#1226): one way through a `repeat` never waits and another has a hole. The model finds nothing
   there (STEP-25, FIND-18), and where the sequence takes that way, its tick has no end. The engine also stops where only the
   run shows that a round has not waited;
@@ -1518,7 +1515,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   Every note that began there ends once an island that sends to the device has not come to a tick for a second, or has
   lacked a value for it so long (FALLBACK-13), also where the `NoteOff` stands in a sequence behind a step that only
   something without a value could end (FALLBACK-21), and when the program ends or no longer has the device; a program that
-  the system breaks off leaves its notes.
+  the system breaks off leaves its notes. An instrument that is pulled out can sound on by itself: once it is there again,
+  first each note ends there whose `NoteOff` was lost meanwhile, and one that is still held sounds on (PLUG-19). The system
+  says a little late that it is gone, so what ended in the last half second before counts as lost, too; a note that did
+  end in time then gets a second `NoteOff`, which does nothing.
+  Only the tests have pulled out one so far, and theirs is made up.
 - **A camera** (`src/camera.rs`). Of what it has delivered since the last tick of `show` the newest picture counts, laid on
   a raster of `:size` that it fills (DEVICE-36). A recording does not hold these pictures: where one came in stands the
   line `kamera image (generate (pixels 640 480) (fn [p] (rgba 0.0 0.0 0.0 0.0)))`, a transparent one of the same size. So
@@ -1619,8 +1620,10 @@ What a program saves in a `Stored` is there again when `play` begins the next ti
 - The engine keeps no sound, no text that is set and no `WriteImage`, as no sentence says what these are worth at the
   next start (#1108): a file with one in it cannot be written, and what else lies there with the same `:file` neither.
   A raster lies on the GPU, and no `Stored` holds it (STORE-07); a pool has no type that can stand behind `:type`.
-- A recording does not say what lay there when it began, as no rule says how a script does: `run` gives the evening
-  again with each `Stored` at its `:else`. The command says so at what it has found.
+- What lay there when it began, a recording says before everything else, a line for each `Stored` such as
+  `;; @ 0 x :stored 0.5` (STORE-34), and with it `run` gives the evening again. Two values have no such line, as no
+  expression of a program gives them at the begin: one with an `Id` in it, and a point of the wall clock. The command says so
+  at what it has found, and there `run` begins with the `:else`.
 
 #### What goes on after a restart
 
@@ -1637,12 +1640,9 @@ something sets it.
 
 - The command says of each such island that it has `resumed`. The show time goes on where it stood, not where it would
   be by now: `now` has not run while the program did not. Where nothing goes on, it begins at 0.
-- No sentence says where the ticks of an island lie that begins anew while others go on (#1048). So the show goes on with
-  the first tick of `main` with which all of these have one, as if the program had stopped that much later: what the
-  others have to compute until then they compute at once, and what they send goes out once the devices are open. With
-  `main` alone that is one tick of `show` at most, with a block of 512 at 48 000 Hz a quarter of a second. Where it is
-  more than two seconds, as it mostly is with such a block at 44 100 Hz, all islands begin anew, and the command says so
-  (`missed`).
+- An island that begins anew does so with the first tick of its clock from then on (STORE-33). The show goes on with the
+  first one of `main`: what the others have to compute until then they compute at once, and what they send goes out once
+  the devices are open.
 - It lies beside the program in the hidden folder `.fugator/snapshots`, for each program under the name of its file, in
   four files by turns, so that one is always whole. It is written behind each tick of `show` as long as it is small. One
   that is larger than 32 kB is written down more rarely, once in a second or, from 4 MB on, a tick for each 32 kB, so that
@@ -1680,7 +1680,7 @@ something sets it.
   has `kept` it, and `;; confirm` or `--confirm` lets go what is lost.
 - Who takes the folder of the program there away begins anew. That is also the way out for a program that breaks off at
   the same tick again and again.
-- A recording does not have that state, for the reason above. Where the version before performs, it begins with that one.
+- A recording does not have that state, as no line of a script says it. Where the version before performs, it begins with that one.
 - A program that a language model plays goes on from what lies there and writes nothing; `resumed` says so at `play`.
 
 #### Pictures, films and sound
@@ -1896,7 +1896,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
 {"lasted", "at", "after"}
-{"found", "file"}
+{"found", "file", "not_recorded"}
 {"resumed"}
 {"left", "file"}
 {"behind", "computes", "of", "a_second", "takes", "has", "where", "longest", "waits_for", "which_takes", "since_swap"}
@@ -1912,28 +1912,29 @@ With `--json` each thing that is told is one line of data, in the order it happe
 ```
 
 `findings` stands first and once, with what a hint for a swap or a `Stored` with another name says of the program that a
-restart goes on from (STORE-29); where one is an error, nothing follows. `at` is the tick of `show`, 120 in a second, and
-`after` the number of the last tick of `main` before it, 0 before the first. `device` is the name of one, with what it is
-`open` as, why it is `gone`, or that the program no longer has it, `closed`. `heard` is a line that came from a device or
-from the computer, as `took` is one that was typed: what its clock shows, that a picture was not there in time, how long
-it stood still, and how many pictures its screen shows. `lasted` is the line that says for how long a tick of an island
-has computed while others went on; it comes once that has ended, and `at` and `after` say when it began. `found` is the
-name of a `Stored` with the `file` in which a run before has left something for it, `left` one that the program does not
-have, `resumed` an island that goes on, and `missed` a message that nothing was taken of. `behind` is an island that
-leaves out ticks: it `computes` so many `of` those that it has `a_second`, `"ticks"`, `"pictures"` or `"blocks"`; one
-`takes` so many milliseconds and `has` so many; `where` is the place in the program that takes `longest` of them;
-`waits_for` is another island whose ticks hold it up, `which_takes` so many milliseconds of each second; and `since_swap`
-the number of the last swap before it began. `keeps_up` is one that leaves out none any more. `lost` is the file of the
-recording once nothing can be written into it any more, and `after` the last tick in it; that standard output is lost can
-only stand on standard error. `dropped` is an expression that had no value, or one that is not finite, when a cue, a
-control of the desk or a `Send` asked for it, so nothing came of it, and where it stands (CUE-65). `moved` is a Control
-whose fader a cue has moved since the last tick, and `to` where it stands now. `dark` stands at a tick only while `Panic`
-is on, whose picture is black then. `tick` is the number of the tick of `main`, counted from 1, and `late` stands there in
-milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the
-reason why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it. Without
-`--json` the ticks are the lines that `run` prints, and what was refused, missed, lost, dropped, swapped, kept or late,
-how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor what a cue
-has moved. The same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
+restart goes on from (STORE-29); where one is an error, nothing follows. `at` is the tick of `show`, 120 in a second,
+and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the name of one, with what
+it is `open` as, why it is `gone`, or that the program no longer has it, `closed`. `heard` is a line that came from a
+device or from the computer, as `took` is one that was typed: what its clock shows, that a picture was not there in
+time, how long it stood still, and how many pictures its screen shows. `lasted` is the line that says for how long a
+tick of an island has computed while others went on; it comes once that has ended, and `at` and `after` say when it
+began. `found` is the name of a `Stored` with the `file` in which a run before has left something for it, `not_recorded`
+where no line of a recording can say what; `left` is one that the program does not have, `resumed` an island that goes
+on, and `missed` a message that nothing was taken of. `behind` is an island that leaves out ticks: it `computes` so many
+`of` those that it has `a_second`, `"ticks"`, `"pictures"` or `"blocks"`; one `takes` so many milliseconds and `has` so
+many; `where` is the place in the program that takes `longest` of them; `waits_for` is another island whose ticks hold
+it up, `which_takes` so many milliseconds of each second; and `since_swap` the number of the last swap before it began.
+`keeps_up` is one that leaves out none any more. `lost` is the file of the recording once nothing can be written into it
+any more, and `after` the last tick in it; that standard output is lost can only stand on standard error. `dropped` is
+an expression that had no value, or one that is not finite, when a cue, a control of the desk or a `Send` asked for it,
+so nothing came of it, and where it stands (CUE-65). `moved` is a Control whose fader a cue has moved since the last
+tick, and `to` where it stands now. `dark` stands at a tick only while `Panic` is on, whose picture is black then.
+`tick` is the number of the tick of `main`, counted from 1, and `late` stands there in milliseconds, only where the tick
+was late. `swapped` is the number of the first tick of a new version and `kept` the reason why the old one plays on; the
+findings beside them are those of the new one, and `where` is a place in it. Without `--json` the ticks are the lines
+that `run` prints, and what was refused, missed, lost, dropped, swapped, kept or late, how it is with a device, and why
+there is no picture, stands on standard error; what was heard does not, nor what a cue has moved. The same comes from
+`fugator::command::perform`, and without a clock from `fugator::play`.
 
 ### For a language model
 

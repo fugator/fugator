@@ -567,8 +567,8 @@ impl<W: Write> Teller<W> {
     /// What is told of it beside the ticks.
     fn beside(&self, of: &Told) -> String {
         match of {
-            Told::Found { stored, file } => {
-                let missing = match self.records {
+            Told::Found { stored, file, line } => {
+                let missing = match self.records && line.is_none() {
                     true => "; the recording does not have it",
                     false => "",
                 };

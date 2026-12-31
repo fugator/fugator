@@ -13,7 +13,8 @@
 //!
 //! What finds no place is a loss (SWAP-12). The reasons to stop beside that:
 //!
-//! - [`HINTS`]: two `Moved` bring different values of the same tick to one cell (SWAP-67, SWAP-72, #1122).
+//! - [`HINTS`]: two `Moved` bring different values to one cell that one expression had in the same tick, in two elements or
+//!   two calls (SWAP-72, #1281).
 //! - [`HINT_OUT`](crate::part::HINT_OUT): one `Moved` leads out of an element, and a name in every element of the new version
 //!   holds the same value (SWAP-51, #1244).
 //! - [`SHAPES`]: the type of a cell changes, or it is not told how many places a pool gets ([`pools`], box

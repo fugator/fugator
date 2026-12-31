@@ -292,8 +292,9 @@ pub trait Host {
     }
 
     /// This `Stored` of the program that begins, or of the version that has taken the place of another one, holds what lay in
-    /// this file.
-    fn finds(&mut self, _stored: &str, _file: &str) {}
+    /// this file. For a program that begins a line of a script says so, so that a rehearsal begins with the same (STORE-34):
+    /// it belongs into the text of the module with this number. There is none for what no line can say.
+    fn finds(&mut self, _stored: &str, _file: &str, _line: Option<(usize, &str)>) {}
 
     /// In this file lies something for a `Stored` of this name, and none of the program that begins reads it: perhaps it has
     /// another name now, and `:was` is missing (STORE-17).
@@ -972,4 +973,18 @@ pub fn recorded(text: &str) -> Option<String> {
         without.push('\n');
     }
     Some(without)
+}
+
+/// The beginning of a recording with one line more of what was there when the run began, in the text of the module with this
+/// number, behind what stands there.
+pub fn recorded_with(text: &str, module: usize, line: &str) -> String {
+    let line = script_line(0, line).unwrap_or_default();
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let line = format!("{line}\n");
+    let cuts = block::separators(text);
+    let at = cuts
+        .get(module)
+        .map_or(lines.len(), |&cut| cut as usize - 1);
+    lines.insert(at, &line);
+    lines.concat()
 }

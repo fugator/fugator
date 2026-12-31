@@ -702,18 +702,21 @@ fn run_by(
 ) -> Outcome {
     let each = &mut |tick| each(as_written(tick));
     let program = given.program;
+    // Beside other versions a line stands for what lay there before the first one.
+    let happens = |version: &Version<'_>, script: &Script<'_>| {
+        let last = block::last_module(version.text);
+        let happens = script.happens(version, None, |value, clock| {
+            value_beside(version, program.size, &value.up_to(last), None, clock)
+        });
+        happens.map(|happens| (happens, script.computer.clone()))
+    };
     let result = match block::versions(program.text) {
         Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], &[], given, recording, |block, script, _| {
-                let version = &block.versions[0];
-                let happens = script.happens(version, None, |value, clock| {
-                    value_beside(version, program.size, value, None, clock)
-                });
-                let ran = happens.and_then(|happens| {
+                let ran = happens(&block.versions[0], script).and_then(|script| {
                     let (inputs, came) = (&mut recording.inputs().iter(), &mut Vec::new());
-                    let script = (happens, script.computer.clone());
                     session::run(block, inputs, script, by, came, each)
                 });
                 ran.map_err(|halt| in_a_script(text, recording, halt))
@@ -722,10 +725,16 @@ fn run_by(
         Ok(Some(Versions { texts, stages })) => {
             let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
             of_versions(&texts, &stages, given, recording, |block, script, _| {
-                let (versions, says) = (block.versions, script.computer.clone());
-                let (inputs, mut came) = (&mut recording.inputs().iter(), Vec::new());
-                let ran = session::run(block, inputs, (Vec::new(), says), by, &mut came, each);
-                ran.map_err(|halt| at_a_stage(versions, &stages, came.len(), halt.reason))
+                let versions = block.versions;
+                let mut came = Vec::new();
+                let ran = happens(&versions[0], script).and_then(|script| {
+                    let inputs = &mut recording.inputs().iter();
+                    session::run(block, inputs, script, by, &mut came, each)
+                });
+                ran.map_err(|halt| match halt.line {
+                    Some(_) => in_a_script(program.text, recording, halt),
+                    None => at_a_stage(versions, &stages, came.len(), halt.reason),
+                })
             })
         }
     };
@@ -783,10 +792,10 @@ fn of_versions(
         let version = version(given.with(texts[*k]), read, program, names);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
         if *k == 0 {
-            // Beside other versions a script stands only for what it says of the computer (ADR-0091, LAG-27, LAG-28).
+            // Beside other versions a script stands only for what it says of the computer and of what was stored.
             let read = match stages {
                 [] => Ok(()),
-                _ => source::only_on_the_computer(recording),
+                _ => source::fits_several_versions(recording),
             };
             let program = (&version.tree, version.modules);
             let lines = read.and_then(|()| Script::of(program, &version.scoped, recording));
