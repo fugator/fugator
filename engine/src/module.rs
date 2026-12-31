@@ -581,31 +581,6 @@ impl Modules {
         self.modules[self.of(tree, top)].number
     }
 
-    /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
-    pub(crate) fn only(&self, tree: &Tree<'_>, kept: &HashSet<usize>) -> Modules {
-        let tops = tree.tops().iter().filter(|top| kept.contains(top));
-        Modules {
-            of: tops.map(|&top| self.of(tree, top)).collect(),
-            modules: self.modules.clone(),
-            are_many: self.are_many,
-            called: self.called.clone(),
-            ..Modules::default()
-        }
-    }
-
-    /// The modules of a tree that has a form on the top level for each of these nodes, in the module of that one.
-    pub(crate) fn around(&self, tree: &Tree<'_>, nodes: impl Iterator<Item = usize>) -> Modules {
-        let tops = tree.tops();
-        let around = |node: usize| tops[tops.partition_point(|&top| top <= node) - 1];
-        Modules {
-            of: nodes.map(around).map(|top| self.of(tree, top)).collect(),
-            modules: self.modules.clone(),
-            are_many: self.are_many,
-            called: self.called.clone(),
-            ..Modules::default()
-        }
-    }
-
     /// The word that means this type of the program, or one of its cases, in a line that `play` writes on what stands in the
     /// form at this node; none where no line can name it.
     pub(crate) fn word_for(&self, tree: &Tree<'_>, node: usize, name: &str) -> Option<&str> {

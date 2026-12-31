@@ -11,6 +11,7 @@ use super::blocks::middle;
 use super::cells::Key;
 use super::held::{Held, What};
 use super::instances::Lanes;
+use super::kept::Question;
 use super::kernel::{Builder, NO_KERNEL, fields_of};
 use super::lifted::one_of;
 use super::outside::Type;
@@ -259,7 +260,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What the text says behind the `:resize` of a `prev`, where that is no expression.
-    fn written(&self, prev: usize) -> How {
+    pub(super) fn written(&self, prev: usize) -> How {
         let how = self.scoped.resizes.get(&prev);
         let written = how.and_then(|&how| self.keyword_at(how));
         written.map_or(How::Filtered, How::of)
@@ -487,8 +488,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         match &start.what {
             What::Raster(image) => {
                 let (instance, name, lane, path) = at;
-                let size = self.image_of(*image).raster.size;
+                let size = self.size_of_image(*image);
                 self.walk
+                    .now()
                     .gets_another_size(((instance, name), lane), path, size)
             }
             What::Either(step, two) => match self.known(*step) {
@@ -500,13 +502,14 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// What this `prev` reads there, where a raster has waited since a swap. What stands behind its `:resize` is there
-    /// where it asks for it.
+    /// where it asks for it. The two questions are whether it needs the start value, and what the cell holds.
     pub(super) fn reads_after_a_swap(
         &mut self,
         prev: usize,
         at: Place<'t>,
         of: Type<'t>,
         (begun, how): (&Held, Option<&Held>),
+        asks: ([Question; 2], (usize, usize)),
     ) -> Result<Held, &'static str> {
         let (instance, name, lane, path) = at;
         let place = (instance, name);
@@ -514,22 +517,23 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let mut on_the_way = Vec::new();
         let begun = &self.all_choose(begun, &mut on_the_way)?;
         if !on_the_way.is_empty() {
-            let read = self.reads_after_a_swap(prev, at, of, (begun, how))?;
+            let read = self.reads_after_a_swap(prev, at, of, (begun, how), asks)?;
             return self.with(read, on_the_way);
         }
         let size = match &begun.what {
             What::Unknown => return Ok(What::Unknown.into()),
             What::Either(step, two) => {
-                let mut read = |k: usize| self.reads_after_a_swap(prev, at, of, (&two[k], how));
+                let mut read =
+                    |k: usize| self.reads_after_a_swap(prev, at, of, (&two[k], how), asks);
                 let two = [read(0)?, read(1)?];
                 return self.either(*step, &two[0], &two[1]);
             }
-            What::Raster(image) => Some(self.image_of(*image).raster.size),
+            What::Raster(image) => Some(self.size_of_image(*image)),
             _ => None,
         };
         let cell = self.cell(instance, name, lane).expect("one waits there");
         let (_, lying) = cell.data.way_behind(fields_of(path));
-        let walk = self.walk;
+        let walk = self.walk.now();
         let first = walk.waiting_first((place, lane), path, (lying, lane));
         let first = first.expect("one waits there");
         let (data, there) = walk.in_a_lane(&cell.data, lane, path)?;
@@ -549,8 +553,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => None,
         };
         let Some((held, size)) = held else {
-            let waits = self.starts(place, lane, path)?;
-            let held = self.in_the_cell(at, of)?.expect("one waits there");
+            let ([starts, cell], begins) = asks;
+            let waits = self.whether(starts, begins)?;
+            let held = self.ask(cell, begins)?.expect("one waits there");
             return match waits {
                 true => self.filled(&held, begun),
                 false => Ok(held),
@@ -623,8 +628,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (held, waits) = match known {
             Some((_, _, held, waits)) => (held.clone(), *waits),
             None => {
-                let raster = self.walk.in_its_new_size(waiting, held, anew)?;
-                let data = self.walk.anew(Data::Raster(vec![raster]));
+                let raster = self.walk.now().in_its_new_size(waiting, held, anew)?;
+                let data = self.walk.now().anew(Data::Raster(vec![raster]));
                 let waits = self.waits((instance, name), &data)?;
                 let held = self.held_outside(&data, 0, of)?;
                 self.anew.push((at, anew, held.clone(), waits));
@@ -663,7 +668,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 self.is_as_large(held, &two[0])? && self.is_as_large(held, &two[1])?
             }
             (Data::Raster(held), What::Raster(image)) => {
-                held[lane].size == self.image_of(*image).raster.size
+                held[lane].size == self.size_of_image(*image)
             }
             (Data::Record(_), What::Record(of)) => {
                 for (field, begun) in data.fields().iter().zip(&of.fields) {

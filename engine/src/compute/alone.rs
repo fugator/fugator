@@ -6,6 +6,7 @@
 //! It gives the bits that [`Kernel::trace`] gives.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use super::blocks::{ALWAYS, Guard, Refused, guards, middle};
 use super::kernel::NO_KERNEL;
@@ -46,10 +47,11 @@ pub(super) struct List<'k> {
     in_doubt: Option<u32>,
 }
 
-/// A loop that is being written: its jump over all of it and that out of it, by their numbers, where its rounds begin, and
-/// its states.
+/// A loop that is being written: its jump over all of it, the steps that say how many rounds it makes, and its jump out of
+/// it, by their numbers, and where its rounds begin.
 struct Open {
     over: Option<usize>,
+    begins: Range<usize>,
     out: usize,
     round: usize,
 }
@@ -184,8 +186,15 @@ impl<'k> List<'k> {
                         (self.each(Code::Copy, [value, 0, 0]), kind, false)
                     });
                     states.insert(k, firsts.collect());
+                    let begins = self.each.len();
+                    let of_it = loops.iter().find(|of| of.begin == k);
+                    let rounds = of_it.and_then(|of| kernel.rounds(of)).unwrap_or_default();
+                    for bound in rounds {
+                        self.puts(Code::Begins, [of(bound).0, 0, 0], 0);
+                    }
                     open.push(Open {
                         over,
+                        begins: begins..self.each.len(),
                         out: 0,
                         round: self.each.len(),
                     });
@@ -202,9 +211,17 @@ impl<'k> List<'k> {
                     let values: Vec<u32> = values.iter().map(|&value| of(value).0).collect();
                     let states: Vec<u32> = states[begin].iter().map(|state| state.0).collect();
                     self.next_round(values, &states);
-                    let Open { over, out, round } = open.pop().expect("it stands in its loop");
+                    let Open {
+                        over,
+                        begins,
+                        out,
+                        round,
+                    } = open.pop().expect("it stands in its loop");
                     let back = self.each.len() + 1 - round;
                     self.puts(Code::Back, [0; 3], back as u32);
+                    self.each[begins]
+                        .iter_mut()
+                        .for_each(|of| of.to = back as u32);
                     self.lands(out);
                     over.into_iter().for_each(|jump| self.lands(jump));
                     NOWHERE
@@ -301,7 +318,7 @@ fn reads_a_raster(step: &Step) -> bool {
 }
 
 /// Goes through these steps. Each round of a loop takes from `left` how many it has; where there are not as many, it gives
-/// up. `read` gives what a [`Code::Read`] reads.
+/// up, and before the first round where the loop says that it makes too many. `read` gives what a [`Code::Read`] reads.
 pub(super) fn run(
     steps: &[Small],
     row: &mut [u32],
@@ -317,6 +334,12 @@ pub(super) fn run(
                 let [holds] = row[step.from[0] as usize];
                 at += if holds == 0 { step.to as usize } else { 0 };
             }
+            Code::Begins => {
+                if *left < all_rounds(step, row) {
+                    *left = 0;
+                    return false;
+                }
+            }
             Code::Back => {
                 let many = u64::from(step.to);
                 if *left < many {
@@ -331,6 +354,13 @@ pub(super) fn run(
         }
     }
     true
+}
+
+/// How many steps a loop makes that begins, in all of its rounds.
+fn all_rounds(step: &Small, row: &[[u32; 1]]) -> u64 {
+    let [rounds] = row[step.from[0] as usize];
+    let rounds = rounds.cast_signed().max(0).unsigned_abs();
+    u64::from(rounds) * u64::from(step.to)
 }
 
 /// How often each of these steps is made, from this row on, up to where [`run`] with so much `left` gives up. `read` as there.
@@ -350,6 +380,11 @@ pub(super) fn counted(
             Code::Unless => {
                 let [holds] = row[step.from[0] as usize];
                 at += if holds == 0 { step.to as usize } else { 0 };
+            }
+            Code::Begins => {
+                if left < all_rounds(step, row) {
+                    break;
+                }
             }
             Code::Back => {
                 let many = u64::from(step.to);

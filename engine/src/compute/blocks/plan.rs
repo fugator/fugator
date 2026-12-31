@@ -49,6 +49,8 @@ pub(super) struct Plan<'k> {
     pub(super) is_told: Vec<bool>,
     /// For each [`Step::Loop`] its [`Step::Next`].
     pub(super) ends: Vec<usize>,
+    /// For each [`Step::Loop`] the steps of which the largest says how many rounds it makes ([`Kernel::rounds`]), if any do.
+    pub(super) rounds: Vec<Vec<usize>>,
     pub(super) count: usize,
     /// For each step that is a small one what it computes.
     pub(super) small: Vec<Option<Small>>,
@@ -88,13 +90,20 @@ impl<'k> Plan<'k> {
         let steps = kernel.steps();
         let loops = kernel.loops();
         let mut ends = vec![0; steps.len()];
+        let mut rounds = vec![Vec::new(); steps.len()];
         for of in &loops {
             ends[of.begin] = of.next;
+            rounds[of.begin] = kernel.rounds(of).unwrap_or_default();
         }
-        let mut kinds: Vec<Kind> = Vec::with_capacity(steps.len());
+        let values: Vec<Kind> = outside.values.iter().map(|&value| kind_of(value)).collect();
+        let rasters = outside.rasters.iter().map(|raster| match raster.texels {
+            Here::Int(_) => Kind::Int,
+            Here::Float(_) => Kind::Float,
+            Here::Bool(_) => Kind::Bool,
+        });
+        let kinds = kinds(steps, &values, &rasters.collect::<Vec<_>>());
         let mut same: Vec<bool> = Vec::with_capacity(steps.len());
         for step in steps {
-            kinds.push(kind(step, steps, &kinds, outside));
             same.push(is_the_same(step, &same));
         }
         let mut count = 0;
@@ -198,6 +207,7 @@ impl<'k> Plan<'k> {
             updates,
             is_told,
             ends,
+            rounds,
             count,
             small,
             same,
@@ -355,18 +365,22 @@ pub(in crate::compute) fn guards(needs: &[Vec<Need>]) -> (Vec<Guard>, Vec<usize>
     (guards, guard)
 }
 
+/// The types of the values of these steps, where those are the types of the values and of the rasters from outside.
+pub(in crate::compute) fn kinds(steps: &[Step], values: &[Kind], rasters: &[Kind]) -> Vec<Kind> {
+    let mut kinds = Vec::with_capacity(steps.len());
+    for step in steps {
+        kinds.push(kind(step, steps, &kinds, [values, rasters]));
+    }
+    kinds
+}
+
 /// The type of the value of this step, where `kinds` are those of the steps before it.
-fn kind(step: &Step, steps: &[Step], kinds: &[Kind], outside: Around<'_>) -> Kind {
-    let of_texels = |raster: usize| match outside.rasters[raster].texels {
-        Here::Int(_) => Kind::Int,
-        Here::Float(_) => Kind::Float,
-        Here::Bool(_) => Kind::Bool,
-    };
+fn kind(step: &Step, steps: &[Step], kinds: &[Kind], [values, rasters]: [&[Kind]; 2]) -> Kind {
     match step {
         Step::Literal(value) => kind_of(*value),
-        Step::Outside(k) => kind_of(outside.values[*k]),
-        Step::Texel(raster) => of_texels(*raster),
-        Step::Read(read) => of_texels(read.raster),
+        Step::Outside(k) => values[*k],
+        Step::Texel(raster) => rasters[*raster],
+        Step::Read(read) => rasters[read.raster],
         Step::Side(..) | Step::Place(Field::Uv, _) => Kind::Float,
         Step::Place(..) => Kind::Int,
         Step::With(value, _) => kinds[*value],

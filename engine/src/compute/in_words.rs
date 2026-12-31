@@ -84,7 +84,7 @@ fn is_in_words(held: &Held) -> bool {
 /// Whether there is a time in it that is not in words.
 fn has_another_time(held: &Held) -> bool {
     match &held.what {
-        What::Same(of) => matches!(**of, Data::ShowTime(_) | Data::Duration(_)),
+        What::Same(of) => matches!(**of.read(), Data::ShowTime(_) | Data::Duration(_)),
         What::Either(_, two) => two.iter().any(has_another_time),
         What::Record(of) => of.fields.iter().any(has_another_time),
         What::Items(of) => of.elements.iter().any(has_another_time),
@@ -96,6 +96,11 @@ impl Builder<'_, '_, '_, '_> {
     /// Whether a time can be another one in each lane of this kernel.
     pub(super) fn has_times_in_words(&self) -> bool {
         self.fed.as_ref().is_some_and(|fed| !fed.is_of_a_tick())
+    }
+
+    /// Whether this node computes with `now` alone (`Walk::by_the_clock`) and gives the same in all lanes.
+    pub(super) fn goes_by_the_clock(&self, node: usize) -> bool {
+        !self.has_times_in_words() && self.walk.beside().by_the_clock(node).is_some()
     }
 
     /// The time with these words.
@@ -118,7 +123,7 @@ impl Builder<'_, '_, '_, '_> {
                 }))
             }
             What::Same(data) => {
-                let Some((is_a_point, words)) = words_of(data) else {
+                let Some((is_a_point, words)) = words_of(data.read()) else {
                     return Ok(None);
                 };
                 let words = words.into_iter().map(|word| self.word(word));

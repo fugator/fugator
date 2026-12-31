@@ -16,8 +16,8 @@ impl Builder<'_, '_, '_, '_> {
     /// the island has a guard: without one a cell can hold other such numbers beside it, which stay. So far no device
     /// computes for such an island (box `island-rasters`).
     pub(super) fn waits(&self, at: At, held: &Data) -> Result<bool, &'static str> {
-        match self.walk.waits_for_parts(at, held) {
-            true if !self.for_a_device || !self.walk.is_guarded => Err(NO_KERNEL),
+        match self.walk.beside().waits_for_parts(at, held) {
+            true if !self.for_a_device || !self.walk.is_guarded() => Err(NO_KERNEL),
             waits => Ok(waits),
         }
     }
@@ -62,7 +62,7 @@ impl Builder<'_, '_, '_, '_> {
                 of.with(payloads)
             }
             (What::Raster(of), What::Raster(start)) => {
-                let [of, start] = [of, start].map(|&of| self.image_of(of).raster.clone());
+                let [of, start] = [of, start].map(|&of| self.raster_now(of).clone());
                 What::Raster(self.image_in_place(Some(of), start)?)
             }
             (What::List(of), What::List(start)) => self.filled_list(of, start)?,
@@ -70,7 +70,7 @@ impl Builder<'_, '_, '_, '_> {
             (What::Keyword | What::Place(_) | What::Function(_) | What::Other, _) => {
                 held.what.clone()
             }
-            (What::Same(of), _) if !lies_never(of) => held.what.clone(),
+            (What::Same(of), _) if !lies_never(of.read()) => held.what.clone(),
             _ => return Err(NO_KERNEL),
         };
         let held = Held {
@@ -173,7 +173,7 @@ impl Builder<'_, '_, '_, '_> {
     pub(super) fn shown(&mut self, at @ (body, node): At) -> Result<Held, &'static str> {
         let held = self.given(at);
         let name = self.walk.scoped.shown_cell_of(node);
-        let name = name.filter(|_| self.for_a_device && self.walk.is_guarded);
+        let name = name.filter(|_| self.for_a_device && self.walk.is_guarded());
         let Some(name) = name.filter(|_| self.bodies[body].state.is_some()) else {
             return Ok(held);
         };

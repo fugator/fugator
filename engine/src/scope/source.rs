@@ -141,7 +141,6 @@ impl<'a> Walk<'_, 'a> {
         let Some(control) = control else {
             return self.out.order.push(node);
         };
-        self.steps.push(Step::Declared(control, self.opened));
         let of = &self.out.outside.sources.controls[control];
         let has_no_bounds = of.bounds.is_none();
         if !of.known {
@@ -160,11 +159,6 @@ impl<'a> Walk<'_, 'a> {
             }
         }
         self.children(node, &read, context);
-    }
-
-    /// What stands in a Control is behind: whether the model was not determined at something in it.
-    pub(super) fn declared_control(&mut self, control: usize, opened: usize) {
-        self.out.outside.sources.controls[control].known &= self.opened == opened;
     }
 
     /// Whether the node stands in a declaration.

@@ -68,7 +68,13 @@ hold such a part, so that it is looked for only there. In an island with `:nan-g
 with these numbers like the walk. One for the CPU knows nothing of what a cell takes: where one would get such a number or
 holds a part that was never finite, the walk computes the raster, the elements or the loop. One for a device knows it, as
 nothing takes its place there: `src/compute/filled.rs` puts into its steps what the start value has for such a part and
-what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`).
+what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`),
+once the device has said that some are not finite. Where a name shows what its cell holds, and that is finite everywhere, nobody
+has to wait for that: the kernel of its raster takes from the cell itself what is not finite in what it gives
+(`src/compute/settling.rs`). That is so where the name stands for the `generate`, the operator, the `select` or the `mix` itself.
+Where an `if`, a `let`, a call or another form of state stands between them, the device puts it there in a pass more, which nobody
+asks for its outcome either (`goes_unasked` in `src/compute/taken.rs`), and so it goes for each raster of a record in a cell,
+such as the state of a fluid. A cell that holds rasters in a list, an `Option` or another enum still asks.
 
 **Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
 of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a
@@ -428,6 +434,13 @@ second, which it guesses before (`src/draw/light.rs`). Then what is drawn into c
 so does a raster that a slot reads, and the picture goes to the device where a kernel reads it. That way costs time
 for each picture; [gpu/README.md](gpu/README.md) says how much.
 
+Whether the CPU has to draw after all a device may say only when the tick ends (`Device::was_wrong`), so that nobody waits for
+each drawing. Then `tick` in `src/compute/mod.rs` computes the tick once more, from the state with which it began
+(`Cells::as_a_tick_begins`), and nothing is left of the first go: what a tick sends goes out only when it has ended, and nobody
+sees what an expression gave there. Where the device went in the first go the program stops as ever. That costs
+little: the columns of the state and the elements of its loops are shared, and only what an operator holds beside them for each
+element is copied, such as which branch of an `if` ran.
+
 **Text in a picture.** `layout` sets a text (`96-lettering`): it cuts it into signs as Unicode does, ends its lines
 at `:width`, orders the signs of each line from left to right (LETTER-25), and gives each its box, with every place
 rounded once from what is exact (LETTER-63). `draw-text`, `text` and `hud` draw such boxes like `draw`, each text in a
@@ -520,11 +533,10 @@ computed in is there a kernel for each lane, in 32 lanes at most (`src/compute/l
 steps that goes over one value, with jumps for its rounds and over what a value does not need (`src/compute/alone.rs`). A
 shorter one goes round by round and node by node, and so does one in more lanes, which the walk computes side
 by side, and one that has no kernel, such as one that keeps a list, a function or a raster from round to round
-or whose delegate makes a list or a time, or one whose rounds make more than four million steps. It is the same
-where the kernel would take longer than the rounds: where the delegate is too large for so few of them, and an
-`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need what a
-port gives before its first message. What the paragraph before says of the bits, of what no round needs and of the
-engine's stops holds here, too.
+or whose delegate makes a list or a time. It is the same where the kernel would take longer than the rounds:
+where the delegate is too large for so few of them, and an `iterate-until`, which can end early, counts for 128
+at most; and where a late round is the first to need what a port gives before its first message. What the
+paragraph before says of the bits, of what no round needs and of the engine's stops holds here, too.
 
 **Many elements in blocks.** The CPU computes the body of a `for-each` as a kernel in the blocks of a raster, too,
 with its state ("On the GPU" says how the kernel holds that), a block for 256 elements (`src/compute/pooled.rs`).
@@ -648,6 +660,21 @@ never finite (FINITE-13); a keyword that comes in and
 does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
 at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
+To make a kernel takes the CPU longer than to compute what comes from outside, so on a device that of a delegate
+stays, and so does that of an operator over whole rasters, one of the library or a `defop`, which gets its arguments
+from outside (`src/compute/kept.rs`). In the next tick the engine asks again only for what comes from outside. Where
+all of it has the form of before, it takes the kernel with the new values, and it makes another one where it has to:
+where a `prev` has its start value no more, where a function comes from another place in the program, or where a loop
+goes through a list of another length, as that says how many steps a texel makes at most. Up to eight stay for one of
+them; what a loop needs beside them is made anew each time. A kernel for which the engine has asked for more than that
+is made anew in each tick, such as for a state of a cue, for the picture of a film at a time that the program
+computes, for a `cycle` whose length is no constant in the body, for a `control` with a start value that moves, or for
+a `hash` of keywords once one has come in that does not stand in the text. So are those of the elements of a pool, of
+a drawing, of a mean of several rasters, of the noise and of what `random` and `hash` make of a whole raster, and of a
+`mix` or `smooth` that the program itself says for its type. No value hangs on it, nor what stands. A build with debug
+assertions, as the tests are, makes each of them anew all the same and stops where the two differ or note something
+else for what may stand.
+
 A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what the
 device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a record, and
 the next kernel gets just that, in this tick or in a later one. So one raster is never taken for another by
@@ -717,7 +744,8 @@ needs it:
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
   whose types have too many parts, and where a texel makes more than 4 194 304 steps, those of a loop
-  once for each round, as no one can stop a GPU that computes;
+  once for each round, as no one can stop a GPU that computes (a loop that the CPU computes has no such limit: it
+  counts the steps of the tick while it makes them);
 - for `more steps than the engine counts` where all texels of a tick together can make more than
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them
@@ -917,7 +945,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `names with two definitions in a large program` | something else is wrong beside such names, and the programs in which each of these definitions is the only one of its name have more than 1 048 576 nodes together (TYPE-36); what it finds on the names it says all the same |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25), more than 65 536 calls to follow to the types with which methods are called (IFACE-11), or more than 200 methods each in the body of the one before (INCR-18) |
 | `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
-| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the seconds of the show, or what is multiplied by them, or what a `prev` gives, reach more than 65 536 places and ways of calls (STATE-52, STATE-57); the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
+| `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes, or an island leads to a native operator on more than 65 536 ways (NATIVE-33); what computes for each element has more than 4 194 304 expressions to look at; the seconds of the show, or what is multiplied by them, or what a `prev` gives on its way back to what it looks back at, reach more than 4 194 304 places, where each counts once more for each call that leads into its body (STATE-52, STATE-57), or 16 777 216 names and calls stand behind what they are multiplied by; the sizes of rasters that are lifted together have more than 65 536 parts and ways of calls, with what the calls give in place of each parameter, or lie behind more than 1000 names and calls, one behind the other; or, beside a hole, a function is reached on more ways of calls than there are functions and 4096 beyond, or the start values of `prev` have more than 4 194 304 parts to compare |
 | `a function that is handed on further than the engine follows` | a swap with an `every-when` in a program whose functions go to forms and operators that call them: more than 200 operators that hand one on, more than 4096 expressions to look at for one, or 4 194 304 for all of them (EVERY-25) |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
@@ -933,9 +961,10 @@ it reads a name from outside a function or a `for-each`, some for each of them a
 hours, whatever it computes; on a computer with a single thread it can be half a minute. Each step of a
 delegate counts for each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184
 steps of a kernel there, each for one texel and 16 more for a whole block, and what goes beyond them it
-computes without blocks, so a large raster with a long delegate can reach the limit. The rounds of a loop
-that is a kernel count there, each step of them at least 64 times, with the making of the kernel, and not
-among the elements.
+computes without blocks, so a large raster with a long delegate can reach the limit. Where a loop can make so
+many rounds that its raster may go beyond them, the blocks try it for 268 435 456 steps: it may have no end, and
+a change of the program waits for the stop. The rounds of a loop that is a kernel count there, each step of them
+at least 64 times, with the making of the kernel, and not among the elements.
 
 ## The files
 
@@ -1164,7 +1193,8 @@ Beside them:
   tick at once.
 - `check/starts.rs` finds a start value that the text gives as an infinite number (FINITE-19).
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
-  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, and
+  the state between two ticks, `compute/taken.rs` what a cell takes of a value that is not finite, with
+  `compute/settling.rs` for kernels that do so themselves, and
   `compute/swap/` what another version takes over of it, in `steps.rs` where a sequence goes on there, in
   `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model reads that, in
   `fleeting.rs` what of the state on the GPU may be lost, in `content.rs` where it goes by its content, and in
@@ -1177,12 +1207,12 @@ Beside them:
   `compute/target.rs` holds the raster that is painted.
 - `src/lettering.rs` sets a text without knowing of anything else but its fonts, with `src/lettering/order.rs` for the
   order of its signs from left to right; `src/draw/outline.rs` covers what the contours of a picture go around.
-- `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
-  `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`, which of several rasters a texel reads in `compute/picked.rs`, and what orders records and
-  enums in `compute/ordered.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel
-  on the CPU for many values, `compute/alone.rs` for one, `compute/long.rs` long loops with that, and
-  `compute/trace.rs` one step by step, to compare with.
+- `compute/kernel.rs` builds kernels, and `compute/kept.rs` keeps them for the next tick, with loops and lists in
+  `compute/loops.rs`, what comes from outside in `compute/outside.rs`, the elements of a pool and their state in
+  `compute/pooled.rs` and what all texels share in `compute/same.rs`, which of several rasters a texel reads in
+  `compute/picked.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
+  node gives there, `compute/blocks/` computes a kernel on the CPU for many values, `compute/alone.rs` for one,
+  `compute/long.rs` long loops with that, and `compute/trace.rs` one step by step, to compare with.
 - `compute/small.rs` is the machine for the small steps of samples, ticks and blocks: `compute/samples.rs` and
   `compute/ahead.rs` write them down from the kernel of a body, `compute/unrolled.rs` writes its lists out, and
   `compute/alone.rs` those of a kernel for one value.
@@ -2103,12 +2133,15 @@ wires and places as data. Without it the page goes to standard output.
   in a large program, it then gets a short form of each value that the text has (`src/glance.rs`): a number, the fields
   of a record, the first elements of a list, how large a raster is, or why there is no value. What several calls or
   elements compute is one entry with how many there are and the smallest and the largest number. Between two looks it
-  notes events, a `Bool` that was true, and what is computed so seldom that the looks do not meet it. Looking changes
-  nothing of what the program gives, to the bit, and keeps no state (`src/compute/glances.rs`). While someone works on
-  the program, a tick that is looked at computes each expression by itself and not several as one formula. What stands
-  is computed once more if no look knows what lies in it: at most 262 144 steps in a tick, nothing that a kernel
-  computes or that has texels, and it counts towards no limit. In a show and an installation nothing is computed for a
-  look, so there one sees less. Where some places of an expression are not known, the entry says that there may be more.
+  notes events, a `Bool` that was true, and what is computed so seldom that the looks do not meet it, as far as the
+  walk goes through these ticks. Looking changes nothing of what the program gives, to the bit, and keeps no state
+  (`src/compute/glances.rs`). While someone works on the program, the walk computes a tick that is looked at, node by
+  node and nothing ahead of it, and up to 65 536 steps in a tick, those of some 250 expressions, also the ticks in
+  between. In a larger program these go as they do without a look: what is there for only a moment then can be missed.
+  What stands is computed once more if no look knows what lies in it: at most 262 144 steps in a tick, nothing that a
+  kernel computes or that has texels, and it counts towards no limit. In a show and an installation nothing is computed
+  for a look, so there one sees less. Where some places of an expression are not known, the entry says that there may
+  be more.
   Of an island that ticks more than 1000 times in a second nothing is told, nor of what runs on the GPU.
   `src/graph/values.rs` makes a word beside the output of each node of it, and the lines that say more of one.
 - **What the expressions cost** such a host can ask, too (`Host::measures`). Then some ticks of each island are measured,

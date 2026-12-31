@@ -22,7 +22,6 @@ use crate::column::{Column, Data, Extent, Raster};
 use crate::compute::{self, Costs, Glances, Side};
 use crate::device::{self, CAMERA_FILL, CONTENT, Declaration, Sink, Sounding};
 use crate::earlier::{self, Before, Mail, Offsets, Reader, Reads, Times};
-use crate::effect::Goal;
 use crate::finite::is_finite;
 use crate::heard::Heard;
 use crate::island::{Clock, Island, Lapse, Limit, Moment};
@@ -1980,14 +1979,6 @@ impl Turn<'_> {
             None => self.post.opened[device].loaded.as_deref(),
         }
     }
-
-    /// Whether the engine sends what goes there.
-    pub(crate) fn carries(&self, goal: Goal) -> Result<(), &'static str> {
-        match goal {
-            Goal::Own(output) if self.elements[output].is_none() => Err(TYPE_AT_A_PORT),
-            _ => Ok(()),
-        }
-    }
 }
 
 /// What is kept for a version to come takes no room from what the program sends: it sends far more than there
@@ -2040,4 +2031,62 @@ fn a_message_for_a_version_to_come_takes_no_room() {
     // And what it dropped it knows.
     let behind = post.behind.expect("it dropped some");
     assert!(!is_behind(behind, &[reads(to_come, 0)], 0));
+}
+
+/// Of one output each message, sent and gone in these ticks, and who reads with the first ticks of a display.
+#[cfg(test)]
+fn post_with(sent: &[[u64; 2]]) -> (Post, impl Fn(u64) -> Reads) {
+    let mut post = Post {
+        letters: vec![VecDeque::new()],
+        ..Post::default()
+    };
+    for &times in sent {
+        let [sent, leaves] = times.map(|k| Clock::DISPLAY.begins(k));
+        let done = post.send(0, sent, Moment::at(leaves), &Value::Int(0));
+        assert_eq!(done, Ok(()));
+    }
+    let reads = |begun| Reads {
+        clock: Clock::DISPLAY,
+        samples: false,
+        before: Before::Nothing,
+        begun,
+    };
+    (post, reads)
+}
+
+/// The tick of an island that goes on beside the others takes along what it has yet to read (PORT-04), also behind a swap
+/// that has shortened a block, where a message left later that was sent earlier. Of what it has read it takes only the last.
+#[test]
+fn a_tick_beside_the_others_takes_what_is_left_to_read() {
+    // The last of all is behind the island, the first one is not.
+    let (mut post, reads) = post_with(&[[1, 2], [0, 6]]);
+    let last = Moment::at(Clock::DISPLAY.begins(6));
+    post.drop_behind(&[reads(0)]);
+    let there = post.for_a_tick(Owner::Island(0), &reads(4));
+    assert!(there.letters[0].iter().any(|of| of.leaves == last));
+    // Once those two are gone, each leaves behind the one that was sent before it, as anywhere else.
+    for k in 8..40 {
+        let [sent, leaves] = [k, k + 1].map(|k| Clock::DISPLAY.begins(k));
+        assert_eq!(
+            post.send(0, sent, Moment::at(leaves), &Value::Int(0)),
+            Ok(())
+        );
+    }
+    post.drop_behind(&[reads(12)]);
+    let there = post.for_a_tick(Owner::Island(0), &reads(30));
+    let has_read = |of: &&Letter| reads(30).has_behind(of.times(), 0);
+    assert_eq!(there.letters[0].iter().filter(has_read).count(), 1);
+}
+
+/// A swap says whether an island has read all that was sent before the one before it: then it need not remember that one,
+/// however many come.
+#[test]
+fn an_island_has_read_all_once_its_ticks_are_behind_it() {
+    let before = Clock::DISPLAY.begins(3);
+    let (post, reads) = post_with(&[[0, 1]]);
+    assert!(!post.has_read_all_before(before, &reads(0)));
+    assert!(post.has_read_all_before(before, &reads(4)));
+    // Of two, somebody can still want the first.
+    let (post, reads) = post_with(&[[0, 1], [1, 2]]);
+    assert!(!post.has_read_all_before(before, &reads(4)));
 }

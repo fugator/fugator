@@ -97,6 +97,7 @@ mod held;
 mod identity;
 mod in_words;
 mod instances;
+mod kept;
 mod kernel;
 mod keyed;
 mod lacking;
@@ -132,6 +133,7 @@ mod retain;
 mod same;
 mod samples;
 mod sequence;
+mod settling;
 mod sides;
 mod slots;
 mod small;
@@ -310,6 +312,8 @@ struct Walk<'t, 'a, 'r> {
     /// The expressions whose names have not shown what these gave alone, but also what their cells hold (FINITE-16):
     /// they do not stand.
     strays: BTreeSet<Key>,
+    /// Those whose kernels took something from these cells, if it was needed.
+    settles: BTreeSet<Key>,
     /// The `prev`s that gave a start value with a pool in it.
     begun: Vec<sides::Begun>,
     /// What each `readback` holds then.
@@ -432,7 +436,51 @@ pub(crate) type Given = (Option<Result<Value, Lack>>, Vec<(Goal, Effect)>, Vec<G
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
 /// the expression at `_` only where a cell arises in it (LET-16). A call computes every argument,
 /// and a call of an operator with state is computed where its value is not needed.
+///
+/// A device may take for granted that it can draw what it is given. Where it could not after all, the tick begins again from
+/// the same state, and nothing is left of the first go.
 pub(crate) fn tick(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    typed: &Typed,
+    roots: &[usize],
+    (cells, mut ways): (&mut Cells, Option<&mut Ways>),
+    turn: &mut Turn<'_>,
+) -> Result<Given, &'static str> {
+    // Whoever looks at the tick takes note of one go.
+    let is_looked_at = turn.glances.as_ref().is_some_and(|of| of.looks());
+    let begins = (!is_looked_at && turn.by.draws()).then(|| cells.as_a_tick_begins());
+    let mut go = |cells: &mut Cells, turn: &mut Turn<'_>, can_begin_again: bool| {
+        if turn.by.is_a_device() {
+            turn.by.device().begins_a_tick(can_begin_again);
+        }
+        let given = one_go(
+            tree,
+            scoped,
+            typed,
+            roots,
+            (cells, ways.as_deref_mut()),
+            turn,
+        );
+        let was_wrong = can_begin_again && turn.by.device().was_wrong();
+        // Where the device gave nothing back, zeros stand for that in the state, too, and nothing begins with these.
+        let is_lost = matches!(given, Err(why) if why == LOST);
+        (!was_wrong || is_lost).then_some(given)
+    };
+    match (go(cells, turn, begins.is_some()), begins) {
+        (Some(given), _) => given,
+        (None, begins) => {
+            cells.begin_again(begins.expect("only then it can"));
+            if let Some(glances) = &mut turn.glances {
+                glances.begins_again();
+            }
+            go(cells, turn, false).expect("it says of each drawing at once whether it can")
+        }
+    }
+}
+
+/// The same, as the device has it at first.
+fn one_go(
     tree: &Tree<'_>,
     scoped: &Scoped,
     typed: &Typed,
@@ -596,6 +644,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             is_guarded,
             written: Vec::new(),
             strays: BTreeSet::new(),
+            settles: BTreeSet::new(),
             begun: Vec::new(),
             read_back: Vec::new(),
             stateless: 0,
@@ -979,7 +1028,8 @@ impl<'t> Walk<'t, '_, '_> {
     fn weigh(&mut self, (instance, id): Key, column: &Column) -> Result<(), &'static str> {
         let makes_one = match &self.scoped.roles[id] {
             Role::Record { .. } | Role::Case { .. } | Role::With { .. } => true,
-            Role::Generic { of, .. } => of.gives_an_option() || *of == Generic::Pair,
+            Role::Generic { of, .. } => *of == Generic::Pair,
+            // An `Option` has a single part, and a step pays for each.
             _ => false,
         };
         if makes_one {
@@ -1223,7 +1273,11 @@ impl<'t> Walk<'t, '_, '_> {
                 condition, body, ..
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
-            Role::Call { .. } => self.needs_of_the_texels(at).unwrap_or_default(),
+            Role::Call { args, .. } => {
+                let written = || args.iter().copied().filter(|&k| !self.scoped.is_default(k));
+                let needs = self.needs_of_the_texels(at);
+                needs.unwrap_or_else(|| Task::each(instance, written(), active))
+            }
             Role::List(items) | Role::Map(items) => {
                 Task::each(instance, items.iter().copied(), active)
             }
@@ -1502,7 +1556,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Format(parts) => {
                 self.compute_format(instance, parts, self.arguments(id), active)?
             }
-            Role::Select(args) => self.compute_select(instance, args, active)?,
+            Role::Select(args) => self.compute_select(at, args, active)?,
             Role::Grain {
                 picture,
                 strength,
@@ -1517,7 +1571,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let how = Reading::of(*edge, *filter).ok_or(RASTER_SIGNATURES)?;
                 self.compute_texel(instance, [*raster, *place], how, active)?
             }
-            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
+            Role::Vector { of, parts } => self.compute_vector(at, *of, parts, active)?,
             Role::Hole { .. } => self.fails(&active, &Lack::hole()),
             _ => unreachable!("the checker passes no other expression"),
         })

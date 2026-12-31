@@ -476,7 +476,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             .map(|&arg| self.given((body, arg)))
             .collect();
         let of = self.type_of(node);
-        let walk = self.walk;
+        let walk = self.walk.now();
         self.found_before(&args, &mut |builder, args, known| {
             if builder.are_late(args)? {
                 // The place itself is not computed yet.

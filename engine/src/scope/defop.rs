@@ -184,11 +184,6 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    /// Whether it is a type that the program and the engine know.
-    pub(super) fn is_understood(&self) -> bool {
-        self.wrong.is_empty() && self.unknown.is_none() && self.lacks.is_none()
-    }
-
     /// Whether the model knows a type here that the engine lacks. That is no reason to stop any more then.
     pub(super) fn drops_what_the_engine_lacks(&mut self) -> bool {
         self.lacks.take().is_some()

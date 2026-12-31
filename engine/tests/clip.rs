@@ -453,10 +453,19 @@ fn joined(programs: &mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<Strin
                     let mut of = graph.nodes.iter().filter(|of| of.range == *whole(number));
                     let copy = &after.nodes[copy];
                     // At the head of a call can stand a name that was copied, too, or that nothing has here. A branch
-                    // stands for what is in it, and a function says for which input it is.
+                    // stands for what is in it, and a function says for which input it is. A copy of a name has another
+                    // number, also before a field.
                     let bare = |of: &Node| {
-                        let title = of.title.trim_end_matches(char::is_numeric);
-                        title.split_whitespace().collect::<Vec<_>>().join(" ")
+                        let bare = |word: &str| {
+                            if word.trim_start_matches('-').starts_with(char::is_numeric) {
+                                return word.to_string();
+                            }
+                            let (name, field) = word.split_once('.').unwrap_or((word, ""));
+                            let name = name.trim_end_matches(char::is_numeric);
+                            format!("{name}.{field}")
+                        };
+                        let words = of.title.split_whitespace().map(bare);
+                        words.collect::<Vec<_>>().join(" ")
                     };
                     let is_it = |of: &Node| match of.kind {
                         Kind::Branch => true,

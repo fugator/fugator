@@ -11,7 +11,7 @@ use super::blocks::{How, Refused};
 use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
-use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
+use super::kernel::{Built, MOST_MADE, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, alone, blocks, port};
 use crate::Size;
@@ -28,6 +28,10 @@ pub(super) const LARGE: &str = "larger sizes than the engine counts";
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
 const MOST_IN_A_FLOAT: u32 = 1 << 24;
+
+/// How many steps the blocks make at most for a raster with a loop that may have no end. The walk would stop long
+/// before it has made as many rounds.
+const MOST_IN_DOUBT: u64 = 1 << 28;
 
 impl Walk<'_, '_, '_> {
     /// The size that `(rel k)` or `(vox x y z)` gives.
@@ -83,6 +87,24 @@ fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
         *side = whole((of as f32 * k).floor()).max(1).cast_unsigned();
     }
     Ok(Extent::of(&sides))
+}
+
+/// What the device has given for all texels, or why the engine stops.
+pub(super) fn given_for_all(
+    ready: &Ready,
+    given: Result<Kept, Refusal>,
+) -> Result<Vec<Computed>, &'static str> {
+    let given = given.map_err(|refusal| match refusal {
+        Refusal::TooLarge => LARGE,
+        Refusal::NotFinite | Refusal::NotYet => {
+            unreachable!("only a drawing is left to the CPU")
+        }
+        Refusal::Lost(_) => LOST,
+    })?;
+    match port::without_a_value(&ready.readers, &given.needed) {
+        Some(reason) => Err(reason),
+        None => Ok(given.texels),
+    }
 }
 
 /// How many texels a raster has at most: more than one of 7680 × 4320.
@@ -201,19 +223,17 @@ impl<'t> Walk<'t, '_, '_> {
         args: &'t [usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        let mut generated = match self.generated.remove(&at) {
-            Some(generated) => generated,
-            None => {
-                let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-                // The one of a parameter `_` needs no value.
-                let given = written.filter_map(|&k| self.column((at.0, k)).cloned());
-                let given: Vec<Column> = given.collect();
-                if self.of_one_size(&given.iter().collect::<Vec<_>>(), active) != active {
-                    return Ok(false);
-                }
-                Generated::default()
+        // Lanes that come later have not been asked for their sizes yet.
+        if !self.computes_a_raster(at) {
+            let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+            // The one of a parameter `_` needs no value.
+            let given = written.filter_map(|&k| self.column((at.0, k)).cloned());
+            let given: Vec<Column> = given.collect();
+            if self.of_one_size(&given.iter().collect::<Vec<_>>(), active) != active {
+                return Ok(false);
             }
-        };
+        }
+        let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
         let of = Texelwise::Lifted { defop, args };
         let done = self.all_of(at, of, active, &mut generated)?;
@@ -333,7 +353,8 @@ impl<'t> Walk<'t, '_, '_> {
                 Built::Kernel(kernel) => kernel,
             };
             self.count(size)?;
-            generated.rasters[lane] = Some(self.texels_of_the_device(&kernel, size)?);
+            let raster = self.raster_of_the_device((at, lane), *kernel, size)?;
+            generated.rasters[lane] = Some(raster);
         }
         Ok(true)
     }
@@ -397,17 +418,7 @@ impl<'t> Walk<'t, '_, '_> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let given = self.of_the_device(ready, size, stay);
-        let given = given.map_err(|refusal| match refusal {
-            Refusal::TooLarge => LARGE,
-            Refusal::NotFinite | Refusal::NotYet => {
-                unreachable!("only a drawing is left to the CPU")
-            }
-            Refusal::Lost(_) => LOST,
-        })?;
-        if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
-            return Err(reason);
-        }
-        Ok(given.texels)
+        given_for_all(ready, given)
     }
 
     /// The same, or why the device does not compute them. Nobody has counted their steps.
@@ -504,10 +515,20 @@ impl<'t> Walk<'t, '_, '_> {
             traces_all,
             idle,
         };
+        // A loop that may have no end: the walk stops at it far sooner than the blocks have made all steps that are left.
+        let of_all = u128::from(ready.made).saturating_mul(size.texels());
+        let may_be_endless = ready.made > MOST_MADE && of_all > (*left).into();
+        let most = match may_be_endless {
+            true => MOST_IN_DOUBT,
+            false => u64::MAX,
+        };
+        let had = most.min(*left);
+        let mut still = had;
         self.does_more_than_steps();
         let given = self.costs_of_a_kernel(ready, || {
-            blocks::texels(&ready.kernel, size.sides(), outside, how, left)
+            blocks::texels(&ready.kernel, size.sides(), outside, how, &mut still)
         });
+        *left -= had - still;
         in_blocks(ready, given)
     }
 
@@ -726,6 +747,12 @@ impl<'t> Walk<'t, '_, '_> {
         why[lane] = Some(first);
         self.has_no_value(at, why);
         Ok(true)
+    }
+
+    /// Whether this node computes a raster now. Where it does not, it may have to begin in other lanes yet.
+    pub(super) fn computes_a_raster(&self, at: Key) -> bool {
+        let generated = self.generated.get(&at);
+        generated.is_some_and(|of| of.current.is_some() || !of.outside.is_empty())
     }
 
     /// What a `generate`, or a call that lifts a `defop`, needs for the texels it computes now.

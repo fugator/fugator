@@ -147,6 +147,11 @@ impl Own {
         }
     }
 
+    /// How many buffers a shader needs so that it reads all rasters of this kernel where they lie.
+    pub(crate) fn needs(kernel: &kernel::Kernel) -> usize {
+        Own::of(kernel, (0, usize::MAX), |_| true).count()
+    }
+
     /// None, behind so many buffers of others.
     pub(crate) fn behind(first: usize) -> Own {
         Own {
@@ -285,12 +290,12 @@ mod tests {
     use crate::gpu::Gpu;
 
     /// A kernel keeps its shader, also where what it reads comes from the CPU in some ticks and lies on the card in others, or
-    /// where two of its rasters are the same one now and then.
+    /// where two of its rasters are the same one now and then. With a loop none of these is a light one ([`crate::light`]).
     #[test]
     fn a_kernel_keeps_its_shader() {
         let text = "(let [t (+ (prev t 0) 1) h (float t) even (= (mod t 2) 0)
-            a (generate (pixels 9 7) (fn [p] (vec3 p.uv.x h p.uv.y)))
-            b (generate (pixels 9 7) (fn [p] (vec3 h p.uv.x 2.0)))
+            a (generate (pixels 9 7) (fn [p] (vec3 p.uv.x h (fold p.uv.y (range 2) (fn [s i] s)))))
+            b (generate (pixels 9 7) (fn [p] (vec3 h (fold p.uv.x (range 2) (fn [s i] s)) 2.0)))
             c (if (< t 4) (fill (pixels 9 7) (vec3 h 1.0 2.0)) (if even a b))
             r (generate (pixels 9 7) (fn [p] (+ (* 0.5 (texel (prev r a) p.px)) (texel c p.px) (texel b p.px))))]
             r)";
