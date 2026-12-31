@@ -1,0 +1,12 @@
+; Zeigt fx.key: Rote Punkte vor Grün; das Grün verschwindet, und dahinter ziehen Wolken
+(use fx.key fx.pattern)
+(Control weg    :default 0.3 :range [0.0 1.2])
+(Control dunkel :default 0.0 :range [0.0 1.0])
+(Control hell   :default 2.0 :range [0.0 2.0])
+
+(let [gefilmt (dots (rgb 0.05 0.7 0.1) (rgb 0.9 0.2 0.1) 3.0 :size 0.6)
+      frei    (key-color gefilmt (rgb 0.05 0.7 0.1) (control weg))
+      wolken  (|> (clouds (rgb 0.0 0.0 0.0) (rgb 0.3 0.5 1.0))
+                  (key-dark (control dunkel))
+                  (key-bright (control hell)))]
+  (over wolken frei))
