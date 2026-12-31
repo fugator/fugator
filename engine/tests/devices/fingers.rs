@@ -1,6 +1,5 @@
 //! `Touch`: the fingers on the picture of a window come in (DEVICE-32, DEVICE-33, DEVICE-42).
 
-use fugator::play::script_line;
 use fugator::touch::{Place, TouchScreen, Touched};
 
 use super::*;
@@ -70,11 +69,7 @@ fn delivers<'t>(told: &'t [Told], output: &str) -> Vec<&'t str> {
 
 /// ZS-10: the recording gives the same evening.
 fn is_as_recorded(text: &str, told: &[Told], ticks: usize) {
-    let lines = told.iter().filter_map(|of| match of {
-        Told::Heard { at, line, .. } => Some(script_line(*at, line)? + "\n"),
-        _ => None,
-    });
-    let recorded = project(&format!("{text}\n{}", lines.collect::<String>()));
+    let recorded = project(&format!("{text}\n{}", script_of(told)));
     let rehearsal = Rehearsal {
         ticks,
         size: Size::Unknown,

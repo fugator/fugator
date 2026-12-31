@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use super::swap::ahead;
-use super::{Running, Session, Version};
+use super::{Session, Version};
 use crate::block::{Kind, Stage};
 use crate::compute::Ahead;
 use crate::port::Owner;
@@ -132,16 +132,12 @@ impl Session {
         let next = Session::begin(versions[1], self.number, end, true, &self.computer_at(end))?;
         let islands = self.running.iter();
         let were: Vec<_> = islands.map(|of| (of.pulse.clone(), of.ticks)).collect();
-        let is_due = |island: &Running| {
-            let moment = island.pulse.moment();
-            (moment.due < end).then_some(moment)
-        };
         let mut others = Vec::new();
         for island in &mut self.running {
-            let due = is_due(island);
+            let computes = island.pulse.computes_the_last_before(end);
             let there = next.running.iter().find(|of| of.name == island.name);
             island.pulse.ends(end, there.map(|of| of.pulse.is_known()));
-            if is_due(island) != due {
+            if island.pulse.computes_the_last_before(end) != computes {
                 others.push(island.owner);
             }
         }

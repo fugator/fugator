@@ -80,15 +80,36 @@ pub(crate) struct Stands {
     said: HashMap<(usize, Named), Option<usize>>,
     /// What was found out, by the numbers of the pictures: two files of a folder can have one name.
     found: HashMap<(usize, usize), Option<usize>>,
-    /// Those that were not there, and that no line has said, each with its source.
-    late: Vec<(usize, Late)>,
+    /// The tick of `show` of which it says so.
+    k: u64,
+    /// Those that were not there, and that no line has said, each with that tick and its source.
+    late: Vec<(u64, usize, Late)>,
 }
 
 impl Stands {
-    /// The next tick of `show` begins.
-    pub(crate) fn begins(&mut self) {
+    /// This tick of `show` begins.
+    pub(crate) fn begins(&mut self, k: u64) {
+        self.k = k;
         self.said.clear();
         self.found.clear();
+    }
+
+    /// The same for a tick of `main` that goes on while the next ones of `show` begin: it finds what holds where it began.
+    pub(crate) fn go_with_a_tick(&self) -> Stands {
+        Stands {
+            said: self.said.clone(),
+            found: self.found.clone(),
+            k: self.k,
+            late: Vec::new(),
+        }
+    }
+
+    /// That tick is over, and this is what it has found out.
+    pub(crate) fn come_back(&mut self, of: Stands) {
+        self.late.extend(of.late);
+        if of.k == self.k {
+            self.found = of.found;
+        }
     }
 
     /// A line of a script says that this one is not there.
@@ -112,14 +133,15 @@ impl Stands {
             let shows = finds();
             if shows != Some(number) {
                 let picture = of.1;
-                self.late.push((source, Late { picture, shows }));
+                self.late.push((self.k, source, Late { picture, shows }));
             }
             shows
         })
     }
 
-    /// Those that were not there since this was asked last.
-    pub(crate) fn told(&mut self) -> Vec<(usize, Late)> {
+    /// Those that were not there since this was asked last, each with the tick of `show` in which that was found out, and with
+    /// its source.
+    pub(crate) fn told(&mut self) -> Vec<(u64, usize, Late)> {
         std::mem::take(&mut self.late)
     }
 }
@@ -151,6 +173,7 @@ mod tests {
     #[test]
     fn a_picture_is_looked_for_once_in_each_tick_of_show() {
         let mut stands = Stands::default();
+        stands.begins(7);
         let picture = || (Named::Number(26), 26);
         assert_eq!(stands.instead_of(0, picture(), || Some(24)), Some(24));
         assert_eq!(stands.instead_of(0, picture(), || Some(26)), Some(24));
@@ -159,9 +182,9 @@ mod tests {
             picture: Named::Number(26),
             shows: Some(24),
         };
-        assert_eq!(stands.told(), [(0, late)]);
+        assert_eq!(stands.told(), [(7, 0, late)]);
         assert_eq!(stands.told(), []);
-        stands.begins();
+        stands.begins(8);
         assert_eq!(stands.instead_of(0, picture(), || Some(26)), Some(26));
         assert_eq!(stands.told(), []);
     }
@@ -176,7 +199,7 @@ mod tests {
             let finds = || Some(number);
             assert_eq!(stands.instead_of(0, picture(number), finds), Some(number));
         }
-        stands.begins();
+        stands.begins(1);
         let late = Late {
             picture: picture(0).0,
             shows: None,

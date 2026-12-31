@@ -226,7 +226,7 @@ mod tests {
         let computed = |session: &mut Session, version: &Version<'_>, ticks: u64| {
             let mut given = session::Given::default();
             while let Some(now) = session.next_before(Some(Clock::DISPLAY.due(ticks))) {
-                let computed = session.compute(version, now, &mut given, By::of(None), None);
+                let computed = session.compute(version, now, &mut given, &mut By::of(None), None);
                 assert!(computed.is_ok());
             }
             given.ticks

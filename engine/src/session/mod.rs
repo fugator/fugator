@@ -38,7 +38,7 @@ use crate::earlier::{Before, Reads};
 use crate::effect::Goal;
 use crate::glance::Looked;
 use crate::island::{Clock, Limit, Moment, Pulse};
-use crate::kernel::{Blocks, By, Timed};
+use crate::kernel::{By, Timed};
 use crate::light::Lights;
 use crate::media::Played;
 use crate::module::Modules;
@@ -157,8 +157,8 @@ struct Running {
     takes: Duration,
     /// Whether a tick of it can go on beside the others, which is so only where a program plays ([`apart`]).
     can_leave: bool,
-    /// As [`Running::ticks`] counts them, the last tick that has taken so long that this is worth it.
-    long: Option<u64>,
+    /// For how many of the ticks that it computes next that is worth it, since the last one that has taken long.
+    long: u64,
     /// When the last of its ticks began that has taken no time in the show, as far as others behind it have begun.
     quiet: Option<i128>,
     /// The tick of it that goes on beside the others, and what there was to see before that where someone looks.
@@ -251,6 +251,16 @@ struct Given {
     out: Option<Out>,
 }
 
+impl Given {
+    /// Nothing so far of what someone around is to get.
+    fn to_go_out() -> Given {
+        Given {
+            out: Some(Out::default()),
+            ..Given::default()
+        }
+    }
+}
+
 /// What goes out to devices beside what `main` shows.
 #[derive(Default)]
 struct Out {
@@ -280,7 +290,8 @@ struct Session {
     computer: Computer,
     /// From when on every island but that of the name may have to wait for it, and nobody has written down how (LAG-11).
     waits: Vec<(i128, String)>,
-    /// When the last ticks began, and the last ones of islands: `show` reads nothing of what an island sends.
+    /// When the last ticks began, and the last ones of islands: `show` reads nothing of what an island sends. One of `main` can
+    /// begin before the last one ([`Session::welcomes`]).
     last: Option<Moment>,
     read: Option<Moment>,
     /// The lines of a script, not told yet, that say how long ticks have computed that others did not wait for, each with its
@@ -310,7 +321,7 @@ pub(crate) fn run<'v>(
     block: Block<'_, 'v>,
     inputs: &mut dyn Iterator<Item = &Input>,
     (script, computer): (Vec<Happens>, Vec<Host>),
-    mut by: By<'_>,
+    by: By<'_>,
     found: &mut Vec<usize>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), Halt> {
@@ -321,7 +332,7 @@ pub(crate) fn run<'v>(
     } = block;
     let read_again = Shelf::new();
     thread::scope(|scope| {
-        let mut hands = Hands::new(scope);
+        let (mut hands, mut by) = (Hands::new(scope), by);
         let (mut version, mut number) = (&versions[0], 0);
         let computer = Computer::of(computer);
         let mut session = Session::begin(version, 0, 0, !stages.is_empty(), &computer)?;
@@ -373,7 +384,7 @@ pub(crate) fn run<'v>(
                         version: Lent::For(version),
                         apart: None,
                     });
-                    session.compute(version, now, &mut given, by.again(), together)?;
+                    session.compute(version, now, &mut given, &mut by, together)?;
                     // A version to come may have an island that reads what no one here reads again.
                     if end.is_none() {
                         session.forget(None);
@@ -459,7 +470,7 @@ impl Session {
             lags: false,
             takes: Duration::ZERO,
             can_leave: false,
-            long: None,
+            long: 0,
             quiet: None,
             away: None,
             seen: None,
@@ -493,7 +504,7 @@ impl Session {
                 lags: false,
                 takes: Duration::ZERO,
                 can_leave: false,
-                long: None,
+                long: 0,
                 quiet: None,
                 away: None,
                 seen: None,
@@ -601,17 +612,20 @@ impl Session {
     /// The computer has computed nothing from the first of these times to the second one, and does so again. Where an island
     /// leaves out ticks for that (LAG-02, LAG-08) all go on as after a standstill, and it says who has stood still: everything
     /// where nobody is named; else it was no standstill. An island whose ticks go on beside the others has stood through
-    /// nothing: its next one goes on beside them, too, and it leaves out what is too old behind that. And one that catches up
-    /// can have begun a tick behind where the standstill does.
+    /// nothing: its next one goes on beside them, too, and it leaves out what is too old behind that. `main` does not: what it
+    /// has to show is the last picture (LAG-08). Neither does one where another version `comes`, for all wait for what is due
+    /// before that. And one that catches up can have begun a tick behind where the standstill does.
     fn stands_still(
         &mut self,
         version: &Version<'_>,
         times: [i128; 2],
+        comes: bool,
     ) -> Option<Vec<Option<String>>> {
         let [from, now] = times;
-        let goes_on = |of: &&Running| {
-            of.away.is_some() || of.pulse.has_begun_since(from) || of.is_to_leave(&self.computer)
-        };
+        let leaves =
+            |of: &Running| !comes && of.owner != Owner::Main && of.is_to_leave(&self.computer);
+        let goes_on =
+            |of: &&Running| of.away.is_some() || of.pulse.has_begun_since(from) || leaves(of);
         let (go_on, stand): (Vec<_>, Vec<_>) = self.running.iter().partition(goes_on);
         let leaves_out =
             |of: &&Running| (of.pulse).would_leave_out(now, version.catches_up(of.owner));
@@ -646,6 +660,13 @@ impl Session {
         self.show.goes_on(self.computer.clock_of_show());
     }
 
+    /// The version that was to come has not, so this one goes on with what is due from then on. That can begin before the last
+    /// tick of those that were due until then, for one of these can have waited for the end of another.
+    fn plays_on(&mut self, version: &Version<'_>) {
+        self.keeps_up(version);
+        (self.last, self.read) = (None, None);
+    }
+
     /// The next tick of an island that lags says what its expressions take, where nobody knows it yet.
     fn lag(&mut self, watch: &Watch) {
         for island in &mut self.running {
@@ -665,14 +686,15 @@ impl Session {
         }
     }
 
-    /// Computes the ticks that begin at this time.
-    fn compute(
+    /// Computes the ticks that begin at this time. Where one of `main` goes on beside the others, the device goes with it, and
+    /// until it is back the CPU computes the others, as it always does.
+    fn compute<'s>(
         &mut self,
         version: &Version<'_>,
         now: Moment,
         given: &mut Given,
-        mut by: By<'_>,
-        mut together: Option<Together<'_, '_, '_, '_>>,
+        by: &mut By<'s>,
+        mut together: Option<Together<'_, 's, '_, 's>>,
     ) -> Result<(), Halt> {
         // Who plays has written down nothing that leaves this open.
         if given.out.is_none() && self.may_wait(now) {
@@ -692,9 +714,11 @@ impl Session {
             onlooker,
             ..
         } = self;
-        *last = Some(now);
+        // Only one of `main` can begin before others that are computed already, and it goes on beside them.
+        let is_behind = *last > Some(now);
+        *last = (*last).max(Some(now));
         if running.iter().any(|of| of.moment() == now) {
-            *read = Some(now);
+            *read = (*read).max(Some(now));
         }
         show.comes(now.begins, post, version)?;
         if show.moment() == now {
@@ -733,7 +757,8 @@ impl Session {
                 }
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
                 let out = (post, &mut *lights, out);
-                let tick = island.tells(version, *number, begun, reckoned, out, show.is_dark())?;
+                let is_dark = show.is_dark_at(begun.leaves.begins, version);
+                let tick = island.tells(version, *number, begun, reckoned, out, is_dark)?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
                     given.lie.push([now.begins, island.moment().begins]);
@@ -750,10 +775,10 @@ impl Session {
             let begin = running.iter_mut().filter(|of| of.moment() == now);
             for island in begin.filter(|of| of.is_to_leave(computer)) {
                 let version = (version.clone(), onlooker.is_there);
-                apart.takes(version, *number, island, post, by.on_the_cpu());
+                apart.takes(version, *number, island, post, by);
             }
         }
-        let together = together.zip(together::shares(running, now, &by));
+        let together = together.zip(together::shares(running, now, by));
         let mut ahead = Vec::new();
         if let Some((together, shares)) = together {
             let begun = running.iter_mut().zip(&shares);
@@ -770,6 +795,7 @@ impl Session {
             }
             // The ticks of a block begin together, and each reads what the island has sent in the one before (ISLAND-22).
             while island.moment() == now {
+                debug_assert!(!is_behind, "what it sends the others have not seen");
                 let begun = island.begins(post);
                 let given = island.reckons(version, *number, &begun, post, by.again(), is_timed);
                 tells((place, &mut *island), &begun, given?, post)?;
@@ -887,6 +913,7 @@ impl Running {
         self.pulse.goes_to(k + 1);
         let last = self.last.replace(self.pulse.clock().time(k));
         self.quiet = Some(begins);
+        self.long = self.long.saturating_sub(1);
         post.book.begins(self.owner);
         let since = self.ticks;
         self.ticks += 1;
@@ -939,7 +966,7 @@ impl Running {
         is_timed: bool,
     ) -> Result<Reckoned, &'static str> {
         let since = is_timed.then(Instant::now);
-        let Blocks { threads, apart, .. } = by.on_the_cpu();
+        let blocks = by.on_the_cpu();
         let mut memory = Memory {
             cells: std::mem::take(&mut self.cells),
             ways: std::mem::take(&mut self.ways),
@@ -955,9 +982,7 @@ impl Running {
         (self.costs, self.glances) = (memory.costs, memory.glances);
         if let Some(since) = since {
             self.takes = since.elapsed();
-            if threads > 1 && self.takes >= apart {
-                self.long = Some(self.ticks);
-            }
+            self.is_long_on(blocks);
         }
         Ok(given?.expect("it was computed alone then"))
     }

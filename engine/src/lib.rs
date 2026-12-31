@@ -546,7 +546,7 @@ pub struct Tick {
     pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
-    /// Whether `Panic` is on in this tick: what an output for a picture shows is black, whatever the program gives it
+    /// Whether `Panic` is on when this tick ends: what an output for a picture shows is black, whatever the program gives it
     /// (CUE-49, CUE-50).
     pub is_dark: bool,
 }

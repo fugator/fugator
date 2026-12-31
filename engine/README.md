@@ -481,7 +481,6 @@ all the same where something of the tick goes to a device, or where the next tic
 of `show`. The first tick of an island that takes long still holds up all others, for nobody knew that before. And these
 stay with the others however long they take:
 
-- `main`, which computes with the device, so the picture itself has to be done in its time;
 - an island with a `:block` or in the clock of samples, one that sounds, one that goes on where the program stopped
   (`:resume`), and one with more than 120 ticks a second;
 - the next tick of one that has just had a tick in the same tick of `show` for which there is no line: with its line `run`
@@ -489,6 +488,15 @@ stay with the others however long they take:
 - a tick with which others would go on after a standstill while this island has more to catch up with (box `lag-order`).
 
 A swap and the end of the program wait until all of them have ended.
+
+**Pictures that take long.** `main` goes on beside the others, too, and the device with it: however long a picture takes, the
+sound goes on (LAG-10). That begins once a tick of `main` has taken eight milliseconds, about a tick of `show`: nobody is late
+for one that takes less. Until the next tick of `show` begins the run waits for the picture (`has_time` of `Host`), so it is to
+be seen as soon as it is there. Nobody reads what `main` only shows. So a tick of it that sends nothing else and saves nothing
+has computed until behind the last tick of `show`, and not until behind what the others have computed ahead of that, and the
+next picture begins at once. A swap comes with a tick of `main` behind which nobody has begun one (LAG-12), and where `main` is
+always behind the others there is none. So once a version that is ready has missed one, the next picture holds up the others,
+and then it comes. The first picture of the new version holds them up, too: what it needs says whether the swap can be.
 
 **Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
 the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is

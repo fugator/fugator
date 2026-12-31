@@ -412,6 +412,13 @@ pub trait Host {
     /// For a minute the island of this name, which was behind, has left out none.
     fn is_behind_no_more(&mut self, _island: &str) {}
 
+    /// How long it still is until tick `k` of `show` is to begin, before it is asked for with [`Host::is_late`]: for so long
+    /// the run waits for a tick of `main` that goes on beside the others, and what that gives is given at once. None where it
+    /// is not to wait, as in a rehearsal.
+    fn has_time(&mut self, _k: u64) -> Option<Duration> {
+        None
+    }
+
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>>;
@@ -517,8 +524,9 @@ pub trait Host {
         false
     }
 
-    /// Whether the others go on, too, while an island computes a tick that takes long, so that they see later what that sends
-    /// ([`Host::took`]). Of a show on several computers each would see it at another time, so there they wait.
+    /// Whether the others go on, too, while an island computes a tick that takes long, or `main` a picture, so that they see
+    /// later what that sends ([`Host::took`]). Of a show on several computers each would see it at another time, so there they
+    /// wait.
     fn waits_for_no_tick(&self) -> bool {
         self.goes_on_beside()
     }

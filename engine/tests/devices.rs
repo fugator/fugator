@@ -1553,6 +1553,21 @@ fn states(told: &[Told]) -> Vec<&State> {
     states.collect()
 }
 
+/// The lines of a script that give this evening again (ZS-10): what has come in, and how long ticks have computed beside others
+/// (LAG-34), which is told only when they have ended.
+fn script_of(told: &[Told]) -> String {
+    let lines = told.iter().filter_map(|of| match of {
+        Told::Heard { at, line, .. } | Told::Lasted { at, line, .. } => Some((*at, line)),
+        _ => None,
+    });
+    let mut lines: Vec<_> = lines.collect();
+    lines.sort_by_key(|of| of.0);
+    let lines = lines.into_iter();
+    lines
+        .filter_map(|(at, line)| Some(script_line(at, line)? + "\n"))
+        .collect()
+}
+
 /// The lines that were heard of the devices.
 fn heard(told: &[Told]) -> Vec<&str> {
     let heard = told.iter().filter_map(|of| match of {
