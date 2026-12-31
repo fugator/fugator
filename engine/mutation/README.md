@@ -6,8 +6,31 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in thirty-two parts, eight at a time, and
-keeps one issue of what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in parts, eight at a time, and keeps one
+issue of what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
+
+## What a night computes
+
+In the night to Sunday, and by hand on any day, the run computes every fault. In any other night it computes only faults
+that are new or whose function changed ([ADR-0205](../../docs/decisions/ADR-0205.md)): those that the last run did not
+know, or whose function read otherwise then. Where a function only moved down in its file it is the same; for a fault
+outside of every function the whole file counts. The last run is the one of the newest state of `main` that came to its
+end (`last.py`). Of every other fault the list says what was found last, so it always holds all of them, and the issue
+says on which day all were computed last.
+
+So a new test for an old fault shows only on Sunday, and so does a test that is gone. Who wants to know it earlier runs
+these faults with `--only`, or the workflow by hand.
+
+`run.py --choose` writes down what a night computes and what it keeps, each part takes its share of that with
+`--chosen`, and `run.py --list` puts the parts and what was kept together, into the list and into the file that the
+next night begins from. There are as many parts as the faults need, `ENOUGH` for each. Before it chooses, `--choose`
+tries its choice at a copy of `probe/` (below) in which something has changed, and ends if it takes too much or too
+little.
+
+A part that failed can be started again for seven days, and then the run comes to its end late. If a night of a later
+state of `main` was there before it, the issue keeps the list of that one, and a late run over all faults only says in a
+comment where its own is. The next night that computes takes over what it found of every fault that was last computed at
+an earlier state; as long as nothing changes in the engine, no night does.
 
 ## All faults in one engine
 
@@ -69,8 +92,7 @@ the copy with every fault all tests must pass while none is on, one by one, befo
 report of the comparison must be the one of the engine itself, at the beginning and at the end. For the faults built
 alone the comparison must fail at a changed report, and a copy of the engine without a fault, outside the repository
 like the copies with one, must build and pass before each stage and all stages once more at the end. If one of these
-fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the
-engine.
+fails, the run says so, prints no `Result: complete` and says nothing about the engine.
 
 Beside every copy of the engine lies one of `docs/`, as beside the engine itself: a test may read the specification.
 
