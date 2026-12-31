@@ -150,7 +150,6 @@ use std::sync::Arc;
 use block::Versions;
 use check::TypeAt;
 use civil::Setting;
-use column::Names;
 use healed::Said;
 use kernel::{Blocks, By};
 use lettering::Layout;
@@ -785,13 +784,12 @@ fn of_versions(
     let mut versions: Vec<Version<'_>> = Vec::new();
     // Why its script cannot be read, which matters only beside no error.
     let mut unread = None;
-    let mut names = Vec::new();
+    let are_many = texts.len() > 1;
     for ((k, read), program) in trees.iter().zip(&mut programs) {
         if let Some(before) = versions.last() {
             before.calls(read, program);
         }
-        let names = (texts.len() > 1).then_some(&mut names);
-        let version = version(given.with(texts[*k]), read, program, names);
+        let version = version(given.with(texts[*k]), read, program, are_many);
         let version = version.map_err(|of| stop(of, Vec::new()))?;
         if *k == 0 {
             // Beside other versions a script stands only for what it says of the computer and of what was stored.
@@ -815,7 +813,7 @@ fn of_versions(
         let mut program = module::read(texts[*at], read, None)?;
         before.calls(read, &mut program);
         let program = read_again.keep(program);
-        let version = version(given.with(texts[*at]), read, program, Some(&mut names));
+        let version = version(given.with(texts[*at]), read, program, true);
         version.map_err(|of| of.reason)
     };
     for (pair, places) in versions.windows(2).zip(trees.windows(2)) {
@@ -933,7 +931,7 @@ fn errors_of(text: &str) -> Result<Option<HashSet<String>>, &'static str> {
         text,
         size: Size::Without,
     };
-    let version = version(Given::new(program), &tree, &written, None).map_err(|of| of.reason)?;
+    let version = version(Given::new(program), &tree, &written, false).map_err(|of| of.reason)?;
     let errors = version
         .checked
         .findings
@@ -998,7 +996,7 @@ fn named_or_stops(program: &Program<'_>) -> Result<Named, Stopped> {
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
     let written = module::read(program.text, &tree, None)?;
-    let version = version(Given::new(*program), &tree, &written, None)?;
+    let version = version(Given::new(*program), &tree, &written, false)?;
     let places = scope::identity::of_random(&version.tree, &version.scoped);
     let lamp = version.scoped.leaves_a_lamp_open.then_some(part::HOLES);
     let nodes = version.tree.nodes();
@@ -1032,7 +1030,7 @@ fn findings_and_types<'o>(
     let pairs = apart::Names::of(&tree);
     let tree = tree.with_pairs_apart(&pairs);
     let written = module::read(text, &tree, None).ok()?;
-    let version = version(Given::new(Program { text, size }), &tree, &written, None).ok()?;
+    let version = version(Given::new(Program { text, size }), &tree, &written, false).ok()?;
     let (at, types) = wants(version.checked.findings);
     if !at.is_empty() {
         let (tree, scoped) = (&version.tree, &version.scoped);
@@ -1062,18 +1060,16 @@ fn checked<'a>(
     Ok((tree, scoped, checked))
 }
 
-/// A program resolved and checked, or the reason to stop. Where it is a version among others, `names`
-/// holds the names of the types of those before it, as values go from one to the next.
+/// A program resolved and checked, or the reason to stop. It may be a version among others.
 fn version<'b>(
     given: Given<'b>,
     read: &read::Tree<'b>,
     program: &'b module::Written,
-    names: Option<&mut Vec<Arc<Names>>>,
+    are_many: bool,
 ) -> Result<Version<'b>, Stopped> {
     let text = given.program.text;
     let written = program.tree(read);
-    let are_many = names.is_some();
-    let (tree, mut scoped, mut found) =
+    let (tree, scoped, mut found) =
         looked_at(program.tree(read), &program.modules, given, are_many)?;
     let mut sure = Vec::new();
     if found.unstated.is_none() && !scoped.doubled.is_empty() {
@@ -1141,9 +1137,6 @@ fn version<'b>(
         }
     }
     let checked = found;
-    if let Some(names) = names {
-        scoped.name_as(names);
-    }
     match checked.unstated {
         Some(reason) => Err(Stopped {
             sure,
