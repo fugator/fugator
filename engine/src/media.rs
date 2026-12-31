@@ -46,12 +46,12 @@ pub trait Media: Debug + Send + Sync {
     /// Receives the pictures of a source of NDI: of the first one that this means, in the order of their names and without
     /// what this program sends itself (NDI-04 to NDI-06). Or it says why that is not possible.
     fn receives(&self, _of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
-        Err(NO_NDI.to_string())
+        Err(format!("nothing here reaches {NDI}"))
     }
 
     /// Begins to send pictures over NDI, or says why that is not possible.
     fn transmits(&self, _of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
-        Err(NO_NDI.to_string())
+        Err(format!("nothing here reaches {NDI}"))
     }
 
     /// Opens the instruments for MIDI that this means, or all of them, or says why that is not possible.
@@ -144,8 +144,8 @@ pub struct Opened {
     pub unreadable: Vec<(String, String)>,
 }
 
-/// Why an `NdiIn` or an `NdiOut` is not there where nothing reaches NDI.
-const NO_NDI: &str = "nothing here reaches NDI";
+/// NDI where a person reads of it, with whose mark it is and where to find it (ADR-0203).
+pub const NDI: &str = "NDI (NDI® is a registered trademark of Vizrt NDI AB, https://ndi.video)";
 
 /// Why a device is not there that neither opens nor says why.
 pub const NO_ANSWER: &str = "it does not answer";

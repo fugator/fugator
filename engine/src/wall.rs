@@ -70,8 +70,10 @@ impl Outputs {
         }
         let mut stills = Vec::new();
         let sinks = version.scoped.outside.sinks.iter();
-        let pictures = sinks.filter(|sink| sink.shows.is_a_picture());
-        let outputs = pictures.enumerate().map(|(output, sink)| {
+        let mut pictures: Vec<_> = sinks.filter(|sink| sink.shows.is_a_picture()).collect();
+        // The first one is a screen, wherever an `NdiOut` stands in the text.
+        pictures.sort_by_key(|sink| sink.shows != Shows::Picture);
+        let outputs = pictures.into_iter().enumerate().map(|(output, sink)| {
             if sink.shows != Shows::Picture {
                 // An `NdiOut` stays at its last picture in every mode (NDI-09).
                 let stays = Step {

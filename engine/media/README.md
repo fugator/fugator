@@ -245,14 +245,16 @@ NDI® is a registered trademark of Vizrt NDI AB, <https://ndi.video>.
   beside the program, then in the folder that the variable `NDI_RUNTIME_DIR_V6` names, and then where the system looks.
   Without it both kinds of device are gone for the program, `play` says why and where to get it, and looks again every
   second; the show goes on.
-- **An `NdiIn`.** The sources of the network count in the order of their names (NDI-06), and those that this program sends
-  itself do not (NDI-05). They make themselves known only after a while, so the first look at them takes a second and a
-  half. A source that comes later changes nothing for an `NdiIn` that is open, but its number may mean another one at the
-  next start.
+- **An `NdiIn`.** The sources of the network count in the order of their names (NDI-06), and those that this program
+  sends itself do not (NDI-05), also for ten seconds after an `NdiOut` was closed, as a network may still name it then.
+  Another program with an outlet of the same name on the same computer is taken for the program's own. They make
+  themselves known only after a while, so the first look at them takes a second and a half. A source that comes later
+  changes nothing for an `NdiIn` that is open, but its number may mean another one at the next start.
 - One thread takes the pictures and another one lays the newest on the raster of `:size`, as with a camera. Red, green,
   blue and the opacity come as 8 bits each, whatever the source sends. An interlaced picture is made whole by NDI.
-- A source counts as gone when it is not reached any more for five seconds, or gives no first picture in that time. One
-  that is there and sends nothing new is not gone: its last picture stands.
+- A source is there once its first picture has come; one that gives none within two seconds is looked for again. It counts
+  as gone when it is not reached any more for five seconds, or sends for so long only what cannot be read. One that is
+  there and sends nothing new is not gone: its last picture stands.
 - **An `NdiOut`.** One thread makes bytes of the newest picture that the program gave, and another one sends what is there
   each time that a picture is due (NDI-12). So a tick waits for neither. Where they do not keep up, or the program
   gives more pictures than `:fps` says, pictures are left

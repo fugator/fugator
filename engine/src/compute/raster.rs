@@ -24,7 +24,7 @@ use crate::part::FAULT;
 use crate::scope::OUTPUT_SIZE;
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
-pub(super) const LARGE: &str = "larger sizes than the engine counts";
+pub(crate) const LARGE: &str = "larger sizes than the engine counts";
 
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
@@ -87,7 +87,7 @@ fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
 }
 
 /// How many texels a raster has at most: more than one of 7680 × 4320.
-pub(super) const MOST_TEXELS: usize = 1 << 25;
+pub(crate) const MOST_TEXELS: usize = 1 << 25;
 
 /// How many texels the rasters of a tick have at most together: rasters computed for the texels of
 /// others are held at once. One with more than the four numbers of a colour counts for as many as they

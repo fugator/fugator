@@ -299,9 +299,12 @@ impl Screen {
                 ..
             } = of;
             let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
-            let is_of_it = is_of_it || self.is_of_a_version_before;
             // What goes to other programs is to be seen here only as long as nothing else is (NDI-09).
-            let is_of_it = is_of_it || self.is_sent_out && !is_sent_out;
+            let is_of_it = is_of_it
+                || match is_sent_out {
+                    true => self.is_of_a_version_before && (self.is_sent_out || self.is_gone),
+                    false => self.is_of_a_version_before || self.is_sent_out,
+                };
             if !is_of_it && !is_sent_out && gives.is_none() {
                 continue;
             }
@@ -329,17 +332,17 @@ impl Screen {
         self.is_gone = shows.is_some_and(|(name, _)| !outputs.contains(name));
     }
 
-    /// Takes the value of a tick. It is to be seen as long as nothing was given to an output, and where the version that
-    /// performs has not got that output any more: whoever deletes a `Venue` sees the picture that is the value then. Gives
-    /// none where an output shows something.
+    /// Takes the value of a tick. It is to be seen as long as nothing was given to an output that is a screen, and where the
+    /// version that performs has not got that output any more: whoever deletes a `Venue` sees the picture that is the value
+    /// then. Gives none where an output shows something.
     fn is_worth(&mut self, value: Option<Value>) -> Option<Result<Picture, String>> {
-        if self.shows.is_some() && !self.is_gone {
+        if self.shows.is_some() && !self.is_gone && !self.is_sent_out {
             return None;
         }
         let nothing = || Err(NO_VALUE.to_string());
         let picture = value.map_or_else(nothing, Picture::try_from);
         if picture.is_ok() {
-            (self.shows, self.is_gone) = (None, false);
+            (self.shows, self.is_gone, self.is_sent_out) = (None, false, false);
         }
         self.shows.is_none().then_some(picture)
     }
@@ -1706,5 +1709,50 @@ mod tests {
         assert!(screen.is_worth(None).is_none() && screen.shows.is_some());
         assert!(screen.is_worth(grey(0.8)).unwrap().is_ok());
         assert!(screen.is_worth(grey(0.9)).unwrap().is_ok());
+    }
+
+    /// NDI-09: a picture that goes to other programs is to be seen only as long as nothing else is.
+    #[test]
+    fn an_outlet_hides_nothing() {
+        let grey = |grey| Value::Raster {
+            size: vec![1, 1],
+            texels: crate::Texels::Float(vec![grey]),
+        };
+        let given = |target: &str, is_sent_out| Effect {
+            target: target.to_string(),
+            value: grey(0.5),
+            is_shown: true,
+            is_sent_out,
+        };
+        let outputs = ["main", "ndi", "other"].map(ToString::to_string);
+        let mut screen = Screen::default();
+        let mut sent = Vec::new();
+        let mut then = |screen: &mut Screen, effects| {
+            screen.is_given(effects, &mut None, &mut sent);
+            screen.shows.as_ref().map(|(name, _)| name.clone())
+        };
+        let shows = |name: &str| Some(name.to_string());
+        // The value comes before it, in each tick, and else it is seen itself.
+        for _ in 0..2 {
+            assert_eq!(then(&mut screen, vec![given("ndi", true)]), shows("ndi"));
+            assert!(screen.is_worth(Some(Value::Int(1))).is_none());
+            assert!(screen.is_worth(Some(grey(1.0))).unwrap().is_ok());
+        }
+        // One of a version before gives way to another one, and to each screen.
+        then(&mut screen, vec![given("ndi", true)]);
+        screen.goes_on(&outputs);
+        assert_eq!(
+            then(&mut screen, vec![given("other", true)]),
+            shows("other")
+        );
+        assert_eq!(then(&mut screen, vec![given("main", false)]), shows("main"));
+        // What stands on a screen stays there, as long as the program has that.
+        for _ in 0..2 {
+            assert_eq!(then(&mut screen, vec![given("ndi", true)]), shows("main"));
+            screen.goes_on(&outputs);
+        }
+        screen.goes_on(&outputs[1..]);
+        assert_eq!(then(&mut screen, vec![given("ndi", true)]), shows("ndi"));
+        assert_eq!(sent.len(), 7);
     }
 }

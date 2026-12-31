@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use fugator::media::{Camera, Outlet, Sending, Sight};
+use fugator::media::{Camera, NDI, Outlet, Sending, Sight};
 use fugator::medium::{self, Fit, Onto, Placed, in_order};
 use fugator::named::Named;
 use fugator::picture;
@@ -25,17 +25,53 @@ use crate::{guarded, locked, threads};
 const FOUND: Duration = Duration::from_millis(1500);
 /// How long one waits for a picture before one looks whether the program still wants any.
 const WAIT: Duration = Duration::from_millis(100);
-/// How long a source may deliver nothing until it counts as gone: before its first picture, and once nothing holds the
-/// connection any more. One that is there and has nothing new shows its last picture.
+/// How long a source has for its first picture. Before that it is not there, and after that it is looked for again, sooner
+/// than a device that is opened has to answer.
+const FIRST: Duration = Duration::from_secs(2);
+/// How long a source may deliver nothing until it counts as gone, once nothing holds the connection any more, or nothing that
+/// can be read. One that is there and has nothing new shows its last picture.
 const SILENT: Duration = Duration::from_secs(5);
+
+/// How long the name of an outlet that is closed stays the program's own: a network does not forget it at once.
+const FORGOTTEN: Duration = Duration::from_secs(10);
 
 /// NDI as this computer has it, for all devices of the program.
 struct Network {
     ndi: Ndi,
     finder: Finder,
     since: Instant,
-    /// The names of what the program sends itself, one for each `NdiOut` that is open.
-    own: Mutex<Vec<String>>,
+    own: Mutex<Own>,
+}
+
+/// The names of what the program sends itself.
+#[derive(Default)]
+struct Own {
+    /// Of each `NdiOut` that is about to open the name without that of the computer, which is not known yet.
+    opening: Vec<String>,
+    open: Vec<String>,
+    /// Those that were closed, and when.
+    closed: Vec<(String, Instant)>,
+}
+
+impl Own {
+    /// Whether a source of this name is one that the program sends itself, or did until a moment ago (NDI-05).
+    fn has(&self, source: &str) -> bool {
+        let is_closed = |(name, at): &(String, Instant)| name == source && at.elapsed() < FORGOTTEN;
+        let opens = |name: &String| source.ends_with(&format!(" ({name})"));
+        self.sends(source) || self.closed.iter().any(is_closed) || self.opening.iter().any(opens)
+    }
+
+    /// Whether the program sends it now.
+    fn sends(&self, source: &str) -> bool {
+        self.open.iter().any(|name| name == source)
+    }
+}
+
+/// Takes the first one of this name out.
+fn without(names: &mut Vec<String>, name: &str) {
+    if let Some(k) = names.iter().position(|of| of == name) {
+        names.swap_remove(k);
+    }
 }
 
 /// Once it is there it stays: whoever looks for the sources anew each time finds none at first.
@@ -82,19 +118,21 @@ impl Network {
         let names = there.iter().map(|source| source.name().to_string());
         let name = meant(names.collect(), &locked(&self.own), named)?;
         let source = there.into_iter().find(|source| source.name() == name);
-        source.ok_or_else(|| NONE.to_string())
+        source.ok_or_else(none)
     }
 }
 
-const NONE: &str = "there is no source of NDI in the network";
+fn none() -> String {
+    format!("the network has no source of {NDI}")
+}
 
 /// The first of these sources that a program means, which sends `own` itself; the error says which there are.
-fn meant(mut there: Vec<String>, own: &[String], named: Option<&Named>) -> Result<String, String> {
-    there.retain(|name| !own.contains(name));
+fn meant(mut there: Vec<String>, own: &Own, named: Option<&Named>) -> Result<String, String> {
+    there.retain(|name| !own.has(name));
     let mut there = in_order(there);
     there.dedup();
     if there.is_empty() {
-        return Err(NONE.to_string());
+        return Err(none());
     }
     let first = match named {
         None => Some(0),
@@ -129,22 +167,36 @@ pub(crate) fn receives(of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
             .allow_video_fields(false)
             .name("Fugator");
         let receives = Receives::new(&network.ndi, &options).map_err(says)?;
-        Ok(((network, receives, name.clone()), name))
+        // One that is only known by its name is not there yet.
+        let begun = Instant::now();
+        let first = loop {
+            match receives.capture_video(WAIT).map_err(says)? {
+                Some(frame) => break frame,
+                None if begun.elapsed() > FIRST => {
+                    return Err(format!("{name} delivers no picture"));
+                }
+                None => {}
+            }
+        };
+        Straight::of(&first)?;
+        Ok(((network, receives, name.clone(), first), name))
     };
     let (gives, given) = channel();
     let is_over = Arc::clone(&ends);
-    let goes_on = move |(network, receives, name): (Arc<Network>, Receives, String)| {
-        let (mut came, mut is_first) = (Instant::now(), true);
+    type Opened = (Arc<Network>, Receives, String, VideoFrame);
+    let goes_on = move |(network, receives, name, first): Opened| {
+        let mut came = Instant::now();
+        let _ = gives.send(first);
         while !is_over.load(Ordering::Relaxed) {
             if let Some(frame) = receives.capture_video(WAIT).map_err(says)? {
-                (came, is_first) = (Instant::now(), false);
+                came = Instant::now();
                 let _ = gives.send(frame);
-            } else if !is_first && receives.is_connected() {
+            } else if receives.is_connected() {
                 came = Instant::now();
             } else if came.elapsed() > SILENT {
                 return Err("it delivers no picture".to_string());
             }
-            if locked(&network.own).contains(&name) {
+            if locked(&network.own).sends(&name) {
                 return Err("the program sends it itself".to_string());
             }
         }
@@ -153,7 +205,8 @@ pub(crate) fn receives(of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
     let (held, name) = Held::opens(opens, goes_on, &problem)?;
     let (picture, says) = (Arc::default(), Arc::new(Mutex::new(name.clone())));
     let (lays, tells) = (Arc::clone(&picture), Arc::clone(&says));
-    std::thread::spawn(move || laid(&given, size, &lays, &name, &tells));
+    let broken = Arc::clone(&problem);
+    std::thread::spawn(move || laid(&given, size, &lays, (&name, &tells), &broken));
     Ok(Box::new(Seeing {
         says,
         picture,
@@ -184,25 +237,32 @@ impl Drop for Seeing {
     }
 }
 
-/// Lays the newest picture on the raster until none comes any more, and says how large it comes.
+/// Lays the newest picture on the raster until none comes any more, and says how large it comes. One that cannot be read is
+/// left out, and where only such ones come, that is the problem of the source.
 fn laid(
     given: &Receiver<VideoFrame>,
     size: [u32; 2],
     picture: &Mutex<Option<Arc<Placed>>>,
-    name: &str,
-    says: &Mutex<String>,
+    (name, says): (&str, &Mutex<String>),
+    problem: &Problem,
 ) {
-    let mut before = [0; 2];
+    let (mut before, mut came) = ([0; 2], Instant::now());
     while let Ok(frame) = given.recv() {
         let frame = given.try_iter().last().unwrap_or(frame);
         let placed = guarded(|| {
             let of = Straight::of(&frame)?;
             Ok((medium::Picture::size(&of), of.placed(size)))
         });
-        // One that is broken is left out.
-        let Ok((comes, placed)) = placed else {
-            continue;
+        let (comes, placed) = match placed {
+            Ok(placed) => placed,
+            Err(why) => {
+                if came.elapsed() > SILENT {
+                    *locked(problem) = Some(why);
+                }
+                continue;
+            }
         };
+        came = Instant::now();
         *locked(picture) = Some(Arc::new(placed));
         if comes != before {
             before = comes;
@@ -331,11 +391,18 @@ struct Transmits {
     held: Held,
 }
 
-/// A sender with its name, as other programs see it. Its name is the program's own as long as it is there.
+/// A sender. Its name is the program's own for longer than it is there, so it goes first.
 struct Known {
     sends: Sends,
+    _name: Name,
+}
+
+/// The name of a sender, which is the program's own from before it opens until the network has forgotten it (NDI-05).
+struct Name {
     network: Arc<Network>,
+    /// As the program gives it, until it is known how others see it.
     name: String,
+    is_open: bool,
 }
 
 /// Begins to send.
@@ -378,27 +445,49 @@ impl Known {
         let network = network()?;
         // The pictures go out when they are due, and nobody waits for the clock of NDI.
         let options = SenderOptions::new(name).clock_video(false);
-        // Whoever looks for a source meanwhile waits until it is known that this one is no source.
-        let mut own = locked(&network.own);
-        let sends = Sends::new(&network.ndi, &options).map_err(says)?;
+        let mut known = Name::opens(network, name);
+        let sends = Sends::new(&known.network.ndi, &options).map_err(says)?;
         let name = sends.source().map_err(says)?.name().to_string();
-        own.push(name.clone());
-        drop(own);
-        let of = Known {
-            sends,
-            network,
-            name: name.clone(),
-        };
-        Ok((of, name))
+        known.is(&name);
+        Ok((
+            Known {
+                sends,
+                _name: known,
+            },
+            name,
+        ))
     }
 }
 
-impl Drop for Known {
+impl Name {
+    fn opens(network: Arc<Network>, name: &str) -> Name {
+        locked(&network.own).opening.push(name.to_string());
+        Name {
+            network,
+            name: name.to_string(),
+            is_open: false,
+        }
+    }
+
+    /// The sender is there, and others see it under this name.
+    fn is(&mut self, name: &str) {
+        let mut own = locked(&self.network.own);
+        without(&mut own.opening, &self.name);
+        own.open.push(name.to_string());
+        (self.name, self.is_open) = (name.to_string(), true);
+    }
+}
+
+impl Drop for Name {
     fn drop(&mut self) {
         let mut own = locked(&self.network.own);
-        if let Some(k) = own.iter().position(|name| *name == self.name) {
-            own.swap_remove(k);
+        if !self.is_open {
+            return without(&mut own.opening, &self.name);
         }
+        without(&mut own.open, &self.name);
+        own.closed.retain(|(_, at)| at.elapsed() < FORGOTTEN);
+        own.closed
+            .push((std::mem::take(&mut self.name), Instant::now()));
     }
 }
 
@@ -441,7 +530,7 @@ fn frame(size: [u32; 2], rate: f64, bytes: Vec<u8>) -> Result<VideoFrame, String
     // NDI holds two texels beside each other together.
     if size[0] % 2 == 1 {
         return Err(format!(
-            "NDI sends no picture with an odd width, as {} is",
+            "no picture with an odd width, as {} is, goes over {NDI}",
             size[0]
         ));
     }
@@ -526,7 +615,10 @@ mod tests {
             "regie (Kamera 2)",
             "ATEM (Programm)",
         ];
-        let own = ["PC (Titel)".to_string()];
+        let own = Own {
+            open: vec!["PC (Titel)".to_string()],
+            ..Own::default()
+        };
         let found =
             |named: Option<Named>| meant(there.map(String::from).to_vec(), &own, named.as_ref());
         let by = |name: &str| found(Some(Named::By(name.to_string())));
@@ -545,7 +637,37 @@ mod tests {
                 "{problem}"
             );
         }
-        assert_eq!(meant(own.to_vec(), &own, None).unwrap_err(), NONE);
+        assert_eq!(meant(own.open.clone(), &own, None).unwrap_err(), none());
+    }
+
+    /// NDI-05: what the program sends is its own before anybody can see it, and for a while after it has gone.
+    #[test]
+    fn a_name_is_its_own_for_longer_than_it_is_sent() {
+        let is_gone = |ago| Instant::now().checked_sub(ago).unwrap();
+        let own = Own {
+            opening: vec!["Titel".to_string()],
+            open: vec!["PC (Bild)".to_string()],
+            closed: vec![
+                ("PC (Weg)".to_string(), is_gone(Duration::ZERO)),
+                ("PC (Lange weg)".to_string(), is_gone(FORGOTTEN)),
+            ],
+        };
+        let there = [
+            "PC (Titel)",
+            "PC (Bild)",
+            "PC (Weg)",
+            "PC (Lange weg)",
+            "PC (Untertitel)",
+        ];
+        assert_eq!(
+            there.map(|name| own.has(name)),
+            [true, true, true, false, false]
+        );
+        // A connection to another one ends only where it is sure that the program sends it itself.
+        assert_eq!(
+            there.map(|name| own.sends(name)),
+            [false, true, false, false, false]
+        );
     }
 
     /// NDI-07, NDI-20: what goes out comes in as the same light with the same opacity, but for the 256 steps of both.

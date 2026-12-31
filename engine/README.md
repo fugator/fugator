@@ -1086,8 +1086,9 @@ A version that cannot take the place of the one that plays changes nothing of th
 - Where a `use` names a module that no file is, the errors of such a file are reported in the place of
   the missing module: of one that cannot be read and writes `module` before that name, or else of one
   whose first module is that one.
-- `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
-  which nobody names a size.
+- `--size` is the size of reference of `main` (RASTER-16). Where `main` writes to an `NdiOut` first, the rule takes
+  the `:size` of that one, and the engine does not: whoever wants it names it here, too. Without `--size` a program is
+  computed as one of which nobody names a size.
 - The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one
   of a `Venue`. It stays until another one is given (DEVICE-63), also over a swap; of several outputs it is
   that of the one which was given something first. A program that gives none shows the value of `main`, also after a
@@ -1305,7 +1306,8 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   ([media/](media/README.md), "NDI"). What a source sends comes in as from a camera, but with its opacity (NDI-07), and a
   recording has a transparent picture in its place (NDI-08). What the program gives an `NdiOut` goes out as it is,
   transparent where it is transparent, also where nobody looks at the pictures of `play`. It is no screen of the show: a
-  window shows it only as long as nothing else is there to be seen, neither the value nor another output (NDI-09). Under
+  window shows it only as long as nothing else is there to be seen, neither the value nor another output, and no
+  projector is offered it (NDI-09). One whose `:size` is beyond every raster is gone, and `play` says so. Under
   `Panic` (NDI-17) and before the first picture (NDI-16) it is transparent, and in every mode the last picture stays. The
   engine stops at `:fallback` there (`fallback`). NDI® is a registered trademark of Vizrt NDI AB, <https://ndi.video>.
 - A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06). So each is gone

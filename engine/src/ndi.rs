@@ -8,7 +8,7 @@ use crate::camera::size;
 use crate::command::{State, Told};
 use crate::device::{NAME, NDI_OUT};
 use crate::leaf::string_of;
-use crate::media::{Camera, Media, Outlet, Sending, Sight};
+use crate::media::{Camera, Media, NDI, Outlet, Sending, Sight};
 use crate::picture::Picture;
 use crate::play::{Incoming, Peripheral};
 
@@ -28,14 +28,14 @@ impl Beside for Source {
 
     fn missing(name: &str) -> String {
         format!(
-            "this program does not reach NDI: the line `{name} :back` says that it is there, and then lines say what it sees"
+            "this program does not reach {NDI}: the line `{name} :back` says that it is there, and then lines say what it sees"
         )
     }
 
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
         let source = media.receives(&Sight {
             device: named(of)?.as_ref(),
-            size: size(of),
+            size: size(of)?,
             rate: None,
         })?;
         Ok(Source(source))
@@ -54,7 +54,7 @@ impl Beside for Box<dyn Outlet> {
     const KIND: &'static str = NDI_OUT;
 
     fn missing(_: &str) -> String {
-        "this program does not reach NDI".to_string()
+        format!("this program does not reach {NDI}")
     }
 
     fn opens(media: &dyn Media, of: &Peripheral) -> Result<Self, String> {
@@ -62,7 +62,7 @@ impl Beside for Box<dyn Outlet> {
         let rate = of.options.get(":fps").and_then(|rate| rate.parse().ok());
         media.transmits(&Sending {
             name: name.as_deref().unwrap_or(&of.name),
-            size: size(of),
+            size: size(of)?,
             rate: rate.unwrap_or(RATE),
         })
     }

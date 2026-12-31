@@ -3,11 +3,17 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
+use fugator::Program;
 use fugator::command::{Performance, State, Taken, Told, Watches, in_short, perform_and_look};
 use fugator::media::{Outlet, Sending};
+use fugator::mode::Mode;
+use fugator::movable::Movable;
 use fugator::named::Named;
 use fugator::picture::Picture;
+use fugator::typeface::Faces;
+use fugator::wall::{Outputs, Wall};
 
 use super::{Next, Room, SIZE, heard, is_as_recorded, is_as_with, states, values};
 
@@ -151,6 +157,46 @@ fn an_outlet_is_no_screen() {
         assert_eq!(shows, vec![Some(seen.to_string()); 5]);
         assert!(given.iter().eq(&outputs), "{given:?}");
         assert_eq!(room.shown_at("Programm").len(), 5);
+    }
+}
+
+/// NDI-09: a projector is offered the outputs that are screens, wherever an outlet stands in the text, and a wall that shows
+/// nothing yet stands in front of the first of them.
+#[test]
+fn a_projector_throws_no_outlet() {
+    let room = Room::default();
+    let sends = "(NdiOut sende)\n(output sende (generate (pixels 2 1) (fn [p] 0.5)))\n";
+    let shows = |output: &str| format!("(output {output} (generate (pixels 2 1) (fn [p] 1.0)))");
+    let main = format!("{sends}{}", shows("main"));
+    let venue = "(Venue haus (Output wand :display 1) (Output boden :display 2))\n";
+    let venue = format!("{sends}{venue}{}", shows("boden"));
+    for (text, screens) in [(main, vec!["main"]), (venue, vec!["wand", "boden"])] {
+        let movable = Movable::of(&Program::new(&text), &Faces::default());
+        assert_eq!(movable.unwrap().outputs, screens);
+        let mut wall = Wall::new(Mode::Show, SIZE, Instant::now());
+        let version = wall.is_for_another().unwrap();
+        wall.has(version, &Outputs::of(&room.project(&text), SIZE).unwrap());
+        assert_eq!(wall.first(), Some(screens[0]));
+    }
+}
+
+/// NDI-11: a size that no raster has is told, and the show goes on without that outlet or that source.
+#[test]
+fn a_size_beyond_every_raster_is_told() {
+    let size = ":size [1920000 1080000]";
+    for text in [
+        format!("(NdiOut fern {size})\n1"),
+        format!("(NdiIn fern {size})\n1"),
+    ] {
+        let room = Room::default();
+        let told = room.performed(&text, ends_after(2));
+        assert!(room.out.lock().unwrap().is_empty());
+        let is_told = |of: &State| matches!(of, State::Gone(why) if why.contains("1080000"));
+        assert!(
+            states(&told, "fern").iter().any(|of| is_told(of)),
+            "{told:?}"
+        );
+        assert_eq!(values(&told).len(), 2);
     }
 }
 

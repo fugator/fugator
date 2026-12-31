@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::desk::Source;
+use crate::device::Shows;
 use crate::module::as_written;
 use crate::port::Post;
 use crate::read::apart;
@@ -145,7 +146,8 @@ impl Movable {
             keys.insert(name.to_string(), format!("{desk} (key {key})"));
         }
         let sinks = scoped.outside.sinks.iter();
-        let pictures = sinks.filter(|of| of.shows.is_a_picture());
+        // A screen or a projector shows no picture that goes to other programs (NDI-09).
+        let pictures = sinks.filter(|of| of.shows == Shows::Picture);
         Some(Movable {
             controls,
             triggers: triggers.collect(),
