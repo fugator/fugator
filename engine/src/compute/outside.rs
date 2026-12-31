@@ -14,11 +14,12 @@
 use std::sync::Arc;
 
 use super::held::{Held, What, number_of};
-use super::kernel::{Builder, NO_KERNEL, STEPS};
+use super::kept::From;
+use super::kernel::{Around, Builder, NO_KERNEL, STEPS};
 use super::unrolled::MOST_ITEMS;
 use super::{Walk, loops};
 use crate::check::FromOutside;
-use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
+use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Function, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
@@ -165,7 +166,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             return Ok(Held { what, step });
         }
         Ok(match data {
-            Data::Function(functions) => What::Function(self.walk.outside(functions[lane])?).into(),
+            Data::Function(functions) => self.function_outside(functions[lane])?,
             Data::Raster(rasters) => What::Raster(self.image(rasters[lane].clone())?).into(),
             Data::List(lists) if self.fed.is_some() => {
                 let (begin, length) = lists.spans[lane];
@@ -208,8 +209,23 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let names = data.names_of_cases().expect("it is an enum");
                 self.case(names, number, payloads)?
             }
-            _ => Held::the_same(data.pick(&[lane])),
+            _ => {
+                let held = Held::the_same(data.pick(&[lane]));
+                self.fixed_comes(&held);
+                held
+            }
         })
+    }
+
+    fn function_outside(&mut self, of: Function) -> Result<Held, &'static str> {
+        self.function_comes();
+        let mut of = self.walk.beside().outside(of)?;
+        of.from = From::Given(self.functions.len());
+        let Around::Outside(instance, lane) = of.around else {
+            unreachable!("it stands outside")
+        };
+        self.functions.push((instance, lane));
+        Ok(What::Function(of).into())
     }
 
     /// The value of this lane, where a kernel computes with it.
@@ -224,7 +240,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let word = &words[lane];
                 let first = self.keywords().find(|(_, text)| **text == **word);
                 let number = first.map(|(place, _)| place);
-                let number = number.unwrap_or_else(|| self.walk.stranger(word));
+                let number = number.unwrap_or_else(|| self.walk.beside().stranger(word));
                 return Some((What::Keyword, number_of(number)));
             }
             _ => return None,
@@ -247,6 +263,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// One more value from outside.
     pub(super) fn outside(&mut self, value: Scalar) -> Result<Held, &'static str> {
+        self.value_comes();
         self.outside.push(value);
         self.value(Step::Outside(self.outside.len() - 1))
     }
@@ -395,6 +412,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
     /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
+        self.image_comes();
         let first = self.rasters.len();
         let shape = Arc::new(self.shape_of_a_raster(&raster)?);
         self.wholes.push(first..self.rasters.len());
@@ -568,11 +586,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// The same image, where whatever is read of it takes this mark, and its number.
     pub(super) fn late_image(&mut self, image: usize, mark: usize) -> usize {
-        let Image { raster, shape } = &self.images[image];
-        self.images.push(Image {
-            raster: raster.clone(),
-            shape: Arc::new(Shape::Late(mark, Arc::clone(shape))),
-        });
+        let raster = self.raster_now(image).clone();
+        let shape = Arc::new(Shape::Late(mark, self.shape_of_image(image)));
+        self.images.push(Image { raster, shape });
         self.images.len() - 1
     }
 }
@@ -699,7 +715,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
-                match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {
+                match word.or_else(|| self.walk.now().strangers.borrow().first().cloned()) {
                     Some(word) => Data::Keyword(vec![word]),
                     None => return Ok(None),
                 }

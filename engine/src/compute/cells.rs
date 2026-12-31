@@ -18,6 +18,7 @@ use super::ahead::Open;
 use super::each::Arranged;
 use super::habit::Habit;
 use super::instances::{Frames, Lanes, TOP};
+use super::kept::Kernels;
 use super::keyed::Alone;
 use super::meshes::Meshes;
 use super::readback::Held;
@@ -360,6 +361,8 @@ pub(crate) struct Cells {
     pub(super) literals: Vec<Option<Arc<Column>>>,
     /// The memory of the instances of the tick before.
     pub(super) frames: Frames,
+    /// The kernels that stay. They are no state either.
+    pub(super) kernels: Kernels,
     /// Which elements have an instance of their own: only while a swap looks at them.
     pub(super) alone: Option<Alone>,
 }

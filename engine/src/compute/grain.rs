@@ -115,7 +115,7 @@ impl Builder<'_, '_, '_, '_> {
         for (direction, places) in places.iter().enumerate() {
             let along = self.push(Step::Place(Field::Px, direction))?;
             let image = self.image(places.clone())?;
-            let Shape::Value(raster) = *self.images[image].shape else {
+            let Shape::Value(raster) = *self.shape_of_image(image) else {
                 unreachable!("a place is one Float")
             };
             at.push(self.push(Step::Read(Read {
