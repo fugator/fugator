@@ -457,7 +457,7 @@ fn joined(programs: &mut dyn Iterator<Item = &String>) -> ([usize; 3], Vec<Strin
                     // number, also before a field.
                     let bare = |of: &Node| {
                         let bare = |word: &str| {
-                            if !word.starts_with(char::is_alphabetic) {
+                            if word.trim_start_matches('-').starts_with(char::is_numeric) {
                                 return word.to_string();
                             }
                             let (name, field) = word.split_once('.').unwrap_or((word, ""));
