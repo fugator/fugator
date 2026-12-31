@@ -244,25 +244,3 @@ pub(crate) fn in_planes(frame: Frame, coded: Coded) -> Result<Planes, String> {
     let planes = Planes::new(size, lie, [frame.y, frame.u, frame.v], of);
     Ok(planes.ok_or("a part of a picture is missing")?)
 }
-#[cfg(test)]
-mod measures {
-    use super::*;
-    #[test]
-    fn colours_of_a_picture() {
-        let plane = |n: usize| (0..n).map(|k| (k * 7919 % 251) as u8).collect::<Vec<u8>>();
-        let frame = Frame { width: 1920, height: 1080, y: plane(1920 * 1080), u: plane(960 * 540), v: plane(960 * 540),
-            pic_order_cnt: 0, chroma_format: ChromaFormat::Yuv420, bit_depth: 8 };
-        let coded = Coded { primaries: 1, transfer: 1, matrix: 1, is_full: false };
-        for size in [[1920, 1080], [1280, 720], [640, 360]] {
-            let onto = fugator::medium::Onto { size, fit: fugator::medium::Fit::Contain };
-            let mut all: Vec<f64> = (0..15).map(|_| {
-                let begun = std::time::Instant::now();
-                let placed = fugator::medium::Placed::as_it_came(in_planes(frame.clone(), coded).unwrap(), onto, 1); placed.unpacks();
-                std::hint::black_box(&placed);
-                begun.elapsed().as_secs_f64() * 1e3
-            }).collect();
-            all.sort_by(f64::total_cmp);
-            println!("{size:?}: least {:.1} ms, middle {:.1} ms", all[0], all[7]);
-        }
-    }
-}
