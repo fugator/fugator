@@ -70,15 +70,16 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
         | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
         | "turn" | "Pose" | "Quat" | "Hit" | "Body" | "NoteOn" | "NoteOff" | "ControlChange"
-        | "TouchPoint" | "ClockReading" | "Some" | "None" | "or-else" | "is" | "first" | "last"
-        | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
-        | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
-        | "get" | "entries" | "keys" | "values" | "put" | "remove" | "is-nan" | "finite?"
-        | "finite" | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop"
-        | "set-at" | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at"
-        | "at!" | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!"
-        | "get!" | "Moved" | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud"
-        | "Stereo" | "stereo" | "pan" | "WriteText" | "WriteImage" => LIBRARY,
+        | "TouchPoint" | "ClockReading" | "PenSample" | "PenStroke" | "Committed" | "Some"
+        | "None" | "or-else" | "is" | "first" | "last" | "find" | "find-last" | "take"
+        | "take-last" | "drop-last" | "remove-where" | "update-where" | "flatten" | "merge"
+        | "event-id" | "random2" | "random3" | "pair" | "get" | "entries" | "keys" | "values"
+        | "put" | "remove" | "is-nan" | "finite?" | "finite" | "from-entries" | "group-by"
+        | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct"
+        | "points" | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error"
+        | "oks" | "and-then" | "first!" | "last!" | "get!" | "Moved" | "Layout" | "layout"
+        | "text" | "extent" | "draw-text" | "hud" | "Stereo" | "stereo" | "pan" | "WriteText"
+        | "WriteImage" => LIBRARY,
         _ if is_of_a_score(head) => SCORE,
         _ => UNKNOWN,
     }

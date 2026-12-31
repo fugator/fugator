@@ -190,6 +190,7 @@ fn device_of(of: &Incoming) -> Option<&str> {
         | Incoming::Says(name, _)
         | Incoming::Turns(name, ..)
         | Incoming::Held(name, _)
+        | Incoming::Draws(name, _)
         | Incoming::Gone(name)
         | Incoming::Back(name)
         | Incoming::Picture(name, _)

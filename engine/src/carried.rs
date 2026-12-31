@@ -215,11 +215,10 @@ impl Declared {
             let is_unknown = match self {
                 Declared::Keyword
                 | Declared::Id
-                | Declared::StrokeId
                 | Declared::Camera
                 | Declared::Events(_)
-                | Declared::Raster(..)
-                | Declared::Geometry(..) => true,
+                | Declared::Raster(..) => true,
+                Declared::Geometry(of, _) => *of != Geometry::Curve,
                 Declared::Named(k) => !types[*k].is_as_written(),
                 _ => false,
             };
@@ -239,7 +238,7 @@ impl Declared {
             | (Declared::Audio, Value::Audio(_))
             | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
-            | (Declared::Id, Value::Id(_)) => true,
+            | (Declared::Id | Declared::StrokeId, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
                 *is_a_picture == matches!(**content, Value::Raster { .. })
             }
@@ -258,8 +257,11 @@ impl Declared {
                         .next()
                         .is_none_or(|texel| of.has_the_value(&texel, types, look))
             }
-            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points))
-            | (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
+            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points)) => {
+                let mut points = points.iter();
+                points.all(|point| of.has_the_value(point, types, look))
+            }
+            (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
             | (Declared::Geometry(Geometry::Anim, of), Value::Anim(points))
                 if look == Look::Whole =>
             {

@@ -379,7 +379,7 @@ which lists, records and cells hold like any other; there `points` gives the ver
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
 the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
 so one that is too much stops at one of these two limits, with about a million points of strokes in one
-drawing. There is no pen yet.
+drawing. What a pen draws are such curves (SRC-04).
 
 A drawing stands like any other expression while nothing changes that it reads (INCR-06). Strokes with a function that
 reads the time, such as a `:grow`, are asked in each tick, cut up and placed; where all that their picture hangs on comes
@@ -1050,6 +1050,7 @@ src/ndi.rs            the pictures that come in and go out over NDI
 src/inlet.rs          what happens at a window waits here for the program that performs
 src/keys.rs           what a `Keyboard` hears of the keys of a window
 src/touch.rs          what a `Touch` hears of the fingers on its picture
+src/pen.rs            what the mouse draws, as pieces of the strokes of a `Pen`
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -1552,7 +1553,13 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   before, and `0.25` without its beginning is `25` (PLUG-10). So a board that says once how it is, and then only what
   changes, waits that long before it does. What the port does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
   than one line, does not go out, and the command says so once.
-- What a `Pen` does the engine does not see; it comes in as lines.
+- A `Pen` is there in a window, too (`src/pen.rs`), and draws with the mouse (SRC-30), also one that
+  names a `:device` (SRC-32): the engine opens no tablet yet, so `ok?` is false (SRC-35). What the left button draws on the picture
+  comes in pieces of 100 milliseconds, each a `Committed` of its own with the `StrokeId` of its stroke (SRC-05), the
+  last one when the button goes up. Each is fitted with the tolerance of `:fit` (SRC-27), and without one with a thousandth of
+  the height of the world, half a texel of a picture that is 1080 high. Every point has the pressure 0.5 and the tilt
+  (0, 0) (SRC-31), and every stroke the width 0.008. Both numbers stand in SRC-36 and SRC-37 (ADR-0190). Where a
+  point is counts in the world, as with a finger (SRC-26).
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
   one says what happens to its keys (`src/keys.rs`). A command has none. It is number 0 of its kind, and so is the touch
   screen (PLUG-04).
@@ -1914,7 +1921,7 @@ fugator play --follow 192.168.0.10 pictures/
   gives another figure, also because a picture beside it is missing, the figure is not shown there.
 - **Not there.** The picture of a camera and what a microphone hears do not reach the followers, which the leader says
   once: as if nothing came from them. When the leader fails, no other computer takes its place. What someone does with
-  keys and fingers in the window of a follower counts nowhere.
+  keys, fingers and the mouse on the picture in the window of a follower counts nowhere.
 - **Whoever is in the network** can follow without being asked, gets the text of the program and can turn its
   Controls. Use it only in a network of your own. Without `--lead` no port is open. It is 7341, or the one that
   `--port` names, and the firewall of the leader has to let it through; Windows asks at the first time.

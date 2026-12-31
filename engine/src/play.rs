@@ -30,7 +30,7 @@ use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
 use crate::cost::Gathered;
 use crate::desk;
-use crate::device::PICTURE;
+use crate::device::{PEN, PICTURE};
 use crate::dmx::Levels;
 use crate::finite;
 use crate::glance::Looked;
@@ -44,6 +44,7 @@ use crate::message::Heard;
 use crate::mode::Mode;
 use crate::module::{Called, Readers};
 use crate::osc::Message;
+use crate::pen::Piece;
 use crate::port::Load;
 use crate::read::apart;
 use crate::scope::{Declared, OfAValue};
@@ -112,6 +113,8 @@ pub enum Incoming {
     Turns(String, u8, f32),
     /// This is held at the device of this name (DEVICE-28, DEVICE-32).
     Held(String, Holds),
+    /// The mouse has drawn this for the `Pen` of this name (SRC-30).
+    Draws(String, Piece),
     /// The device of this name has gone (DEVICE-52).
     Gone(String),
     /// It has come back.
@@ -684,6 +687,10 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
                 return one(format!("{name} (midi-cc {control}) {at}"));
             }
             Incoming::Held(name, holds) => return one(message::held(version, name, holds)),
+            Incoming::Draws(name, piece) => {
+                let judged = draws(version, show, k, (name, piece));
+                return judged.unwrap_or(Judged::PassesBy);
+            }
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, Ok(message)),
@@ -929,6 +936,26 @@ fn stands(
     }
     let _ = take(Ok(None));
     Some(Judged::File(lines, Err(fails)))
+}
+
+/// What comes of a piece of a stroke, with the line that says the same; none where the program has no `Pen` of this name.
+fn draws(
+    version: &Version<'_>,
+    show: &mut Show,
+    k: u64,
+    (name, piece): (&str, &Piece),
+) -> Option<Judged> {
+    let devices = &version.scoped.outside.sources.devices;
+    let number = devices.iter().position(|of| of.name == name)?;
+    let output = devices[number].brings(PEN)?;
+    let (line, judged) = match message::drawn(version, &devices[number], piece) {
+        Ok((value, line)) => {
+            let happens = Happens::delivered(k, number, output, value);
+            (line, show.take(happens, version))
+        }
+        Err(reason) => (format!("{name} {PEN}"), Err(reason)),
+    };
+    Some(Judged::Lines(vec![(line, judged)]))
 }
 
 /// What comes of a picture, a film, a sound or a folder that has been read, or that no one can read, with the line that

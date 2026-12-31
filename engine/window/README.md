@@ -5,8 +5,7 @@ on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
 Controls, triggers and lists of cues with which one plays it, the graph of its text, the text itself, and a log of what
 was told. Its rasters a GPU computes ([../gpu/](../gpu/README.md)), and its pictures, films, sounds and fonts
-[../media/](../media/README.md) reads and plays, whose crates nothing here uses. Painting comes after that; so far there
-is none.
+[../media/](../media/README.md) reads and plays, whose crates nothing here uses. On the picture one draws with the mouse.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
 and for pictures, films and sound build without it.
@@ -41,6 +40,7 @@ src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
 src/keys.rs         what happens to a key, as a `Keyboard` hears it, and how the desk calls it
 src/touch.rs        what a finger does on the picture, as a `Touch` hears it
+src/mouse.rs        what the mouse draws on the picture, as a `Pen` hears it
 src/paint.rs        the piece between egui and wgpu
 src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
@@ -116,8 +116,8 @@ A window that leads does so for whatever program performs in it, also for the ne
 that follows waits for the leader, also before it is there, and shows its graph, its text and its Controls, too. A
 Control that one moves there moves everywhere, and so do `Go` and `PANIC`: they go to the leader and hold for all. The
 program changes only at the leader. It performs in the mode of the leader, so in a show its desk begins locked, too.
-Where its projectors throw the picture is its own: that is kept in `follower.mapping.json` in its folder. Keys, fingers
-and `take the new one all the same` count only at the leader.
+Where its projectors throw the picture is its own: that is kept in `follower.mapping.json` in its folder. Keys, fingers,
+the mouse on the picture and `take the new one all the same` count only at the leader.
 
 **When no picture comes any more**, because the program gives none, hangs or has ended, the last one stays, as long as
 someone works on the program. With `--mode rehearsal`, `show` or `installation` the wall goes to what stands behind the
@@ -470,6 +470,13 @@ the picture counts until it is lifted, also where it has left the picture; one t
 as a mouse is. A mouse is no finger. The window does not learn from the system whether there is a touch screen, so a
 `Touch` is there in every window, nor does it tell two screens apart; and macOS says nothing of fingers.
 
+**The mouse on the picture** draws for the `Pen` of the program, if it has one (SRC-30). A stroke begins where the
+left button goes down on the picture and ends when it goes up, also where the mouse has left the picture, or when another
+window comes to the front. While the picture is alone on the screen the mouse is at the place of it that the mapping shows
+there, as a finger is. On a projector it draws nothing. What the program makes of it is all there is to see: the window itself draws no stroke and no
+brush. Every `Pen` hears the same strokes (SRC-32). A tablet draws only where the system lets it move the mouse, and then
+like one. On Windows a pen comes to the window as a finger, so it does not draw yet.
+
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
 that takes the new one all the same. Where the engine has stopped, or the first program had an error, the next one that
@@ -632,8 +639,9 @@ that the program reads in this way gets no other name. One step back goes only u
 In the graph: typing what a declaration holds, and the names of parameters. In the list of nodes: effects such as `send` and
 `output`, forms with branches or names of their own such as `match`, `cond` and `let`, a node into a wire through the
 edge of a region, and the first node of a file that has none. Of a program that the engine does not know as a whole the
-list holds everything, also for a wire. Beside the graph painting with mouse or pen, a log that is kept in a file, and
-a window of its own for an area other than the picture.
+list holds everything, also for a wire. Beside the graph
+painting with a pen that is pressed and tilted, a mark on the picture where it is, a log that is kept in a file, and a
+window of its own for an area other than the picture.
 
 On projectors: the same screens again after a restart, less light for black where only one of two projectors shines, so
 that a dark picture has no seam, two screens that change their picture in the same moment, and a computer that does not

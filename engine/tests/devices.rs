@@ -15,6 +15,8 @@ mod fingers;
 mod instruments;
 #[path = "devices/keys.rs"]
 mod keys;
+#[path = "devices/mouse.rs"]
+mod mouse;
 #[path = "devices/serial.rs"]
 mod serial;
 
