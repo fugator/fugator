@@ -491,7 +491,7 @@ pub(crate) fn tick(
         turn.by.device().end_a_tick().map_err(|_| LOST)?;
     }
     if let Some(costs) = turn.costs {
-        costs.ends(&mut turn.by, turn.clock.lasts(turn.k));
+        costs.ends(&turn.by, turn.clock.lasts(turn.k));
     }
     Ok((value, effects, unsent))
 }
