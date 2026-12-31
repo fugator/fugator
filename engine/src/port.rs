@@ -1883,6 +1883,15 @@ impl Turn<'_> {
     /// What stands in the picture, the film, the sound or the folder of this source, as the tick sees it; none where it
     /// is gone or was never read.
     pub(crate) fn content(&self, scoped: &Scoped, device: usize) -> Option<Arc<Medium>> {
+        match self.stands_in(scoped, device) {
+            Some(Value::Medium(medium)) => Some(medium.clone()),
+            _ => None,
+        }
+    }
+
+    /// What stands in the file of a source, as this tick sees it, be it what someone has read or what a line of a script
+    /// says.
+    pub(crate) fn stands_in(&self, scoped: &Scoped, device: usize) -> Option<&Value> {
         let of = &scoped.outside.sources.devices[device];
         let letters = &self.post.letters[of.content.expect("a source has a content")];
         let reader = self.reader();
@@ -1890,13 +1899,9 @@ impl Turn<'_> {
             let tick = reader.arrival(&Mail::VALUES, letter.times());
             tick.is_ok_and(|tick| tick <= self.k.into())
         };
-        let content = match letters.partition_point(arrived).checked_sub(1) {
+        match letters.partition_point(arrived).checked_sub(1) {
             Some(last) => Some(&letters[last].value),
             None => self.post.opened[device].loaded.as_ref(),
-        };
-        match content {
-            Some(Value::Medium(medium)) => Some(medium.clone()),
-            _ => None,
         }
     }
 

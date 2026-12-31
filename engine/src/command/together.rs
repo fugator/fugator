@@ -636,10 +636,10 @@ impl Follows<'_, '_, '_, '_, '_> {
         answer
     }
 
-    /// What has come in here: pictures and sounds go to those that the leader has. Gives the fonts that the program has
-    /// already and that are the same as there only now: it holds the letters itself.
+    /// What has come in here: pictures and sounds go to those that the leader has. Gives the fonts and figures that the program
+    /// has already and that are the same as there only now: it holds the letters and the triangles itself.
     fn takes_from_here(&mut self, come: Vec<Incoming>) -> Vec<Incoming> {
-        let mut fonts = Vec::new();
+        let mut held = Vec::new();
         for of in come {
             match of {
                 Incoming::Medium(name, medium) => {
@@ -649,10 +649,12 @@ impl Follows<'_, '_, '_, '_, '_> {
                         continue;
                     };
                     let is_the_same = self.is_the_same(&name, medium.as_ref(), &there);
-                    let face = medium.and_then(|of| of.face().cloned());
-                    if is_the_same && face.is_some() {
-                        let font = there.with_inside(Arc::new(Lies(lies)), face);
-                        fonts.push(Incoming::Medium(name, Some(font)));
+                    let Some(here) = medium.filter(|_| is_the_same) else {
+                        continue;
+                    };
+                    if here.face().is_some() || here.inside_a_model().is_some() {
+                        let own = with_what_is_here(there, lies, Some(here), true);
+                        held.push(Incoming::Medium(name, Some(own)));
                     }
                 }
                 // What the window of this computer says, all of them take.
@@ -663,7 +665,7 @@ impl Follows<'_, '_, '_, '_, '_> {
                 _ => {}
             }
         }
-        fonts
+        held
     }
 
     /// Whether a file here is the one that the leader has. Where it is another one that is told, and where it was one, too.
@@ -700,13 +702,25 @@ impl Follows<'_, '_, '_, '_, '_> {
             };
             let lies = all.entry(name.clone()).or_default().clone();
             let here = lies.get();
-            let face = here.as_ref().and_then(|here| here.face().cloned());
             let name = name.clone();
-            *medium = Some(there.clone().with_inside(Arc::new(Lies(lies)), face));
             self.there.insert(name.clone(), there.clone());
-            self.is_the_same(&name, here.as_ref(), &there);
+            let is_the_same = self.is_the_same(&name, here.as_ref(), &there);
+            *medium = Some(with_what_is_here(there, lies, here, is_the_same));
         }
         come
+    }
+}
+
+/// A medium of the leader with the pictures, the sound and the letters of this computer. A figure is the one that lies here
+/// only where that is the same, and else goes on as the leader has it.
+fn with_what_is_here(there: Medium, lies: Here, here: Option<Medium>, is_the_same: bool) -> Medium {
+    if there.inside_a_model().is_none() {
+        let face = here.and_then(|here| here.face().cloned());
+        return there.with_inside(Arc::new(Lies(lies)), face);
+    }
+    match here.filter(|_| is_the_same) {
+        Some(here) => there.with_figure_of(&here),
+        None => there,
     }
 }
 

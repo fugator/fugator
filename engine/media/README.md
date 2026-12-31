@@ -1,10 +1,10 @@
 # engine/media
 
-The part of the engine that reads the pictures, films, sounds and fonts of a program that plays, that plays its sound
+The part of the engine that reads the pictures, films, sounds, fonts and models of a program that plays, that plays its sound
 (`87-files`), and that opens its microphones, instruments for MIDI and cameras (`86-devices`). It is the only one that
 depends on the crates image, moxcms, rust_h264, symphonia and cpal ([ADR-0160](../../docs/decisions/ADR-0160.md)), on
 midir and nokhwa ([ADR-0173](../../docs/decisions/ADR-0173.md)), and on harfrust and skrifa
-([ADR-0179](../../docs/decisions/ADR-0179.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
+([ADR-0179](../../docs/decisions/ADR-0179.md)), and on ufbx ([ADR-0201](../../docs/decisions/ADR-0201.md)), and a workspace of its own with its own `Cargo.lock`, so the engine in the
 folder above builds and runs without a crate from outside.
 
 What a program computes, the engine alone says. It asks this part for what stands in a file or comes from a device and
@@ -12,13 +12,15 @@ gives it the voices and messages of each tick (`fugator::media`, `fugator::mediu
 value, but which picture of a film stands until the next one is unpacked (FILE-06).
 
 ```
-Cargo.toml          the nine crates; no other one without a decision (ADR-0059 sentence 2)
+Cargo.toml          the ten crates; no other one without a decision (ADR-0059 sentence 2)
 src/lib.rs          Files: what the engine and the window are given, and what is done where a crate breaks off
 src/main.rs         the command fugator-media
 src/still.rs        a picture out of a file, upright (FILE-39)
 src/colours.rs      its colours as light with the primaries of sRGB (FILE-38), also those of a film
 src/pictures.rs     an Image, and Images with the neighbours of the picture that stands (FILE-37)
 src/font.rs         a Font, and Inter: which pictures stand for a text, and what they look like
+src/figure/         a Model: mod.rs makes the figure, the same for both formats; gltf.rs with json.rs reads glTF, fbx.rs
+                    FBX; solid.rs computes how things stand in space
 src/film.rs         a Video: threads that unpack ahead of the program, also backwards
 src/plan.rs         which picture of a film stands when
 src/container.rs    what MP4 and MOV say of what stands in them
@@ -65,6 +67,7 @@ It computes on the CPU, and it has no window: `--pictures` writes what the progr
 | `Video` | MP4 and MOV with H.264 (4:2:0 and 4:2:2, 8 and 10 bits), MOV with HAP, HAP Alpha, HAP Q or HAP Q Alpha | HEVC, AV1, ProRes, DNxHD, HAP R, H.264 in 4:4:4 or with HDR (PQ, HLG), fragmented files, films put together from several parts by their list of edits |
 | `Sound`, and beside a film | WAV, FLAC, MP3, Ogg with Vorbis, AAC in MP4, M4A and ADTS; one or two channels | Opus, AC-3, ALAC, more than two channels |
 | `Font` | TrueType and OpenType, one font in each file, with outlines as TrueType or PostScript have them | collections (`.ttc`), WOFF; pictures of points or with colours of their own, which count as none (LETTER-05) |
+| `Model` | FBX (as binary and as text) and glTF 2.0 as `.glb` and `.gltf`, with pictures as PNG, JPEG and WebP in the file or beside it | USD, OBJ and others; glTF packed with Draco or meshopt |
 
 What is not read counts as a file that no one can read, and `play` says why. A film whose sound is not read is
 shown without it, and `play` says so. Where a picture in the middle of a film or a stretch of a sound is broken,
@@ -103,6 +106,26 @@ space, and one sees nothing there. That a box stands there, no one says; `play` 
 - Signs from two fonts do not join, and neither do those of two scripts.
 - Nothing is fitted to the texels (hinting): a small text looks as a large one that is far away.
 - A recording holds only that a `Font` was there. `run` takes the one that stands in its file now, and Inter where none does.
+
+## Models
+
+A `Model` gives joints, motions, parts and pictures (`870-models`). What else stands in such a file does not arrive: lights,
+cameras, how rough or shiny a material is, and shapes that melt into one another (morph targets, blend shapes), of which
+the one of the file stands still.
+
+- `play` says what does not arrive as it stands in the file: a picture that is missing or cannot be read, and a joint with
+  another size along each axis on which something hangs (MODEL-19).
+- glTF is read here, in Rust alone. FBX is read by ufbx, which is written in C, so the building needs a compiler for C.
+- A picture that an FBX names lies where the file says, or beside it. One in another folder of the computer on which it was
+  made is looked for by its name beside the model.
+- A figure has at most 2.8 million triangles, and its motions together 4.2 million postures of a joint, such as 100 joints
+  for 11 minutes. Parts times joints are at most 8.4 million, as each part has a `bind` for every joint. A file has at most
+  2 GB. What has more is no figure (MODEL-04), and `play` says what there is too much of.
+- Textures of an FBX that name the same file have one picture. Where an FBX itself holds different pictures under one such
+  name, all of them show the first, as ufbx joins them.
+- A recording holds the joints, motions, colours, `bind` and the sizes of the pictures of a figure, and not its triangles, as
+  a program can do nothing with these but draw them. So `run` computes the same with it and shows no figure. The line of a long
+  motion is long: one of 18 seconds with 69 joints takes some 10 MB.
 
 ## How long things stay
 

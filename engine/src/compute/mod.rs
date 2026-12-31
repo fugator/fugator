@@ -83,6 +83,7 @@ mod elements;
 mod fade;
 mod fading;
 mod failing;
+mod figure;
 mod filled;
 mod fragment;
 mod function;
