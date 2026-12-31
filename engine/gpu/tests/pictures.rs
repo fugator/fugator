@@ -14,7 +14,7 @@ use fugator::blocks::{InBlocks, Kind, Texture};
 use fugator::kernel::Device;
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::{Host, Incoming, play};
-use fugator::{Finding, Outcome, Program, Size, Tick};
+use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run, run_on};
 use fugator_gpu::Compared;
 use gpus::gpus;
 
@@ -466,6 +466,69 @@ fn a_gpu_lays_clips_over_each_other() {
                         "{text}: {down} bytes come back"
                     );
                 }
+            }
+        }
+    }
+}
+
+/// LINE-19, LINE-34: more clips at once than a GPU lays over each other the CPU does, also out of pictures that are there for
+/// a GPU, and what reads the track gets the same.
+#[test]
+fn the_cpu_fades_what_came_for_a_gpu() {
+    let film = Medium::film(SIZE, [60, 1], 100, Arc::new(Shows(|k| Box::new(Parts(k)))));
+    assert!(film.is_some());
+    let clips = "(Clip x 0 :until 1 :fade-in 0.1)".repeat(32) + "(Clip x 0.02 :fade-in 0.06)";
+    for mut gpu in gpus() {
+        for body in ["c", "(generate (rel 1.0) (fn [p] (texel c.g p.px)))"] {
+            let text = format!(
+                "(Video x :file \"a.mp4\")\n(Timeline t (Track v {clips}))\n\
+                 (let [c (texture t.v (seconds 0.05))] {body})"
+            );
+            let without = played(&text, film.clone(), None);
+            let begun = gpu.travelled();
+            let with = played(&text, film.clone(), Some(&mut gpu));
+            assert!(with == without, "{text}");
+            // The CPU reads the pictures as they came, and what it makes of them goes up for the body.
+            let up = gpu.travelled().up - begun.up;
+            let channels = u64::from(SIZE[0] * SIZE[1] * 2) * 2;
+            assert!(body == "c" || up >= channels, "{text}: {up} bytes go up");
+        }
+    }
+}
+
+/// FILE-65, RASTER-50: a film that nobody has read shows the number of its picture, and a GPU reads it as the CPU does, also
+/// where that has more digits than a colour holds.
+#[test]
+fn a_gpu_reads_a_number_of_many_digits() {
+    const BODIES: &[&str] = &[
+        "c",
+        "(* 0.17625 c)",
+        "(mean c :else (rgba 0.0 0.0 0.0 0.0))",
+        "(texture t.v (seconds 0.05))",
+        "(generate (rel 1.0) (fn [p] (texel c.g p.px)))",
+        "(generate (rel 1.0) (fn [p] (sample c p.uv)))",
+        "(generate (rel 1.0) (fn [p] (texel (if (< p.uv.x 0.5) c d) p.px)))",
+        "(let [ds [d c]] (generate (rel 1.0) (fn [p] (texel (or-else (at ds (mod p.px.x 2)) c) p.px))))",
+    ];
+    for mut gpu in gpus() {
+        for body in BODIES {
+            for from in ["0.05", "35.25", "1100.0"] {
+                let text = format!(
+                    "(Video f :file \"a.mp4\")\n(Timeline t (Track v (Clip f 0 :from {from} :fade-in 0.1)))\n\
+                     (let [c (texture f (seconds {from})) d (texture f (seconds 0))] {body})\n\
+                     ;; @ 0 f (Video :size 33 257 :fps 60 :duration 3000.0)"
+                );
+                let program = Program {
+                    text: &text,
+                    size: Size::Of(SIZE[0], SIZE[1]),
+                };
+                let recording = Recording::of_block(&text, 4);
+                let without = run(&program, &recording);
+                assert!(
+                    matches!(without, Outcome::Values { .. }),
+                    "{text}: {without:?}"
+                );
+                assert!(run_on(&program, &recording, &mut gpu) == without, "{text}");
             }
         }
     }

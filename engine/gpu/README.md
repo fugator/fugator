@@ -108,7 +108,7 @@ A raster stays on the GPU after its pass, and a later one reads it there, also i
 buffer in which the pass before has left it. Up go only the numbers from outside, a `sum` among them, the lists, the
 elements of a pool with their state, the shapes of a drawing whose corners the card does not compute, a mesh with very
 many corners, twice at most as long as it stands, the probes that a text covers, and a raster that the CPU has
-computed, which only a `fill` and what the CPU draws are, and the places of the noise that a `paper-grain` makes for the
+computed, which only a `fill`, what the CPU draws and more than 32 clips of a `Timeline` over each other are, and the places of the noise that a `paper-grain` makes for the
 columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the shader says for
 all lanes together, what it gives for a pool, the last 256 numbers at most of an aggregate over a raster, the texels that
 the CPU reads alone, and a raster of which it needs them all (`../README.md`). At 1920 × 1080 a chain of seven passes with a `prev`

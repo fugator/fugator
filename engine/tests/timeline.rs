@@ -423,7 +423,12 @@ impl Device for Refuses {
 /// compute.
 #[test]
 fn a_device_lays_clips_over_each_other() {
+    let many =
+        |clips: usize| "(Clip f 0 :until 1 :fade-in 0.7) (Clip i 0 :until 1)".repeat(clips / 2);
     for (clips, kernels) in [
+        (&*many(32), 1),
+        // They are too many for one kernel.
+        (&*many(34), 0),
         ("(Clip f 0 :fade-in 0.7)", 1),
         ("(Clip i 0 :until 0.25 :fade-in 0.7 :fade-out 0.2)", 1),
         (

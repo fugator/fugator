@@ -44,6 +44,10 @@ const AT_A_TIME: usize = 1 << 11;
 /// So many texels of a blend a thread takes at once: for fewer it takes longer to begin one than to compute them.
 const A_PART: usize = 1 << 17;
 
+/// So many pictures a device lays over each other at most. For each count it needs another shader, and the time that one takes
+/// to come grows with it; no show has so many clips of one track at once.
+const MOST_AT_ONCE: usize = 32;
+
 /// The four channels of a picture that a clip shows, and the shares that count for it (LINE-34): times 1.0 a number stays
 /// the same.
 type Layer<'r> = (Vec<&'r [f32]>, [f32; 2]);
@@ -309,13 +313,14 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// What [`over_each_other`] gives, computed by the device; none where there is none, or where it cannot.
+    /// What [`over_each_other`] gives, computed by the device; none where there is none, where it cannot, or where they are
+    /// too many.
     fn over_each_other_there(
         &self,
         size: [u32; 2],
         pictures: &[(Raster, Vec<f32>)],
     ) -> Result<Option<Raster>, &'static str> {
-        if !self.turn.by.is_a_device() {
+        if !self.turn.by.is_a_device() || pictures.len() > MOST_AT_ONCE {
             return Ok(None);
         }
         let built = self.built(|mut builder| {
