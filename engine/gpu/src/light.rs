@@ -134,7 +134,8 @@ impl Weight {
 }
 
 /// What a kernel costs that gives so many words; none where one of its steps is no light one, as it calls a function in many steps
-/// or goes through a loop, or where it says something of all texels together.
+/// or goes through a loop, or where it says something of all texels together. So is what a cell takes: it is computed in any case,
+/// and whoever reads it in this tick need not compute it once more.
 pub(crate) fn weight(kernel: &Kernel, pairs: &Pairs, gives: usize) -> Option<Weight> {
     let is_heavy = |step: &Step| {
         use Step::{After, Loop, Mark, Next, Noise, State, While, Words};
@@ -143,7 +144,7 @@ pub(crate) fn weight(kernel: &Kernel, pairs: &Pairs, gives: usize) -> Option<Wei
             Noise(..) | Words(..) | Loop(_) | State(..) | While(..) | Next(..) | After(..) | Mark
         )
     };
-    let is_heavy = kernel.calls_near() || kernel.steps().iter().any(is_heavy);
+    let is_heavy = kernel.is_for_a_cell() || kernel.calls_near() || kernel.steps().iter().any(is_heavy);
     (!is_heavy).then(|| {
         let used = kernel.steps().iter().zip(kernel.used());
         let used: Vec<&Step> = used

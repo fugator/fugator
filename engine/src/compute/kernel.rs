@@ -790,6 +790,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             wholes: std::mem::take(&mut self.wholes),
             colors: std::mem::take(&mut self.colors),
             gives_colors: std::mem::take(&mut self.gives_colors),
+            is_for_a_cell: false,
         };
         // The texels that no step reads need no way to the device or from there. Of some of these rasters the size counts.
         let mut reads = vec![false; self.rasters.len()];

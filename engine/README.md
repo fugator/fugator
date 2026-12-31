@@ -71,7 +71,8 @@ nothing takes its place there: `src/compute/filled.rs` puts into its steps what 
 what a name shows. Of texels that lie on a device a cell takes there what it takes (`There::settled` in `src/kernel.rs`),
 once the device has said that some are not finite. Where a name shows what its cell holds, and that is finite everywhere, nobody
 has to wait for that: the kernel of its raster takes from the cell itself what is not finite in what it gives
-(`src/compute/settling.rs`).
+(`src/compute/settling.rs`). So far that is so where the name stands for the `generate`, the operator, the `select` or the `mix`
+itself, and not where an `if`, a `let`, a call or another form of state stands between them (#1378).
 
 **Native operators.** `delay` is the one that Fugator brings. It holds what it was given in each tick with the age
 of it (`src/compute/stateful.rs`), and gives the one that lies nearest to its time (NATIVE-06). An operator that a

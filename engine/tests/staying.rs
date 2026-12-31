@@ -287,6 +287,46 @@ fn a_cell_keeps_the_same_where_its_raster_is_too_much_for_the_device() {
     }
 }
 
+/// So it does where its raster gets another size, and where in the lane beside it another one comes, stands or moves while it
+/// begins anew (FINITE-16, RESET-02).
+#[test]
+fn a_cell_keeps_the_same_in_another_size_and_beside_other_lanes() {
+    let of_a_size =
+        "(let [t (+ (prev t 0) 1) n (if (< t 4) 4 3) b (generate (pixels n 2) (fn [p] 5.0))
+              s (generate (pixels n 2) (fn [p]
+                (if (and (= t 4) (= p.px.y 1)) (/ 1.0 0.0) (+ (float t) (* 10.0 (float p.px.y))))))
+              d (prev s b)]
+          (generate (size-of s) (fn [p] (+ (texel s p.px) (* 100.0 (texel d p.px))))))";
+    let of_lanes = |lanes: &str, begins: usize| {
+        format!(
+            "(let [t (+ (prev t 0) 1) e (generate (rel 1.0) (fn [p] 1.0))
+                  all (for-each [i {lanes}]
+                    (let [k (if (and (= i 0) (> t {begins})) 2 9)]
+                      (reset-when (and (= i 0) (= t 6))
+                        (let [r (generate (rel 1.0) (fn [p] (if (= (+ p.px.x 1) k) (/ 1.0 0.0) p.uv.x)))
+                              s (prev r (generate (rel 1.0) (fn [q] 3.0)))]
+                          (generate (rel 1.0) (fn [p] (+ (texel r p.px) (texel s p.px))))))))]
+               (+ (or-else (at all 0) e) (or-else (at all 1) e)))"
+        )
+    };
+    let programs = [
+        of_a_size.to_string(),
+        of_lanes("(range (if (< t 5) 1 2) :max 2)", 2),
+        of_lanes("(range 2)", 3),
+    ];
+    for text in programs {
+        let program = not_finite::program(&text);
+        let recording = Recording::ticks(9);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        let with = run_on(&program, &recording, &mut Keeps::default());
+        assert_eq!(shown(&with), shown(&without), "{text}");
+    }
+}
+
 /// RASTER-58: a live change gives the cell another size, which the CPU brings about. The cases that it holds lie there then, and
 /// those of the start value on the device. That is asked for, as a number of the raster was never finite (FINITE-08).
 #[test]

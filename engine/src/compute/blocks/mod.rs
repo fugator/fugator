@@ -20,7 +20,7 @@ use plan::{Plan, Register};
 use queue::{Queue, Turn, Unsure};
 use registers::Registers;
 
-pub(super) use plan::{ALWAYS, Guard, guards};
+pub(super) use plan::{ALWAYS, Guard, guards, kinds};
 
 mod plan;
 mod queue;
