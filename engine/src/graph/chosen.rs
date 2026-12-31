@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::hand::written;
-use super::{Entry, Graph, Kind};
-use crate::edit::{Change, Gesture, Refusal, declared_by_a_chain, without};
+use super::{Entry, Graph, Kind, Node};
+use crate::edit::{Change, Clip, Gesture, Refusal, declared_by_a_chain, without};
 
 impl Graph {
     /// Whether one can choose a node with others: not `main`, which is only where the others stand, nor a line that
@@ -15,6 +15,51 @@ impl Graph {
         let of = &self.nodes[node];
         let is_a_method = of.kind == Kind::Definition && of.parent.is_some();
         !matches!(of.kind, Kind::Main | Kind::Divider | Kind::Branch) && !is_a_method
+    }
+
+    /// Copies these nodes, and says which node each copy is of. What stands in the text of one, or lies in it, goes with it.
+    pub fn copy(&self, text: &str, nodes: &[usize]) -> Result<(Clip, Vec<usize>), Refusal> {
+        let mut ranges = nodes.iter().map(|&node| &self.nodes[node].range);
+        if let Some(head) = ranges.find_map(|at| declared_by_a_chain(text, at)) {
+            return Err(Refusal::Stays(head));
+        }
+        let all = nodes.iter().map(|&node| {
+            let of = &self.nodes[node];
+            (of.range.clone(), of.named_at.clone())
+        });
+        let (clip, order) = Clip::of(text, all.collect())?;
+        Ok((clip, order.into_iter().map(|k| nodes[k]).collect()))
+    }
+
+    /// Whether nodes can go into a region: not into an `if` beside its branches, for one.
+    pub fn has_a_body(&self, region: usize) -> bool {
+        self.inside(region).is_some()
+    }
+
+    /// Puts copied nodes into a region, and what stands on the sheet into the file in which that is, or into the first one.
+    /// For the sheet any node says which file is meant; it needs no body.
+    pub fn paste(&self, text: &str, region: Option<usize>, clip: &Clip) -> Result<Change, Refusal> {
+        let inside = region.and_then(|region| self.inside(region));
+        let begins = region.map(|region| &self.nodes[region].range);
+        let module = inside.as_ref().or(begins).map_or(0, |of| of.start);
+        clip.put(text, module, inside.as_ref())
+    }
+
+    /// The nodes of the graph after a change that are what it has put in, each behind its number in the clip.
+    pub fn copies(&self, change: &Change) -> Vec<(usize, usize)> {
+        let node = |(number, of): &(usize, Range<usize>)| {
+            let nodes = || self.nodes.iter();
+            let is_it =
+                |node: &Node| node.range == *of && !matches!(node.kind, Kind::Main | Kind::Branch);
+            // Of a chain that has a name the last stage is the node.
+            let is_named = |node: &Node| {
+                let is_in = of.start <= node.range.start && node.range.end <= of.end;
+                is_in && node.named_at.iter().any(|at| at.end <= of.start)
+            };
+            let node = nodes().position(is_it);
+            Some((*number, node.or_else(|| nodes().position(is_named))?))
+        };
+        change.put.iter().filter_map(node).collect()
     }
 
     /// Takes these nodes out of the text. Where one was read, a hole stays, or what came in at its first wire goes on to
