@@ -604,9 +604,9 @@ impl Pulse {
         self.begun
     }
 
-    /// Whether one of its ticks has begun at this time or later, whenever that was due.
-    pub(crate) fn has_begun_since(&self, time: i128) -> bool {
-        self.begun > 0 && self.clock.begins(self.begun - 1) >= time
+    /// Whether the island, whose last computed tick lies at that time, has begun it at this one or later, whenever it was due.
+    pub(crate) fn has_begun_since(&self, time: i128, last: Option<i128>) -> bool {
+        last.is_some_and(|last| self.clock.begins(self.clock.after(last) - 1) >= time)
     }
 
     /// The next tick that the island computes.

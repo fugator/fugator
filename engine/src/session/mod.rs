@@ -21,6 +21,7 @@ mod left;
 mod live;
 mod swap;
 mod together;
+mod trial;
 
 use std::ops::ControlFlow;
 use std::panic::resume_unwind;
@@ -294,6 +295,10 @@ struct Session {
     /// begin before the last one ([`Session::welcomes`]).
     last: Option<Moment>,
     read: Option<Moment>,
+    /// Whether another version waits for a tick of `main`, and whether that has to come while nobody goes on beside it
+    /// ([`Session::lets_main_go`]).
+    makes_way: bool,
+    stays: bool,
     /// The lines of a script, not told yet, that say how long ticks have computed that others did not wait for, each with its
     /// tick of `show`.
     lines: Vec<(u64, String)>,
@@ -537,6 +542,8 @@ impl Session {
             read: None,
             lines: Vec::new(),
             went: None,
+            makes_way: false,
+            stays: false,
             onlooker: Onlooker::default(),
             is_put_out: false,
         };
@@ -627,8 +634,9 @@ impl Session {
         let [from, now] = times;
         let leaves =
             |of: &Running| !comes && of.owner != Owner::Main && of.is_to_leave(&self.computer);
-        let goes_on =
-            |of: &&Running| of.away.is_some() || of.pulse.has_begun_since(from) || leaves(of);
+        let goes_on = |of: &&Running| {
+            of.away.is_some() || of.pulse.has_begun_since(from, of.last) || leaves(of)
+        };
         let (go_on, stand): (Vec<_>, Vec<_>) = self.running.iter().partition(goes_on);
         let leaves_out =
             |of: &&Running| (of.pulse).would_leave_out(now, version.catches_up(of.owner));
