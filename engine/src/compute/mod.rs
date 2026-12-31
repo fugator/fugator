@@ -436,7 +436,51 @@ pub(crate) type Given = (Option<Result<Value, Lack>>, Vec<(Goal, Effect)>, Vec<G
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
 /// the expression at `_` only where a cell arises in it (LET-16). A call computes every argument,
 /// and a call of an operator with state is computed where its value is not needed.
+///
+/// A device may take for granted that it can draw what it is given. Where it could not after all, the tick begins again from
+/// the same state, and nothing is left of the first go.
 pub(crate) fn tick(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    typed: &Typed,
+    roots: &[usize],
+    (cells, mut ways): (&mut Cells, Option<&mut Ways>),
+    turn: &mut Turn<'_>,
+) -> Result<Given, &'static str> {
+    // Whoever looks at the tick takes note of one go.
+    let is_looked_at = turn.glances.as_ref().is_some_and(|of| of.looks());
+    let begins = (!is_looked_at && turn.by.draws()).then(|| cells.as_a_tick_begins());
+    let mut go = |cells: &mut Cells, turn: &mut Turn<'_>, can_begin_again: bool| {
+        if turn.by.is_a_device() {
+            turn.by.device().begins_a_tick(can_begin_again);
+        }
+        let given = one_go(
+            tree,
+            scoped,
+            typed,
+            roots,
+            (cells, ways.as_deref_mut()),
+            turn,
+        );
+        let was_wrong = can_begin_again && turn.by.device().was_wrong();
+        // Where the device gave nothing back, zeros stand for that in the state, too, and nothing begins with these.
+        let is_lost = matches!(given, Err(why) if why == LOST);
+        (!was_wrong || is_lost).then_some(given)
+    };
+    match (go(cells, turn, begins.is_some()), begins) {
+        (Some(given), _) => given,
+        (None, begins) => {
+            cells.begin_again(begins.expect("only then it can"));
+            if let Some(glances) = &mut turn.glances {
+                glances.begins_again();
+            }
+            go(cells, turn, false).expect("it says of each drawing at once whether it can")
+        }
+    }
+}
+
+/// The same, as the device has it at first.
+fn one_go(
     tree: &Tree<'_>,
     scoped: &Scoped,
     typed: &Typed,
