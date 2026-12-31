@@ -345,6 +345,33 @@ fn what_fades_with_the_time_has_no_hint() {
     assert_eq!((hints, wrong.len()), (straight, 1));
 }
 
+/// STATE-54, STATE-55: a program has the same hints however much of it reads what they are about, and none stops for that.
+#[test]
+fn a_large_program_has_the_same_hints() {
+    let names = |many: usize| -> String {
+        let products = |k: usize| -> String {
+            (0..10)
+                .map(|j| format!(" (* n {k}.5) (* s 0.{j}) (* x 0.{j}5)"))
+                .collect()
+        };
+        (0..many)
+            .map(|k| format!(" a{k} (+ 0.0{})", products(k)))
+            .collect()
+    };
+    let text = |many: usize| {
+        format!(
+            "(let [n (+ (prev n 0.0) 1.0) s (seconds now)\n x (max 0.1 (* 0.9 (prev x 1.0)))
+               t (* s (control tempo)) y (+ (* 0.5 (prev y 0.0)) t){}] (+ x y))",
+            names(many)
+        )
+    };
+    for code in ["W-HINWEIS-38", "W-HINWEIS-39"] {
+        let hints = hinted(code, &text(1));
+        assert!(!hints.is_empty(), "{code}");
+        assert_eq!(hinted(code, &text(1000)), hints, "{code}");
+    }
+}
+
 /// LAG-04, LAG-21: what stands behind the two words at the head of an island, and that an island on the clock of the
 /// display has neither. While no line says that the computer stands still, they change nothing.
 #[test]
