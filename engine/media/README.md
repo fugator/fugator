@@ -35,6 +35,7 @@ src/device.rs       the devices for sound of this computer
 src/speaker.rs      its outputs
 src/microphone.rs   its microphones, and what else gives sound to it
 src/later.rs        what a microphone hears, sample by sample for the islands that compute with it
+src/readers.rs      who reads the texels of a film or a camera: someone here, or only a device
 src/midi.rs         its instruments for MIDI, and what it plays on them
 src/camera.rs       its cameras: which way each delivers, and its pictures on the raster of the program
 src/held.rs         a device that stays on the thread that has opened it
@@ -266,7 +267,9 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   sRGB, as a camera for a computer has them where it says nothing (PLUG-05). What a system says otherwise is not read.
 - One thread takes the pictures and another one lays the newest on the raster, so that none waits for one before it. For
   one of 1920 x 1080 texels that took 30 to 50 ms on four processors that had other work as well; a camera that is faster
-  than that has pictures left out.
+  than that has pictures left out. Where a GPU shows the camera, it does that itself, as for a film in H.264, but not of a
+  JPEG. Then the second thread makes the texels only as long as someone reads them on the CPU, and up to 600 pictures after
+  that.
 - On Linux one camera after the other is opened, each once the one before has delivered or two seconds have passed: two
   declarations that mean the same one would take the memory for its pictures from each other.
 - A camera that delivers nothing for five seconds counts as gone, and so does one that says so. It is opened again as soon
