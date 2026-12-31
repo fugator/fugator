@@ -37,8 +37,9 @@ use crate::block;
 pub use clip::Clip;
 pub use everywhere::{Beside, Renamed, everywhere, places};
 pub(crate) use gestures::declared;
-pub(crate) use without::declared_by_a_chain;
+pub(crate) use gestures::{Called, called, can_have_a_name, read_by_these};
 pub use without::without;
+pub(crate) use without::{declared_by_a_chain, new_error};
 
 /// The place of a node in the tree of the text.
 pub type Place = Vec<usize>;
@@ -163,6 +164,12 @@ pub enum Gesture {
     /// Takes away a name that only stands for another one: who read it reads the other one.
     Pass {
         /// The name where it is bound, or what stands behind it.
+        node: Place,
+    },
+    /// Gives a node that stands in another one a name that the tool chooses, so that it stands beside that one. A node with
+    /// a name stays as it is.
+    Apart {
+        /// The node.
         node: Place,
     },
     /// Puts a copy of a node beside it, under a name of its own; an effect happens twice then.
@@ -299,6 +306,14 @@ pub enum Refusal {
     Results(Vec<String>),
     /// The selection reads this name from outside, and no type is given for it.
     Type(String),
+    /// The selection looks back at this name, which is computed in other ticks than it, as it stands around a branch.
+    Before(String),
+    /// Nobody knows the type of what the selection gives.
+    Gives,
+    /// The selected nodes do not stand in the same body, so no definition can hold them all.
+    Bodies,
+    /// A value of the first type would stand where the definition gives or takes one of the second.
+    Becomes(String, String),
     /// The checker would find this error then.
     Finds(String),
     /// The engine would stop at the program then, for this reason.
@@ -322,6 +337,8 @@ pub enum Refusal {
     Stays(String),
     /// It belongs to a step of a `sequence` and is something else outside of it.
     Step,
+    /// An `xfade` follows the fade of a cue only where the Control stands in it itself (CUE-29).
+    Fades,
 }
 
 impl fmt::Display for Refusal {
@@ -343,6 +360,18 @@ impl fmt::Display for Refusal {
                 write!(f, "the selection has several results: {}", names.join(", "))
             }
             Refusal::Type(name) => write!(f, "the type of this name is not given: {name}"),
+            Refusal::Before(name) => write!(
+                f,
+                "a tick before is another one there than where this is computed: {name}"
+            ),
+            Refusal::Gives => write!(f, "the type of what it gives is not known"),
+            Refusal::Bodies => write!(f, "these do not all stand in the same body"),
+            Refusal::Becomes(is, needs) => {
+                write!(
+                    f,
+                    "a value of type {is} would stand there in place of a {needs}"
+                )
+            }
             Refusal::Finds(code) => write!(f, "the program would have an error by it: {code}"),
             Refusal::Stops(reason) => {
                 write!(
@@ -372,6 +401,12 @@ impl fmt::Display for Refusal {
                 write!(
                     f,
                     "it belongs to a step of a sequence and cannot stand outside of it"
+                )
+            }
+            Refusal::Fades => {
+                write!(
+                    f,
+                    "the xfade follows the fade of a cue only where the Control stands in it"
                 )
             }
         }
