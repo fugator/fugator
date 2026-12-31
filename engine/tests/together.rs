@@ -477,6 +477,28 @@ fn all_compute_the_same_show() {
     end(leads, vec![first, late, latest]);
 }
 
+/// CUE-49: Panic puts out the pictures at each computer, wherever it was pressed, also at one that comes later.
+#[test]
+fn panic_puts_out_the_pictures_everywhere() {
+    let leader = leader();
+    let leads = Runs::leads(project(SHOW), &leader);
+    let first = Runs::follows(leader.port(), &Project::empty());
+    first.goes_on(5);
+    first.say("(Panic)");
+    let is_off = |of: &Told| matches!(of, Told::PutOut { is_dark: true });
+    let is_back = |of: &Told| matches!(of, Told::PutOut { is_dark: false });
+    for of in [&leads, &first] {
+        of.waits_for(1, is_off);
+    }
+    let late = Runs::follows(leader.port(), &Project::empty());
+    late.waits_for(1, is_off);
+    leads.say("(Panic)");
+    for of in [&leads, &first, &late] {
+        of.waits_for(1, is_back);
+    }
+    end(leads, vec![first, late]);
+}
+
 /// Whoever looks into the program sees what its expressions give and cost at each computer, and changes nothing with it.
 #[test]
 fn each_computer_shows_what_the_expressions_give_and_cost() {

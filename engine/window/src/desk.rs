@@ -724,6 +724,12 @@ impl Desk {
                     fader.is_taken(&line);
                 }
             }
+            // Each tick that comes later says it, too.
+            Told::PutOut { is_dark } => {
+                if let Some(latest) = &mut self.latest {
+                    latest.shown.is_dark = is_dark;
+                }
+            }
             Told::Refused { line, reason } => {
                 self.is_judged(&line);
                 self.cues.refused(&line);

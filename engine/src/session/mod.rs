@@ -300,6 +300,8 @@ struct Session {
     /// The last one of which something went to a device: when that left, and the place of its island in the order of the names.
     went: Option<(Moment, usize)>,
     onlooker: Onlooker,
+    /// Whether the host has heard last that Panic is on.
+    is_put_out: bool,
 }
 
 /// Reads the version with this number once more, as one that comes after this other version.
@@ -536,6 +538,7 @@ impl Session {
             lines: Vec::new(),
             went: None,
             onlooker: Onlooker::default(),
+            is_put_out: false,
         };
         session.waits = session.others_wait();
         Ok(session)

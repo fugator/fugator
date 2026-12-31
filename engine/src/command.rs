@@ -554,6 +554,9 @@ pub enum Told {
     /// A cue or a control of the desk that turns has moved the fader of this Control to this value (CUE-23, CUE-24,
     /// CUE-40), as the tick that is told next finds it.
     Moved { control: String, value: String },
+    /// Panic is on from now on, or off again: whoever shows a picture shows black as long as it is on (CUE-49). The tick
+    /// that is told next can still compute for long, and what is told last holds for its picture, too.
+    PutOut { is_dark: bool },
     /// This expression gave a cue, a control of the desk or a `Send` nothing that it could use, so what it was for did not
     /// happen (CUE-65).
     Dropped {
@@ -1367,6 +1370,10 @@ impl Host for Stage<'_, '_, '_, '_> {
         self.tell_all(moved.collect());
     }
 
+    fn puts_out(&mut self, is_dark: bool) {
+        let _ = self.tell(Told::PutOut { is_dark });
+    }
+
     fn drops(&mut self, expressions: Vec<Place>) {
         let project = self.project;
         let dropped = expressions.into_iter().map(|of| {
@@ -1754,6 +1761,7 @@ impl Told {
                 ("moved", control.as_str().into()),
                 ("to", value.as_str().into()),
             ],
+            Told::PutOut { is_dark } => vec![("put_out", Json::Bool(*is_dark))],
             Told::Dropped {
                 expression,
                 file,

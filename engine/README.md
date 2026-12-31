@@ -265,9 +265,12 @@ bound that a control would turn to, has no value or one that is not finite, noth
 time behind `:fade` or `:update-fade` counts as not written then (CUE-63), and a `Send` sends nothing (CUE-64). Each time
 one is asked for, the host is told which it is, with its line (`Host::drops`, CUE-65). `Panic` changes nothing of what is
 computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and every voice
-at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which would stay
-bright, the engine stops (`library`). Where a `Bindings` names a control of MIDI, `play` opens every instrument for it
-(`src/midi.rs`), and what the control says becomes such a line; one that no `Bind` names says nothing (CUE-39).
+at an output for sound goes on without being heard (CUE-49, CUE-50). Who shows the pictures hears of it with the tick of
+`show` (`Host::puts_out`), before any other tick of `main` is given, so that the walls are black although `main` still
+computes the next one for long. Only where the others wait for a picture, such as with one processor ("Pictures that take
+long", below), Panic waits for it, too. At an `Output` with a `:role`, which would stay bright, the engine stops
+(`library`). Where a `Bindings` names a control of MIDI, `play` opens every instrument for it (`src/midi.rs`), and what the
+control says becomes such a line; one that no `Bind` names says nothing (CUE-39).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -1909,6 +1912,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"lost", "after", "reason"}
 {"dropped", "file", "line"}
 {"moved", "to"}
+{"put_out"}
 {"tick", "value", "effects", "picture", "no_picture", "dark", "late"}
 {"swapped", "findings"}
 {"kept", "where", "findings"}
@@ -1932,7 +1936,9 @@ it up, `which_takes` so many milliseconds of each second; and `since_swap` the n
 any more, and `after` the last tick in it; that standard output is lost can only stand on standard error. `dropped` is
 an expression that had no value, or one that is not finite, when a cue, a control of the desk or a `Send` asked for it,
 so nothing came of it, and where it stands (CUE-65). `moved` is a Control whose fader a cue has moved since the last
-tick, and `to` where it stands now. `dark` stands at a tick only while `Panic` is on, whose picture is black then.
+tick, and `to` where it stands now. `put_out` is `true` once `Panic` is on and `false` once it is off again: whoever
+shows the pictures shows black from then on, whatever tick comes next. `dark` stands at a tick only while `Panic` is on,
+whose picture is black then.
 `tick` is the number of the tick of `main`, counted from 1, and `late` stands there in milliseconds, only where the tick
 was late. `swapped` is the number of the first tick of a new version and `kept` the reason why the old one plays on; the
 findings beside them are those of the new one, and `where` is a place in it. Without `--json` the ticks are the lines
@@ -1954,7 +1960,7 @@ output, and call the same things by the same names.
 | `play` | `program` or `file`, `others`, `size`, `record` | begins what `fugator play` does, beside the server; one program plays at a time |
 | `send` | `lines` | gives the program that plays its lines, and says of each what became of it |
 | `swap` | `program` or `file`, `others`, `confirm` | gives the program that plays a new version, and says whether it goes on as that or why not |
-| `look` | | the last tick of the program that plays, with its picture |
+| `look` | | the last tick of the program that plays, with its picture, which is black while `Panic` is on (CUE-49); a `(Panic)` that `send` has just taken counts from the end of its tick of `show` on |
 | `nodes` | `window`, `by`, `most`, `line` | what the expressions of the program that plays give and cost, those first that take longest; without one, or with `window`, those of the show in the window of this computer |
 | `stop` | | the same, and ends it |
 

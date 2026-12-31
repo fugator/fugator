@@ -74,6 +74,12 @@ struct Evening {
     seen: Vec<Vec<usize>>,
     /// When each message left that has gone to a device.
     left: Vec<Duration>,
+    /// Someone presses Panic for this tick of `show` for sure.
+    panics_at: Option<u64>,
+    /// How often someone has, whether the pictures are black, and how often that has changed while the device computed one.
+    panics: usize,
+    is_put_out: bool,
+    put_out: usize,
 }
 
 impl Evening {
@@ -105,6 +111,10 @@ impl Evening {
             lost: 0,
             seen: Vec::new(),
             left: Vec::new(),
+            panics_at: None,
+            panics: 0,
+            is_put_out: false,
+            put_out: 0,
         }
     }
 
@@ -139,6 +149,8 @@ impl Evening {
             },
             "{played:?}\n{record}"
         );
+        // Also where the program has stopped in the tick of `show` in which someone has pressed it.
+        assert_eq!(self.is_put_out, self.panics % 2 == 1, "{record}");
         let rehearsed = |count| run(&Program::new(record), &Recording::of_block(record, count));
         let mut count = self.ticks.len();
         let mut again = rehearsed(count);
@@ -180,6 +192,8 @@ impl Host for Evening {
         // The time that the last ticks have caught up with.
         self.late = self.late.saturating_sub(begins_at(k) - begins_at(self.k));
         (self.k, self.at_once) = (k, 0);
+        // It holds from that tick of `show` on, whatever `main` computes (CUE-49).
+        assert_eq!(self.is_put_out, self.panics % 2 == 1, "{:?}", self.lines);
         let comes = self.hangs_at_a_swap
             && self.coming.is_some()
             && !std::mem::replace(&mut self.has_hung, true);
@@ -224,13 +238,25 @@ impl Host for Evening {
             5 => Some("(Panic)".to_string()),
             _ => None,
         });
-        let come = come.flatten().map(Incoming::Line);
+        let come = match self.panics_at == Some(k) {
+            true => Some("(Panic)".to_string()),
+            false => come.flatten(),
+        };
+        let come = come.map(Incoming::Line);
         (k < self.until).then(|| come.into_iter().collect())
     }
 
     fn judged(&mut self, k: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
         assert_eq!(judged, Ok(()), "{line}");
+        self.panics += usize::from(line == "(Panic)");
         self.lines.push((k, line.to_string()));
+    }
+
+    fn puts_out(&mut self, is_dark: bool) {
+        assert_ne!(is_dark, self.is_put_out, "{:?}", self.lines);
+        self.is_put_out = is_dark;
+        let computes = |of: &Slow| of.computes.load(Ordering::Relaxed);
+        self.put_out += usize::from(self.draws.as_ref().is_some_and(computes));
     }
 
     fn changes(&mut self) -> Option<New> {
@@ -276,6 +302,13 @@ impl Host for Evening {
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        // Whoever shows it has heard of Panic before that, unless that is off again since the tick has ended.
+        let is_off = self.panics.is_multiple_of(2);
+        assert!(
+            !tick.is_dark || self.is_put_out || is_off,
+            "{:?}",
+            self.lines
+        );
         self.ticks.push(tick);
         // However late it is, `main` computes only the last tick that is due (LAG-08): one of each version at a swap.
         self.at_once += 1;
@@ -473,10 +506,10 @@ fn also_on_a_quicker_screen() {
 }
 
 /// LAG-10, LAG-34 with ZS-10: also where a device computes the pictures. The others do not wait for it, and it is where the next
-/// tick of `main` needs it.
+/// tick of `main` needs it. Nor does whoever hears of Panic (CUE-49).
 #[test]
 fn also_where_a_device_takes_long() {
-    let (mut seed, mut took, mut drew, mut swapped) = (128, 0, 0, 0);
+    let (mut seed, mut took, mut drew, mut swapped, mut put_out) = (128, 0, 0, 0, 0);
     for k in 0..12 {
         let text = program(&mut seed);
         let (islands, _) = text.rsplit_once("\n[").unwrap();
@@ -507,10 +540,11 @@ fn also_where_a_device_takes_long() {
         let evening = evening.plays(&text);
         (took, swapped) = (took + evening.of_main, swapped + evening.swapped);
         drew += evening.drew;
+        put_out += evening.put_out;
     }
     assert!(
-        took > 20 && drew > 100 && swapped > 1,
-        "{took} {drew} {swapped}"
+        took > 20 && drew > 100 && swapped > 1 && put_out > 3,
+        "{took} {drew} {swapped} {put_out}"
     );
 }
 
@@ -620,7 +654,15 @@ fn also_where_an_island_stops_the_engine() {
     let (mut seed, mut took) = (12_870, 0);
     for k in 0..60 {
         let text = program(&mut seed);
-        let clock = ["60", "50", "120", "7", ":display"][next(&mut seed, 5)];
+        // Each with the tick of `show` in which its tick begins that stops the engine.
+        let clocks = [
+            ("60", 18),
+            ("50", 21),
+            ("120", 9),
+            ("7", 154),
+            (":display", 18),
+        ];
+        let (clock, stops_at) = clocks[next(&mut seed, 5)];
         let stops = format!(
             "(defisland stops :tick {clock} :out [(n Int :init 0)] \
              (let [t (+ (prev t 0) 1)] (send (count (range (if (> t 9) 1000000000 t))) -> n)))\n"
@@ -629,11 +671,100 @@ fn also_where_an_island_stops_the_engine() {
         let evening = Evening {
             stops_beside: true,
             waits: k % 2 == 0,
+            panics_at: (k % 3 == 0).then_some(stops_at),
             ..Evening::of(&text, k, 400)
         };
         took += evening.plays(&text).of_main;
     }
     assert!(took > 100, "{took}");
+}
+
+/// Someone who presses Panic and brings another version, both for the same tick of `show`.
+struct Pressed {
+    at: u64,
+    /// For so long the computer hangs just before that.
+    hangs: Duration,
+    version: Option<String>,
+    k: u64,
+    taken: usize,
+    put_out: Vec<bool>,
+}
+
+impl Host for Pressed {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn is_late(&mut self, k: u64) -> Duration {
+        match k == self.at {
+            true => self.hangs,
+            false => Duration::ZERO,
+        }
+    }
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        self.k = k;
+        let presses = k >= self.at && self.taken == 0;
+        let come = presses.then(|| Incoming::Line("(Panic)".to_string()));
+        (k < 200).then(|| come.into_iter().collect())
+    }
+
+    fn changes(&mut self) -> Option<New> {
+        let text = self.version.take_if(|_| self.k + 1 == self.at)?;
+        Some(New {
+            text,
+            confirm: false,
+        })
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, _: &str, judged: Result<(), &'static str>) {
+        self.taken += usize::from(judged.is_ok());
+    }
+
+    fn puts_out(&mut self, is_dark: bool) {
+        self.put_out.push(is_dark);
+    }
+
+    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+}
+
+/// CUE-49: whoever presses Panic in the tick of `show` in which a version is to come sees black, behind the change as well as
+/// where the engine stops before that at a tick of the version that plays.
+#[test]
+fn panic_counts_where_a_version_comes_in_the_same_tick() {
+    // A screen on which a tick of `main` lies between two of `show`, and an island that stops the engine before that.
+    let text = |rate: u64, at: u64| {
+        format!(
+            "(Venue F (Output wall :display 1 :rate {rate}))\n\
+             (defisland late :tick 240 :max-catchup 0.0 :out [(n Int :init 0)] (send 1 -> n))\n\
+             (defisland stops :tick 120 :out [(n Int :init 0)] (let [t (+ (prev t 0) 1)] \
+             (send (count (range (if (> t {at}) 1000000000 1))) -> n)))\n\
+             (output wall (fill (pixels 1 1) (rgb 1.0 1.0 (float (+ (port late n) (port stops n))))))"
+        )
+    };
+    let evenings = (7..12).flat_map(|at| [at, 500].map(|stops| (at, stops, 100, 0)));
+    // The computer hangs between two ticks of `main`. The island catches up what was due then, and stops before the tick of
+    // `show` for which someone presses it.
+    for (at, stops, rate, hangs) in evenings.chain([(9, 9, 19, 30), (9, 500, 19, 30)]) {
+        let mut pressed = Pressed {
+            at,
+            hangs: Duration::from_millis(hangs),
+            version: Some(text(rate, 400)),
+            k: 0,
+            taken: 0,
+            put_out: Vec::new(),
+        };
+        let played = play(&Program::new(&text(rate, stops)), None, &mut pressed);
+        let has_stopped = matches!(played, Outcome::Stop { .. });
+        assert_eq!(has_stopped, stops == at, "{at} {played:?}");
+        // Where the version comes, it stays black, and nobody hears it twice.
+        assert_eq!(pressed.version, None);
+        assert_eq!(
+            (pressed.taken, pressed.put_out),
+            (1, vec![true]),
+            "{at} {hangs}"
+        );
+    }
 }
 
 /// LAG-12, SWAP-01: a tick that has begun belongs to its version, and the swap waits for it.
