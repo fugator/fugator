@@ -46,6 +46,38 @@ Auch ob `f` Events liest oder gibt ([[EVERY-11]]), weiß der Prüfer nicht, und 
 (every-when true (f 1))
 ```
 
+Ebenso wenig weiß er, welche Zahl ein falsch geschriebenes `g` gibt. Hängt eine Größe daran, können die beiden Raster nach der Reparatur in jedem Tick gleich groß sein ([[RASTER-24]]), und kein Hinweis sagt, dass `+` scheitern kann. Das richtige `g` im ersten Programm gibt in jedem Tick eine andere Größe, und die Zelle behält ihre erste ([[RASTER-76]]):
+
+```fuga finding=W-HINWEIS-30@4 value=1x1[2.0],_
+(defop g [(x Int)] -> Int x)
+(let [t (+ (prev t 0) 1)
+      a (fill (pixels (g t) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=E-FORM-03@1
+(defop g [(x x Int)] -> Int x)
+(let [t (+ (prev t 0) 1)
+      a (fill (pixels (g t) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=E-FORM-03@1
+(defop g [(x Int)] x)
+(let [a (fill (pixels (g 1) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
+```fuga finding=E-FORM-03@1
+(defop g [(x x Int)] -> Int x)
+(let [a (fill (pixels (fold 0 [1 2] g) 1) 1.0)
+      s (+ (prev s a) a)]
+  s)
+```
+
 Ebenso, wenn nur sein `:where` falsch geschrieben ist:
 
 ```fuga finding=E-FORM-03@1
