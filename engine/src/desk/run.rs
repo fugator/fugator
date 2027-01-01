@@ -387,7 +387,12 @@ impl Desk {
                 }
             },
         };
-        self.by_hand(&mut around.faders[control], control, goal.clone(), None);
+        // Where the first mix has no value, the fader is still where it was (CUE-66).
+        let first = match &from {
+            Some(Start::Value(start)) => start.clone(),
+            Some(Start::Cases(_)) | None => goal.clone(),
+        };
+        self.by_hand(&mut around.faders[control], control, first, None);
         if let Some(from) = from {
             let blend = Blend {
                 from,
@@ -417,7 +422,8 @@ impl Desk {
         fader.put(value, line);
     }
 
-    /// These faders on their way go to where they stand in this tick; at its goal the way of one is over (CUE-24).
+    /// These faders on their way go to where they stand in this tick; at its goal the way of one is over (CUE-24). One
+    /// whose `lerp` has no value now, or none that is finite, stays where it is (CUE-66).
     fn go_their_ways(
         &mut self,
         around: &mut Around<'_, '_>,
@@ -461,7 +467,9 @@ impl Desk {
         }
         let mixed = compute::mixed_alone((tree, scoped, &checked.typed), &mixes)?;
         for (control, value) in mixing.into_iter().zip(mixed) {
-            around.faders[control].put(value, None);
+            if let Some(value) = value.filter(finite::is_finite) {
+                around.faders[control].put(value, None);
+            }
         }
         for (control, goal) in there {
             self.by_hand(&mut around.faders[control], control, goal, None);
