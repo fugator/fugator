@@ -1970,13 +1970,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.mixed_beside_a_hole = mixed.map(|(node, of, _)| (node, of)).collect();
         self.next.extend(beside_a_hole);
         self.settle_cells();
-        let left = self.types.left_open();
         for id in 0..self.of.len() {
             // A name in a pattern is no expression: what is open there is so at its value or at a use. And what stands
             // last in a `let` or a `do` says itself what is open in it.
             let is_another = matches!(self.scoped.roles[id], Role::Caught | Role::Body { .. });
             if let (false, Some(of)) = (is_another, self.of[id]) {
-                self.still_open(id, of, &left);
+                self.still_open(id, of);
             }
         }
         if self.types.is_large() {
@@ -2048,8 +2047,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 if !self.types.fits(of.own, of.written) {
                     self.fits_cell(of.own, of.written, of.target);
                 }
-                let left = self.types.left_open();
-                self.still_open(of.start, of.own, &left);
+                self.still_open(of.start, of.own);
             }
             self.give_up(&[of.cell]);
         }
@@ -2070,22 +2068,22 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// `E-TYP-01` for what nothing has fixed in the type at this place, unless it lies in a `fn` that
     /// nobody uses (FN-08).
-    fn still_open(&mut self, node: usize, of: Type, left: &HashMap<u32, (Left, u32)>) {
+    fn still_open(&mut self, node: usize, of: Type) {
         self.types.shorten(of);
         if self.types.has_open(of) && !self.is_unused(node) {
-            self.left_in(of, left, false);
+            self.left_in(of, false);
         }
     }
 
     /// `E-TYP-01` for what is open in this type (TYPE-29): at the first empty value of the type that is
     /// open, else at the first call, else at the first parameter. What only waits for another type is no
     /// finding of its own, nor what has another finding at a name, unless it is `whole`, the type of a start value.
-    fn left_in(&mut self, of: Type, left: &HashMap<u32, (Left, u32)>, whole: bool) {
+    fn left_in(&mut self, of: Type, whole: bool) {
         for v in self.types.open(of) {
-            match left.get(&v) {
-                Some(&(Left::Waits, _)) if !whole => {}
+            match self.types.left_at(v) {
+                Some((Left::Waits, _)) if !whole => {}
                 _ if !whole && self.types.is_of_any_name(v) => {}
-                Some(&(what, line)) if what != Left::Waits => self.report("E-TYP-01", line),
+                Some((what, line)) if what != Left::Waits => self.report("E-TYP-01", line),
                 _ => self.report("E-TYP-01", self.types.line(v)),
             }
         }

@@ -256,10 +256,9 @@ impl Checker<'_, '_> {
         if is_free.is_disjoint(&there) {
             return is_free;
         }
-        let left = self.types.left_open();
         let comes = there
             .iter()
-            .filter(|v| matches!(left.get(v), Some((Left::Waits, _))));
+            .filter(|&&v| matches!(self.types.left_at(v), Some((Left::Waits, _))));
         let all = is_free.iter().chain(comes).map(|&v| Type::Var(v)).collect();
         let all = self.beside(all);
         self.open_in(&all)

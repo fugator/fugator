@@ -201,6 +201,7 @@ use stands::{Next, Opens};
 use taken::{has_never, lies_never, taken};
 use ways::Trial;
 
+pub(crate) use ahead::OfAll;
 pub(crate) use cells::Cells;
 pub(crate) use costs::Costs;
 pub(crate) use glances::Glances;

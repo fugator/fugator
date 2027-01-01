@@ -633,10 +633,13 @@ impl<'a> Checker<'_, 'a> {
             Later::Aggregated { collection: of, .. } | Later::Aggregate { collection: of, .. } => {
                 self.open_shapes(&[*of])
             }
-            Later::PerTexel { args, .. } => match self.has_an_image(args) {
-                true => Vec::new(),
-                false => self.open_shapes(args),
-            },
+            Later::PerTexel { args, .. } => {
+                args.iter().for_each(|&of| self.types.shorten(of));
+                match self.has_an_image(args) {
+                    true => Vec::new(),
+                    false => self.open_shapes(args),
+                }
+            }
             Later::BesideTexels { args, .. } => {
                 let args: Vec<Type> = args.iter().map(|&(of, _)| of).collect();
                 self.open_shapes(&args)
@@ -646,9 +649,12 @@ impl<'a> Checker<'_, 'a> {
                 values.flat_map(|&of| self.types.open(of)).collect()
             }
             Later::Images { want, either, .. } => {
-                match self.types.is_any(*either) || self.has_an_image(&[*want, *either]) {
+                let both = [*want, *either];
+                // Each use of a name has one, and each brings what they all stand for a step further away.
+                both.iter().for_each(|&of| self.types.shorten(of));
+                match self.types.is_any(*either) || self.has_an_image(&both) {
                     true => Vec::new(),
-                    false => self.open_shapes(&[*want, *either]),
+                    false => self.open_shapes(&both),
                 }
             }
             Later::OneSays { want, either, .. } => {

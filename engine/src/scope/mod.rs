@@ -98,10 +98,12 @@ mod unknown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use crate::bare::Numbers;
 use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
+use crate::compute::OfAll;
 use crate::effect::Goal;
 use crate::healed::Named;
 use crate::identity::Maker;
@@ -929,6 +931,8 @@ pub(crate) struct Scoped {
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
+    /// What the steps of a tick need to know of all of it, once the first island has asked for that.
+    pub(crate) of_all: OnceLock<OfAll>,
     /// For the expression of a binding with a cell, the leaf of its name, and whether it shows what that holds.
     cell_names: Vec<Option<(usize, bool)>>,
     /// Each `states` whose time a `(state-time)` says.
@@ -1941,6 +1945,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 open: None,
                 places: Vec::new(),
                 placeless: None,
+                of_all: OnceLock::new(),
                 under_unknown: Vec::new(),
                 beside_holes: Vec::new(),
                 functions: Vec::new(),

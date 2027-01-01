@@ -155,11 +155,10 @@ impl Checker<'_, '_> {
         self.give_up(&spoiled);
         self.run_waiting_in(Some(place));
         if self.types.has_open(of) && !self.types.has_function(of) {
-            let left = self.types.left_open();
             for v in self.types.open(of) {
                 // Whether it is a raster, the end of the round says.
                 if self.types.open_texel(Type::Var(v)).is_none() && !free.contains(&v) {
-                    self.left_in(Type::Var(v), &left, true);
+                    self.left_in(Type::Var(v), true);
                     self.types.unify(Type::Var(v), ANY);
                 }
             }

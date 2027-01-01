@@ -212,44 +212,58 @@ impl<'a> Checker<'_, 'a> {
         };
         let reads = self.fields.iter();
         let reads = reads.filter_map(|of| Some((*of, binding(of)?)));
-        let mut todo: Vec<(FieldRead<'a>, usize)> = reads.collect();
-        if todo.iter().all(|(read, _)| !self.types.is_open(read.of)) {
+        let all: Vec<(FieldRead<'a>, usize)> = reads.collect();
+        if all.iter().all(|(read, _)| !self.types.is_open(read.of)) {
             return;
         }
-        let of_fields: HashSet<Type> = todo.iter().map(|(read, _)| read.out).collect();
+        let of_fields: HashSet<Type> = all.iter().map(|(read, _)| read.out).collect();
         // For what a use of a value was the type of all its uses: of a field too, of which there may be a field again.
         let mut own = HashMap::new();
-        for (read, binding) in &todo {
+        for (read, binding) in &all {
             if let (Some(of), false) = (self.own[*binding], of_fields.contains(&read.of)) {
                 own.insert(read.of, of);
             }
         }
-        while let Some((read, binding)) = todo.first().copied() {
+        // Of each field the reads that none has met yet, in their order: a large program has many of them.
+        let mut left: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (k, (read, _)) in all.iter().enumerate() {
+            left.entry(read.field).or_default().push(k);
+        }
+        let mut has_met = vec![false; all.len()];
+        for (k, &(read, binding)) in all.iter().enumerate() {
+            if has_met[k] {
+                continue;
+            }
             let ways = self.known_as(read.of, &own);
             let first = ways[0];
             if !self.types.is_open(first) {
-                todo.remove(0);
                 continue;
             }
             let one = self.types.open_texel(first).unwrap_or(first);
             if self.types.is_open(one) && !self.may_have_a_field(one, read) {
                 let form = self.tree.parent(read.node);
                 self.find_in((self.line(read.node), "E-TYP-11"), form);
-                todo.remove(0);
                 continue;
             }
             // What comes of another type says more once that one is known.
             if !self.types.is_open(one) || self.says_more_later(first) {
-                todo.remove(0);
                 continue;
             }
             // Also of another name for it, which a GPU body leaves for itself.
-            let (same, others): (Vec<_>, Vec<_>) = todo.into_iter().partition(|(other, _)| {
+            let of_this_field = left.get_mut(read.field).expect("it is one of them");
+            let rest = of_this_field.split_off(of_this_field.partition_point(|&of| of < k));
+            let (same, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|&other| {
                 self.types.visited += 1;
-                other.field == read.field
-                    && (self.known_as(other.of, &own).iter()).any(|of| ways.contains(of))
+                (self.known_as(all[other].0.of, &own).iter()).any(|of| ways.contains(of))
             });
-            todo = others;
+            *of_this_field = others;
+            let same: Vec<FieldRead<'a>> = same
+                .into_iter()
+                .map(|k| {
+                    has_met[k] = true;
+                    all[k].0
+                })
+                .collect();
             let whole = self.types.left(self.line(read.node), Left::Waits);
             self.of_any_type.push(whole);
             self.own_of_fields.push(OwnField {
@@ -257,8 +271,8 @@ impl<'a> Checker<'_, 'a> {
                 own: whole,
                 node: read.node,
             });
-            own.extend(same.iter().map(|(read, _)| (read.out, whole)));
-            let uses = same.iter().map(|(read, _)| (read.out, read.node)).collect();
+            own.extend(same.iter().map(|read| (read.out, whole)));
+            let uses = same.iter().map(|read| (read.out, read.node)).collect();
             self.uses_meet(whole, uses, self.value_of(binding), true);
             self.run_waiting();
         }
@@ -276,10 +290,9 @@ impl<'a> Checker<'_, 'a> {
         let Some(v) = self.types.root(of) else {
             return false;
         };
-        let left = self.types.left_open();
         self.types.visited += self.holes.len() + self.of_any_type.len();
         let mut of_any_type = self.holes.iter().chain(&self.of_any_type);
-        matches!(left.get(&v), Some((Left::Waits, _)))
+        matches!(self.types.left_at(v), Some((Left::Waits, _)))
             && !of_any_type.any(|&of| self.types.root(of) == Some(v))
     }
 

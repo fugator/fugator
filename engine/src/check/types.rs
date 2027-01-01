@@ -399,6 +399,10 @@ pub(super) struct Types {
     times: u32,
     /// The variables of which something says what leaves them open.
     left: Vec<u32>,
+    /// For each open type what leaves it open ([`Types::left_at`]), of the first of these, and after the first steps of the
+    /// trail: so many.
+    least: HashMap<u32, (Left, u32)>,
+    seen: [usize; 2],
     /// How many types the walks have visited.
     pub(super) visited: usize,
     deep: bool,
@@ -432,6 +436,8 @@ impl Types {
             met: 0,
             times: 0,
             left: Vec::new(),
+            least: HashMap::new(),
+            seen: [0; 2],
             visited: 0,
             deep: false,
             fixed: Vec::new(),
@@ -591,6 +597,8 @@ impl Types {
             && let Some(next) = self.vars[v as usize].to
         {
             at = self.skip(v).map_or(next, |skip| Type::Var(skip.to));
+            #[cfg(test)]
+            FOLLOWED.set(FOLLOWED.get() + 1);
         }
         at
     }
@@ -603,6 +611,17 @@ impl Types {
     /// Makes the way from here to what the type stands for a short one, for this type and each on the
     /// way: a long list makes a chain of all its elements.
     pub(super) fn shorten(&mut self, t: Type) {
+        let next = |t: Type| match t {
+            Type::Var(v) => match self.skip(v) {
+                Some(skip) => Some(Type::Var(skip.to)),
+                None => self.vars[v as usize].to,
+            },
+            Type::Con(_) => None,
+        };
+        // Most ways are short ones already.
+        if next(t).and_then(next).is_none() {
+            return;
+        }
         let mut way = Vec::new();
         let mut at = t;
         while let Type::Var(v) = at {
@@ -1157,6 +1176,7 @@ impl Types {
         let before = self.vars[v as usize].to.replace(to);
         if before.is_some() {
             self.end_skips(0);
+            self.looks_anew(0);
         }
         self.step(Step::To(v, before));
     }
@@ -1169,6 +1189,7 @@ impl Types {
     /// Takes back every step since then.
     pub(super) fn undo(&mut self, mark: usize) {
         self.end_skips(mark);
+        self.looks_anew(mark);
         while self.trail.len() > mark {
             let step = self.trail.pop().expect("it is longer");
             // What waits for a type hears of no step that is taken back.
@@ -1621,17 +1642,106 @@ impl Types {
         self.vars[v as usize].line
     }
 
-    /// For each open type what leaves it open, the first of the first kind with its line (TYPE-29).
-    pub(super) fn left_open(&mut self) -> HashMap<u32, (Left, u32)> {
-        self.visited += self.left.len();
-        let mut first = HashMap::new();
-        for &v in &self.left {
+    /// What leaves this open type open, the first of the first kind with its line (TYPE-29).
+    pub(super) fn left_at(&mut self, root: u32) -> Option<(Left, u32)> {
+        let [left, steps] = self.seen;
+        let bound = self.trail[steps..].iter().filter_map(|step| match step {
+            Step::To(v, _) => Some((*v, self.least.remove(v)?)),
+            _ => None,
+        });
+        let mut more: Vec<_> = bound.collect();
+        more.extend(self.left[left..].iter().filter_map(|&v| {
             let Variable { left, line, .. } = self.vars[v as usize];
-            if let (Type::Var(root), Some(left)) = (self.now(Type::Var(v)), left) {
-                let first = first.entry(root).or_insert((left, line));
-                *first = (*first).min((left, line));
+            Some((v, (left?, line)))
+        }));
+        self.visited += more.len();
+        for (v, of) in more {
+            if let Type::Var(root) = self.now(Type::Var(v)) {
+                let first = self.least.entry(root).or_insert(of);
+                *first = (*first).min(of);
             }
         }
-        first
+        self.seen = [self.left.len(), self.trail.len()];
+        self.least.get(&root).copied()
     }
+
+    /// The steps from here on change: what leaves a type open is to be looked for again.
+    fn looks_anew(&mut self, mark: usize) {
+        if self.seen[1] > mark {
+            self.least.clear();
+            self.seen = [0; 2];
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many steps were followed from variables to what they stand for.
+    static FOLLOWED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// All uses of a named function have one type: with each of them the others look again at what they wait for, and the way
+/// there does not become longer with their number.
+#[test]
+fn uses_of_one_function_are_no_long_way_apart() {
+    let steps = |uses: usize| {
+        let picture = "(mean (generate (pixels 2 2) (fn [p] (f p.uv 1.0))) :else 0.0)";
+        let text = format!(
+            "(let [f (fn [u k] (* u.x k))] (+ 0.0 {}))",
+            picture.repeat(uses)
+        );
+        FOLLOWED.set(0);
+        let outcome = crate::run(
+            &crate::Program::new(&text),
+            &crate::Recording::of_block(&text, 1),
+        );
+        assert!(matches!(outcome, crate::Outcome::Values { .. }));
+        FOLLOWED.get()
+    };
+    let [few, many] = [40, 160].map(steps);
+    // Each use and each other one: the number is one of its square.
+    assert!(many < 20 * few, "{few}, {many}");
+}
+
+/// What leaves a type open stands in a table that follows the steps: after any of them, also after some that were taken back,
+/// it says the same as a look at all variables does.
+#[test]
+fn what_leaves_a_type_open_follows_each_step() {
+    let mut types = Types::new();
+    let kinds = [Left::Empty, Left::Call, Left::Parameter, Left::Waits];
+    let (mut marks, mut asked, mut number) = (Vec::new(), 0, 7_u64);
+    let mut any = |below: usize| {
+        number = number
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (number >> 33) as usize % below
+    };
+    for _ in 0..4000 {
+        let count = types.vars.len();
+        let one = |k: usize| Type::Var(k as u32);
+        match any(12) {
+            0..3 => _ = types.left(any(50) as u32, kinds[any(4)]),
+            3 => _ = types.var(any(50) as u32),
+            _ if count < 2 => {}
+            4..8 => _ = types.unify(one(any(count)), one(any(count))),
+            8 => {
+                let list = types.list(one(any(count)));
+                types.unify(one(any(count)), list);
+            }
+            9 => marks.push(types.mark()),
+            10 => _ = marks.pop().map(|mark| types.undo(mark)),
+            _ => {
+                let root = types.root(one(any(count)));
+                let Some(root) = root else { continue };
+                let all = types.left.iter().filter_map(|&v| {
+                    let of = types.vars[v as usize];
+                    (types.now(Type::Var(v)) == Type::Var(root)).then_some((of.left?, of.line))
+                });
+                let first = all.min();
+                assert_eq!(types.left_at(root), first);
+                asked += 1;
+            }
+        }
+    }
+    assert!(asked > 100, "{asked}");
 }

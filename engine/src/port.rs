@@ -869,8 +869,10 @@ impl Post {
 
     fn drop_behind(&mut self, islands: &[Reads]) {
         let (latest, last) = (self.latest, &mut self.behind);
+        // In most programs many islands have the same clock.
+        let islands = Reads::each_once(islands);
         let mut behind = |times: Times| {
-            let is_behind = is_behind(times, islands, latest);
+            let is_behind = is_behind(times, &islands, latest);
             if is_behind {
                 is_dropped(last, times);
             }
@@ -897,7 +899,7 @@ fn is_dropped(last: &mut Option<Times>, (sent, leaves): Times) {
 
 /// Whether a message with these times reaches a tick of each of the islands that has begun, under every
 /// `:offset` up to this one.
-fn is_behind(times: Times, islands: &[Reads], latest: u64) -> bool {
+fn is_behind(times: Times, islands: &[&Reads], latest: u64) -> bool {
     islands.iter().all(|of| of.has_behind(times, latest))
 }
 
@@ -1054,9 +1056,10 @@ impl Post {
         islands: &[Reads],
     ) -> Result<(), &'static str> {
         self.behind = before.behind;
+        let islands = Reads::each_once(islands);
         if before
             .behind
-            .is_some_and(|of| !is_behind(of, islands, self.latest))
+            .is_some_and(|of| !is_behind(of, &islands, self.latest))
         {
             return Err(FORGOTTEN);
         }
@@ -1087,7 +1090,7 @@ impl Post {
                 let mut letters = before.letters[output].iter();
                 match letters.len() {
                     0 => Holds::Nothing,
-                    _ if letters.all(|of| is_behind(of.times(), islands, self.latest)) => {
+                    _ if letters.all(|of| is_behind(of.times(), &islands, self.latest)) => {
                         Holds::WhatAllHaveSeen
                     }
                     _ => Holds::More,
@@ -1998,7 +2001,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
     }
     // And what it dropped it knows.
     let behind = post.behind.expect("it dropped some");
-    assert!(!is_behind(behind, &[reads(to_come, 0)], 0));
+    assert!(!is_behind(behind, &[&reads(to_come, 0)], 0));
 }
 
 /// Of one output each message, sent and gone in these ticks, and who reads with the first ticks of a display.

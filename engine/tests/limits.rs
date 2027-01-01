@@ -424,3 +424,19 @@ fn functions_that_take_themselves_do_not_end_the_engine() {
         }
     }
 }
+
+/// Functions with a name whose pictures read fields of what they get, such as `p.uv.x`: how much the checker does for one does
+/// not hang on how many others the program has, so that a show can have many of them.
+#[test]
+fn many_functions_that_read_fields_reach_no_limit() {
+    let each = |of: fn(usize) -> String, many| (0..many).map(of).collect::<String>();
+    let reads = each(|k| format!(" (* p.uv.x {k}.0)"), 30);
+    let named: String = (0..150)
+        .map(|k| format!("pic{k} (fn [p] (+ {k}.0{reads}))\n"))
+        .collect();
+    let shown = each(
+        |k| format!(" (mean (generate (pixels 2 2) pic{k}) :else 0.0)"),
+        150,
+    );
+    assert_eq!(stop(&format!("(let [{named}] (+{shown}))"), 1), None);
+}

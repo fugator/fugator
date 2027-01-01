@@ -394,6 +394,8 @@ fn beside_definitions(
     let mut todo: Vec<Look> = looks.collect();
     let mut found = HashMap::new();
     while let Some(look) = todo.pop() {
+        #[cfg(test)]
+        tests::note_look();
         let kept = look.definitions.iter().chain(&look.declarations);
         let kept = kept.copied().collect();
         let tree = tree.only(&kept).on_own_lines();
@@ -407,8 +409,10 @@ fn beside_definitions(
         let is_wrong = checked.unstated.or(checked.open).is_some()
             || checked.findings.iter().any(Finding::is_error);
         if is_wrong && look.declarations.len() > 1 {
-            todo.extend(look.declarations.iter().map(|&declaration| Look {
-                declarations: vec![declaration],
+            // Most of them are right, and each look goes over the whole tree.
+            let halves = look.declarations.split_at(look.declarations.len() / 2);
+            todo.extend([halves.0, halves.1].map(|declarations| Look {
+                declarations: declarations.to_vec(),
                 ..look.clone()
             }));
             continue;
@@ -716,4 +720,46 @@ fn is_open_itself(tree: &Tree<'_>, form: usize) -> bool {
         let mut inside = tree.children(part).iter();
         tree.is_blank(part) || inside.any(|&of| tree.is_blank(of))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, fmt::Write as _};
+
+    use crate::{Outcome, Program, Recording};
+
+    thread_local! {
+        /// How often the numbers of some Controls were looked at without the rest of the program.
+        static LOOKS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn note_look() {
+        LOOKS.set(LOOKS.get() + 1);
+    }
+
+    /// An error anywhere in a program lets the numbers of all its Controls be looked at without the rest, and a wrong one
+    /// among them does not let each of the others be looked at alone.
+    #[test]
+    fn many_controls_take_few_looks() {
+        let looks = |wrong: &dyn Fn(usize) -> bool| {
+            let mut text = String::new();
+            for k in 0..256 {
+                let most = ["1.0", "(sin true)"][usize::from(wrong(k))];
+                writeln!(text, "(Control c{k} :default 0.0 :range [0.0 {most}])").unwrap();
+            }
+            text.push_str("(sin true)");
+            LOOKS.set(0);
+            let recording = Recording::of_block(&text, 1);
+            let Outcome::Error { findings } = crate::run(&Program::new(&text), &recording) else {
+                panic!("the sine of a Bool");
+            };
+            (findings.len(), LOOKS.get())
+        };
+        let (beside, none) = looks(&|_| false);
+        assert_eq!(none, 1);
+        let (with_one, one) = looks(&|k| k == 100);
+        assert!(with_one > beside && one < 20, "{one} looks");
+        let (all, _) = looks(&|_| true);
+        assert_eq!(all - beside, 256 * (with_one - beside));
+    }
 }

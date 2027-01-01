@@ -76,6 +76,24 @@ pub(crate) struct Earlier {
     pub(crate) latest: u64,
 }
 
+impl Before {
+    /// Whether whoever has the one before it and the same clock reads each message in the same tick as with the other.
+    fn is_like(&self, other: &Before) -> bool {
+        match (self, other) {
+            (Before::Nothing, Before::Nothing) => true,
+            (Before::Read(until, first), Before::Read(a, b)) => (until, first) == (a, b),
+            (Before::Swap(one), Before::Swap(other)) => {
+                let says = |of: &Earlier| (of.samples, of.next, of.first, of.at, of.latest);
+                Arc::ptr_eq(one, other)
+                    || says(one) == says(other)
+                        && one.clock == other.clock
+                        && one.before.is_like(&other.before)
+            }
+            _ => false,
+        }
+    }
+}
+
 /// By sender and port what stands behind the `:offset` of those that have read events there.
 pub(crate) type Offsets = HashMap<(String, String), HashSet<String>>;
 
@@ -212,4 +230,82 @@ impl Reads {
         };
         reader.at_the_latest(times, latest) < self.begun.into()
     }
+
+    /// Of those that have the same messages behind them only one.
+    pub(crate) fn each_once(islands: &[Reads]) -> Vec<&Reads> {
+        let mut each: Vec<&Reads> = Vec::new();
+        for of in islands {
+            let is_like = |one: &&Reads| {
+                (one.begun, one.samples) == (of.begun, of.samples)
+                    && one.clock == of.clock
+                    && one.before.is_like(&of.before)
+            };
+            if !each.iter().any(is_like) {
+                each.push(of);
+            }
+        }
+        each
+    }
+}
+
+/// Of many islands only those are asked that say something else: one that reads any message in another tick than the others
+/// is among them, also where only what it was before a swap tells it from them (ISLAND-33, PORT-04).
+#[test]
+fn of_islands_that_read_alike_one_is_enough() {
+    let clocks = [Clock::DISPLAY, Clock::raster(60), Clock::raster(7)];
+    let swap = |[clock, before]: [usize; 2], samples, next, first, latest| {
+        Before::Swap(Arc::new(Earlier {
+            clock: clocks[clock].clone(),
+            samples,
+            before: [Before::Nothing, Before::Read(Clock::DISPLAY.begins(2), 1)][before].clone(),
+            next,
+            first,
+            at: Clock::DISPLAY.begins(first + 1),
+            offsets: Offsets::default(),
+            latest,
+        }))
+    };
+    // Each island twice, so that no two have the same `Arc`.
+    let all = || {
+        let mut before = vec![Before::Nothing, Before::Read(Clock::DISPLAY.begins(5), 2)];
+        before.push(Before::Read(Clock::DISPLAY.begins(5), 4));
+        before.push(Before::Read(Clock::DISPLAY.begins(6), 2));
+        before.extend([0, 1, 2].map(|k| swap([k, 0], false, 4, 3, 0)));
+        before.push(swap([0, 1], false, 4, 3, 0));
+        before.push(swap([0, 0], true, 4, 3, 0));
+        before.push(swap([0, 0], true, 4, 3, 2));
+        before.push(swap([0, 0], false, 5, 3, 0));
+        before.push(swap([0, 0], false, 4, 2, 0));
+        let each = before.into_iter().enumerate();
+        let each = each.flat_map(|(k, before)| (0..12).map(move |more| (k, before.clone(), more)));
+        each.map(|(k, before, more)| Reads {
+            clock: clocks[(k + more) % 3].clone(),
+            samples: more % 2 == 1,
+            before,
+            begun: [3, 9][more / 6],
+        })
+        .collect::<Vec<_>>()
+    };
+    let (islands, again) = (all(), all());
+    let times = |k: u64| {
+        let [sent, leaves] = [k / 12, k % 12].map(|k| Clock::DISPLAY.begins(k));
+        (sent, Moment::at(leaves))
+    };
+    let says = |of: &Reads| -> Vec<bool> {
+        let each = (0..144).flat_map(|k| [0, 3].map(|latest| of.has_behind(times(k), latest)));
+        each.collect()
+    };
+    for (k, one) in islands.iter().enumerate() {
+        for (n, other) in again.iter().enumerate() {
+            let both = [one.clone(), other.clone()];
+            let are_alike = Reads::each_once(&both).len() == 1;
+            assert!(!are_alike || says(one) == says(other), "{one:?}, {other:?}");
+            assert!(are_alike || k != n, "{one:?}");
+        }
+    }
+    let many: Vec<_> = islands.iter().chain(&again).cloned().collect();
+    assert_eq!(
+        Reads::each_once(&many).len(),
+        Reads::each_once(&islands).len()
+    );
 }

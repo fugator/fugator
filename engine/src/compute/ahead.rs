@@ -115,6 +115,17 @@ pub(super) struct Beside {
     fails_at: Option<At>,
 }
 
+/// What the steps of a tick need to know of the whole program: for each island the same.
+#[derive(Debug)]
+pub(crate) struct OfAll {
+    /// See [`Walk::sizes`] and [`Walk::behind_names`].
+    sizes: Arc<Vec<usize>>,
+    behind: Arc<Vec<usize>>,
+    /// What lies in no island, and of that what lies in no expression of `main` either, such as the operators.
+    in_no_island: Vec<Range<usize>>,
+    shared: Vec<Range<usize>>,
+}
+
 /// The expressions that read nothing but the time.
 #[derive(Default)]
 struct OfTheTime {
@@ -516,7 +527,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 }
 
-impl Walk<'_, '_, '_> {
+impl<'t> Walk<'t, '_, '_> {
     /// Computes ahead what this tick can, for the walk over these expressions.
     pub(super) fn compute_ahead(
         &mut self,
@@ -852,7 +863,8 @@ impl Walk<'_, '_, '_> {
     ) -> Result<OfATick, &'static str> {
         let mut left = Left::default();
         let mut without_loops = false;
-        let (sizes, behind) = (Arc::new(self.sizes()), Arc::new(self.behind_names()));
+        let of_all = self.of_all();
+        let (sizes, behind) = (Arc::clone(&of_all.sizes), Arc::clone(&of_all.behind));
         let mut tried = Tried::default();
         let (mut room, mut too_large, mut most) = (MOST_OF_A_TICK / 16 * 15, 0, 0);
         let mut is_the_last = false;
@@ -981,6 +993,29 @@ impl Walk<'_, '_, '_> {
         }
     }
 
+    fn of_all(&self) -> &'t OfAll {
+        self.scoped.of_all.get_or_init(|| {
+            let islands = self.scoped.outside.islands.iter().map(|of| of.node);
+            let without = |mut nodes: Vec<usize>| {
+                nodes.sort_unstable();
+                let mut from = 0;
+                let mut rest: Vec<_> = nodes
+                    .into_iter()
+                    .map(|of| std::mem::replace(&mut from, self.scoped.ends[of])..of)
+                    .collect();
+                rest.push(from..self.tree.nodes().len());
+                rest
+            };
+            let main = self.scoped.main(self.tree);
+            OfAll {
+                sizes: Arc::new(self.sizes()),
+                behind: Arc::new(self.behind_names()),
+                in_no_island: without(islands.clone().collect()),
+                shared: without(islands.chain(main).collect()),
+            }
+        })
+    }
+
     /// How many nodes stand before each node, and behind the last one, where each call counts as the body of the operator
     /// that it takes, or of the `fn` with that name: at least so many are written out for the code between two nodes. An
     /// operator that calls itself, and a method, whose instance the types say, count once.
@@ -1061,14 +1096,24 @@ impl Walk<'_, '_, '_> {
     ) -> Result<OfTheTime, &'static str> {
         /// What a node reads that reads nothing else, and whether steps can compute it of numbers.
         type Reads = Option<(HangsOn, bool)>;
-        let islands = &self.scoped.outside.islands;
-        let islands = islands.iter().map(|of| of.node..self.scoped.ends[of.node]);
-        let others: Vec<_> = islands.filter(|of| of.start != code.start).collect();
+        // Without what the others compute: they may be many, and each of them comes here.
+        let of_all = self.of_all();
+        let here = match self.turn.owner {
+            Owner::Island(_) => {
+                let (before, behind) = of_all
+                    .shared
+                    .split_at(of_all.shared.partition_point(|of| of.start < code.start));
+                [before, std::slice::from_ref(code), behind].concat()
+            }
+            _ => of_all.in_no_island.clone(),
+        };
+        #[cfg(test)]
+        tests::note_walked(here.iter().map(|of| of.len()).sum());
         let mut found = OfTheTime::default();
         let mut reads: Vec<Reads> = vec![None; self.tree.nodes().len()];
         let mut said: HashMap<Vec<_>, usize> = HashMap::new();
         let mut computed = BTreeSet::new();
-        for node in (0..reads.len()).rev() {
+        for node in here.into_iter().rev().flat_map(Iterator::rev) {
             let args = match &self.scoped.roles[node] {
                 Role::Literal | Role::Constant(_) => {
                     reads[node] = Some((HangsOn::default(), true));
@@ -1102,9 +1147,6 @@ impl Walk<'_, '_, '_> {
             let Some((on, has_steps)) = reads[node].filter(|(on, _)| on.now || on.length) else {
                 continue;
             };
-            if others.iter().any(|of| of.contains(&node)) {
-                continue;
-            }
             found.all.insert(node);
             if has_steps {
                 continue;
@@ -1375,6 +1417,7 @@ impl Builder<'_, '_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::time::Duration;
 
     use fugator::kernel::Blocks;
     use fugator::{Outcome, Program, Recording, run_in_blocks};
@@ -1386,6 +1429,8 @@ mod tests {
         static WRITTEN: Cell<usize> = const { Cell::new(0) };
         /// How often it has tried to make a kernel, and at how many parts it has looked for that.
         static TRIED: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+        /// Over how many nodes the islands have gone for what reads the time alone.
+        static WALKED: Cell<usize> = const { Cell::new(0) };
         /// Whether the first try looks at so many parts that the next one is the last.
         pub(super) static ONE_TRY_IS_ENOUGH: Cell<bool> = const { Cell::new(false) };
     }
@@ -1400,6 +1445,10 @@ mod tests {
         WRITTEN.set(WRITTEN.get() + nodes);
     }
 
+    pub(super) fn note_walked(nodes: usize) {
+        WALKED.set(WALKED.get() + nodes);
+    }
+
     pub(super) fn note_tried(parts: usize) {
         let [times, before] = TRIED.get();
         TRIED.set([times + 1, before + parts]);
@@ -1409,7 +1458,12 @@ mod tests {
     fn ahead(text: &str, ticks: usize) -> [usize; 2] {
         AHEAD.set([0; 2]);
         let recording = Recording::of_block(text, ticks);
-        let outcome = run_in_blocks(&Program::new(text), &recording, Blocks::default());
+        // Of another thread the counts would be its own, and a slow computer gives an island one.
+        let on_this_thread = Blocks {
+            beside: Duration::MAX,
+            ..Blocks::default()
+        };
+        let outcome = run_in_blocks(&Program::new(text), &recording, on_this_thread);
         assert!(
             matches!(outcome, Outcome::Values { .. }),
             "{text}: {outcome:?}"
@@ -1483,6 +1537,28 @@ mod tests {
                 assert_eq!(tries(&text), tries(&with_even_ticks), "{text}");
             }
         }
+    }
+
+    /// What `main` and the other islands compute is nothing to an island: with four times as many of them in the program it
+    /// goes over no more of its nodes.
+    #[test]
+    fn an_island_does_not_go_over_the_others() {
+        let walked = |many: usize| {
+            let of_each = |of: fn(usize) -> String| (0..many).map(of).collect::<String>();
+            let islands = of_each(|k| {
+                format!(
+                    "(defisland i{k} :tick 60 :out [(o Float :init 0.0)]
+                       (send (sin (seconds now)) -> o))\n"
+                )
+            });
+            let reads = of_each(|k| format!(" (port i{k} o)"));
+            WALKED.set(0);
+            let [ticks, _] = ahead(&format!("{islands}(+ (sin (seconds now)){reads})"), 4);
+            assert!(ticks > 2 * many, "{ticks} with {many}");
+            WALKED.get()
+        };
+        let [few, more, many] = [10, 20, 40].map(walked);
+        assert_eq!(more - few, (many - more) / 2, "{few}, {more}, {many}");
     }
 
     /// Of a list that becomes longer the walk computes what hangs on it, and the ticks the rest ahead.
