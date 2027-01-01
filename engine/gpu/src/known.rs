@@ -269,3 +269,61 @@ impl AllKnown {
         self.by_mark.end_a_tick();
     }
 }
+
+/// The same kernel gets another shader where something else of what that hangs on is another one, and finds each of them again.
+#[test]
+fn a_mark_says_nothing_but_which_kernel_it_is() {
+    use crate::gpu::Gpu;
+    use fugator::kernel::{Device, Given, Kept, Refusal};
+    use fugator::{Program, Recording, Size, run_on};
+
+    struct Asks(AllKnown, Gpu);
+    impl Device for Asks {
+        fn texels(
+            &mut self,
+            kernel: &kernel::Kernel,
+            sides: &[u32],
+            outside: Outside<'_>,
+        ) -> Result<Given, Refusal> {
+            self.1.texels(kernel, sides, outside)
+        }
+
+        fn keep(
+            &mut self,
+            kernel: &kernel::Kernel,
+            sides: &[u32],
+            outside: Outside<'_>,
+        ) -> Result<Kept, Refusal> {
+            let begun = self.0.written;
+            let mut of = |widens, more: &[Kind]| {
+                let [mut values, rasters] = kinds(outside);
+                values.extend(more);
+                let sort = Sort::with(Cow::Borrowed(kernel), [values, rasters], widens);
+                self.0.of(sort, 8)
+            };
+            let first = of(Widens::AtOnce, &[]);
+            for (widens, more) in [
+                (Widens::InSteps, &[][..]),
+                (Widens::AtOnce, &[Kind::Float][..]),
+                (Widens::InSteps, &[][..]),
+            ] {
+                let other = of(widens, more);
+                assert!(!Arc::ptr_eq(&first, &other) && other.of != first.of);
+                assert!(Arc::ptr_eq(&other, &of(widens, more)));
+                assert!(Arc::ptr_eq(&first, &of(Widens::AtOnce, &[])));
+            }
+            assert!(self.0.written <= begun + 3);
+            self.1.keep(kernel, sides, outside)
+        }
+    }
+    let text = "(let [t (+ (prev t 0) 1)] (generate (rel 1.0) (fn [p] (* (float t) p.uv.x))))";
+    let program = Program {
+        size: Size::Of(8, 6),
+        ..Program::new(text)
+    };
+    for gpu in Gpu::all() {
+        let mut asks = Asks(AllKnown::default(), gpu.unwrap());
+        run_on(&program, &Recording::ticks(3), &mut asks);
+        assert_eq!(asks.0.written, 3);
+    }
+}
