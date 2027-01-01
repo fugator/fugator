@@ -11,6 +11,7 @@ use egui::{Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
 use fugator::command::{Shown, Told};
 use fugator::mapping::{Side, Surface};
+use fugator::medium::Fit;
 use fugator::picture::Picture;
 use fugator::play::Seen;
 use fugator::project::{File, Project};
@@ -60,7 +61,7 @@ fn drawn(
             is_dark: false,
             given: None,
         },
-        sees: of.as_ref().map(Picture::size),
+        sees: of.as_ref().map(Picture::format),
         picture: of,
         late: 0,
         seen: Seen::default().into(),
@@ -157,7 +158,7 @@ fn alone_on_the_wall(painter: &mut Painter, gpu: &Gpu, of: Option<&Picture>) -> 
         size: SIZE,
         pixels_per_point: 1.0,
     };
-    painter.paint(target, &on_the_wall(of.map(|of| of.size().into()), SIZE));
+    painter.paint(target, &on_the_wall(of.map(Picture::format), SIZE));
     gpu.read(&texture)
 }
 
@@ -185,6 +186,46 @@ fn the_wall_shows_the_picture_and_nothing_else() {
     }
 }
 
+/// RASTER-27, DEVICE-71: a picture of another size than the wall lies there as its output says: as a whole, over all of the
+/// wall with its edge cut off, or drawn out in both directions. Alone in the window with the desk it lies in the same way.
+#[test]
+fn a_picture_lies_on_the_wall_as_its_output_says() {
+    let grey = |size: [u32; 2]| {
+        let texels = vec![0.5; (size[0] * size[1]) as usize];
+        let texels = Texels::Float(texels);
+        let size = size.to_vec();
+        Picture::of(&Value::Raster { size, texels }).unwrap()
+    };
+    let wide = picture([SIZE[0] + 100, SIZE[1]]);
+    for gpu in Gpu::all() {
+        let mut painter = painter(&gpu);
+        for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+            for size in [[64, 8], [16, 64], [600, 300], [512, 256]] {
+                let of = grey(size).lying(fit);
+                let window = alone_on_the_wall(&mut painter, &gpu, Some(&of));
+                let [left, top, width, height] = fit.lies(size, SIZE);
+                let within = |at: f64, from: f64, sides: f64| from <= at && at <= from + sides;
+                for (k, pixel) in window.chunks(4).enumerate() {
+                    let x = (k % SIZE[0] as usize) as f64 + 0.5;
+                    let y = (k / SIZE[0] as usize) as f64 + 0.5;
+                    let is_there = within(x, left, width) && within(y, top, height);
+                    assert_eq!(pixel[0] > 0, is_there, "{fit:?} {size:?} at {x} {y}");
+                }
+                let mut desk = alone();
+                assert_eq!(drawn(&mut painter, &gpu, &mut desk, Some(of), 1.0), window);
+            }
+        }
+        // As high as the wall and wider: the middle is there texel by texel.
+        let of = wide.clone().lying(Fit::Cover);
+        let window = alone_on_the_wall(&mut painter, &gpu, Some(&of));
+        let [row, whole] = [SIZE[0], SIZE[0] + 100].map(|width| 4 * width as usize);
+        let is_like = |(a, b): (&u8, &u8)| a.abs_diff(*b) <= 1;
+        for (seen, texels) in window.chunks(row).zip(of.rgba().chunks(whole)) {
+            assert!(seen.iter().zip(&texels[4 * 50..]).all(is_like));
+        }
+    }
+}
+
 /// On a projector the picture lies as the mapping says, as it does alone in the window with the desk, and its test grid is
 /// to be seen there with letters.
 #[test]
@@ -207,7 +248,7 @@ fn a_projector_shows_the_mapping() {
             Slate::new(egui::FontDefinitions::default()).draws(
                 &mut painter,
                 target,
-                Some(SIZE),
+                Some(of.format()),
                 thrown,
             );
             gpu.read(&texture)

@@ -4,9 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::definitions::Meaning;
-use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
+use super::{Binding, Builder, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
 use crate::leaf::{self, Kind};
-use crate::module::Prefix;
+use crate::module::{Prefix, Why};
 use crate::part;
 use crate::read::Tree;
 
@@ -93,7 +93,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let bound = (!self.has_a_prefix(node)).then(|| self.binding_of(name, in_prev));
         let Some(meant) = bound.flatten() else {
             self.is_unbound(node);
-            if self.definitions.holes.contains_key(name) {
+            if self.definitions.holes.contains_key(name) || self.is_brought_twice(node) {
                 self.out.holes.insert(node);
             }
             return None;
@@ -136,7 +136,22 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn defined(&self, node: usize, name: &str) -> Option<Meaning> {
         let is_of_the_library = self.tree.nodes()[node].prefix() == Some(Prefix::OfTheLibrary);
         let meaning = self.definitions.meanings.get(name);
-        meaning.filter(|_| !is_of_the_library).copied()
+        let meaning = meaning.filter(|_| !is_of_the_library).copied()?;
+        Some(match (self.is_brought_twice(node), meaning) {
+            (true, Meaning::Operator(of)) => match self.out.defops[of].method {
+                Some(_) => Meaning::HoleOfAMethod,
+                None => Meaning::Hole,
+            },
+            (true, Meaning::Builder(Builder { case: None, .. })) => Meaning::Unbuilt,
+            (true, Meaning::Builder(_)) => Meaning::UnbuiltCase,
+            _ => meaning,
+        })
+    }
+
+    /// Whether two `use` bring the name here (MOD-12): it is like one of two definitions (TYPE-36).
+    pub(super) fn is_brought_twice(&self, node: usize) -> bool {
+        let unseen = self.tree.nodes()[node].unseen();
+        unseen.is_some_and(|of| of.why == Why::Twice)
     }
 
     /// Whether a form around binds the name here.

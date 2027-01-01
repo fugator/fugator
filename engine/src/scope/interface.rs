@@ -401,24 +401,22 @@ impl<'t, 'a> Walk<'t, 'a> {
             let mut reading = Reading::signature([parameter]);
             let types = params.iter().map(|&(_, of)| of).chain([result]);
             let types: Vec<usize> = types.collect();
-            // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has
-            // such a name, the model takes it for the parameter instead.
             let is_named_as = |node: usize| {
                 let is_a_head =
                     |call| self.tree.head(call).is_some() && self.tree.children(call)[0] == node;
                 self.leaf(node) == Some(parameter) && !self.tree.parent(node).is_some_and(is_a_head)
             };
-            if leaf::begins_with_a_capital(parameter)
-                && types
-                    .iter()
-                    .any(|&of| (of..self.tree.end(of)).any(is_named_as))
-            {
-                self.unstated(part::FAULT);
-            }
+            let mut nodes = types.iter().flat_map(|&of| of..self.tree.end(of));
+            let is_named = leaf::begins_with_a_capital(parameter) && nodes.any(is_named_as);
             let types = types
                 .into_iter()
                 .map(|of| self.declared(of, 0, &mut reading));
             let mut types: Vec<Declared> = types.collect();
+            // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has the
+            // name of one, the model takes it for the parameter instead.
+            if is_named && !reading.names_an_unknown() {
+                self.unstated(part::FAULT);
+            }
             self.read_types(&reading);
             // IFACE-18.
             let mut before = HashSet::new();
@@ -955,6 +953,11 @@ impl Scoped {
             // Its keys always do.
             (Common::Eq, Declared::Map(of)) => self.has(common, &of[1]),
             (Common::Eq, Declared::Result(of)) => of.iter().all(|part| self.has(common, part)),
+            // SCORE-36.
+            (Common::Eq, Declared::Score(_)) => return false,
+            (Common::Eq, Declared::Clip(_) | Declared::Edit(_)) => {
+                return self.has(common, of.carried());
+            }
             (_, Declared::Pair(of)) => of.iter().all(|part| self.has(common, part)),
             (Common::Eq, Declared::Id | Declared::StrokeId) => true,
             // Whoever asks looks for them, too ([`Self::asks_the_library`]).
@@ -1012,7 +1015,9 @@ impl Scoped {
                 | Declared::Option(_)
                 | Declared::Result(_)
                 | Declared::Pair(_)
-                | Declared::Map(_) => todo.extend(of.args()),
+                | Declared::Map(_)
+                | Declared::Clip(_)
+                | Declared::Edit(_) => todo.extend(of.args()),
                 Declared::Named(of) if self.types[*of].is_an_enum() && met.insert(*of) => {
                     todo.extend(self.types[*of].held());
                 }
@@ -1055,6 +1060,14 @@ impl Scoped {
                 format!("(Pair {} {})", self.written(&of[0]), self.written(&of[1]))
             }
             Declared::Map(of) => format!("(Map {} {})", self.written(&of[0]), self.written(&of[1])),
+            Declared::Score(_) | Declared::Clip(_) | Declared::Edit(_) => {
+                let head = match of {
+                    Declared::Score(_) => "Score",
+                    Declared::Clip(_) => "Clip",
+                    _ => "Edit",
+                };
+                format!("({head} {})", self.written(of.carried()))
+            }
             Declared::Vector(of) => of.name().to_string(),
             Declared::Civil(of) => of.name().to_string(),
             Declared::Function(parts) => {
@@ -1095,6 +1108,7 @@ impl Declared {
     }
 
     /// What lies in the end in a list, an `Option`, a `Result` or a pair, and as a value in a map; of another type, itself.
+    /// A score is there itself, too, for it has no `=`, whatever it carries (SCORE-36).
     pub(crate) fn innermost(&self) -> Vec<&Declared> {
         let (mut innermost, mut todo) = (Vec::new(), vec![self]);
         while let Some(of) = todo.pop() {
@@ -1102,6 +1116,11 @@ impl Declared {
                 Declared::List(of) | Declared::Option(of) => todo.push(of),
                 Declared::Result(of) | Declared::Pair(of) => todo.extend(of.iter()),
                 Declared::Map(of) => todo.push(&of[1]),
+                Declared::Score(what) => {
+                    innermost.push(of);
+                    todo.push(what);
+                }
+                Declared::Clip(_) | Declared::Edit(_) => todo.push(of.carried()),
                 other => innermost.push(other),
             }
         }

@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use crate::column::Names;
 use crate::identity::bits;
-use crate::library::{ERR, Generic, OK, Vector};
+use crate::library::{BuiltIn, ERR, Generic, OK, Vector};
 use crate::part::FAULT;
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, Defined, Dimensions, Geometry, Parts};
+use crate::score;
 use crate::sound;
 use crate::{Events, Step, Texels, Value};
 
@@ -21,9 +22,8 @@ enum Look {
     Plain,
     /// Rasters of any texels, what has points, events and cameras too.
     Whole,
-    /// As the model looks at a type that is written in the text: a value of a type that it does not know there has it
-    /// with `true`, and has it not without.
-    AsWritten(bool),
+    /// As the model looks at a type that is written in the text: a value of a type that it does not know there has it not.
+    AsWritten,
 }
 
 impl Declared {
@@ -95,12 +95,7 @@ impl Declared {
     /// Whether this value has the type, and a port of an island carries it where the model looks at it: it does not
     /// know the types of keywords, ids, events and cameras there, nor that of a raster or the records of `79-poses`.
     pub(crate) fn is_carried(&self, value: &Value, types: &[Defined]) -> bool {
-        self.has_the_value(value, types, Look::AsWritten(false))
-    }
-
-    /// Whether this value has another type as far as the model knows, which lets it pass where it does not know the type.
-    pub(crate) fn is_known_as_another(&self, value: &Value, types: &[Defined]) -> bool {
-        !self.has_the_value(value, types, Look::AsWritten(true))
+        self.has_the_value(value, types, Look::AsWritten)
     }
 
     /// The type that a value says of itself, with [`Declared::Untyped`] for what it leaves open, such as the type of the
@@ -170,8 +165,32 @@ impl Declared {
                         _ => Declared::Option(Arc::new(held)),
                     }
                 }
+                Some(of) if of.case().is_some() => {
+                    // The number of a clip is none of what the edit is made of.
+                    let clip = payload.last().filter(|_| of != Generic::RemoveClip);
+                    let Some(clip) = clip else {
+                        return Ok(Some(Declared::edit(Declared::Untyped)));
+                    };
+                    let clip = Declared::of_value(clip, types)?;
+                    return Ok(clip.map(|clip| Declared::edit(clip.carried().clone())));
+                }
                 _ => return Ok(named(name)),
             },
+            Value::Record { name, fields }
+                if *name == score::names_of_a_clip().name && named(name).is_none() =>
+            {
+                let what = Declared::of_value(&fields[score::WHAT].1, types)?;
+                return Ok(what.map(Declared::clip));
+            }
+            Value::Score { clips, .. } => {
+                let Some(clip) = of_all(clips.iter(), types)? else {
+                    return Ok(None);
+                };
+                Declared::Score(Arc::new(match clip {
+                    Declared::Clip(_) => clip.carried().clone(),
+                    _ => Declared::Untyped,
+                }))
+            }
             Value::Record { name, .. } => return Ok(named(name)),
             Value::Audio(_) => Declared::Audio,
             Value::Layout(_) => Declared::Layout,
@@ -211,26 +230,34 @@ impl Declared {
             (Declared::Result(a), Declared::Result(b)) => Declared::Result(two(a, b)?),
             (Declared::Pair(a), Declared::Pair(b)) => Declared::Pair(two(a, b)?),
             (Declared::Map(a), Declared::Map(b)) => Declared::Map(two(a, b)?),
+            (Declared::Score(a), Declared::Score(b)) => {
+                Declared::Score(Arc::new(a.together_with(b)?))
+            }
+            (Declared::Clip(_), Declared::Clip(_)) => {
+                Declared::clip(self.carried().together_with(other.carried())?)
+            }
+            (Declared::Edit(_), Declared::Edit(_)) => {
+                Declared::edit(self.carried().together_with(other.carried())?)
+            }
             (a, b) => (a == b).then(|| a.clone())?,
         })
     }
 
     /// The walk is as deep as the value.
     fn has_the_value(&self, value: &Value, types: &[Defined], look: Look) -> bool {
-        if let Look::AsWritten(unknown) = look {
+        if look == Look::AsWritten {
             let is_unknown = match self {
                 Declared::Keyword
                 | Declared::Id
-                | Declared::StrokeId
                 | Declared::Camera
                 | Declared::Events(_)
-                | Declared::Raster(..)
-                | Declared::Geometry(..) => true,
+                | Declared::Raster(..) => true,
+                Declared::Geometry(of, _) => *of != Geometry::Curve,
                 Declared::Named(k) => !types[*k].is_as_written(),
                 _ => false,
             };
             if is_unknown {
-                return unknown;
+                return false;
             }
         }
         match (self, value) {
@@ -245,7 +272,7 @@ impl Declared {
             | (Declared::Audio, Value::Audio(_))
             | (Declared::Layout, Value::Layout(_))
             | (Declared::OscMessage, Value::OscMessage { .. })
-            | (Declared::Id, Value::Id(_)) => true,
+            | (Declared::Id | Declared::StrokeId, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
                 *is_a_picture == matches!(**content, Value::Raster { .. })
             }
@@ -264,8 +291,11 @@ impl Declared {
                         .next()
                         .is_none_or(|texel| of.has_the_value(&texel, types, look))
             }
-            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points))
-            | (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
+            (Declared::Geometry(Geometry::Curve, of), Value::Curve(points)) => {
+                let mut points = points.iter();
+                points.all(|point| of.has_the_value(point, types, look))
+            }
+            (Declared::Geometry(Geometry::Mesh, of), Value::Mesh(points))
             | (Declared::Geometry(Geometry::Anim, of), Value::Anim(points))
                 if look == Look::Whole =>
             {
@@ -318,10 +348,13 @@ impl Declared {
             (Declared::Map(of), Value::Map(entries)) => entries.iter().all(|(key, value)| {
                 of[0].has_the_value(key, types, look) && of[1].has_the_value(value, types, look)
             }),
-            (Declared::Named(k), Value::Record { name, fields }) => {
-                let Defined { names, parts, .. } = &types[*k];
-                let Parts::Record(of) = parts else {
-                    return false;
+            (Declared::Named(_) | Declared::Clip(_), Value::Record { name, fields }) => {
+                let (names, of) = match self {
+                    Declared::Named(k) => match &types[*k].parts {
+                        Parts::Record(of) => (&types[*k].names, &of[..]),
+                        Parts::Enum(_) => return false,
+                    },
+                    _ => (score::names_of_a_clip(), self.args()),
                 };
                 let mut each = of.iter().zip(&names.parts).zip(fields);
                 names.name == *name
@@ -329,6 +362,22 @@ impl Declared {
                     && each.all(|((of, part), (field, value))| {
                         part == field && of.has_the_value(value, types, look)
                     })
+            }
+            (Declared::Edit(_), Value::Case { name, payload }) => {
+                let case = Generic::of(name).and_then(Generic::case);
+                let held = case.filter(|&(of, _)| of == BuiltIn::Edit);
+                let held = held.and_then(|(_, case)| self.held_in(case));
+                held.is_some_and(|held| {
+                    let mut each = held.iter().zip(payload);
+                    held.len() == payload.len()
+                        && each.all(|(of, value)| of.has_the_value(value, types, look))
+                })
+            }
+            (Declared::Score(of), Value::Score { clips, .. }) => {
+                let clip = Declared::clip(Declared::clone(of));
+                clips
+                    .iter()
+                    .all(|value| clip.has_the_value(value, types, look))
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -416,6 +465,14 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             },
         ) => address == other && all(arguments, others, same),
         (
+            Value::Score { clips, free, reach },
+            Value::Score {
+                clips: others,
+                free: other_free,
+                reach: other_reach,
+            },
+        ) => (free, reach) == (other_free, other_reach) && all(clips, others, same),
+        (
             Value::Int(_)
             | Value::Bool(_)
             | Value::String(_)
@@ -448,7 +505,8 @@ pub(crate) fn same(a: &Value, b: &Value) -> bool {
             | Value::Audio(_)
             | Value::Layout(_)
             | Value::ToWrite { .. }
-            | Value::OscMessage { .. },
+            | Value::OscMessage { .. }
+            | Value::Score { .. },
             _,
         ) => false,
     }
@@ -508,7 +566,8 @@ fn each_part<'v>(value: &'v Value, see: &mut dyn FnMut(&'v Value)) {
         }
         | Value::Case {
             payload: values, ..
-        } => values.iter().for_each(see),
+        }
+        | Value::Score { clips: values, .. } => values.iter().for_each(see),
         Value::Record { fields, .. } | Value::Layers(fields) => {
             fields.iter().for_each(|(_, value)| see(value));
         }
@@ -570,6 +629,7 @@ pub(crate) fn size(value: &Value) -> usize {
         | Value::Curve(values)
         | Value::Mesh(values)
         | Value::Anim(values)
+        | Value::Score { clips: values, .. }
         | Value::Case {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),

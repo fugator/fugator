@@ -380,6 +380,43 @@ fn a_tick_has_a_limit_of_steps() {
     assert_eq!(stop(&text), "more steps than the engine counts");
 }
 
+/// COLL-33, COLL-34: a loop goes on as far as its tick has steps, however many rounds it makes. So a long one gives what
+/// two give of which the second begins with the value of the first.
+#[test]
+fn a_long_loop_is_two_short_ones() {
+    // The value it begins with, a step with `I` for the place in the whole loop, and half of its rounds.
+    let loops = [
+        (
+            "0",
+            "(mod (+ (* (mod (+ (* a 5) I) 1001) 7) (* (mod I 13) (mod a 11))) 997)",
+            600_000,
+        ),
+        (
+            "0.5",
+            "(+ (* a 0.5) (* (sin (float I)) (cos (* a (float (mod I 13))))))",
+            150_000,
+        ),
+        (
+            "(vec2 0.0 1.0)",
+            "(vec2 (sin (+ a.y (float (mod I 7)))) (cos (- a.x (* a.y (float (mod I 5))))))",
+            150_000,
+        ),
+    ];
+    for (start, step, half) in loops {
+        let first = format!("(fn [a i] {})", step.replace('I', "i"));
+        let second = format!("(fn [a i] {})", step.replace('I', &format!("(+ i {half})")));
+        let whole = 2 * half;
+        same(
+            &format!("(fold {start} (range {whole}) {first})"),
+            &format!("(fold (fold {start} (range {half}) {first}) (range {half}) {second})"),
+        );
+        same(
+            &format!("(iterate {start} {whole} {first})"),
+            &format!("(iterate (iterate {start} {half} {first}) {half} {second})"),
+        );
+    }
+}
+
 /// COLL-33, COLL-34: a function that a step makes and no later one needs takes no place for good, so
 /// a thousand steps with one each end like those without.
 #[test]

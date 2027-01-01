@@ -684,10 +684,7 @@ fn a_log_goes_by_the_clock_of_the_program() {
     };
     let p: Vec<_> = p.lines().skip(1).filter_map(line).collect();
     let q: Vec<_> = q.lines().skip(1).filter_map(line).collect();
-    // Where the computer has not kept up, the tick behind the last can have begun, which nobody hears of (#1382).
-    let is_late = |of: &Told| matches!(of, Told::Lasted { .. } | Told::Tick { late: Some(_), .. });
-    let most = 40 + usize::from(told.iter().any(is_late));
-    assert!((40..=most).contains(&p.len()), "{} of {most}", p.len());
+    assert_eq!(p.len(), 40);
     assert!(
         p.iter()
             .zip(&q)
@@ -696,6 +693,40 @@ fn a_log_goes_by_the_clock_of_the_program() {
     );
     let is_set_back = p.windows(2).filter(|of| of[1][0] < of[0][0]).count();
     assert_eq!(is_set_back, 1, "{p:?}");
+}
+
+/// ZS-10, STORE-20: what a run of so many ticks has written and saved is that of these ticks, also where another one begins
+/// before the next tick of `show`, and where the last one has taken long. So several runs of a program that counts on from
+/// what it has saved write what a single one does that is as long.
+#[test]
+fn a_run_ends_with_its_last_tick() {
+    let counts = |rate: u32, rounds: u32| {
+        format!(
+            "(Venue F (Output w :display 1 :rate {rate}))\n(Stored s :type Int :else 0)\n(defrecord Zahl (n Int))
+(CsvLog p :file \"p.csv\" :type Zahl :time false)
+(let [n (+ (prev n (stored s)) 1)
+      x (fold (seconds now) (range {rounds}) (fn [a b] (+ (sin a) (float b))))]
+  (do (Save s n) (send (Zahl :n (if (> x -2.0) n 0)) -> p) (output w (generate (pixels 1 1) (fn [q] (rgb x x x))))))"
+        )
+    };
+    for (rate, rounds) in [(60, 0), (240, 0), (90, 0), (60, 1 << 17), (240, 1 << 17)] {
+        let written = |runs: &[usize]| {
+            let folder = Folder::new(&format!("ends-{rate}-{rounds}-{}", runs.len()));
+            for &ticks in runs {
+                let told = folder.performed(&counts(rate, rounds), ticks);
+                let shown = told.iter().filter(|of| matches!(of, Told::Tick { .. }));
+                assert_eq!(shown.count(), ticks, "{told:?}");
+            }
+            let lines = folder.read("p.csv");
+            assert_eq!(
+                lines.lines().count(),
+                1 + runs.iter().sum::<usize>(),
+                "{lines}"
+            );
+            lines
+        };
+        assert_eq!(written(&[3, 4, 5]), written(&[12]), "{rate} {rounds}");
+    }
 }
 
 /// How long a tick has computed that has taken long.

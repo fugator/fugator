@@ -167,7 +167,7 @@ impl Cells {
                     }
                 }
                 let instance = out.instance((link.to, place));
-                out.elements.insert(instance, there);
+                out.elements.insert(instance, Arc::new(there));
                 if came.is_some() {
                     let came =
                         (0..elements.len()).map(|lane| rest[lane].is_some() && has_come(lane));
@@ -242,7 +242,7 @@ impl Cells {
                         }
                     };
                 let came = self.came.get(&callee);
-                let there = out.elements.entry(to).or_default();
+                let there = Arc::make_mut(out.elements.entry(to).or_default());
                 let came_there = out.came.entry(to).or_default();
                 let mut lanes = vec![None; elements.len()];
                 for (lane, element) in elements.into_iter().enumerate() {

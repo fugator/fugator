@@ -1,5 +1,6 @@
 //! The devices of a program that plays which the engine opens beside its ticks (`86-devices`), in a room with a camera
-//! before which the test holds pictures, instruments on which it plays, and a synthesizer that writes down what it gets.
+//! before which the test holds pictures, instruments on which it plays, a synthesizer and an outlet for pictures that write
+//! down what they get, and a tape with a timecode.
 //! What a program gives is not stated here (AGENTS.md rule 30): it is held against a rehearsal of the recording (ZS-10).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +13,8 @@ use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
 use fugator::media::{
-    Camera, Input, Instruments, Media, Microphone, Midi, Opened, Opening, Output, Sight, Speaker,
-    Synth,
+    Camera, Input, Instruments, Line, Media, Microphone, Midi, Opened, Opening, Outlet, Output,
+    Sending, Sight, Speaker, Synth,
 };
 use fugator::medium::Placed;
 use fugator::named::Named;
@@ -28,6 +29,10 @@ mod cameras;
 mod learning;
 #[path = "room/midi.rs"]
 mod midi;
+#[path = "room/ndi.rs"]
+mod ndi;
+#[path = "room/timecode.rs"]
+mod timecode;
 
 const SIZE: Size = Size::Of(4, 2);
 /// For a test that waits for something: it does not come for ever.
@@ -54,6 +59,10 @@ struct Room {
     more: Arc<Mutex<String>>,
     /// What the synthesizer got, and when.
     sent: Arc<Mutex<Vec<Sent>>>,
+    /// The timecode on the tape.
+    tape: timecode::Tape,
+    /// What the outlets were asked for and got, one after the other.
+    out: Arc<Mutex<Vec<ndi::Out>>>,
 }
 
 /// When a message came to the synthesizer, and its bytes.
@@ -174,6 +183,19 @@ impl Media for Room {
     fn looks(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
         self.sights.lock().unwrap().push((of.size, of.rate));
         Ok(self.opens(of.device)?)
+    }
+
+    fn follows(&self, device: Option<&Named>, channel: u32) -> Result<Box<dyn Line>, String> {
+        let room = self.opens(device)?;
+        Ok(room.tape.follows(channel, Arc::clone(&room.problem)))
+    }
+
+    fn receives(&self, of: &Sight<'_>) -> Result<Box<dyn Camera>, String> {
+        self.looks(of)
+    }
+
+    fn transmits(&self, of: &Sending<'_>) -> Result<Box<dyn Outlet>, String> {
+        self.sends(of)
     }
 
     fn is_played_on(&self, device: Option<&Named>) -> Result<Box<dyn Instruments>, String> {
@@ -297,10 +319,17 @@ fn is_as_with(text: &str, told: &[Told], says: impl Fn(usize, &str) -> String) {
 /// opened, and the program plays on.
 #[test]
 fn a_device_is_known_by_a_text_or_a_number() {
-    for kind in ["Camera", "MidiIn", "MidiOut", "AudioIn", "AudioOut"] {
+    for kind in [
+        "Camera", "MidiIn", "MidiOut", "AudioIn", "AudioOut", "Timecode",
+    ] {
+        let source = if kind == "Timecode" {
+            " :source :ltc"
+        } else {
+            ""
+        };
         let named = |word: &str| {
             let room = Room::default();
-            let text = format!("({kind} geraet :device {word})\n(ok? geraet)");
+            let text = format!("({kind} geraet{source} :device {word})\n(ok? geraet)");
             let told = room.performed(&text, |ticks, _| match ticks {
                 0..3 => Next::Plays,
                 _ => Next::Ends,

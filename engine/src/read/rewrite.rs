@@ -2,15 +2,35 @@
 //! `hold-when` (REWRITE-03), `cond` (COND-04) and `try` (FAIL-22, FAIL-23). Places and findings are then those of the
 //! tree that is written out (REWRITE-02, COND-07).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::cond::Cond;
-use super::write::Part;
+use super::write;
 use super::{Bracket, Tree};
 
 /// How many nodes the rewrites of a program may write. A start value stands twice in what `:reset` stands for, so
 /// each one in the start value of another doubles it.
 const MOST_WRITTEN: usize = 1 << 20;
+
+/// A form that reads a track of a `Timeline` with clips that compute (LINE-40).
+#[derive(Clone, Debug)]
+pub(crate) struct Clips {
+    /// The node of the track.
+    pub(crate) track: usize,
+    /// The number of each such clip and its `fn`.
+    pub(crate) functions: Vec<(usize, usize)>,
+}
+
+/// What stands around a node of the tree that is written out.
+#[derive(Clone, Copy, Default)]
+struct Around {
+    /// How many `hold-when`, and `try` with `:hold`.
+    holds: usize,
+    /// The place of the innermost track in whose `fn` it stands, among those met so far, counted from 1.
+    track: usize,
+}
+
+type Part<'a> = write::Part<'a, Around>;
 
 /// What the name of a cell of a `hold-when` ends with, and what those that a `try` binds end with. No text has such a
 /// name, as a space is in it (READ-01).
@@ -64,25 +84,50 @@ pub(crate) fn is_of_a_try(name: &str) -> bool {
 }
 
 impl<'a> Tree<'a> {
-    /// The tree with what each of these rewrites stands for in its place, with these names for their cells; none where
-    /// they write more than [`MOST_WRITTEN`] nodes.
+    /// The tree with what each of these rewrites stands for in its place, with these names for their cells, and with the
+    /// `fn` of each clip beside the forms that read its track (LINE-41), but for one that reads the track in which it stands
+    /// itself (LINE-53). None where they write more than [`MOST_WRITTEN`] nodes.
     pub(crate) fn rewritten(
         &self,
         rewrites: &HashSet<usize>,
+        clips: &HashMap<usize, Clips>,
         names: &'a Cells,
     ) -> Option<Tree<'a>> {
         if self.size_rewritten(rewrites) > self.size().saturating_add(MOST_WRITTEN) {
             return None;
         }
-        // With the number of `hold-when` and of `try` with `:hold` around each node.
-        let tree = self.written_out(0, |node, around| {
+        // The tracks in whose `fn` something is written out, each with the place of the one around it.
+        let mut tracks: Vec<(usize, usize)> = Vec::new();
+        let mut beside = 0_usize;
+        let tree = self.written_out(Around::default(), |node, around| {
+            if let Some(of) = clips.get(&node) {
+                let mut inside = around.track;
+                while inside > 0 && tracks[inside - 1].0 != of.track {
+                    inside = tracks[inside - 1].1;
+                }
+                let sizes = of.functions.iter().map(|of| self.end(of.1) - of.1);
+                beside = beside.saturating_add(sizes.sum());
+                if inside > 0 || beside > MOST_WRITTEN {
+                    return Some((Part::Reader(node, Vec::new()), around));
+                }
+                tracks.push((of.track, around.track));
+                let there = Around {
+                    track: tracks.len(),
+                    ..around
+                };
+                let functions = of.functions.iter().map(|&(clip, of)| (clip, of, there));
+                return Some((Part::Reader(node, functions.collect()), around));
+            }
             rewrites.contains(&node).then(|| {
-                let depth =
-                    around + usize::from(self.is_a_hold(node) || self.tries_and_holds(node));
-                (self.stands_for(node, names, depth), depth)
+                let holds = usize::from(self.is_a_hold(node) || self.tries_and_holds(node));
+                let around = Around {
+                    holds: around.holds + holds,
+                    ..around
+                };
+                (self.stands_for(node, names, around.holds), around)
             })
         });
-        Some(tree)
+        (beside <= MOST_WRITTEN).then_some(tree)
     }
 
     /// Whether it is written as what another tree stands for: `(hold-when c k :init start)`, `(prev x start :reset c)`,

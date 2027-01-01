@@ -15,6 +15,11 @@ use crate::scope::{Common, Dimensions, Geometry, Limited, Says};
 /// A check that may have to wait for a type.
 #[derive(Clone)]
 pub(super) enum Later<'a> {
+    /// What the place of a line of a script says of the type of its value.
+    Said {
+        of: Type,
+        value: usize,
+    },
     /// The field of a value, or of each texel of a raster.
     Field {
         of: Type,
@@ -564,7 +569,6 @@ impl<'a> Checker<'_, 'a> {
             | Later::Told { of, .. }
             | Later::Argument { of, .. }
             | Later::Kept { of, .. }
-            | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::States { of, .. }
             | Later::Word { of, .. }
@@ -595,13 +599,22 @@ impl<'a> Checker<'_, 'a> {
             Later::Key { of, .. }
             | Later::FixedSize {
                 of,
-                on_the_gpu: Some(_),
+                on_the_gpu: Some(true),
                 ..
             } => self.open_in_the_built_in(*of),
-            // Of a value on the GPU also the one in it.
-            Later::FixedSize { of, .. } => {
-                let texel = self.types.texel_view(*of);
-                self.open_in_the_built_in(texel)
+            // Of a value on the GPU that of its texel.
+            Later::With { of, .. } => {
+                let texel = self.types.off_the_gpu(*of);
+                root(&mut self.types, texel)
+            }
+            // Where it may lie on the CPU also what a clip carries (COLL-73), and where it may lie on either also the value in
+            // one on the GPU.
+            Later::FixedSize { of, on_the_gpu, .. } => {
+                let of = match on_the_gpu {
+                    None => self.types.texel_view(*of),
+                    Some(_) => *of,
+                };
+                self.open_of(self.types.behind_what_is_pooled(of))
             }
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
@@ -695,14 +708,19 @@ impl<'a> Checker<'_, 'a> {
             | Later::BesideAHole(_)
             | Later::AsTheName { .. }
             | Later::OneWay { .. }
+            | Later::Said { .. }
             | Later::EndOfAnEach(_) => Vec::new(),
         }
     }
 
     /// What is open of this type itself and of what an `Option` or a `Result` holds in the end.
     fn open_in_the_built_in(&self, of: Type) -> Vec<u32> {
-        let held = self.types.behind_the_built_in(of).into_iter();
-        held.filter_map(|of| self.types.root(of)).collect()
+        self.open_of(self.types.behind_the_built_in(of))
+    }
+
+    fn open_of(&self, types: Vec<Type>) -> Vec<u32> {
+        let open = types.into_iter().filter_map(|of| self.types.root(of));
+        open.collect()
     }
 
     /// A check runs now where the types that it needs are known, else once they are.
@@ -1072,6 +1090,7 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::OneWay { node, out } => self.one_way(node, out),
+            Later::Said { of, value } => self.said_by_its_place(of, value),
             Later::Key { of, node } => self.key(of, node),
             Later::FixedSize {
                 of,

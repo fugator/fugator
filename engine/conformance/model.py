@@ -27,6 +27,8 @@ and the size of its program, a kept program those of an example that names none.
     ["values", findings, values, effects]    fourth entry, the effects of each tick
     ["error", findings]                      the checker reports an error, or a content cannot be read (UNREADABLE)
     ["open", question, findings]             the model is not determined: it stops at a box or an open question
+    ["refused", line, why, findings]         the model says that this line of the script is none (SRC-06, SRC-33), or none
+                                             between versions (ADR-0076); the findings are those of the program without it
     ["crash", text]                          the model itself failed on the program; the text begins with the
                                              error and the function it came from, "KeyError in f: ..."
     ["left out", why]                        nothing is compared, below
@@ -71,6 +73,7 @@ MAY_LACK = re.compile(r'(?<![^\s()\[\]{}])(_|match|xfade)(?![^\s()\[\]{}])')    
 KEPT = Path(__file__).with_name('kept.jsonl')
 FILES = Path(__file__).with_name('files.jsonl')
 REASON = re.compile(r'(:text "[^"\\]*), Zeile ([0-9]+): (?:[^"\\]|\\.)*"')   # an Error says why a part of a file is not to be read
+REFUSED = re.compile(r'Zeile ([0-9]+): (.*)', re.DOTALL)     # what a ValueError says where the model refuses a line of a script (SRC-06)
 UNREADABLE = 'E-UNREADABLE'     # no code of a rule: it stands for the message that what is in a file cannot be read
 SHARE = 2000                    # programs per share of the work
 LIMIT = 10                      # seconds for a damaged copy
@@ -144,10 +147,25 @@ class Model:
         except Exception as e:                         # noqa: BLE001 (the model failed; the comparison says so)
             if source == 'damaged' and isinstance(e, MemoryError):
                 return ['left out', 'more memory than there is']
+            refused = REFUSED.fullmatch(str(e)) if isinstance(e, ValueError) else None
+            if refused:
+                return self.refused(int(refused[1]), refused[2], source, text, ticks, size)
             return ['crash', failure(e)]
         finally:
             if source == 'damaged' and hasattr(signal, 'SIGALRM'):
                 signal.alarm(0)
+
+    def refused(self, line, why, source, text, ticks, size):
+        """What the model says where it refuses a line for this reason, with what it says of the program without its script: it
+        refuses the line before it has looked at the program, or later, and the engine may say the findings beside its own
+        refusal, or an error among them alone. A line between versions that is refused leaves no program."""
+        rows = text.split('\n')
+        without = '\n'.join(';;' if row.split()[:2] == [';;', '@'] else row for row in rows)    # as 72-sources reads them
+        said = self.judge(source, without, ticks, size) if without != text else ['error', []]
+        if said[0] in ('crash', 'left out'):
+            return said
+        question, findings = said[1:] if said[0] == 'open' else (None, said[1])
+        return ['refused', line, why, findings, question]
 
     def judge_block(self, text, ticks, size):
         example, size = size is not None, tuple(size) if size else None

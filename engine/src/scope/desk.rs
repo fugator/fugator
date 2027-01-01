@@ -169,18 +169,7 @@ impl Walk<'_, '_> {
         };
         let islands = (0..tree.nodes().len()).filter(|&node| tree.head(node) == Some("defisland"));
         let islands = islands.filter(is_named).count();
-        let declared = tree.tops().iter().copied();
-        let declared = declared.filter(|&top| crate::module::is_a_declaration(tree, top));
-        let declared: Vec<usize> = declared.collect();
-        let in_a_venue = declared.iter().copied().filter(|&top| {
-            // What stands in one beside its outputs.
-            tree.head(top) == Some("Venue")
-        });
-        let in_a_venue = in_a_venue.flat_map(|top| tree.children(top).iter().skip(2).copied());
-        let in_a_venue = in_a_venue.filter(|&inner| {
-            crate::module::is_a_declaration(tree, inner) && tree.head(inner) != Some("Output")
-        });
-        let declared = declared.iter().copied().chain(in_a_venue);
+        let declared = crate::module::declarations(tree).into_iter();
         let declared = declared.filter(is_named).count();
         let outside = &self.out.outside;
         let is_an_island = outside.islands.iter().any(|island| island.name == name);

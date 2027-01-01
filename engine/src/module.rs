@@ -24,7 +24,9 @@ use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
 use crate::desk::{Board, is_of_the_desk};
+use crate::device::Kind as Device;
 use crate::leaf::{self, Kind};
+use crate::meaning::defines_an_operator;
 use crate::native::DEFNATIVE;
 use crate::op::Op;
 use crate::part;
@@ -36,9 +38,10 @@ use crate::{Events, Finding, Texels, Value};
 const UNREACHED: &str = "module without a name";
 
 /// The forms whose first word names an island or a declaration (MOD-14, MOD-21).
-const ASKING: [&str; 19] = [
-    "port", "control", "stored", "fired?", "Save", "output", "ok?", "ready?", "age", "texture",
-    "audio", "file", "model", "ended?", "duration", "track", "playhead", "passed?", "Clip",
+const ASKING: [&str; 20] = [
+    "port", "control", "stored", "fired?", "Save", "output", "ok?", "ready?", "age", "position",
+    "texture", "audio", "file", "model", "ended?", "duration", "track", "playhead", "passed?",
+    "Clip",
 ];
 
 /// The forms that name a declaration behind `:font`.
@@ -70,7 +73,8 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
     ),
     (
         "input",
-        "StrokeId NoteEvent NoteOn NoteOff ControlChange TouchPoint Body",
+        "StrokeId NoteEvent NoteOn NoteOff ControlChange TouchPoint Body ClockReading PenSample PenStroke PenEvent \
+         Committed",
     ),
     ("show", ""),
     ("stage", ""),
@@ -79,7 +83,8 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
         "time",
         "seconds cycle ShowTime Duration Anim anim anim-at fit-anim WallTime Date TimeOfDay \
          Weekday Monday Tuesday Wednesday Thursday Friday Saturday Sunday wall-clock wall-time \
-         format-time parse-time parse-date parse-wall-time days-between time-between?",
+         format-time parse-time parse-date parse-wall-time days-between time-between? Clip Edit \
+         Insert Remove Replace Score clip clips edit play record score score-at",
     ),
     ("text", "Font Layout layout text extent draw-text hud"),
     ("sel", ""),
@@ -114,8 +119,8 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      iterate iterate-until iterate-all any all sum mean min-of max-of bounded pool event-id \
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
      Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
-     draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Gpio Keyboard Touch \
-     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age Presets Cues Bindings";
+     draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Timecode Gpio Keyboard Touch \
+     AudioOut DmxOut OscOut MidiOut NdiIn NdiOut Venue osc ok? ready? age position Presets Cues Bindings";
 
 /// The interfaces that decided text gives the library.
 const INTERFACES: &str = "Eq Ord Hash Lerp";
@@ -287,6 +292,7 @@ pub(crate) fn as_written(value: &mut Value) {
                 todo.extend(entries.iter_mut().flat_map(|(key, value)| [key, value]));
             }
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
+            Value::Score { clips, .. } => todo.extend(clips),
             Value::Raster { texels, .. } => match texels {
                 Texels::Others(values) => todo.extend(values),
                 Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) | Texels::Vector(_) => {}
@@ -479,6 +485,55 @@ impl Sight<'_> {
     fn chooses(&self, prefix: &str, name: &str) -> bool {
         self.chosen.get(prefix).is_none_or(|of| of.contains(&name))
     }
+
+    fn brings(&self) -> Brings {
+        let brought = self.brought.keys();
+        // MOD-11: what the module defines itself comes first.
+        let brought = brought.filter(|&word| !self.own.contains_key(word));
+        let chosen = |prefix: &str| {
+            let names = self.chosen.get(prefix)?.iter();
+            Some(names.map(|name| name.to_string()).collect())
+        };
+        let library = self.library.iter();
+        Brings {
+            of_the_program: brought.map(|word| word.to_string()).collect(),
+            of_the_library: library
+                .map(|(prefix, &of)| (prefix.to_string(), (of, chosen(prefix))))
+                .collect(),
+        }
+    }
+}
+
+/// What a `use` brings into a module, by the words that mean it there.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Brings {
+    /// Those that come from other modules of the program without a prefix: they mean nothing of the library (MOD-11).
+    of_the_program: HashSet<String>,
+    /// For each prefix of a module of the library its place in [`OF_THE_LIBRARY`], and what a `:only` chooses (MOD-21, MOD-53).
+    of_the_library: HashMap<String, (usize, Option<Vec<String>>)>,
+}
+
+impl Brings {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.of_the_program.is_empty() && self.of_the_library.is_empty()
+    }
+
+    /// Whether another module of the program brings this word.
+    pub(crate) fn has_of_the_program(&self, word: &str) -> bool {
+        self.of_the_program.contains(word)
+    }
+
+    /// Whether a word means with its prefix what a module of the library holds.
+    pub(crate) fn has_of_the_library(&self, word: &str) -> bool {
+        let parts = behind_a_prefix(word).and_then(|name| Some((word.split_once('/')?.0, name)));
+        parts.is_some_and(|(prefix, name)| {
+            let of = self.of_the_library.get(prefix);
+            of.is_some_and(|(of, chosen)| {
+                let is_chosen = |chosen: &Vec<String>| chosen.iter().any(|of| of == name);
+                stands_in(1 << of, name) && chosen.as_ref().is_none_or(is_chosen)
+            })
+        })
+    }
 }
 
 /// A module of the program.
@@ -560,6 +615,9 @@ pub(crate) struct Modules {
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
     pub(crate) unstated: Option<&'static str>,
+    /// For each module, by its number in the block, the names that two `use` bring it (MOD-12): by what the first of them
+    /// is called in the program what the others are called there.
+    pub(crate) brought_twice: HashMap<(usize, String), Vec<String>>,
     /// The names of the cells of its `hold-when` and `try`.
     pub(crate) names_of_cells: read::Cells,
     pub(crate) called: Called,
@@ -578,31 +636,6 @@ impl Modules {
         let after = tree.tops().partition_point(|&top| top <= node);
         let top = tree.tops()[after - 1];
         self.modules[self.of(tree, top)].number
-    }
-
-    /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
-    pub(crate) fn only(&self, tree: &Tree<'_>, kept: &HashSet<usize>) -> Modules {
-        let tops = tree.tops().iter().filter(|top| kept.contains(top));
-        Modules {
-            of: tops.map(|&top| self.of(tree, top)).collect(),
-            modules: self.modules.clone(),
-            are_many: self.are_many,
-            called: self.called.clone(),
-            ..Modules::default()
-        }
-    }
-
-    /// The modules of a tree that has a form on the top level for each of these nodes, in the module of that one.
-    pub(crate) fn around(&self, tree: &Tree<'_>, nodes: impl Iterator<Item = usize>) -> Modules {
-        let tops = tree.tops();
-        let around = |node: usize| tops[tops.partition_point(|&top| top <= node) - 1];
-        Modules {
-            of: nodes.map(around).map(|top| self.of(tree, top)).collect(),
-            modules: self.modules.clone(),
-            are_many: self.are_many,
-            called: self.called.clone(),
-            ..Modules::default()
-        }
     }
 
     /// The word that means this type of the program, or one of its cases, in a line that `play` writes on what stands in the
@@ -695,18 +728,8 @@ impl Words {
         hidden.map(|(&node, _)| node).collect()
     }
 
-    /// The names by which another one means something else, or that one of the two does not see.
-    fn otherwise_in(&self, other: &Words) -> HashSet<usize> {
-        let written = self.written.keys().chain(other.written.keys());
-        let differ = written.filter(|&node| self.written.get(node) != other.written.get(node));
-        let unseen = self.unseen.keys().chain(other.unseen.keys());
-        let misread = self.misread.union(&other.misread);
-        differ.chain(unseen).chain(misread).copied().collect()
-    }
-
-    /// Lets each name that the module does not see mean what another one means by it, if that one sees it (ADR-0186). Says
-    /// which these are.
-    fn take_from(&mut self, mut other: Words) -> HashSet<usize> {
+    /// Lets each name that the module does not see mean what another one means by it, if that one sees it (ADR-0186).
+    fn take_from(&mut self, mut other: Words) {
         let taken = &self.hidden() - &other.hidden();
         for node in &taken {
             self.written.remove(node);
@@ -720,7 +743,6 @@ impl Words {
             self.misread.extend(other.misread.take(node));
             self.same.extend(other.same.take(node));
         }
-        taken
     }
 }
 
@@ -835,35 +857,125 @@ pub(crate) fn in_a_file(text: &str) -> Option<InAFile> {
     })
 }
 
-/// The places in the text of a program where a word with the prefix of a module of the library means what that one
-/// holds (MOD-21, MOD-23, MOD-53), and the module sees no other thing by the name alone. None where the block does not
-/// say which modules it has.
-pub(crate) fn of_the_library_in(text: &str, tree: &Tree<'_>) -> HashSet<usize> {
-    let view = View { tree };
-    let block = view.pieces(text, tree.tops()).unwrap_or_default();
-    let all: Vec<&Module<'_>> = block.iter().collect();
-    let mut out = HashSet::new();
-    for m in &all {
-        let sight = view.sight(m, &all, all.len() > 1);
-        let holds_it = |prefix: &str, name: &str| {
-            let library = sight.library.get(prefix);
-            library.is_some_and(|&of| stands_in(1 << of, name)) && sight.chooses(prefix, name)
+/// The places of a text at which a word means what a `use` brings into its module.
+#[derive(Default)]
+pub(crate) struct Brought {
+    /// Here a word with the prefix of a module of the library means what that one holds (MOD-21, MOD-23, MOD-53).
+    pub of_the_library: HashSet<usize>,
+    /// Here stands the bare name of something that another module of the program brings (MOD-07), or that of a case of its
+    /// behind its prefix.
+    pub of_the_program: HashSet<usize>,
+    /// Where that is a case, the names of the fields of its payload, for each whether it has one (ENUM-01).
+    pub cases: HashMap<usize, Vec<Option<String>>>,
+}
+
+/// Adds the places of a program. There are none where the block does not say which modules it has.
+pub(crate) fn brought_in(text: &str, tree: &Tree<'_>, out: &mut Brought) {
+    what_they_see(text, tree, |tree, (m, all), sight, cases| {
+        let (view, brings) = (View { tree }, sight.brings());
+        let case_behind = |prefix: &str, name: &str| {
+            let of = sight.prefixed.get(prefix).copied().flatten()?;
+            let of = all.iter().find(|u| u.index == of)?;
+            let mut public = of.all_public();
+            let case = public.find(|of| of.name == name && of.sort == Sort::Case)?;
+            sight.chooses(prefix, name).then_some(case.node)
         };
         for node in m.forms.iter().flat_map(|&form| form..tree.end(form)) {
-            let word = tree.leaf(node).filter(|word| is_prefixed(word));
-            let Some((word, (prefix, name))) = word.and_then(|w| Some((w, w.split_once('/')?)))
-            else {
+            let Some(word) = tree.leaf(node) else {
                 continue;
             };
-            let is_another = sight.own.contains_key(word)
-                || sight.own.contains_key(name)
-                || sight.brought.contains_key(name);
-            if holds_it(prefix, name) && !is_another {
-                out.insert(tree.nodes()[node].range().start);
+            let at = tree.nodes()[node].range().start;
+            // LET-07
+            let word = view.path(node).unwrap_or(word);
+            // MOD-11: what the module defines itself comes first.
+            if sight.own.contains_key(word) {
+                continue;
+            }
+            let mut case = None;
+            if let Some(names) = sight.brought.get(word) {
+                out.of_the_program.insert(at);
+                case = names.iter().find_map(|name| cases.get(name)).copied();
+            }
+            if let Some((prefix, name)) = word.split_once('/').filter(|_| is_prefixed(word)) {
+                if brings.has_of_the_library(word) {
+                    out.of_the_library.insert(at);
+                }
+                case = case_behind(prefix, name);
+            }
+            let form = case.and_then(|name| tree.parent(name));
+            if let Some(form) = form.filter(|&form| tree.children(form).first() == case.as_ref()) {
+                out.of_the_program.insert(at);
+                let payload = &tree.children(form)[1..];
+                out.cases.insert(at, names_of(tree, payload));
             }
         }
+    });
+}
+
+/// For each of these modules of a text what a `use` brings into it.
+pub(crate) fn brought_to(text: &str, modules: &[Range<usize>]) -> Vec<Brings> {
+    let mut out = vec![Brings::default(); modules.len()];
+    // One that is alone in its text sees by it only what has a prefix.
+    let is_alone = crate::block::separators(text).is_empty();
+    let can_use = |of: &Range<usize>| {
+        let text = &text[of.clone()];
+        text.contains("use") && (!is_alone || text.contains(":as"))
+    };
+    if !modules.iter().any(can_use) {
+        return out;
+    }
+    // Where another module cannot be read, nobody knows what comes from it.
+    if let Ok(tree) = read::read(text) {
+        what_they_see(text, &tree, |tree, (m, _), sight, _| {
+            let begin = m
+                .forms
+                .first()
+                .map(|&form| tree.nodes()[form].range().start);
+            let is_it = |of: &Range<usize>| begin.is_some_and(|at| of.contains(&at));
+            if let Some(k) = modules.iter().position(is_it) {
+                out[k] = sight.brings();
+            }
+        });
     }
     out
+}
+
+/// Goes through the modules of a program with what each of them sees, and with where each case stands by its name in the
+/// program.
+fn what_they_see(
+    text: &str,
+    tree: &Tree<'_>,
+    mut of: impl FnMut(&Tree<'_>, (&Module<'_>, &[&Module<'_>]), &Sight<'_>, &HashMap<String, usize>),
+) {
+    // NATIVE-23
+    let as_an_operator = |node: usize| (tree.leaf(node) == Some(DEFNATIVE)).then_some("defop");
+    let tree = &tree.of_these(tree.tops(), |node| (as_an_operator(node), Marks::default()));
+    let view = View { tree };
+    let mut block = view.pieces(text, tree.tops()).unwrap_or_default();
+    let many = block.len() > 1;
+    let signs = view.signs(&block.iter().collect::<Vec<_>>(), many);
+    without_signs(&mut block, &signs);
+    let all: Vec<&Module<'_>> = block.iter().collect();
+    let carried = all
+        .iter()
+        .flat_map(|m| m.carried.iter().map(move |of| (m, of)));
+    let cases = carried.filter(|(_, of)| of.sort == Sort::Case);
+    let cases: HashMap<String, usize> = cases
+        .map(|(m, of)| (in_program(m, of.name, of.sort, many), of.node))
+        .collect();
+    for m in &all {
+        of(tree, (m, &all), &view.sight(m, &all, many), &cases);
+    }
+}
+
+/// The names of the entries `(name T)`; one that is a type has none, as `(List T)`.
+pub(crate) fn names_of(tree: &Tree<'_>, entries: &[usize]) -> Vec<Option<String>> {
+    let name = |&entry| {
+        let head = tree.head(entry);
+        head.filter(|name| !leaf::begins_with_a_capital(name))
+    };
+    let names = entries.iter().map(name);
+    names.map(|name| name.map(str::to_string)).collect()
 }
 
 /// Whether the library has a module of this name (LIB-01).
@@ -931,6 +1043,14 @@ pub(crate) fn written_out<'a>(
     Ok(tree)
 }
 
+/// Takes the own signs away from what the modules define: they hide nothing (SIGN-02).
+fn without_signs(block: &mut [Module<'_>], signs: &HashSet<usize>) {
+    for m in block {
+        m.carried.retain(|of| !signs.contains(&of.node));
+        m.nested.retain(|of| !signs.contains(&of.node));
+    }
+}
+
 /// The modules of a text, with `every` also the expressions of those behind the root.
 fn read_with(
     text: &str,
@@ -943,10 +1063,7 @@ fn read_with(
     let (forms, behind) = tree.tops().split_at(tree.tops().len() - values);
     let mut block = view.pieces(text, forms)?;
     let signs = view.signs(&reached(&block), block.len() > 1);
-    for m in &mut block {
-        m.carried.retain(|of| !signs.contains(&of.node));
-        m.nested.retain(|of| !signs.contains(&of.node));
-    }
+    without_signs(&mut block, &signs);
     let program = reached(&block);
     let many = block.len() > 1;
     let mut out = Written {
@@ -976,6 +1093,12 @@ fn read_with(
             program: &program,
             many,
         };
+        for (first, others) in sight.brought.values().filter_map(|of| of.split_first()) {
+            if !others.is_empty() {
+                let name = (m.index, first.clone());
+                out.modules.brought_twice.insert(name, others.to_vec());
+            }
+        }
         let names_derive = sight.brought.contains_key("derive") || names_derive(tree, &m.forms);
         for &form in &m.forms {
             // MOD-25: only the root has expressions.
@@ -1016,7 +1139,15 @@ fn read_with(
     // The modules that read the value, and what they see.
     let reader = value.map(|readers| {
         let readers = [readers.line, readers.named].map(|number| &block[number]);
-        readers.map(|module| (module, view.sight(module, &program, many)))
+        let all: Vec<_> = block.iter().collect();
+        readers.map(|module| {
+            let mut sight = view.sight(module, &all, many);
+            // Behind the prefix of a module that the program does not reach nothing means something of the program.
+            for of in sight.prefixed.values_mut() {
+                *of = of.filter(|of| program.iter().any(|u| u.index == *of));
+            }
+            (module, sight)
+        })
     });
     if let Some([(module, sight), (other, its)]) = &reader {
         let [mut words, theirs] = [(*module, sight), (*other, its)].map(|(module, sight)| {
@@ -1031,13 +1162,7 @@ fn read_with(
             (behind.iter()).for_each(|&form| within.write(form, None, &mut words));
             words
         });
-        let mut open = words.otherwise_in(&theirs);
-        for node in words.take_from(theirs) {
-            open.remove(&node);
-        }
-        if Reader::new(&view, module, &block, &program).is_misread(behind, &open) {
-            return Err(part::FAULT);
-        }
+        words.take_from(theirs);
         out.words.extend(words);
         let place = program.iter().position(|m| m.index == module.index);
         out.modules.of_a_value = place.unwrap_or(program.len());
@@ -1058,8 +1183,8 @@ fn read_with(
 }
 
 /// A module on its way to read what stands behind the program in its text, as the value of a script does
-/// (`72-sources`). Where the program does not reach that module, the model looks for what it names only among the
-/// modules of the program (MOD-01, MOD-05; #734).
+/// (`72-sources`). Where the program does not reach that module, it may use one that the program does not reach either
+/// (MOD-01, MOD-05).
 struct Reader<'v, 't, 'a> {
     view: &'v View<'t, 'a>,
     module: &'v Module<'a>,
@@ -1067,8 +1192,8 @@ struct Reader<'v, 't, 'a> {
     /// reached.
     all: Vec<&'v Module<'a>>,
     program: &'v [&'v Module<'a>],
-    /// What it sees of the program alone, as the model has it, and what it sees of all.
-    sights: [Sight<'a>; 2],
+    /// What it sees of all.
+    sight: Sight<'a>,
     many: bool,
 }
 
@@ -1084,22 +1209,15 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
             true => program.to_vec(),
             false => block.iter().collect(),
         };
-        let sights = [
-            view.sight(module, program, block.len() > 1),
-            view.sight(module, &all, block.len() > 1),
-        ];
+        let sight = view.sight(module, &all, block.len() > 1);
         Reader {
             view,
             module,
             all,
             program,
-            sights,
+            sight,
             many: block.len() > 1,
         }
-    }
-
-    fn is_reached(&self, number: usize) -> bool {
-        self.program.iter().any(|m| m.index == number)
     }
 
     /// What the words mean in the module.
@@ -1107,55 +1225,21 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
         Within {
             view: self.view,
             module: self.module,
-            sight: &self.sights[1],
+            sight: &self.sight,
             program: &self.all,
             many: self.many,
         }
     }
 
-    /// Whether the model takes a word of these forms for something that it does not mean in the module, as that is
-    /// one that the program does not reach: for a definition of its own, one of a module that only it uses, or one that
-    /// it does not see. A name that a form gives to something itself, as in a `let`, counts like any other. Those that the
-    /// module does not see count only where it is open what another one means by them.
-    fn is_misread(&self, forms: &[usize], open: &HashSet<usize>) -> bool {
-        if self.is_reached(self.module.index) {
-            return false;
-        }
-        let tree = self.view.tree;
-        let mut said = Words::default();
-        for &form in forms {
-            self.within().write(form, None, &mut said);
-        }
-        let is_reached = |mark: &str| self.program.iter().any(|m| m.mark == mark);
-        let hidden = said.hidden();
-        let written = said.written.iter();
-        let is_said = |node: &usize| hidden.contains(node) && !open.contains(node);
-        let written = written.filter(|(node, _)| !is_said(node));
-        let mut marks = written.filter_map(|(_, word)| marked(word));
-        let mut nodes = forms.iter().flat_map(|&form| form..tree.end(form));
-        let [to_the_model, by_the_rules] = &self.sights;
-        marks.any(|(_, mark, _)| !is_reached(mark))
-            || to_the_model.unsure && said.unseen.keys().any(|node| !is_said(node))
-            || by_the_rules.unsure
-                && (!said.written.is_empty()
-                    || nodes.any(|node| tree.leaf(node).is_some_and(is_prefixed)))
-    }
-
-    /// The names that mean something of the program in the module, also only to the model.
+    /// The names that mean something of the program in the module.
     fn hides(&self) -> HashSet<String> {
-        let seen = self.sights.iter();
-        let seen = seen.flat_map(|sight| sight.own.keys().chain(sight.brought.keys()));
+        let seen = self.sight.own.keys().chain(self.sight.brought.keys());
         seen.map(|name| name.to_string()).collect()
     }
 
     /// The words that mean the types of the program and their cases in the module, by their names in the program:
     /// the name alone, or behind the prefix of its module.
     fn types(&self) -> HashMap<String, String> {
-        let [_, by_the_rules] = &self.sights;
-        if by_the_rules.unsure && !self.is_reached(self.module.index) {
-            // The engine reads no such word there ([`Reader::is_misread`]).
-            return HashMap::new();
-        }
         self.within().types(self.program)
     }
 }
@@ -1185,7 +1269,8 @@ fn reached<'b, 'a>(block: &'b [Module<'a>]) -> Vec<&'b Module<'a>> {
 
 /// The name of a definition in the program: with the mark of its module in braces, as well as a
 /// type, a case or an interface with the name of one of the library or of a function, which it hides (MOD-30), or of a
-/// built-in one, from which the mark tells it (MOD-31), or with the arrow for a name, which is none then. An island and a declaration keep their names
+/// built-in one, from which the mark tells it (MOD-31), or with the arrow for a name, which is none then; and a type with a
+/// small letter (REC-13), from which it tells a type variable of that name. An island and a declaration keep their names
 /// (MOD-15), and so does what has the name of a core form (LET-10).
 ///
 /// Any other type, case or interface of the root keeps its name, too: values hold it, and so it is the same in a version of
@@ -1196,6 +1281,7 @@ fn in_program(module: &Module<'_>, name: &str, sort: Sort, many: bool) -> String
         && (is_of_the_library(name)
             || is_built_in(name)
             || name == "->"
+            || sort == Sort::Type && leaf::begins_small(name)
             || is_given(name) && !leaf::begins_with_a_capital(name));
     let is_told = many && !(is_of_a_type && module.index == 0);
     if sort.is_unique() || CORE_FORMS.contains(&name) || !(is_told || hides) {
@@ -1442,18 +1528,16 @@ impl<'t, 'a> View<'t, 'a> {
     /// What a module sees of the program.
     fn sight(&self, m: &Module<'a>, program: &[&Module<'a>], many: bool) -> Sight<'a> {
         let mut sight = Sight::default();
-        for of in m.nested.iter().filter(|of| !of.sort.is_unique()) {
-            let name = in_program(m, of.name, of.sort, many);
-            sight.own.insert(of.name, name);
-        }
-        for of in &m.carried {
-            if of.sort.is_unique() {
-                sight.unique.insert(of.name);
-            } else {
+        for of in m.nested.iter().chain(&m.carried) {
+            if !of.sort.is_unique() {
                 let name = in_program(m, of.name, of.sort, many);
-                sight.own.insert(of.name, name);
+                // Of two definitions of a name the mark that one of them gives it stays (MOD-30).
+                let own = sight.own.entry(of.name).or_default();
+                *own = name.max(std::mem::take(own));
             }
         }
+        let unique = m.carried.iter().filter(|of| of.sort.is_unique());
+        sight.unique.extend(unique.map(|of| of.name));
         for used in &m.uses {
             let (only, prefix) = (used.option(":only"), used.option(":as"));
             let only: Option<Vec<&str>> = only.map(|only| {
@@ -1606,6 +1690,12 @@ impl<'t, 'a> View<'t, 'a> {
             let fonts = pairs.filter(|pair| self.tree.leaf(pair[0]) == Some(":font"));
             let named = fonts.filter(|pair| self.tree.name(pair[1]).is_some());
             return named.map(|pair| pair[1]).collect();
+        }
+        // The name of a type, or a clip whose source is a `fn`: that names what every `fn` does (LINE-40).
+        if without_a_prefix(head) == "Clip"
+            && (children.len() < 3 || self.tree.call_of(children[1]).is_some())
+        {
+            return Vec::new();
         }
         if is_asking(head) {
             let of_the_show = head == "port"
@@ -1920,11 +2010,13 @@ impl<'a> Within<'_, '_, 'a> {
                         names.iter().for_each(|&name| self.unique(name, false, out));
                         goals.iter().for_each(|&goal| self.unique(goal, true, out));
                         // Maybe the pictures of a folder.
-                        if let ("count", Some(&of)) = (head, children.get(1))
-                            && self.seen(of).is_some()
-                        {
-                            self.unique(of, true, out);
-                            kept.insert(of);
+                        if let ("count", Some(&of)) = (head, children.get(1)) {
+                            if self.seen(of).is_some() {
+                                self.unique(of, true, out);
+                                kept.insert(of);
+                            } else if self.is_a_device(of, bound.as_deref()) {
+                                kept.insert(of);
+                            }
                         }
                     }
                     if matches!(head, "match" | "xfade") {
@@ -2139,6 +2231,26 @@ impl<'a> Within<'_, '_, 'a> {
         is_seen.then_some(word)
     }
 
+    /// Whether the word at this node is the name of a device that the module sees: it comes before a definition of the name
+    /// (ADR-0133), but not before what a `let` or a parameter binds.
+    fn is_a_device(&self, node: usize, bound: Option<&Bound<'_>>) -> bool {
+        let tree = self.view.tree;
+        let name = tree.name(node).filter(|name| !Bound::holds(bound, name));
+        let Some(name) = name else {
+            return false;
+        };
+        let is_one = |&form: &usize| {
+            let of = tree.children(form);
+            let is_named = of.get(1).is_some_and(|&of| tree.name(of) == Some(name));
+            let is_known = tree
+                .head(form)
+                .is_some_and(|head| Device::of(head).is_some());
+            is_named && is_known && tree.pairs(&of[2..]).is_some()
+        };
+        let mut forms = self.program.iter().flat_map(|u| &u.forms);
+        self.sight.unique.contains(name) && forms.any(is_one)
+    }
+
     /// The prefix of the word at this node, and what stands behind it.
     fn prefixed(&self, node: usize) -> Option<(&'a str, &'a str)> {
         let text = self.view.tree.leaf(node).filter(|text| is_prefixed(text))?;
@@ -2257,9 +2369,15 @@ pub(crate) fn without_fields(word: &str) -> &str {
     word.split('.').next().unwrap_or(word)
 }
 
-/// A word without the prefix of a module.
+/// A word without the prefix of a module: its last part, by whose first letter it is a type or a declaration (MOD-22).
 pub(crate) fn without_a_prefix(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
+}
+
+/// What stands in a word behind the prefix of a module, where it has one: the name itself can hold a `/`, as in `c//`.
+pub(crate) fn behind_a_prefix(word: &str) -> Option<&str> {
+    let parts = word.split_once('/').filter(|_| is_prefixed(word))?;
+    Some(parts.1)
 }
 
 /// Whether a form on the top level of a program is a definition of it, a `module` or a `use` (TICK-03). A `defop` named
@@ -2271,11 +2389,11 @@ pub(crate) fn is_a_definition(tree: &Tree<'_>, form: usize, names_derive: bool) 
     }
 }
 
-/// Whether a `defop` in one of these forms has the name `derive`.
+/// Whether an operator in one of these forms has the name `derive`.
 pub(crate) fn names_derive(tree: &Tree<'_>, forms: &[usize]) -> bool {
     let is_its_name = |node: usize| match tree.call_of(node) {
         Some(&[head, name, ..]) => {
-            tree.leaf(head) == Some("defop") && tree.name(name) == Some("derive")
+            tree.leaf(head).is_some_and(defines_an_operator) && tree.name(name) == Some("derive")
         }
         _ => false,
     };
@@ -2286,9 +2404,26 @@ pub(crate) fn names_derive(tree: &Tree<'_>, forms: &[usize]) -> bool {
 /// Whether it is a declaration (TICK-05): its head is a name with a capital letter first, also behind the
 /// prefix of a module.
 pub(crate) fn is_a_declaration(tree: &Tree<'_>, form: usize) -> bool {
-    let head = tree.head(form);
-    let head = head.filter(|head| leaf::kind(head) == Kind::Name);
-    head.is_some_and(|head| leaf::begins_with_a_capital(without_a_prefix(head)))
+    tree.head(form).is_some_and(declares)
+}
+
+/// Whether this is the head of one.
+pub(crate) fn declares(head: &str) -> bool {
+    leaf::kind(head) == Kind::Name && leaf::begins_with_a_capital(without_a_prefix(head))
+}
+
+/// The declarations on the top level, and what stands in a `Venue` beside its outputs.
+pub(crate) fn declarations(tree: &Tree<'_>) -> Vec<usize> {
+    let mut declared = tree.tops().to_vec();
+    declared.retain(|&top| is_a_declaration(tree, top));
+    let venues = declared
+        .iter()
+        .filter(|&&top| tree.head(top) == Some("Venue"));
+    let inner = venues.flat_map(|&top| tree.children(top).iter().skip(2).copied());
+    let inner = inner.filter(|&of| is_a_declaration(tree, of) && tree.head(of) != Some("Output"));
+    let inner: Vec<usize> = inner.collect();
+    declared.extend(inner);
+    declared
 }
 
 /// A name with the prefix of a module of the library (MOD-21, MOD-23): the name, where that module

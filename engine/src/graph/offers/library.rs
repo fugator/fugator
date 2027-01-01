@@ -4,7 +4,7 @@
 /// Each topic with its nodes, one to a line. A word that begins with `_` is an input and says what it is called, and one
 /// with `__` is the one into which a wire goes before all others. What stands behind a call are inputs that it can do
 /// without.
-pub(super) const TOPICS: [(&str, &str); 14] = [
+pub(super) const TOPICS: [(&str, &str); 15] = [
     (
         "Numbers",
         "(+ _a _b)
@@ -241,6 +241,19 @@ wall-clock
 (project _at _pose) :camera _camera",
     ),
     (
+        "Scores",
+        "(record _score _at __value) :from _from
+(play _score _at (fn [what t] _value) :else _otherwise)
+(edit _score _edits)
+(score-at _score _at)
+(clips _score)
+(score _clips)
+(clip _what _at) :until _until :from _from :fade-in _in :fade-out _out
+(Insert _clip)
+(Remove _number)
+(Replace _number _clip)",
+    ),
+    (
         "Poses",
         "(pose) :pos _pos :rot _rot :scale _scale
 (compose _outer _inner)
@@ -256,11 +269,12 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     (
         "a type, which a node cannot be",
         "Vec2 Vec3 IVec2 IVec3 Color Hit Pose Quat Pair Map StrokeId ShowTime Duration Anim WallTime Date \
-         TimeOfDay Weekday Layout Audio Stereo Option Result Joint Motion Part Corner",
+         TimeOfDay Weekday Layout Audio Stereo Option Result Joint Motion Part Corner Score Clip Edit",
     ),
     (
         "a value that one writes",
-        "pi tau NoteEvent NoteOn NoteOff ControlChange TouchPoint Body Monday Tuesday Wednesday Thursday \
+        "pi tau NoteEvent NoteOn NoteOff ControlChange TouchPoint Body ClockReading PenSample PenStroke PenEvent \
+         Committed Monday Tuesday Wednesday Thursday \
          Friday Saturday Sunday wall-time None Error raise",
     ),
     (
@@ -275,12 +289,12 @@ pub(super) const LEFT_OUT: [(&str, &str); 7] = [
     (
         "a definition or a declaration",
         "module use defop defrecord defenum definterface instance defisland derive Tracker Control Trigger Pen \
-         Stored Font Image Images Video Sound Model Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Gpio \
-         Keyboard Touch AudioOut DmxOut OscOut MidiOut Venue Cues Presets Bindings",
+         Stored Font Image Images Video Sound Model Timeline File Folder CsvLog OscIn Serial AudioIn MidiIn Timecode Gpio \
+         Keyboard Touch AudioOut DmxOut OscOut MidiOut NdiIn NdiOut Venue Cues Presets Bindings",
     ),
     (
         "it reads a declaration of the program, which its name says",
-        "port control fired? stored texture audio duration ended? track playhead passed? file model ok? ready? age",
+        "port control fired? stored texture audio duration ended? track playhead passed? file model ok? ready? age position",
     ),
     (
         "it stands for something else, or the engine does not know it yet",
@@ -323,8 +337,9 @@ mod tests {
             let size = Size::read("640x360").unwrap();
             let wrong = wrong(&Program { text: &text, size });
             let codes: Vec<&str> = wrong.iter().map(|of| of.code.as_str()).collect();
-            // What an `Err` has on its other side nothing says there.
-            let is_right = codes.is_empty() || of.name == "Err";
+            // What an `Err` has on its other side nothing says there, nor what the clips of a score hold that a `Remove`
+            // is for.
+            let is_right = codes.is_empty() || matches!(of.name.as_str(), "Err" | "Remove");
             if !is_right {
                 faults.push(format!("{text}: {codes:?}"));
             }

@@ -140,7 +140,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 _ => parts.to_vec(),
             },
             Some("filter" | "append") if is_a_pool => parts.get(1).copied().into_iter().collect(),
-            _ => parts.to_vec(),
+            // A clip of the track that it reads may give it as well (LINE-40).
+            _ => tree.inside(node).collect(),
         }
     }
 

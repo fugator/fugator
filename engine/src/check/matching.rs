@@ -288,6 +288,11 @@ impl Checker<'_, '_> {
         match (value.off_the_gpu(), &self.scoped.types[of].parts) {
             (Declared::Option(held), _) => vec![vec![Declared::clone(held)], Vec::new()].into(),
             (Declared::Result(held), _) => held.iter().map(|held| vec![held.clone()]).collect(),
+            (edit @ Declared::Edit(_), _) => {
+                let cases = 0..self.scoped.types[of].names.parts.len();
+                let held = cases.filter_map(|case| edit.held_in(case));
+                held.map(<[Declared]>::to_vec).collect()
+            }
             (_, Parts::Enum(cases)) => cases.into(),
             _ => unreachable!("an enum"),
         }
@@ -337,7 +342,7 @@ impl Checker<'_, '_> {
             let at = self.types.off_the_gpu(next);
             let name = self.types.name(at);
             let held = match name {
-                Some(Name::Option | Name::Result) => self.types.args(at),
+                Some(Name::Option | Name::Result | Name::Edit) => self.types.args(at),
                 _ => &[],
             };
             let lacks = held.iter().filter(|of| !known.contains_key(of));
@@ -352,6 +357,7 @@ impl Checker<'_, '_> {
                 (Some(Name::Result), &[value, error]) => {
                     Declared::Result(Arc::new([value, error].map(|of| known[&of].clone())))
                 }
+                (Some(Name::Edit), &[what]) => Declared::edit(known[&what].clone()),
                 _ => Declared::Untyped,
             };
             known.insert(next, of);
@@ -366,6 +372,7 @@ impl Checker<'_, '_> {
             Declared::Named(of) => self.scoped.types[*of].is_an_enum().then_some(*of),
             Declared::Option(_) => Some(self.scoped.option),
             Declared::Result(_) => Some(self.scoped.built_in(BuiltIn::Result)),
+            Declared::Edit(_) => Some(self.scoped.built_in(BuiltIn::Edit)),
             _ => None,
         }
     }

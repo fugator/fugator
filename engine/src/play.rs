@@ -30,7 +30,7 @@ use crate::civil::{Setting, WallClock};
 use crate::content::reading::{Fails, value_in_file};
 use crate::cost::Gathered;
 use crate::desk;
-use crate::device::PICTURE;
+use crate::device::{PEN, PICTURE};
 use crate::dmx::Levels;
 use crate::finite;
 use crate::glance::Looked;
@@ -44,9 +44,10 @@ use crate::message::Heard;
 use crate::mode::Mode;
 use crate::module::{Called, Readers};
 use crate::osc::Message;
+use crate::pen::Piece;
 use crate::port::Load;
 use crate::read::apart;
-use crate::scope::Declared;
+use crate::scope::{Declared, OfAValue};
 use crate::session::{After, Judged, Loaded, Version};
 use crate::shelf::Shelf;
 use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
@@ -112,6 +113,8 @@ pub enum Incoming {
     Turns(String, u8, f32),
     /// This is held at the device of this name (DEVICE-28, DEVICE-32).
     Held(String, Holds),
+    /// The mouse has drawn this for the `Pen` of this name (SRC-30).
+    Draws(String, Piece),
     /// The device of this name has gone (DEVICE-52).
     Gone(String),
     /// It has come back.
@@ -485,6 +488,12 @@ pub trait Host {
     /// When the tick begins that is given next, counted from the begin of the run, and when the one behind it does.
     fn lies(&mut self, _at: Duration, _next: Duration) {}
 
+    /// How many ticks of `main` the run that begins now is to have, where that is known. It ends when the one behind them would
+    /// begin, as in a rehearsal, and no such tick is computed: what it saves and sends nobody is to get.
+    fn wants(&self) -> Option<usize> {
+        None
+    }
+
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.
     fn gives(&mut self, tick: Tick) -> ControlFlow<()>;
@@ -585,7 +594,6 @@ pub fn play_in_blocks(program: &Program<'_>, blocks: Blocks, host: &mut dyn Host
 fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
     let (size, mode, faces) = (program.size, host.mode(), Faces::from(host.font()));
     let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
-    let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
     let mut load = |text: String, after: After<'_, '_>| -> Loaded<'_> {
         let nothing = |reason: &'static str| crate::stop(reason, Vec::new());
@@ -618,7 +626,7 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
             program: Program { text, size },
             faces: Some(&faces),
         };
-        let version = crate::version(given, &read, program, Some(&mut names));
+        let version = crate::version(given, &read, program, true);
         let mut version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
@@ -653,8 +661,8 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
             // How the computer keeps up nobody types (LAG-27).
             return Err(NO_LINE);
         }
-        let happens = script.happens(version, show.clock(), |value, clock| {
-            crate::value_beside(version, size, value, None, clock)
+        let happens = script.happens(version, show.clock(), |value, of, clock| {
+            crate::value_beside(version, size, value, of, clock)
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
@@ -679,6 +687,10 @@ fn plays(program: &Program<'_>, by: By<'_>, host: &mut dyn Host) -> Outcome {
                 return one(format!("{name} (midi-cc {control}) {at}"));
             }
             Incoming::Held(name, holds) => return one(message::held(version, name, holds)),
+            Incoming::Draws(name, piece) => {
+                let judged = draws(version, show, k, (name, piece));
+                return judged.unwrap_or(Judged::PassesBy);
+            }
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, Ok(message)),
@@ -813,7 +825,7 @@ impl Comes<'_> {
         let version = program
             .as_ref()
             .ok()
-            .and_then(|program| crate::version(given, &read, program, None).ok());
+            .and_then(|program| crate::version(given, &read, program, false).ok());
         if let Some(version) = &version {
             self.sources_of(version, hears);
         }
@@ -847,6 +859,7 @@ fn value_of(
             text: tree.nodes()[node].written().into(),
             by: Readers::alone(version.modules.in_the_block(tree, node)),
         };
+        let of = OfAValue::Is(of.clone());
         match crate::value_beside(version, size, &value, Some(of), clock) {
             Ok(value) if !finite::is_finite(&value) => Err(NO_ELSE),
             Err(NO_LINE) => Err(NO_ELSE),
@@ -923,6 +936,26 @@ fn stands(
     }
     let _ = take(Ok(None));
     Some(Judged::File(lines, Err(fails)))
+}
+
+/// What comes of a piece of a stroke, with the line that says the same; none where the program has no `Pen` of this name.
+fn draws(
+    version: &Version<'_>,
+    show: &mut Show,
+    k: u64,
+    (name, piece): (&str, &Piece),
+) -> Option<Judged> {
+    let devices = &version.scoped.outside.sources.devices;
+    let number = devices.iter().position(|of| of.name == name)?;
+    let output = devices[number].brings(PEN)?;
+    let (line, judged) = match message::drawn(version, &devices[number], piece) {
+        Ok((value, line)) => {
+            let happens = Happens::delivered(k, number, output, value);
+            (line, show.take(happens, version))
+        }
+        Err(reason) => (format!("{name} {PEN}"), Err(reason)),
+    };
+    Some(Judged::Lines(vec![(line, judged)]))
 }
 
 /// What comes of a picture, a film, a sound or a folder that has been read, or that no one can read, with the line that

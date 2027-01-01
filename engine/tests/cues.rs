@@ -1074,47 +1074,69 @@ fn a_performance_tells_what_gave_nothing() {
     assert_eq!(dropped, [at("(half)"), at("(raise \"{none}\")")]);
 }
 
-/// A fade mixes with the instance of `Lerp` of the type (CUE-24). Where that gives no value, nothing says what the Control
-/// does, and the program stops there instead of asking for ever (#1015, #1016).
-#[test]
-fn a_fade_that_gives_no_value_ends() {
-    let stop = |mixed: &str| {
-        let text = format!(
-            "(defrecord Lage (x Float))
+/// A program whose cue fades a Control with a `lerp` of its own, in 0.2 s.
+fn of_a_place(mixed: &str) -> String {
+    format!(
+        "(defrecord Lage (x Float))
 (instance Lerp Lage (lerp [a b w] {mixed}))
-(Control lage :default (Lage :x 0.0))
-(Cues M (Cue 1 :set {{lage (Lage :x 1.0)}} :fade 0.05))
-(let [l (control lage)] l.x)
-;; @ 0 (Go M)"
-        );
-        match run(&Program::new(&text), &Recording::of_block(&text, 6)) {
-            Outcome::Stop { reason, .. } => Some(reason),
-            Outcome::Values { .. } => None,
-            Outcome::Error { findings } => panic!("{text}: {findings:?}"),
-        }
-    };
-    for mixed in ["b", "(Lage :x (* w b.x))"] {
-        assert_eq!(stop(mixed), None, "{mixed}");
+(Control lage :default (Lage :x 0.25))
+(Cues M (Cue 1 :set {{lage (Lage :x 1.0)}} :fade 0.2))
+(let [l (control lage)] l.x)"
+    )
+}
+
+/// What a `lerp` can say that gives no value, or none that is finite. One that mixes with itself comes to no end.
+const NO_PLACE: [&str; 7] = [
+    "_",
+    "(raise \"nothing\")",
+    "(at! [a] 4)",
+    "(mix a b w)",
+    "(if (< w 2.0) (mix b a w) b)",
+    "(Lage :x (/ 1.0 0.0))",
+    "(Lage :x (/ 0.0 0.0))",
+];
+
+/// A fade mixes with the instance of `Lerp` of the type (CUE-24). Where that gives no value, or none that is finite, the
+/// Control stays where it is, and the fade goes on (CUE-66).
+#[test]
+fn a_fade_goes_on_where_it_gives_no_value() {
+    let fade = |mixed: &str| rehearsed(&with(&of_a_place(mixed), &[(1, "(Go M)")]), 16);
+    let halves = |first: &str, second: &str| fade(&format!("(if (< w 0.5) {first} {second})"));
+    let (stays, whole) = (fade("a"), fade("(Lage :x w)"));
+    assert_ne!(values(&stays), values(&whole));
+    for nothing in NO_PLACE {
+        assert_eq!(values(&fade(nothing)), values(&stays), "{nothing}");
+        let late = halves(nothing, "(Lage :x w)");
+        let set = halves("a", "(Lage :x w)");
+        assert_eq!(values(&late), values(&set), "{nothing}");
+        // Where it stops on the way it stands until the time is over.
+        let stuck = halves("(Lage :x w)", nothing);
+        let (stuck, whole) = (values(&stuck), values(&whole));
+        let same = (0..16).take_while(|&k| stuck[k] == whole[k]).count();
+        let stands = (same..16).take_while(|&k| stuck[k] == stuck[same]);
+        let over = same + stands.count();
+        assert!(1 < same && same + 1 < over && over < 16, "{nothing}");
+        assert_eq!(stuck[over..], whole[over..], "{nothing}");
     }
-    // One that mixes with itself comes to no end either.
-    for mixed in ["(mix a b w)", "(if (< w 2.0) (mix b a w) b)"] {
-        assert_eq!(
-            stop(mixed).as_deref(),
-            Some("fault of the model"),
-            "{mixed}"
-        );
-    }
-    for nothing in ["_", "(raise \"nothing\")", "(at! [a] 4)"] {
-        for mixed in [
-            nothing.to_string(),
-            format!("(if (< w 0.5) {nothing} b)"),
-            format!("(if (< w 0.5) a {nothing})"),
-        ] {
-            assert_eq!(
-                stop(&mixed).as_deref(),
-                Some("fault of the model"),
-                "{mixed}"
-            );
-        }
+}
+
+/// A version whose `lerp` gives nothing comes while the fade runs: the show goes on, the Control stays where it is, and
+/// what heals the `lerp` brings it where the fade is by then (CUE-66).
+#[test]
+fn a_version_that_breaks_a_fade_ends_no_show() {
+    let whole = of_a_place("(Lage :x w)");
+    let go = [(1, "(Go M)")];
+    let without = played(&whole, &go, None, 16);
+    for nothing in NO_PLACE {
+        let broken = of_a_place(nothing);
+        let stage = played(&whole, &go, Some((9, broken.clone())), 16);
+        assert_eq!(stage.refused, [""; 0], "{nothing}");
+        let (ticks, set) = (values(&stage.ticks), values(&without.ticks));
+        let same = (0..16).take_while(|&k| ticks[k] == set[k]).count();
+        assert!(1 < same && same < 15, "{nothing}");
+        assert_eq!(ticks[same], ticks[same + 1], "{nothing}");
+        assert_eq!(ticks.last(), set.last(), "{nothing}");
+        let healed = played(&broken, &go, Some((9, whole.clone())), 16);
+        assert_eq!(values(&healed.ticks)[7..], set[7..], "{nothing}");
     }
 }
