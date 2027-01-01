@@ -85,7 +85,7 @@ impl<'a> Corners<'a> {
 }
 
 /// How the values of a field mix into its texels, and of how many parts they are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mixes {
     /// A colour: four numbers, which its raster holds in binary16 (RASTER-50).
     AsAColor,
@@ -126,7 +126,7 @@ pub struct Fragment<'a> {
 /// What stands for the texel of a raster in a texel that a shape covers. The raster has a number for each vertex of all
 /// instances of a mesh, or one for each instance or element; what of them belongs to a shape, its numbers in the [`Sheet`]
 /// say.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Takes {
     /// The number between those of the three corners (DRAW-35).
     Between,

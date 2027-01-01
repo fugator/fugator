@@ -2,7 +2,7 @@
 //! CPU needs them.
 
 use std::any::Any;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -15,6 +15,7 @@ use wgpu::BufferUsages;
 
 use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
+use crate::lately::Lately;
 use crate::own::{self, Put};
 use crate::pass::OF_EACH;
 use crate::standing::Standing;
@@ -110,12 +111,8 @@ const MOST_AT_ONCE: u64 = 1 << 28;
 #[derive(Default)]
 struct Made {
     /// Those that lie as `layouts` says.
-    pipelines: HashMap<Shader, wgpu::ComputePipeline>,
+    pipelines: Lately<Shader, wgpu::ComputePipeline>,
 }
-
-/// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
-/// again. At more, all are forgotten: whoever changes a program leaves many behind.
-const MOST_PIPELINES: usize = 256;
 
 /// What it knows of its work so far.
 #[derive(Default)]
@@ -257,15 +254,11 @@ impl Card {
     }
 
     pub(crate) fn knows(&self, shader: &Shader) -> bool {
-        self.made().pipelines.contains_key(shader)
+        self.made().pipelines.get(shader).is_some()
     }
 
     pub(crate) fn has_compiled(&self, shader: Shader, pipeline: wgpu::ComputePipeline) {
-        let known = &mut self.made().pipelines;
-        if known.len() >= MOST_PIPELINES {
-            known.clear();
-        }
-        known.insert(shader, pipeline);
+        self.made().pipelines.put(shader, pipeline);
     }
 
     /// How many shaders are compiled.
@@ -277,11 +270,8 @@ impl Card {
     /// Computes with other shaders in the place of those that it has compiled.
     #[cfg(test)]
     pub(crate) fn takes_instead(&self, other: impl Fn(&str) -> String) {
-        for (shader, pipeline) in &mut self.made().pipelines {
-            *pipeline = self.compiled(&Shader {
-                text: other(&shader.text),
-                ..*shader
-            });
+        for (shader, pipeline) in self.made().pipelines.iter_mut() {
+            *pipeline = self.compiled(&Shader::new(other(&shader.text), shader.own));
         }
     }
 
@@ -292,7 +282,7 @@ impl Card {
         } = self;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("kernel"),
-            source: wgpu::ShaderSource::Wgsl(shader.text.as_str().into()),
+            source: wgpu::ShaderSource::Wgsl((&*shader.text).into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("kernel"),
@@ -325,6 +315,7 @@ impl Card {
     /// A tick ends, and all its work is done. What stood for the passes of others before it goes, and with it as much of what
     /// is free as too much is.
     pub(crate) fn end_a_tick(self: &Arc<Card>) -> Result<(), String> {
+        self.made().pipelines.end_a_tick();
         self.catch_up()?;
         let old = {
             let mut standing = self.standing();
