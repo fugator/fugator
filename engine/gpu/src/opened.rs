@@ -113,6 +113,18 @@ impl Device for Told {
         self.gpu.takes_channels()
     }
 
+    fn draws(&self) -> bool {
+        self.gpu.draws()
+    }
+
+    fn begins_a_tick(&mut self, can_begin_again: bool) {
+        self.gpu.begins_a_tick(can_begin_again);
+    }
+
+    fn was_wrong(&mut self) -> bool {
+        self.gpu.was_wrong()
+    }
+
     fn end_a_tick(&mut self) -> Result<(), String> {
         let ended = self.gpu.end_a_tick();
         ended.inspect_err(|why| self.teller.lost(why))

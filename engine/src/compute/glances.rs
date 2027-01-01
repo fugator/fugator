@@ -252,6 +252,11 @@ impl Account {
 }
 
 impl Glances {
+    /// Whether the tick that is computed is looked at.
+    pub(super) fn looks(&self) -> bool {
+        self.looks
+    }
+
     /// Those of an island at which nobody has looked yet; none where nobody wants to.
     pub(crate) fn new(watching: Watching) -> Option<Glances> {
         (watching != Watching::Not).then(|| Glances {
@@ -286,6 +291,15 @@ impl Glances {
     /// How many expressions it keeps an account of, each in all its places.
     pub(crate) fn places(&self) -> usize {
         self.of.len()
+    }
+
+    /// What the tick has given so far does not count, as it is computed once more. What it has taken the place of is not known
+    /// any more.
+    pub(super) fn begins_again(&mut self) {
+        let now = self.now;
+        self.of.retain(|_, of| of.last != now);
+        self.came.retain(|_, (tick, _)| *tick != now);
+        self.were_true.retain(|_, tick| *tick != now);
     }
 
     /// The next tick is looked at, or it is not.
