@@ -22,7 +22,7 @@ use std::hash;
 use std::ops::Range;
 use std::slice;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
@@ -200,7 +200,7 @@ impl Away {
 
 /// The names that the values of a record or an enum are shown with: its own, and those of its
 /// fields or its cases.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Names {
     pub(crate) name: String,
     pub(crate) parts: Vec<String>,
@@ -2753,6 +2753,31 @@ pub(crate) struct TexelPlace {
     pub(crate) texel: [u32; 3],
 }
 
+/// The numbers of fields that lie one in the other, the outermost first. A short way asks for no memory: each channel of each
+/// picture that a kernel reads has one, in each tick.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Way {
+    length: usize,
+    /// The first ones, and 0 behind the last one.
+    first: [usize; 3],
+    others: Vec<usize>,
+}
+
+impl Way {
+    fn push(&mut self, field: usize) {
+        match self.first.get_mut(self.length) {
+            Some(place) => *place = field,
+            None => self.others.push(field),
+        }
+        self.length += 1;
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> {
+        let first = self.first.iter().take(self.length);
+        first.chain(&self.others).copied()
+    }
+}
+
 /// A raster (RASTER-01).
 #[derive(Clone, Debug)]
 pub(crate) struct Raster {
@@ -2761,8 +2786,8 @@ pub(crate) struct Raster {
     whole: Arc<Data>,
     /// What is known of `whole` and of its fields. All that share the texels share it.
     known: Arc<Mutex<Vec<Arc<Known>>>>,
-    /// The numbers of the fields that lead to its own texels, one in the other.
-    fields: Vec<usize>,
+    /// The fields that lead to its own texels.
+    fields: Way,
     /// What tells it from another one with the same texels, such as the one that a swap found in a cell from what a `prev`
     /// has read there (SWAP-64).
     other: Option<Arc<()>>,
@@ -2775,7 +2800,7 @@ pub(crate) struct Raster {
 /// it stands here.
 #[derive(Debug, Default)]
 pub(crate) struct Known {
-    fields: Vec<usize>,
+    fields: Way,
     /// Whether every number is finite.
     pub(crate) is_finite: OnceLock<bool>,
     /// Whether a part lies there that was never finite in a cell.
@@ -2819,7 +2844,7 @@ impl Known {
 #[derive(Clone, Debug)]
 pub(crate) struct Identity {
     whole: Weak<Data>,
-    fields: Vec<usize>,
+    fields: Way,
     other: Option<Weak<()>>,
     laid: Option<u64>,
 }
@@ -2852,7 +2877,9 @@ impl Identity {
 impl Raster {
     /// What stands in a lane that computes none.
     pub(crate) fn none() -> Raster {
-        Raster::new(Extent::default(), Arc::new(Data::Int(Row::default())))
+        static NONE: LazyLock<Raster> =
+            LazyLock::new(|| Raster::new(Extent::default(), Arc::new(Data::Int(Row::default()))));
+        NONE.clone()
     }
 
     /// Its size alone.
@@ -2869,7 +2896,7 @@ impl Raster {
             size,
             whole: texels,
             known: Arc::default(),
-            fields: Vec::new(),
+            fields: Way::default(),
             other: None,
             laid: None,
         }
@@ -2924,7 +2951,7 @@ impl Raster {
     /// Its texels in the order of [`Value::Raster`].
     pub(crate) fn texels(&self) -> &Data {
         let fields = self.fields.iter();
-        fields.fold(&*self.whole, |of, &field| &of.fields()[field])
+        fields.fold(&*self.whole, |of, field| &of.fields()[field])
     }
 
     /// What is known of its texels, and the place for what someone finds out about them.
@@ -3128,6 +3155,28 @@ impl Column {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bytes::{In, InBytes, Out, Puts};
+
+    /// However a way of fields is held, it is the one that was written down, of any length, and a saved state holds it as a list.
+    #[test]
+    fn a_way_of_any_length_stays_the_same() {
+        let written = |of: &dyn Fn(&mut Out) -> Puts| {
+            let mut out = Out::behind(Vec::new());
+            of(&mut out).expect("nothing to bring");
+            out.bytes
+        };
+        for length in 0..8 {
+            let fields: Vec<usize> = (0..length).map(|k| k * k % 5).collect();
+            let mut way = Way::default();
+            fields.iter().for_each(|&field| way.push(field));
+            assert!(way.iter().eq(fields.iter().copied()));
+            let bytes = written(&|out| way.puts(out));
+            assert_eq!(bytes, written(&|out| fields.puts(out)));
+            let mut from = In::of(&bytes, Vec::new());
+            assert_eq!(Way::takes(&mut from), Some(way));
+            assert!(from.is_at_its_end());
+        }
+    }
 
     /// ADR-0053 sentence 5: a column has its mask over its lanes, and one more lane does not compute.
     #[test]

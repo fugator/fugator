@@ -177,16 +177,10 @@ pub(crate) fn name(place: usize) -> String {
     format!("raster{place}")
 }
 
-/// Where all of these lie in one buffer, and where each of them begins there; none where they do not. One without texels begins
-/// anywhere.
-fn in_one(parts: &[Put<'_>]) -> Option<(Lying, Vec<usize>)> {
+/// Where all of these lie in one buffer; none where they do not.
+fn in_one<'a>(parts: impl Iterator<Item = &'a Put<'a>>) -> Option<Lying> {
     let mut lying: Option<Lying> = None;
-    let mut begins = Vec::new();
-    for part in parts {
-        if part.is_empty() {
-            begins.push(0);
-            continue;
-        }
+    for part in parts.filter(|part| !part.is_empty()) {
         let Put::One(part) = part else {
             return None;
         };
@@ -202,9 +196,16 @@ fn in_one(parts: &[Put<'_>]) -> Option<(Lying, Vec<usize>)> {
                 lying = Some(Lying { words, end });
             }
         }
-        begins.push(there.first);
     }
-    Some((lying?, begins))
+    lying
+}
+
+/// Where one that lies in such a buffer begins there. One without texels begins anywhere.
+fn begins(part: &Put<'_>) -> usize {
+    match part {
+        Put::One(part) if !part.is_empty() => on_the_card(*part).map_or(0, |there| there.first),
+        _ => 0,
+    }
 }
 
 impl<'r> Laid<'r> {
@@ -217,9 +218,14 @@ impl<'r> Laid<'r> {
         end: &mut usize,
     ) -> Vec<usize> {
         let words = words_of(parts, pairs);
-        let (lying, begins) = in_one(&words).unzip();
+        let lying = in_one(words.iter());
+        let is_own = lying.is_some();
         self.own.push(lying);
-        begins.unwrap_or_else(|| words.iter().map(|&of| self.behind(of, end)).collect())
+        let begins = words.iter().map(|of| match is_own {
+            true => begins(of),
+            false => self.behind(*of, end),
+        });
+        begins.collect()
     }
 
     /// Where these words begin behind those that the shader is given. The same ones come there once.
@@ -233,6 +239,41 @@ impl<'r> Laid<'r> {
     }
 }
 
+/// The words in which each of these rasters is, and where it begins in a buffer that the shader has of its own; none where it lies in
+/// none. These buffers come one after the other.
+fn in_their_own<'r>(
+    rasters: &[Raster<'r>],
+    own: &Own,
+    mut comes: impl FnMut(Option<Lying>),
+) -> Vec<(Put<'r>, Option<usize>)> {
+    let texels: Vec<Slice<'r>> = rasters.iter().map(|raster| raster.texels).collect();
+    let lies = words_of(&texels, &own.pairs);
+    let mut lies: Vec<_> = lies.into_iter().map(|of| (of, None)).collect();
+    for parts in &own.wholes {
+        let lying = in_one(parts.iter().map(|&part| &lies[part].0));
+        if lying.is_some() {
+            for &part in parts {
+                lies[part].1 = Some(begins(&lies[part].0));
+            }
+        }
+        comes(lying);
+    }
+    // The shader looks for both of a pair where the first one begins, also where it reads only the other one. The one that it
+    // does not read lies there, too, and does not have to come.
+    for &[first, second] in own.pairs.all() {
+        lies[first].1 = lies[first].1.or(lies[second].1);
+        lies[second].1 = lies[first].1;
+    }
+    lies
+}
+
+/// Whether [`laid_out`] puts nothing of these rasters behind the words that the shader is given.
+pub(crate) fn have_their_own(rasters: &[Raster<'_>], own: &Own) -> bool {
+    let lies = in_their_own(rasters, own, |_| ());
+    lies.iter()
+        .all(|(of, begins)| begins.is_some() || of.is_empty())
+}
+
 /// Adds the table of these rasters to words that begin at this place, for a shader that has these buffers of its own. What it
 /// does not find there goes behind the table, one that is there twice only once.
 pub(crate) fn laid_out<'r>(
@@ -242,25 +283,10 @@ pub(crate) fn laid_out<'r>(
     words: &mut Vec<u32>,
 ) -> Result<Laid<'r>, Refusal> {
     let mut laid = Laid::default();
-    let texels: Vec<Slice<'r>> = rasters.iter().map(|raster| raster.texels).collect();
-    let lies = words_of(&texels, &own.pairs);
-    let mut begins = vec![None; rasters.len()];
-    for parts in &own.wholes {
-        let of: Vec<Put<'r>> = parts.iter().map(|&part| lies[part]).collect();
-        let (lying, firsts) = in_one(&of).unzip();
-        laid.own.push(lying);
-        for (&part, first) in parts.iter().zip(firsts.into_iter().flatten()) {
-            begins[part] = Some(first);
-        }
-    }
-    // The shader looks for both of a pair where the first one begins, also where it reads only the other one. The one that it
-    // does not read lies there, too, and does not have to come.
-    for &[first, second] in own.pairs.all() {
-        begins[first] = begins[first].or(begins[second]);
-        begins[second] = begins[first];
-    }
+    let lies = in_their_own(rasters, own, |lying| laid.own.push(lying));
+    words.reserve(IN_THE_TABLE * rasters.len());
     let mut end = place + words.len() + IN_THE_TABLE * rasters.len();
-    for ((raster, begins), of) in rasters.iter().zip(begins).zip(lies) {
+    for (raster, (of, begins)) in rasters.iter().zip(lies) {
         let begins = begins.unwrap_or_else(|| laid.behind(of, &mut end));
         words.push(u32::try_from(begins).map_err(|_| Refusal::TooLarge)?);
         words.extend(of_three(raster.sides));

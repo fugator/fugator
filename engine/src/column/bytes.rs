@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::{
     Away, Column, Data, Extent, Function, Lists, Names, Of, Origin, Past, Place, Pools, Raster,
-    TexelPlace,
+    TexelPlace, Way,
 };
 use crate::bytes::{In, InBytes, Out, Puts, in_bytes};
 use crate::collection::PoolKind;
@@ -41,6 +41,19 @@ in_bytes!(Origin {
     slower
 });
 in_bytes!(Column { data, active });
+
+/// As a list of them all, however it holds them.
+impl InBytes for Way {
+    fn puts(&self, out: &mut Out) -> Puts {
+        self.iter().collect::<Vec<_>>().puts(out)
+    }
+
+    fn takes(from: &mut In<'_>) -> Option<Way> {
+        let mut way = Way::default();
+        Vec::takes(from)?.into_iter().for_each(|of| way.push(of));
+        Some(way)
+    }
+}
 
 /// What is known of its texels is found out again when someone asks.
 impl InBytes for Raster {

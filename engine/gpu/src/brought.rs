@@ -19,8 +19,8 @@ use crate::wgsl::{HALVES, Shader, WORKGROUP};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Pairs {
     all: Vec<[usize; 2]>,
-    /// For each raster in which of them it is, and there the first one or the second one.
-    places: HashMap<usize, (usize, usize)>,
+    /// For each raster in which of them it is, and there the first one or the second one; none for those behind the last one.
+    places: Vec<Option<(usize, usize)>>,
 }
 
 impl Pairs {
@@ -28,11 +28,13 @@ impl Pairs {
     pub(crate) fn of(colors: impl IntoIterator<Item = [usize; 4]>) -> Pairs {
         let colors = colors.into_iter();
         let all: Vec<_> = colors.flat_map(|[r, g, b, a]| [[r, g], [b, a]]).collect();
-        let places = all.iter().enumerate().flat_map(|(pair, two)| {
-            let both = two.iter().enumerate();
-            both.map(move |(which, &raster)| (raster, (pair, which)))
-        });
-        let places = places.collect();
+        let most = all.iter().flatten().max().map_or(0, |last| last + 1);
+        let mut places = vec![None; most];
+        for (pair, two) in all.iter().enumerate() {
+            for (which, &raster) in two.iter().enumerate() {
+                places[raster] = Some((pair, which));
+            }
+        }
         Pairs { all, places }
     }
 
@@ -42,7 +44,7 @@ impl Pairs {
 
     /// Both of the two of which this raster is one, and which one it is; none where it has its words alone.
     pub(crate) fn with(&self, raster: usize) -> Option<([usize; 2], usize)> {
-        let &(pair, which) = self.places.get(&raster)?;
+        let (pair, which) = (*self.places.get(raster)?)?;
         Some((self.all[pair], which))
     }
 }
@@ -104,6 +106,9 @@ impl Card {
         let mut known = HashMap::new();
         for pair in pairs.all() {
             let two = pair.map(|k| rasters[k]);
+            if self.has_together(two) {
+                continue;
+            }
             let key = two.map(|of| (memory(of), of.len()));
             let found = match known.get(&key) {
                 Some(found) => found,
@@ -114,7 +119,7 @@ impl Card {
         }
         let mut known = HashMap::new();
         for (k, &of) in rasters.iter().enumerate() {
-            if of.is_empty() || pairs.with(k).is_some() {
+            if of.is_empty() || pairs.with(k).is_some() || self.has_whole(of) {
                 continue;
             }
             let key = (memory(of), of.len());
@@ -127,7 +132,27 @@ impl Card {
         Ok(brought)
     }
 
-    /// Two that are to share their words, of which one may have no texels, as nobody reads it.
+    /// Whether these two share their words as a shader reads them, or the CPU has what there is of them: then none has to come. One
+    /// may have no texels, as nobody reads it.
+    fn has_together(self: &Arc<Card>, two: [Slice<'_>; 2]) -> bool {
+        let all = |is_it: &dyn Fn(usize) -> bool| (0..2).all(|k| two[k].is_empty() || is_it(k));
+        let here = two.map(|of| self.here(of));
+        let shares = |k: usize, lay: Lay| {
+            let of = here[k].filter(|of| of.lay == lay);
+            of.is_some_and(|of| here.iter().flatten().all(|other| of.shares_words(other)))
+        };
+        all(&|k| !matches!(two[k], Slice::There(_))) || all(&|k| shares(k, Lay::HALVES[k]))
+    }
+
+    /// Whether it has all 32 bits of a word for each number, or the CPU has it.
+    fn has_whole(self: &Arc<Card>, of: Slice<'_>) -> bool {
+        match self.here(of) {
+            Some(there) => there.lay == Lay::Whole,
+            None => !matches!(of, Slice::There(_)),
+        }
+    }
+
+    /// Two that are to share their words and do not yet ([`has_together`](Card::has_together)).
     fn both(
         self: &Arc<Card>,
         two: [Slice<'_>; 2],
@@ -142,17 +167,6 @@ impl Card {
             two
         };
         let all = |is_it: &dyn Fn(usize) -> bool| (0..2).all(|k| !is_there[k] || is_it(k));
-        if all(&|k| !matches!(two[k], Slice::There(_))) {
-            return Ok([None, None]);
-        }
-        let here = two.map(|of| self.here(of));
-        let shares = |k: usize, lay: Lay| {
-            let of = here[k].filter(|of| of.lay == lay);
-            of.is_some_and(|of| here.iter().flatten().all(|other| of.shares_words(other)))
-        };
-        if all(&|k| shares(k, Lay::HALVES[k])) {
-            return Ok([None, None]);
-        }
         let channels = two.map(channel);
         let picture = channels.iter().flatten().next();
         if let Some(picture) = picture
@@ -178,7 +192,7 @@ impl Card {
         Ok(brought)
     }
 
-    /// One that is to have all 32 bits of a word for each number.
+    /// One that is to have all 32 bits of a word for each number and has not yet ([`has_whole`](Card::has_whole)).
     fn alone(
         self: &Arc<Card>,
         of: Slice<'_>,
@@ -461,7 +475,7 @@ fn compute(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) gr
             ] {
                 let pairs = Pairs {
                     all: vec![[0, 1]],
-                    places: [(0, (0, 0)), (1, (0, 1))].into(),
+                    places: vec![Some((0, 0)), Some((0, 1))],
                 };
                 let brought = card.brought(&two, &pairs).unwrap();
                 assert_eq!(brought.len(), comes);

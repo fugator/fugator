@@ -27,7 +27,7 @@ use super::function::Applied;
 use super::lacking::Lacks;
 use super::late::{Arg, Late};
 use super::literal::literal;
-use super::{Task, Walk, either};
+use super::{Task, Todo, Walk, either};
 use crate::column::{Column, Data, Mask};
 use crate::island::Lapse;
 use crate::part::FAULT;
@@ -524,6 +524,9 @@ pub(super) struct Frames {
     all: Vec<Frame>,
     /// The places of those that nobody reads any more, for others to use their memory.
     free: Vec<usize>,
+    /// For those who compute, what is still to compute and what an expression needs: empty here, and as many pairs as were in use
+    /// at the same time.
+    pub(super) lists: Vec<(Vec<Todo>, Vec<Task>)>,
 }
 
 const NOWHERE: usize = usize::MAX;

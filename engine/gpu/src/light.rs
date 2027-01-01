@@ -18,7 +18,7 @@ use crate::gpu::Error;
 use crate::known::{AllKnown, Known, Sort};
 use crate::lanes::Kind;
 use crate::lately::Lately;
-use crate::own::{Own, laid_out};
+use crate::own::{Own, have_their_own, of_three};
 use crate::pass::{groups, refused, slice_of};
 use crate::wgsl::WORKGROUP;
 
@@ -54,7 +54,9 @@ struct Work {
 
 /// A raster from outside, which stays as long as this one.
 struct Held {
-    sides: Vec<u32>,
+    /// How many texels it has in each of so many directions.
+    sides: [u32; 3],
+    directions: usize,
     texels: Texels,
 }
 
@@ -177,15 +179,14 @@ fn none(kind: Kind) -> Slice<'static> {
 }
 
 impl Work {
-    fn rasters(&self) -> Vec<Raster<'_>> {
-        let rasters = self.rasters.iter().map(|of| Raster {
-            sides: &of.sides,
+    fn rasters(&self) -> impl Iterator<Item = Raster<'_>> {
+        self.rasters.iter().map(|of| Raster {
+            sides: &of.sides[..of.directions],
             texels: match &of.texels {
                 Texels::There(there) => Slice::There(there),
                 Texels::None(kind) => none(*kind),
             },
-        });
-        rasters.collect()
+        })
     }
 }
 
@@ -238,7 +239,7 @@ impl Light {
             Some(_) => &self.shares[..],
             None => &self.shares[..self.shares.len().min(1)],
         };
-        let rasters = work.rasters();
+        let rasters: Vec<Raster<'_>> = work.rasters().collect();
         let outside = Outside {
             values: &work.values,
             rasters: &rasters,
@@ -433,8 +434,13 @@ pub(crate) fn with_them<'a>(
     outside: Outside<'a>,
     found: &'a [Found],
 ) -> (Vec<Scalar>, Vec<Raster<'a>>) {
-    let mut values = outside.values.to_vec();
-    let mut rasters = outside.rasters.to_vec();
+    let works = || found.iter().map(|of| of.light.work());
+    let more = works().map(|work| work.values.len()).sum::<usize>();
+    let mut values = Vec::with_capacity(outside.values.len() + more);
+    values.extend_from_slice(outside.values);
+    let more = works().map(|work| work.rasters.len()).sum::<usize>();
+    let mut rasters = Vec::with_capacity(outside.rasters.len() + more);
+    rasters.extend_from_slice(outside.rasters);
     for of in found {
         for &(k, _) in &of.gives {
             rasters[k].texels = none(rasters[k].texels.kind());
@@ -489,12 +495,12 @@ pub(crate) fn later(
         rasters[*place].texels = slice_of(texels);
     }
     // Then it takes no more room than its shader and what it gives, whenever that is.
-    let laid = laid_out(&rasters, &known.own, 0, &mut Vec::new())?;
-    if laid.rasters.iter().any(|(of, _)| !of.is_empty()) {
+    if !have_their_own(&rasters, &known.own) {
         return Ok(None);
     }
     let held = |raster: &Raster<'_>| Held {
-        sides: raster.sides.to_vec(),
+        sides: of_three(raster.sides),
+        directions: raster.sides.len(),
         texels: match raster.texels {
             Slice::There(there) => Texels::There(Arc::clone(there)),
             of => Texels::None(of.kind()),
