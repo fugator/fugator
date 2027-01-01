@@ -13,7 +13,7 @@ use super::types::{
     WALL_TIME,
 };
 use super::waiting::Later;
-use super::{Checker, Fault, MISFIT};
+use super::{Checker, MISFIT};
 use crate::library::{Head, Noise, Spatial, Vector};
 use crate::op::Op;
 use crate::scope::Common;
@@ -383,8 +383,6 @@ impl Checker<'_, '_> {
     pub(super) fn computes(&mut self, call: &Call, out: Type) {
         let of = if self.is_wrong_now(call) && self.wrong_ones(call) {
             self.refused(call)
-        } else if matches!(call.what, What::OfFloats(Head::Finite)) && self.unknown(&call.args) {
-            self.finite_beside_a_hole(call, out)
         } else {
             self.typed_call(call)
         };
@@ -519,6 +517,8 @@ impl Checker<'_, '_> {
     pub(super) fn typed_call(&mut self, call: &Call) -> Type {
         let has_a_hole = match call.what {
             What::Vector(_) | What::Cycle => self.has_any_type(&call.args),
+            // What it gives has the type of the first one (FINITE-04).
+            What::OfFloats(Head::Finite) => self.types.is_any(call.args[0].0),
             _ => self.unknown(&call.args),
         };
         if !has_a_hole && let Some(own) = self.own_call(call) {
@@ -672,11 +672,15 @@ impl Checker<'_, '_> {
                 true => What::Whole(head),
                 false => What::OfFloats(head),
             };
-            let of = self.computed(Call {
+            let call = Call {
                 node: id,
                 what,
                 args,
-            });
+            };
+            let of = match head {
+                Head::Finite => self.finite(call),
+                _ => self.computed(call),
+            };
             return match self.gives(op) {
                 ANY => of,
                 known => known,
@@ -896,31 +900,17 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `finite` where a hole leaves open what one of its arguments is, or both: what it gives has the type of the other one,
-    /// or that of what stands in the hole, so a `Float`, a vector or a colour of them and never anything else (FINITE-04,
-    /// TYPE-35).
-    fn finite_beside_a_hole(&mut self, call: &Call, out: Type) -> Type {
-        let first = call.args[0].0;
-        if !self.types.is_any(first) {
-            return self.types.now(first);
-        }
-        let mut args = call.args.iter().map(|&(of, _)| of);
-        let of = match args.find(|&of| !self.types.is_any(of)) {
-            Some(other) => self.types.now(other),
-            None if self.leaves_only_a_float(out) => FLOAT,
-            None => ANY,
+    /// `finite`: `x` and what stands in for it have one type from the start, so a hole at one of them is what the other one
+    /// is (FINITE-04, TYPE-35).
+    fn finite(&mut self, call: Call) -> Type {
+        let waits = call.args.iter().any(|&(of, _)| self.types.is_plain(of));
+        let &[x, other] = &call.args[..] else {
+            unreachable!("it takes two")
         };
-        if of == FLOAT || self.fault == Some(Fault::TakesFloats) {
-            return FLOAT;
+        if waits && self.wrong_ones(&call) || self.alike(x, other).is_none() {
+            return ANY;
         }
-        self.felt.entry(Fault::TakesFloats).or_default();
-        of
-    }
-
-    /// Whether the use of what `finite` gives leaves only a `Float` for it: it is known, and no vector or colour of them.
-    fn leaves_only_a_float(&self, out: Type) -> bool {
-        let is_open = self.types.is_any(out) || self.types.is_plain(out);
-        self.types.now(out) == FLOAT || !is_open && !self.is_of_floats(out)
+        self.computed(call)
     }
 
     /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39), and

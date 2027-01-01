@@ -105,6 +105,8 @@ impl Played {
                     // The declaration stays, and lets go of what was held on this one (DEVICE-26).
                     says.extend(self.lets_go(|on| on == from));
                 }
+                // A `Timecode` hears that.
+                Midi::Quarter { .. } | Midi::Whole { .. } => {}
             }
         }
         says

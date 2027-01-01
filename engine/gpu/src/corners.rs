@@ -2,13 +2,14 @@
 //! target each can cover something ([`fugator::drawing::Sheet`]). Several shaders make that, one after the other, and all of it
 //! stays there: `corners.wgsl` looks at each triangle, and `order.wgsl` puts what it says of the tiles into their lists.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use fugator::drawing::{Corners, FOR_THE_DEVICE, OF_A_TRIANGLE, Sheet};
 use fugator::kernel::{Kind, Refusal, Slice};
 
 use crate::brought::Pairs;
-use crate::card::{Card, Lay, OnTheCard, Words};
+use crate::card::{Card, Lay, OnTheCard, Said, Words};
+use crate::gpu::Error;
 use crate::own::Put;
 use crate::pass::{Stage, refused, slice_of};
 use crate::wgsl::{self, Shader};
@@ -28,9 +29,15 @@ const STAGES: [&str; 8] = [
     "write_lists",
 ];
 
-/// All shaders that it needs.
-pub(crate) fn shaders() -> impl Iterator<Item = Shader> {
-    STAGES.iter().map(|stage| wgsl::stage(stage))
+/// All shaders that it needs, in the order of the stages.
+pub(crate) fn shaders() -> &'static [Shader] {
+    static ALL: LazyLock<[Shader; STAGES.len()]> = LazyLock::new(|| STAGES.map(wgsl::stage));
+    &ALL[..]
+}
+
+fn shader(name: &str) -> Shader {
+    let place = STAGES.iter().position(|stage| *stage == name);
+    shaders()[place.expect("it is a stage")].clone()
 }
 
 /// What the device says of the lists of all tiles.
@@ -47,9 +54,14 @@ pub(crate) struct Says {
 pub(crate) struct Made(Arc<Words>);
 
 impl Made {
+    /// The words that say it, once the device has done its work.
+    pub(crate) fn said(&self) -> Result<Arc<Said>, Error> {
+        self.0.said().cloned()
+    }
+
     /// None before anyone has waited for the device.
     pub(crate) fn says(&self) -> Option<Says> {
-        let said = self.0.said.words.get()?;
+        let said = self.0.said().ok()?.words.get()?;
         Some(Says {
             is_lost: said[0] != 0,
             needs: said[1] as usize,
@@ -123,7 +135,7 @@ pub(crate) fn made(
     given.extend(&corners.view);
 
     let of_all = |name, lanes| Stage {
-        shader: wgsl::stage(name),
+        shader: shader(name),
         given: None,
         lanes,
     };
@@ -151,7 +163,7 @@ pub(crate) fn made(
         let mut given = given.concat();
         given.extend([lists, lists_there]);
         Stage {
-            shader: wgsl::stage(name),
+            shader: shader(name),
             given: Some(given),
             lanes,
         }

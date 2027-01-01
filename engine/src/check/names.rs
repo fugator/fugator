@@ -347,6 +347,8 @@ impl<'a> Checker<'_, 'a> {
                 let mut parts = FIELDS_OF_A_PAIR.iter().zip(self.types.args(of));
                 parts.find(|&(name, _)| *name == field).map(|(_, &of)| of)
             }
+            // SCORE-03.
+            Some(Name::Clip) => self.named_field_of_a_clip(self.types.args(of)[0], field),
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
             Some(Name::Civil(of)) => self.field_of_a_civil(of, field, node),
             Some(Name::Camera) => self.field_of_a_camera(field),

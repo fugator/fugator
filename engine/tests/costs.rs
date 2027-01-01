@@ -90,7 +90,11 @@ fn a_wrong_call_costs_what_a_loop_costs() {
         assert_eq!(with("0.5"), right("0.5"), "{call}");
     }
     // What a `generate` computes for each texel costs nothing here, also where one argument is too many.
-    for delegate in ["1.0", "(sum [1.0])", "(sum (range 3))"] {
+    for delegate in [
+        "1.0",
+        "(sum (range 3))",
+        "(fold 0.0 (range 3) (fn [s i] (+ s 1.0)))",
+    ] {
         for value in ["(seconds now)", "0.5"] {
             let generate = format!("(generate {value} (fn [p] {delegate})");
             let [wrong, right] = [" 2)", ")"].map(|end| hints(&program(&(generate.clone() + end))));
@@ -274,4 +278,49 @@ fn a_time_read_from_a_text_is_not_small() {
     };
     assert_eq!(read("0").len(), hints(&program(text)).len() + 1);
     assert_eq!(read("(days-between d d)"), read("0"));
+}
+
+/// INCR-15, INCR-28, INCR-43: what computes on both sides costs on each what it costs there alone. So one operator that a body
+/// on the GPU and the CPU call has the hints of two operators, one for each side, and a loop with a limit that moves only on
+/// the GPU has none.
+#[test]
+fn each_side_costs_what_it_costs_alone() {
+    let loops = [
+        "(iterate x 3 (fn [y i] (* y (+ t 0.5))) :max 8)",
+        "(fold x (range 4) (fn [y i] (+ y (* t (float i)))))",
+        "(+ x (sum (for-each [y (range 3)] (* t (float y)))))",
+    ];
+    let ways = [
+        "(defop NAME [(x Float) (t Float)] -> Float LOOP)",
+        "(defop NAME [(x Float) (t Float)] -> Float (let [f (fn [t] LOOP)] (f t)))",
+        "(defop inNAME [(x Float) (t Float)] -> Float LOOP) (defop NAME [(x Float) (t Float)] -> Float (inNAME x t))",
+    ];
+    let (ticking, steady) = ("(seconds now)", "0.5");
+    let mut some = 0;
+    for of in loops {
+        for way in ways {
+            let define = |name: &str| way.replace("LOOP", of).replace("NAME", name);
+            for (cpu, gpu) in [
+                (ticking, ticking),
+                (ticking, steady),
+                (steady, ticking),
+                (steady, steady),
+            ] {
+                let program = |define: String, [on_cpu, on_gpu]: [&str; 2]| {
+                    let mut lines = hints(&format!(
+                        "{define}\n(let [a ({on_cpu} 1.0 {cpu})]\n\
+                         (generate (rel 1.0) (fn [p]\n(+ a ({on_gpu} p.uv.x {gpu})))))"
+                    ));
+                    lines.dedup();
+                    lines
+                };
+                let one = program(define("g"), ["g", "g"]);
+                let two = program(define("g") + " " + &define("h"), ["g", "h"]);
+                assert_eq!(one, two, "{} with {cpu} and {gpu}", define("g"));
+                assert_eq!(one.is_empty(), cpu == steady, "{} {cpu} {gpu}", define("g"));
+                some += one.len();
+            }
+        }
+    }
+    assert!(some > 0);
 }

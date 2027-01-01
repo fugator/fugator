@@ -17,8 +17,10 @@ use crate::device::{Kind as Device, Ports};
 use crate::leaf::{self, Kind};
 use crate::lexed::{Sort, pieces};
 use crate::links::{Link, link_at, links};
-use crate::meaning::defines_an_operator;
-use crate::module::{is_a_declaration, is_given, without_a_prefix, without_fields};
+use crate::meaning::{defines, defines_an_operator};
+use crate::module::{
+    behind_a_prefix, is_a_declaration, is_given, without_a_prefix, without_fields,
+};
 use crate::project::replaced;
 use crate::read::{self, Tree};
 use crate::unfinished::Expected;
@@ -171,7 +173,7 @@ impl<'l> Roots<'l> {
 /// What a place of a program gives its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum What<'t> {
-    /// A definition or a declaration on the top level, a case, a method or a preset.
+    /// A definition or a declaration on the top level, a case, a method, a preset or an output of a `Venue`.
     Whole,
     /// An input or an output of the island or the declaration of this name.
     Entry(&'t str),
@@ -258,7 +260,7 @@ impl<'g, 't> Given<'g, 't> {
             _ if around == form => What::Whole,
             (Some("defenum" | "definterface"), _) if is_in && is_first => What::Whole,
             (Some("defrecord"), _) if is_in && is_first => What::Field,
-            (_, Some("Preset")) => What::Whole,
+            (_, Some("Preset" | "Output")) => What::Whole,
             (_, Some("Cue")) => What::Cue(self.name_of(form)),
             (Some(head), _)
                 if is_first && (head == "defisland" || is_a_declaration(tree, form)) =>
@@ -305,7 +307,9 @@ impl<'g, 't> Given<'g, 't> {
     /// Where the lines of a script name it (ADR-0091); none where one cannot say whether they do.
     fn in_a_script(&self) -> Option<Vec<Range<usize>>> {
         let (what, name) = (self.what(), self.name());
-        let mut found = Vec::new();
+        // Each with whether it begins its line.
+        let mut found: Vec<(Range<usize>, bool)> = Vec::new();
+        let mut behind_one = Vec::new();
         for (begin, said) in block::said_in_a_script(self.text) {
             let (mut depth, mut number) = (0, 0);
             // The word before, and the one before that.
@@ -329,9 +333,20 @@ impl<'g, 't> Given<'g, 't> {
                 }
                 let is_a_port = is_alone && number == 1 && self.has_ports(first);
                 let own = without_fields(word);
+                let behind = behind_a_prefix(own);
                 let is_it = sort != Sort::String
                     && match what {
-                        What::Whole => !is_a_port && own == name,
+                        What::Whole if behind == Some(name) => {
+                            // Behind a prefix no other module means it.
+                            let prefix = &own[..own.len() - name.len() - 1];
+                            let start = begin + piece.start + prefix.len() + 1;
+                            let is_it = self.is_behind(prefix)?;
+                            behind_one.extend(is_it.then_some(start..start + name.len()));
+                            false
+                        }
+                        What::Whole => {
+                            !is_a_port && own == name && self.is_said(is_alone && number == 0)
+                        }
                         What::Entry(of) => is_a_port && of == first && own == name,
                         What::Cue(of) => before == [of, ":cue"] && word == name,
                         // Which record has it only types say.
@@ -340,7 +355,7 @@ impl<'g, 't> Given<'g, 't> {
                     };
                 if is_it {
                     let start = begin + piece.start;
-                    found.push(start..start + name.len());
+                    found.push((start..start + name.len(), is_alone && number == 0));
                 }
                 if is_alone {
                     first = if number == 0 { word } else { first };
@@ -358,9 +373,52 @@ impl<'g, 't> Given<'g, 't> {
             || what != What::Whole
             || !others.any(|link| {
                 let other = Given::of(self.text, self.tree, self.links, link.at.start);
-                other.is_some_and(|of| of.what() == What::Whole)
+                other.is_some_and(|of| {
+                    let is_one = |&(_, begins): &(_, bool)| of.is_said(begins);
+                    of.what() == What::Whole && found.iter().any(is_one)
+                })
             });
-        is_sure.then_some(found)
+        let found = found.into_iter().map(|(at, _)| at).chain(behind_one);
+        is_sure.then(|| found.collect())
+    }
+
+    /// Whether a line of a script can name it where it begins, or in what stands behind that. At the beginning it names what
+    /// is declared, and an output of a `Venue` only there (LAG-28); a definition is named in a value.
+    fn is_said(&self, at_the_beginning: bool) -> bool {
+        let around = self.tree.around(self.node);
+        if around.and_then(|form| self.tree.head(form)) == Some("Output") {
+            return at_the_beginning;
+        }
+        let head = self.tree.head(self.form());
+        !at_the_beginning || head == Some("defisland") || !head.is_some_and(defines)
+    }
+
+    /// Whether this prefix leads to the module in which the name is given (MOD-21); none where it does so in one module and
+    /// leads elsewhere in another one, as only the place of a line says which of them reads it (ADR-0186).
+    fn is_behind(&self, prefix: &str) -> Option<bool> {
+        let tree = self.tree;
+        let word = |form: usize, number: usize| {
+            let part = tree.children(form).get(number);
+            part.and_then(|&part| tree.leaf(part))
+        };
+        let tops = tree.tops();
+        let before = tops.partition_point(|&top| top <= self.node);
+        let mut modules = tops[..before].iter().rev();
+        let own = modules.find(|&&form| tree.head(form) == Some("module"));
+        let own = own.and_then(|&form| word(form, 1));
+        let uses = tops.iter().filter(|&&form| {
+            let mut words = tree.children(form).windows(2);
+            tree.head(form) == Some("use")
+                && words
+                    .any(|of| tree.leaf(of[0]) == Some(":as") && tree.leaf(of[1]) == Some(prefix))
+        });
+        let mut leads: Vec<bool> = uses.map(|&form| word(form, 1) == own).collect();
+        leads.dedup();
+        match leads[..] {
+            [leads_there] => Some(leads_there && own.is_some()),
+            [] => Some(false),
+            _ => None,
+        }
     }
 
     /// Whether this is the name of an island or of a device, behind which a line of a script names one of its entries.

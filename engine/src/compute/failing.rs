@@ -138,10 +138,8 @@ impl Walk<'_, '_, '_> {
             .collect();
         let other = is_other.contains(&true).then(|| {
             let data = &self.computed(first).data;
-            let case = match self.holds_with_an_error(first) {
-                true => ERR,
-                false => NONE,
-            };
+            // Of a `Result` it is `Err`.
+            let case = NONE;
             let (names, payload) = match data.names_of_cases() {
                 Some(names) => (names, data.payload(case).1.to_vec()),
                 None => (&self.scoped.types[self.scoped.option].names, Vec::new()),
@@ -162,21 +160,12 @@ impl Walk<'_, '_, '_> {
         if data.names_of_cases().is_none() {
             return (vec![false; active.len()], None);
         }
-        let holds = match self.holds_with_an_error(of) {
-            true => OK,
-            false => SOME,
-        };
+        // Of a `Result` it is `Ok`.
+        let holds = SOME;
         let (cases, payload) = data.payload(holds);
         let there = cases.iter().zip(active);
         let there: Vec<bool> = there.map(|(&case, &on)| on && case == holds).collect();
         let held = payload.first().filter(|_| there.contains(&true));
         (there, held.cloned())
-    }
-
-    /// Whether the values are those of a `Result` and not of an `Option`.
-    fn holds_with_an_error(&self, of: Key) -> bool {
-        let names = &self.scoped.types[self.scoped.built_in(BuiltIn::Result)].names;
-        let of = self.computed(of).data.names_of_cases();
-        of.is_some_and(|of| **of == **names)
     }
 }

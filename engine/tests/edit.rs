@@ -1738,6 +1738,284 @@ fn a_wire_leads_to_a_new_node_inside() {
     );
 }
 
+/// The last expression of a `let` gives what the whole gives (LET-05), and the name of the whole is not seen within it
+/// (LET-06).
+#[test]
+fn a_wire_goes_from_a_result_back_into_its_let() {
+    let grow = |marked: &'static str| {
+        step(move |text| Gesture::Grow {
+            from: at(text, marked),
+            at: at(text, marked),
+            node: "(max _ 2.0)".into(),
+            hole: 0,
+        })
+    };
+    let value = "(let [a 0.5\n      b (sin a)]\n  1.0)\n";
+    let whole = "«(let [a 0.5\n      b (sin a)]\n  1.0)»";
+    holds(
+        value,
+        vec![
+            case(
+                "a value gets a name there, before the one that reads it",
+                &[
+                    ("      b (sin a)", "      value1 1.0\n      b (sin value1)"),
+                    ("  1.0)", "  value1)"),
+                ],
+                vec![connect(whole, "(sin «a»)")],
+            ),
+            case(
+                "to a new node",
+                &[
+                    (
+                        "(sin a)]",
+                        "(sin a)\n      value1 1.0\n      max1 (max value1 2.0)]",
+                    ),
+                    ("  1.0)", "  value1)"),
+                ],
+                vec![grow(whole)],
+            ),
+        ],
+    );
+    let field = "(let [p (vec2 0.5 1.0)\n      b (sin 0.5)]\n  p.x)\n";
+    let whole = "«(let [p (vec2 0.5 1.0)\n      b (sin 0.5)]\n  p.x)»";
+    holds(
+        field,
+        vec![
+            case(
+                "a field is read there once more",
+                &[("(sin 0.5)", "(sin p.x)")],
+                vec![connect(whole, "(sin «0.5»)")],
+            ),
+            case(
+                "to a new node",
+                &[("(sin 0.5)]", "(sin 0.5)\n      max1 (max p.x 2.0)]")],
+                vec![grow(whole)],
+            ),
+        ],
+    );
+    let nested = "(let [a (sin 0.5)]\n  (do (send a -> x) (let [b (prev _ 0.5)] 2.0)))\n";
+    let whole = "«(let [a (sin 0.5)]\n  (do (send a -> x) (let [b (prev _ 0.5)] 2.0)))»";
+    holds(
+        nested,
+        vec![case(
+            "through a `do`",
+            &[
+                ("[b (prev _ 0.5)]", "[value1 2.0 b (prev value1 0.5)]"),
+                (" 2.0)))", " value1)))"),
+            ],
+            vec![connect(whole, "(prev «_»")],
+        )],
+    );
+    // The value of a name that is read outside of the `let`.
+    let read = "(let [x (let [a 0.5\n            b (sin a)]\n        1.0)]\n  (+ x 2.0))\n";
+    let value: [(&str, &str); 2] = [
+        (
+            "            b (sin a)",
+            "            value1 1.0\n            b (sin value1)",
+        ),
+        ("        1.0)", "        value1)"),
+    ];
+    holds(
+        read,
+        vec![
+            case(
+                "from where the name is read",
+                &value,
+                vec![connect("(+ «x» 2.0)", "(sin «a»)")],
+            ),
+            case(
+                "from the name itself",
+                &value,
+                vec![connect("[«x» (let", "(sin «a»)")],
+            ),
+            case(
+                "the wire at its other end",
+                &[value[0], value[1], ("(+ x 2.0)", "(+ _ 2.0)")],
+                vec![moves("(+ «x» 2.0)", "(sin «a»)")],
+            ),
+            case(
+                "from a second name for it",
+                &[value[0], value[1], ("(+ x 2.0)", "(let [y x] (+ y 2.0))")],
+                vec![
+                    set("«(+ x 2.0)»", "(let [y x] (+ y 2.0))"),
+                    connect("(+ «y» 2.0)", "(sin «a»)"),
+                ],
+            ),
+        ],
+    );
+    // Where a name stands for itself no value is found, and the search for it ends.
+    for (text, from) in [
+        ("(let [x (let [a 0.5 b (sin a)] x)] (+ x 1.0))", "(+ «x»"),
+        ("(let [x (let [a 0.5 b (sin a)] x)] (+ x 1.0))", "[«x»"),
+        (
+            "(let [x (let [a 0.5 b (sin a)] y) y x] (+ y 1.0))",
+            "(+ «y»",
+        ),
+    ] {
+        let wire = change(text, &connect(from, "(sin «a»)")(text)).expect("a change");
+        let name = from.trim_matches(['(', '+', ' ', '[', '«', '»']);
+        assert!(
+            wire.text.contains(&format!("(sin {name})")),
+            "{}",
+            wire.text
+        );
+    }
+    // A `prev` sees the name of the whole from within it (LET-03).
+    for (text, to) in [
+        ("(let [a 0.5 b (prev a 0.5)] 2.0)", "(prev «a» 0.5)"),
+        (
+            "(let [p (vec2 (prev p.y 0.5) 1.0) b (sin 0.5)] p.x)",
+            "(prev «p.y» 0.5)",
+        ),
+    ] {
+        let wire = Gesture::Connect {
+            from: at(text, &format!("«{text}»")),
+            to: input(text, to),
+        };
+        let new = change(text, &wire).expect("a change").text;
+        let within = text.replace(&to.replace(['«', '»'], ""), "(prev let1 0.5)");
+        assert_eq!(new, format!("(let [let1 {within}] let1)"));
+    }
+    let outside = "(+ (let [a 0.5] 1.0) (sin 0.5))\n";
+    let new = change(
+        outside,
+        &Gesture::Connect {
+            from: at(outside, "«(let [a 0.5] 1.0)»"),
+            to: input(outside, "(sin «0.5»)"),
+        },
+    );
+    let new = new.expect("a change").text;
+    assert_eq!(new, "(let [let1 (let [a 0.5] 1.0)] (+ let1 (sin let1)))\n");
+}
+
+/// A step is a value only where its `sequence` takes it, such as in a binding (STEP-03), so no wire leads from it.
+#[test]
+fn no_wire_comes_from_a_step() {
+    for (text, from) in [
+        (
+            "(let [a (sin 0.5)] (sequence (stay 1.0) (stay a)))",
+            "«(stay a)»",
+        ),
+        (
+            "(let [a (sin 0.5)] (sequence (wait-for true) (stay a)))",
+            "«(wait-for true)»",
+        ),
+        (
+            "(let [a (sin 0.5)] (sequence (if true (stay a) (stay 2.0))))",
+            "«(if true (stay a) (stay 2.0))»",
+        ),
+        (
+            "(let [a (sin 0.5)] (sequence (if true (stay a) (stay 2.0))))",
+            "«(stay 2.0)»",
+        ),
+        (
+            "(let [a (sin 0.5)] (sequence (repeat (stay a))))",
+            "«(repeat (stay a))»",
+        ),
+    ] {
+        let wire = Gesture::Connect {
+            from: at(text, from),
+            to: input(text, "(sin «0.5»)"),
+        };
+        assert_eq!(change(text, &wire), Err(Refusal::Step), "{text} {from}");
+        let grow = Gesture::Grow {
+            from: at(text, from),
+            at: at(text, &format!("«{text}»")),
+            node: "(max _ 2.0)".into(),
+            hole: 0,
+        };
+        assert_eq!(change(text, &grow), Err(Refusal::Step), "{text} {from}");
+        // What a step holds is a value.
+        let value = Gesture::Connect {
+            from: at(text, "«(sin 0.5)»"),
+            to: input(text, "(stay «a»)"),
+        };
+        assert!(change(text, &value).is_ok(), "{text}");
+    }
+}
+
+/// A step has a place only in its `sequence` (STEP-05). So one that waits for what a `match` or a condition asks goes where
+/// it makes room for a wire, and what it reads stays.
+#[test]
+fn a_step_makes_room_for_a_wire() {
+    let text = "(let [a (Some 2)]\n  (sequence\n    (match (wait-for (if (now) (Some 2) (None)))\n      (x (send x -> p)))\n    (if (wait-for true) (stay 1.0) (stay (sin 0.5)))\n    (do (wait 0.1) (send (sin 0.4) -> p))))\n";
+    holds(
+        text,
+        vec![
+            case(
+                "what a `match` looks at",
+                &[
+                    (
+                        "(Some 2)]",
+                        "(Some 2)\n      if1 (if (now) (Some 2) (None))]",
+                    ),
+                    ("(match (wait-for (if (now) (Some 2) (None)))", "(match a"),
+                ],
+                vec![connect(
+                    "«(Some 2)»]",
+                    "(match «(wait-for (if (now) (Some 2) (None)))»",
+                )],
+            ),
+            case(
+                "a condition",
+                &[("(if (wait-for true)", "(if _")],
+                vec![step(|text| Gesture::Disconnect {
+                    at: at(text, "(if «(wait-for true)»"),
+                })],
+            ),
+        ],
+    );
+    // Where only a step can stand nothing makes room.
+    for place in [
+        "«(if (wait-for true) (stay 1.0) (stay (sin 0.5)))»",
+        "«(stay 1.0)»",
+        "«(stay (sin 0.5))»",
+        "«(do (wait 0.1) (send (sin 0.4) -> p))»",
+        "«(wait 0.1)»",
+        "«(send (sin 0.4) -> p)»",
+    ] {
+        let wire = Gesture::Connect {
+            from: at(text, "«(Some 2)»]"),
+            to: input(text, place),
+        };
+        assert_eq!(change(text, &wire), Err(Refusal::Step), "{place}");
+        let off = Gesture::Disconnect {
+            at: at(text, place),
+        };
+        assert_eq!(change(text, &off), Err(Refusal::Step), "{place}");
+    }
+}
+
+/// A binding within the `sequence` is one of the places where a step stands (STEP-03, STEP-22).
+#[test]
+fn a_step_gets_a_name_within_its_sequence() {
+    let text =
+        "(let [a (sin 0.5)]\n  (sequence\n    (let [k 0.05] (stay a :for k))\n    (stay 2.0)))\n";
+    holds(
+        text,
+        vec![case(
+            "in the `let` of a step",
+            &[("(stay a :for k))", "(let [s (stay a :for k)] s))")],
+            vec![named("«(stay a :for k)»", "s")],
+        )],
+    );
+    let text = "(let [a (sin 0.5)]\n  (sequence\n    (do (send 1 -> p) (let [k 0.05] (stay a :for k)))\n    (stay 3.0)))\n";
+    holds(
+        text,
+        vec![case(
+            "its steps go with a `do`, in a `let` too",
+            &[(
+                "    (do (send 1 -> p) (let [k 0.05] (stay a :for k)))\n",
+                "",
+            )],
+            vec![delete(
+                "«(do (send 1 -> p) (let [k 0.05] (stay a :for k)))»",
+                None,
+            )],
+        )],
+    );
+}
+
 /// A node on a wire takes it at any of its holes.
 #[test]
 fn a_wire_goes_through_any_hole() {
@@ -2288,6 +2566,57 @@ fn what_only_changes_the_text_changes_no_value() {
         }
     }
     assert!(written > 300, "{written} gestures were written");
+}
+
+/// COND-04, PURE-01: a condition behind the first is computed only when those before it do not hold. What keeps a value there, or
+/// asks whether its context begins, gets its name there, too, since in the `let` around the `cond` it would see each tick.
+#[test]
+fn what_keeps_a_value_is_named_where_it_is_computed() {
+    let calls = [
+        "(P/rising (= 0 (mod n 2)))",
+        "(P/falling (= 0 (mod n 2)))",
+        "(P/changed? (floor (/ (float n) 5.0)))",
+        "(P/first?)",
+        "(> (seconds (P/time-true (> n 1))) 0.05)",
+        "(> (seconds (P/time-scaled 1.0)) 0.05)",
+        "(> (seconds (P/since-enter)) 0.05)",
+        "(> (P/smooth (float n) 0.1) 3.0)",
+        "(P/debounce (> n 5) 0.04)",
+        "(> (count (P/added [(if (< (mod n 4) 2) 0 1)] :key (fn [k] k))) 0)",
+        "(> (count (P/removed [(if (< (mod n 4) 2) 0 1)] :key (fn [k] k))) 0)",
+        "(P/pulse-rate 20.0)",
+        "(P/pulse-every 3)",
+        "(> (P/delay n 0.05) 3)",
+        // These are forms, and none has a prefix.
+        "(became? (if (= 0 (mod n 2)) (Some n) (None)) Some)",
+        "(> (try (if (= 0 (mod n 4)) (raise \"x\") n) :hold 0) 6)",
+    ];
+    let values = |text: &str| match run(&Program::new(text), &Recording::ticks(14)) {
+        Outcome::Values { ticks, .. } => ticks.into_iter().map(|of| of.value).collect::<Vec<_>>(),
+        other => panic!("{other:?} in\n{text}"),
+    };
+    for call in calls {
+        for prefix in ["", "q/"] {
+            let call = call.replace("P/", prefix);
+            let program = |names: &str, asks: &str| {
+                format!(
+                    "(use core :as q)
+(let [n (+ (prev n 0) 1) x (< (mod n 5) 3){names}]
+  (cond (x 1) ({asks} 2) :else 3))"
+                )
+            };
+            let text = program("", &call);
+            let gesture = Gesture::Name {
+                node: at(&text, &format!("(«{call}» 2)")),
+                name: "neu".to_string(),
+            };
+            let change = changed(&text, &gesture);
+            assert_eq!(values(&change.text), values(&text), "{}", change.text);
+            // Around the `cond` it is another program.
+            let outside = program(&format!(" neu {call}"), "neu");
+            assert_ne!(values(&outside), values(&text), "{outside}");
+        }
+    }
 }
 
 /// Puts each node of a program into a definition of its own, and says how often that was written.

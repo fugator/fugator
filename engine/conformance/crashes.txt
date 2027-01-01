@@ -1,5 +1,0 @@
-AttributeError in gives_on #837
-ValueError in script_value #1097
-AttributeError in bound_twice_there #1210
-KeyError in build_record #1215
-ValueError in repairs #1226

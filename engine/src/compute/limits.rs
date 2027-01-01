@@ -38,6 +38,7 @@ impl Limits {
 }
 
 /// What counted before something that does not count.
+#[derive(Clone)]
 pub(super) struct Aside {
     limits: Limits,
     steps: u64,
@@ -46,6 +47,7 @@ pub(super) struct Aside {
 }
 
 /// What counted before something that is computed only for a look.
+#[derive(Clone)]
 pub(super) struct ForALook {
     before: Aside,
     instances: usize,

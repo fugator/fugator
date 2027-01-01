@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use egui::containers::menu::{MenuButton, MenuConfig};
+use egui::emath::GuiRounding as _;
 use egui::{
     Align, Color32, Context, CursorIcon, Event, Frame, Key, LayerId, Layout, PopupCloseBehavior,
     Pos2, Rect, RichText, Sense, Ui, Vec2,
@@ -15,9 +16,10 @@ use egui::{
 use fugator::behind::Behind;
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::mapping::Beam;
+use fugator::medium::Fit;
 use fugator::mode::Mode;
 use fugator::movable::{Control, Movable};
-use fugator::picture::Picture;
+use fugator::picture::{Format, Picture};
 use fugator::project::Project;
 use fugator::shown::shown_value;
 use fugator::touch::Place;
@@ -202,9 +204,13 @@ pub struct Desk {
     /// What one has chosen to see in the place of what the program gives first.
     beam: Option<Beam>,
     /// How large the picture is that is to be seen, in texels.
-    picture: Option<[u32; 2]>,
-    /// Where it stands in the window, and in which layer of that; none while another area lies over it.
-    stands: Option<(Rect, LayerId)>,
+    picture: Option<Format>,
+    /// The same of what the painter holds; it is another one only while a picture fades into one that lies otherwise.
+    drawn: Option<Format>,
+    /// Where it stands in the window; none while another area lies over it.
+    stands: Option<Stands>,
+    /// Whether the area of the mapping or that of the versions shows it, too, where it counts by its own size.
+    is_laid: bool,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
     mode: Mode,
@@ -222,6 +228,17 @@ struct Seen {
     number: usize,
     late: usize,
     shown: Shown,
+}
+
+/// Where the picture stands in the window.
+#[derive(Clone, Copy, Debug)]
+struct Stands {
+    whole: Rect,
+    /// What one sees of it lies in this place.
+    place: Rect,
+    /// So many pixels are there; none where a mapping says what goes where.
+    pixels: Option<[u32; 2]>,
+    layer: LayerId,
 }
 
 /// A Control at the desk. Where its fader stands is not kept here a second time: it is what is on its way to the engine,
@@ -415,7 +432,9 @@ impl Desk {
             output: None,
             beam: None,
             picture: None,
+            drawn: None,
             stands: None,
+            is_laid: false,
             is_alone: false,
             mode: Mode::default(),
             is_locked: false,
@@ -499,7 +518,7 @@ impl Desk {
     fn turns_to(&mut self, beam: Beam) {
         if self.output.as_ref() != Some(&beam.output) {
             // What stands there is that of the other one.
-            self.picture = None;
+            (self.picture, self.drawn) = (None, None);
         }
         self.beam = Some(beam);
         self.is_of(None);
@@ -623,7 +642,7 @@ impl Desk {
             late: latest.late,
             shown: latest.shown.clone(),
         });
-        self.picture = latest.sees.map(Into::into);
+        (self.picture, self.drawn) = (latest.sees, None);
     }
 
     /// What one sees of the expressions of the program while it runs, so that the engine is to say it.
@@ -634,9 +653,16 @@ impl Desk {
         }
     }
 
-    /// The output for the picture shows this, which need not be from the last tick.
-    pub fn shows(&mut self, picture: &Picture) {
-        self.picture = Some(picture.size().into());
+    /// The output for the picture shows this, which need not be from the last tick, and goes over into one that is so large
+    /// and lies so.
+    pub fn shows(&mut self, picture: &Picture, into: Format) {
+        (self.picture, self.drawn) = (Some(into), Some(picture.format()));
+    }
+
+    /// How many pixels the place of the picture has, if it lies there by itself and nowhere else in this window; none also
+    /// before it was seen.
+    pub fn place(&self) -> Option<[u32; 2]> {
+        self.stands?.pixels.filter(|_| !self.is_laid)
     }
 
     /// Where else the picture can be seen, and is.
@@ -656,7 +682,7 @@ impl Desk {
     /// Where a place of the window lies on the picture, or beside it; none while no picture is to be seen, or where the
     /// wall shows nothing of it.
     pub fn on_the_picture(&self, at: Pos2) -> Option<Place> {
-        let (stands, size) = (self.stands?.0, self.picture?);
+        let (stands, size) = (self.stands?.whole, self.picture?.size);
         match self.is_alone {
             true => self.thrown().place_on(stands, size, at),
             false => Some(place_on(stands, size, at)),
@@ -665,14 +691,15 @@ impl Desk {
 
     /// Whether the picture is what one sees at this place of the window.
     pub fn is_picture(&self, at: Pos2, context: &Context) -> bool {
-        let is_there = |(stands, layer): (Rect, LayerId)| {
+        let is_there = |stands: Stands| {
             // Nothing lies over the panels where no layer has the place.
             let is_there = match self.is_alone && !self.thrown().is_plain() {
                 // A surface reaches beyond the picture where the screen does.
                 true => self.on_the_picture(at).is_some(),
-                false => stands.contains(at),
+                false => stands.whole.intersect(stands.place).contains(at),
             };
-            is_there && context.layer_id_at(at).is_none_or(|top| top == layer)
+            let layer = context.layer_id_at(at);
+            is_there && layer.is_none_or(|top| top == stands.layer)
         };
         self.stands.is_some_and(is_there)
     }
@@ -904,7 +931,7 @@ impl Desk {
     fn shows_all(&mut self, areas: &mut Areas, ui: &mut Ui) -> Vec<Asked> {
         self.sheet.hides();
         self.text.hides();
-        self.stands = None;
+        (self.stands, self.is_laid) = (None, false);
         let mut asked = Vec::new();
         if self.is_alone {
             let central = egui::CentralPanel::default().frame(Frame::NONE);
@@ -956,11 +983,16 @@ impl Desk {
                         ui.ctx().request_repaint();
                     }
                 }
-                Area::Versions => self.before.show(self.picture, ui),
+                Area::Versions => {
+                    self.is_laid = true;
+                    self.before.show(self.picture.map(|of| of.size), ui);
+                }
                 Area::Picture => self.sees(ui),
                 Area::Mapping => {
+                    self.is_laid = true;
                     let wall = self.wall();
-                    if let Some(beam) = self.mapper.show(self.picture, &wall, ui) {
+                    let size = self.picture.map(|of| of.size);
+                    if let Some(beam) = self.mapper.show(size, &wall, ui) {
                         self.turns_to(beam);
                         ui.ctx().request_repaint();
                     }
@@ -979,7 +1011,7 @@ impl Desk {
         asked
     }
 
-    /// The picture, as large as it fits, over black, or the value of a program that has none.
+    /// The picture, as its output says that it lies there, over black, or the value of a program that has none.
     fn sees(&mut self, ui: &mut Ui) {
         if self.outputs.len() > 1 && !self.is_alone {
             let mut chosen = None;
@@ -998,16 +1030,30 @@ impl Desk {
         }
         let place = ui.available_rect_before_wrap();
         ui.painter().rect_filled(place, 0.0, Color32::BLACK);
-        if let Some(size) = self.picture {
-            let place = fitted(size, place, ui.pixels_per_point());
-            if self.is_alone {
+        let place = place.round_to_pixels(ui.pixels_per_point());
+        if let Some(picture) = self.picture {
+            let drawn = self.drawn.unwrap_or(picture);
+            let pixels_per_point = ui.pixels_per_point();
+            let (whole, is_plain) = if self.is_alone {
                 // That is what stands before the public.
-                self.thrown().paint(ui.painter(), place);
+                let thrown = self.thrown();
+                let stands = |of| thrown.stands(of, place, pixels_per_point);
+                thrown.paint(ui.painter(), stands(drawn));
+                (stands(picture), thrown.is_plain())
             } else {
-                let whole = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                ui.painter().image(PICTURE, place, whole, Color32::WHITE);
-            }
-            self.stands = Some((place, ui.layer_id()));
+                let stands = |of| laid(of, place, pixels_per_point);
+                let all = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                let painter = ui.painter_at(place);
+                painter.image(PICTURE, stands(drawn), all, Color32::WHITE);
+                (stands(picture), true)
+            };
+            let pixels = (place.size() * pixels_per_point).round();
+            self.stands = Some(Stands {
+                whole,
+                place,
+                pixels: is_plain.then_some([pixels.x as u32, pixels.y as u32]),
+                layer: ui.layer_id(),
+            });
         } else if let Some(shown) = self.latest.as_ref().map(|of| &of.shown)
             && self.beam.is_none()
             && let Some(value) = shown.value.as_ref().filter(|_| !shown.is_dark)
@@ -1378,12 +1424,24 @@ impl Rate {
 
 /// The largest place in the middle of this one that has the sides of a picture in their proportion, on whole pixels.
 pub fn fitted(size: [u32; 2], place: Rect, pixels_per_point: f32) -> Rect {
-    let size = Vec2::from(size.map(|side| side as f32));
-    let scale = (place.width() / size.x).min(place.height() / size.y);
-    let whole = |of: f32| (of * pixels_per_point).round() / pixels_per_point;
-    let sides = egui::vec2(whole(size.x * scale), whole(size.y * scale));
-    let from = place.min + ((place.size() - sides) / 2.0).max(Vec2::ZERO);
-    Rect::from_min_size(egui::pos2(whole(from.x), whole(from.y)), sides)
+    let fit = Fit::Contain;
+    laid(Format { size, fit }, place, pixels_per_point)
+}
+
+/// Where a picture lies by itself on an output that takes this place (RASTER-27), on whole pixels. One that covers the place
+/// reaches beyond it.
+pub fn laid(of: Format, place: Rect, pixels_per_point: f32) -> Rect {
+    let place = place.round_to_pixels(pixels_per_point);
+    let size = Vec2::from(of.size.map(|side| side as f32));
+    let by = place.size() / size;
+    let by = match of.fit {
+        Fit::Contain => Vec2::splat(by.min_elem()),
+        Fit::Cover => Vec2::splat(by.max_elem()),
+        Fit::Stretch => by,
+    };
+    let sides = (size * by).round_to_pixels(pixels_per_point);
+    let from = place.min + (place.size() - sides) / 2.0;
+    Rect::from_min_size(from.round_to_pixels(pixels_per_point), sides)
 }
 
 /// Where this place lies on a picture of this size that stands there, or beside it.

@@ -1,0 +1,14 @@
+# The faults that the run of `mutation/` leaves out (ADR-0137): each changes nothing that anyone could see. An entry is a
+# regular expression over the name of a fault, without its line, and the comment before it says why.
+exclude_re = [
+    # A `for-each` that takes in the elements of another one at a swap asks whether it has some already. If it always
+    # said so, it would go the longer way, which compares them lane by lane and comes to the same, or leave a kernel to
+    # the walk, which gives the same.
+    'src/compute/cells\.rs:.*: replace Cells::has_any -> bool with true$',
+    # Which inputs a wire can go into by its type is asked only to try fewer of them: where it cannot, the check of the
+    # changed program refuses the try.
+    'src/graph/offers/mod\.rs:.*: replace Item::input -> &Input with ',
+    # Only what has the pictures of a file is asked which one stands, and each of these says it itself. What is left with
+    # this default nobody asks: a sound, a figure and the picture of a camera.
+    'src/medium\.rs:.*: replace Inside::stands -> Option<usize> with ',
+]

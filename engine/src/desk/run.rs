@@ -12,6 +12,7 @@ use crate::carried::same;
 use crate::compute::{self, ToMix};
 use crate::finite;
 use crate::island::Clock;
+use crate::library::BuiltIn;
 use crate::part::FAULT;
 use crate::play::OnCue;
 use crate::port::to_input;
@@ -159,6 +160,10 @@ fn cases_of<'t>(scoped: &'t Scoped, of: &Declared) -> Option<Vec<&'t str>> {
     match of {
         // LIB-44.
         Declared::Option(_) => Some(vec!["Some", "None"]),
+        Declared::Edit(_) => {
+            let edit = &scoped.types[scoped.built_in(BuiltIn::Edit)];
+            Some(edit.names.parts.iter().map(String::as_str).collect())
+        }
         Declared::Named(of) if scoped.types[*of].is_an_enum() => {
             let parts = scoped.types[*of].names.parts.iter();
             Some(parts.map(String::as_str).collect())

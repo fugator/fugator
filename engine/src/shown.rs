@@ -100,6 +100,10 @@ fn shown(value: &Value, way: Way) -> String {
         Value::Id(_) => "Id".to_string(),
         // Events as the model shows them: its values between bars.
         Value::Events(events) => format!("[{}]", all(&events.values, "|", way)),
+        Value::Score { clips, free, reach } => {
+            let reach = reach.map_or_else(String::new, |reach| format!("@{reach}"));
+            format!("score[{}]+{free}{reach}", all(clips, "|", way))
+        }
     }
 }
 

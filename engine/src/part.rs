@@ -45,10 +45,6 @@ pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
-/// The reason to stop at a `repeat` that can go round without a waiting step on its way, which only the model takes for one
-/// that waits: once the sequence goes there, its tick has no end (STEP-25).
-pub(crate) const NEVER_WAITS: &str = "a repeat that never waits";
-
 /// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
 /// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
@@ -62,17 +58,17 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
         | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
         | "turn" | "Pose" | "Quat" | "Hit" | "Body" | "NoteOn" | "NoteOff" | "ControlChange"
-        | "TouchPoint" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
-        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
-        | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
-        | "keys" | "values" | "put" | "remove" | "is-nan" | "finite?" | "finite"
-        | "from-entries" | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at"
-        | "contains?" | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!"
-        | "raise" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!" | "last!" | "get!"
-        | "Moved" | "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" | "Stereo"
-        | "stereo" | "pan" => LIBRARY,
-        // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
-        "WriteText" | "WriteImage" => FAULT,
+        | "TouchPoint" | "ClockReading" | "PenSample" | "PenStroke" | "Committed" | "Some"
+        | "None" | "or-else" | "is" | "first" | "last" | "find" | "find-last" | "take"
+        | "take-last" | "drop-last" | "remove-where" | "update-where" | "flatten" | "merge"
+        | "event-id" | "random2" | "random3" | "pair" | "get" | "entries" | "keys" | "values"
+        | "put" | "remove" | "is-nan" | "finite?" | "finite" | "from-entries" | "group-by"
+        | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct"
+        | "points" | "length-of" | "is-none" | "at" | "at!" | "raise" | "Ok" | "Err" | "Error"
+        | "oks" | "and-then" | "first!" | "last!" | "get!" | "Moved" | "Layout" | "layout"
+        | "text" | "extent" | "draw-text" | "hud" | "Stereo" | "stereo" | "pan" | "WriteText"
+        | "WriteImage" | "Clip" | "Edit" | "Insert" | "Remove" | "Replace" | "Score" | "clip"
+        | "clips" | "edit" | "play" | "record" | "score" | "score-at" => LIBRARY,
         _ => UNKNOWN,
     }
 }

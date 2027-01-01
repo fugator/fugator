@@ -48,7 +48,7 @@ pub(crate) fn speaks(of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
         let (ticks, coming) = channel();
         let (samples, computed) = sync_channel(WAIT);
         let problem = Arc::new(Mutex::new(None));
-        let config = config(Way::Out, device, channels, rate)?;
+        let config = config(Way::Out, device, channels, Some(rate))?;
         let of = Playing {
             mixer: Mixer::new(config.sample_rate()),
             coming,

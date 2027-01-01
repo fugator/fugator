@@ -8,13 +8,16 @@
 //! gives it, never stops, and finds nothing: a form that is not written as its rule says is taken as
 //! far as it is, and every head it does not know is a call.
 //!
-//! It reads one module: what `use` brings is free here, like a name of the library.
+//! It reads one module: what `use` brings is free here, like a name of the library, and hides one only where someone who has
+//! read the others says so ([`Meanings::beside`]).
 
 use std::collections::{HashMap, HashSet};
 
 use crate::leaf::{self, Kind};
+use crate::module::{self, Brings, Brought, behind_a_prefix, without_a_prefix};
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::{CORE_FORMS, TOP_LEVEL_FORMS};
+use crate::stateful::Stateful;
 
 /// What a node is in the form it stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,8 +114,11 @@ pub(crate) struct Meanings<'t, 'a> {
     /// Every name that something but a `defop` binds: a head that is none of them need not be looked
     /// for.
     bound: HashSet<&'a str>,
-    /// The types of the program, the cases of its enums and the methods of its interfaces.
+    /// The types of the program, the cases of its enums and the methods of its interfaces, and what a `use` brings from its
+    /// other modules, where that is known.
     given: HashSet<&'a str>,
+    /// The nodes that mean something of the library whatever the program calls so, as one says it with a prefix.
+    of_the_library: HashSet<usize>,
 }
 
 /// The form that reads whether its context begins (ENTER-01).
@@ -137,7 +143,8 @@ pub(crate) const KEEPERS: [&str; 12] = [
 
 /// Whether what a form of this name gives hangs on when its context begins, or on what was there before.
 pub(crate) fn keeps_or_begins(name: &str) -> bool {
-    KEEPERS.contains(&name) || matches!(name, ENTERED | "prev" | "reset-when")
+    let keeps = KEEPERS.contains(&name) || Stateful::of(name).is_some();
+    keeps || matches!(name, ENTERED | "prev" | "reset-when")
 }
 
 /// Whether a form with this head defines an operator.
@@ -155,9 +162,79 @@ pub(crate) fn before_the_point(text: &str) -> &str {
     text.split_once('.').map_or(text, |(name, _)| name)
 }
 
+/// The words of a tree that mean with their prefix something of the library, where the tree does not bind one, which it may
+/// not (MOD-24): then it stands for what it is bound to, as in the drawing.
+fn of_the_library(tree: &Tree<'_>, brought: &Brings) -> HashSet<usize> {
+    let nodes = (0..tree.size()).filter(|_| !brought.is_empty());
+    let is_one = |&node: &usize| {
+        let word = tree.leaf(node);
+        word.is_some_and(|word| brought.has_of_the_library(word))
+    };
+    let mut out: HashSet<usize> = nodes.filter(is_one).collect();
+    if !out.is_empty() {
+        let bare = Meanings::of(tree);
+        out.retain(|&node| bare.means(node) == Meaning::Free);
+    }
+    out
+}
+
 impl<'t, 'a> Meanings<'t, 'a> {
     /// What each node of a tree is that `read::read` gave.
     pub(crate) fn of(tree: &'t Tree<'a>) -> Self {
+        Meanings::beside(tree, &Brought::default())
+    }
+
+    /// The same, where these places of the text mean what a `use` brings.
+    pub(crate) fn beside(tree: &'t Tree<'a>, brought: &Brought) -> Self {
+        let named_at = |places: &HashSet<usize>| -> HashSet<usize> {
+            let nodes = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());
+            let is_there = |&node: &usize| places.contains(&tree.nodes()[node].range().start);
+            nodes
+                .filter(|_| !places.is_empty())
+                .filter(is_there)
+                .collect()
+        };
+        let of_the_program = named_at(&brought.of_the_program);
+        let given = of_the_program.iter().filter_map(|&of| tree.leaf(of));
+        let given = given.map(before_the_point);
+        Meanings::new(tree, given.collect(), named_at(&brought.of_the_library))
+    }
+
+    /// The same, where a `use` brings these words from other modules of the program.
+    pub(crate) fn among(tree: &'t Tree<'a>, brought: &Brings) -> Self {
+        let words = (0..tree.size()).filter(|_| !brought.is_empty());
+        let words = words.filter_map(|node| Some(before_the_point(tree.leaf(node)?)));
+        let given = words.filter(|word| brought.has_of_the_program(word));
+        Meanings::new(tree, given.collect(), of_the_library(tree, brought))
+    }
+
+    /// Those of a text that comes into the module that these are of, seen from this node, or on the top level: what a word means
+    /// there it means in that text, too, but where that binds it itself.
+    pub(crate) fn coming_in<'n, 'b>(
+        &self,
+        tree: &'n Tree<'b>,
+        brought: &Brings,
+        from: Option<usize>,
+    ) -> Meanings<'n, 'b> {
+        let words = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        let is_bound = |word: &str| match from {
+            Some(node) => self.seen_from(node, word, false) != Meaning::Free,
+            None => self.definitions.contains_key(word),
+        };
+        let is_given = |word: &&str| {
+            brought.has_of_the_program(word) || self.given.contains(word) || is_bound(word)
+        };
+        let given: HashSet<_> = words.map(before_the_point).filter(is_given).collect();
+        let mut of_the_library = of_the_library(tree, brought);
+        let is_given = |node| {
+            tree.leaf(node)
+                .is_some_and(|word| given.contains(before_the_point(word)))
+        };
+        of_the_library.retain(|&node| !is_given(node));
+        Meanings::new(tree, given, of_the_library)
+    }
+
+    fn new(tree: &'t Tree<'a>, given: HashSet<&'a str>, of_the_library: HashSet<usize>) -> Self {
         let mut out = Meanings {
             tree,
             slots: vec![Slot::Value; tree.size()],
@@ -165,8 +242,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
             binders: HashMap::new(),
             definitions: HashMap::new(),
             bound: HashSet::new(),
-            given: HashSet::new(),
+            // MOD-11
+            given,
+            of_the_library,
         };
+        let names_derive = out.given.contains("derive") || module::names_derive(tree, tree.tops());
         for &top in tree.tops() {
             let head = tree.head(top);
             // DEFOP-07: the name of a `defop` holds in the whole program, and so does that of a `defnative`
@@ -185,8 +265,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 out.given
                     .extend(parts.filter(|_| head != Some("defrecord")));
             }
-            let declares = |head: &str| defines(head) || leaf::begins_with_a_capital(head);
-            out.slots[top] = match head.is_some_and(declares) {
+            // LET-11, MOD-11: where a `defop` has the name `derive`, also one that a `use` brings, that is its call.
+            let is_a_call = head == Some("derive") && names_derive;
+            // MOD-22
+            let declares = |head: &str| defines(head) || module::declares(head);
+            out.slots[top] = match !is_a_call && head.is_some_and(declares) {
                 true => Slot::Form,
                 false => Slot::Top,
             };
@@ -218,18 +301,34 @@ impl<'t, 'a> Meanings<'t, 'a> {
 
     /// The head of a call or a form, if the text means the form by it: a binding or a `defop` hides
     /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08), and a type, a case or a
-    /// method of the program hides it and a name of the library (MOD-30), but not at the head of a
-    /// declaration (TICK-05).
+    /// method of the program hides it and a name of the library (MOD-30), and so does what a `use` brings
+    /// (MOD-11), but not at the head of a declaration (TICK-05). A name of the library stands without the prefix of its module.
     pub(crate) fn form(&self, node: usize) -> Option<&'a str> {
         let head = self.tree.head(node)?;
+        let head_node = self.tree.children(node)[0];
         let is_bound = || {
-            let head_node = self.tree.children(node)[0];
             let any = self.bound.contains(head) || self.definitions.contains_key(head);
             any && self.means(head_node) != Meaning::Free
         };
-        let is_hidden = || self.given.contains(head) || is_bound();
+        let is_hidden = || self.is_hidden(head_node, head) || is_bound();
         let stays = self.slots[node] == Slot::Form || CORE_FORMS.contains(&head);
-        (stays || !is_hidden()).then_some(head)
+        let name = match self.of_the_library.contains(&head_node) {
+            true => behind_a_prefix(head).unwrap_or(head),
+            false => head,
+        };
+        (stays || !is_hidden()).then_some(name)
+    }
+
+    /// Whether the name at a node is that of a type, a case or a method of the program, or of something that a `use` brings
+    /// from it, and so none of the library (MOD-11, MOD-30).
+    pub(crate) fn is_hidden(&self, node: usize, name: &str) -> bool {
+        self.given.contains(name) && !self.of_the_library.contains(&node)
+    }
+
+    /// What a name stands for that the program does not define: that of the library without the prefix of its module.
+    pub(crate) fn of_the_library(&self, node: usize) -> Option<&'a str> {
+        let name = self.tree.leaf(node)?;
+        behind_a_prefix(name).filter(|_| self.of_the_library.contains(&node))
     }
 
     /// Whether a node is a `let` with a vector: not every bracket with this head is one.
@@ -290,7 +389,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
         let name = self.tree.name(node);
         name.is_some_and(|name| {
-            leaf::begins_with_a_capital(name) && self.seen_from(node, name, false) == Meaning::Free
+            // MOD-22
+            let is_one = leaf::begins_with_a_capital(without_a_prefix(name));
+            is_one && self.seen_from(node, name, false) == Meaning::Free
         })
     }
 
@@ -451,7 +552,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
             "reset-when" | "every-when" | "when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
             "control" | "fired?" | "stored" | "Save" | "file" | "model" | "audio" | "ended?"
-            | "duration" | "ok?" | "ready?" | "age" | "track" | "playhead" | "passed?" => {
+            | "duration" | "ok?" | "ready?" | "age" | "position" | "track" | "playhead"
+            | "passed?" => {
                 self.words(&children[1..], 1);
             }
             "port" => self.words(&children[1..], 2),
@@ -741,7 +843,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
         let Some(text) = self.tree.leaf(node) else {
             return Meaning::Free;
         };
-        if !matches!(leaf::kind(text), Kind::Name | Kind::FieldPath) {
+        let is_a_name = matches!(leaf::kind(text), Kind::Name | Kind::FieldPath);
+        if !is_a_name || self.of_the_library.contains(&node) {
             return Meaning::Free;
         }
         match self.slots[node] {

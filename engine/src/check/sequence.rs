@@ -90,7 +90,7 @@ impl Checker<'_, '_> {
             return ANY;
         }
         let mut worth = given.iter();
-        if worth.all(|&(of, node)| of == UNIT || self.tree.leaf(node) == Some("_")) {
+        if worth.all(|&(of, node)| of == UNIT || self.scoped.is_of_a_hole(self.tree, node)) {
             self.sequences.waiting_for_a_hole.insert(id);
         }
         let of = self.together(&given);
@@ -98,7 +98,7 @@ impl Checker<'_, '_> {
         // What a form asks before a way on may be a waiting step, but not how often a `repeat` goes.
         unknown |= steps.iter().any(|&(step, _)| {
             let form = self.tree.parent(step).map(|form| &self.scoped.roles[form]);
-            self.tree.leaf(step) == Some("_") && !matches!(form, Some(Role::Repeat { .. }))
+            self.scoped.is_of_a_hole(self.tree, step) && !matches!(form, Some(Role::Repeat { .. }))
         });
         if unknown {
             // That gives a value of this type too (TYPE-35).
@@ -294,7 +294,8 @@ impl Checker<'_, '_> {
                     Some(texel) => Some(self.types.now(texel)),
                     // It may be an `Option` or a `Result`, and the second it is never.
                     None if self.taken_apart.iter().any(is_taken_apart) => Some(self.option(ANY)),
-                    None => None,
+                    // As long as nothing says that it is an `Option` (STEP-14).
+                    None => waited.map(|_| BOOL),
                 }
             }
         };

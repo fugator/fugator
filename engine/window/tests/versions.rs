@@ -124,7 +124,7 @@ impl Table {
                 is_dark: false,
                 given: None,
             },
-            sees: Some(picture.size()),
+            sees: Some(picture.format()),
             picture: Some(picture),
             late: 0,
             seen: Arc::default(),

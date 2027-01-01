@@ -222,3 +222,31 @@ fn large_messages_have_a_limit() {
     };
     assert_eq!(reason, "more messages than the engine keeps");
 }
+
+/// NUM-08, PORT-43: two outputs that read each other through two `prev` hold numbers of one type, whichever says which. The
+/// engine says so of both, or stops where no start value says it, and ends no run.
+#[test]
+fn outputs_in_a_circle_end_no_run() {
+    let circle = |first: &str, second: &str| {
+        format!(
+            "(let [d (prev d (port main e :init {first})) c (prev c (port main a :init {second}))]\n  \
+             (send d -> a)\n  (send c -> e)\n  (+ 0.5 d))"
+        )
+    };
+    let sent = |of: &Tick| of.effects.iter().map(|of| of.value.clone()).collect();
+    for (first, second) in [("0", "0"), ("0", "0.0"), ("0.0", "0"), ("0.0", "0.0")] {
+        let text = circle(first, second);
+        match run(&Program::new(&text), &Recording::ticks(TICKS)) {
+            Outcome::Values { ticks, .. } => {
+                let sent: Vec<Vec<Value>> = ticks.iter().map(sent).collect();
+                let is_one = |of: &Value| matches!(of, Value::Float(_));
+                assert!(sent.iter().flatten().all(is_one), "{text}: {sent:?}");
+            }
+            Outcome::Stop { reason, .. } => {
+                assert_eq!((first, second), ("0", "0"));
+                assert_eq!(reason, "fault of the model");
+            }
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+}

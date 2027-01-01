@@ -57,6 +57,15 @@ pub(super) struct Move {
     pub(super) named: [Named; 2],
 }
 
+/// The name by which an operator goes where that is not its own.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum By<'h> {
+    /// The one of this operator of the new version (SWAP-43).
+    New(usize),
+    /// This sign, which no name of a program is ([`Kin`]).
+    Sign(&'h str),
+}
+
 /// The hints of a new version for its swap with an old one.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Hints {
@@ -170,12 +179,11 @@ impl Hints {
         self.moves.is_empty() && self.same.is_empty() && self.kin.is_empty()
     }
 
-    /// The operator of the new version by whose name this one goes, where that is another name than its own: what a hint
-    /// says of it comes first.
-    pub(super) fn goes_by(&self, side: usize, defop: usize) -> Option<usize> {
+    /// By which name this operator goes, where that is another name than its own: what a hint says of it comes first.
+    pub(super) fn goes_by(&self, side: usize, defop: usize) -> Option<By<'_>> {
         let said = self.same.iter().find(|of| of[side] == defop);
-        let kin = || self.kin.alike[side].get(&defop).copied();
-        said.map(|of| of[NEW]).or_else(kin)
+        let sign = || self.kin.alike[side].get(&defop).map(|sign| By::Sign(sign));
+        said.map(|of| By::New(of[NEW])).or_else(sign)
     }
 
     /// Whether the hint at this node of the new version has an effect: then it is one of these.

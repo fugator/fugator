@@ -33,7 +33,7 @@ pub(crate) enum Asked {
     Stored(usize),
 }
 in_bytes!(Asked: 0 Port(node), 1 Weights(node), 2 Status(device, status), 3 Content(device), 4 Stored(of));
-in_bytes!(Status: 0 Ok, 1 Ready, 2 Age);
+in_bytes!(Status: 0 Ok, 1 Ready, 2 Age, 3 Position);
 
 /// An answer.
 #[derive(Clone, Debug)]

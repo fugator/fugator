@@ -588,3 +588,55 @@ fn a_repeat_with_a_hole_does_not_run_for_ever() {
         assert_eq!(around[0], alone[0], "{steps}");
     }
 }
+
+/// STEP-05, STEP-31: a hole on a way that a sequence does not take changes nothing of the steps beside it.
+#[test]
+fn a_hole_beside_the_way_changes_nothing() {
+    for steps in sequences() {
+        let whole = steps.join(" ");
+        let plain = format!("(sequence {whole} (send -1 -> p) (wait 0.02) (send -2 -> p))");
+        for [open, close] in [
+            ["(if true (do ", ") _)"],
+            ["(if (< n 0) (do (wait 0.0) _) (do ", "))"],
+            ["(match (Geh 1) ((Geh k) (do ", ")) ((Halt) (wait _)))"],
+            ["(let [x 1] (when (= x 2) _) ", ")"],
+            ["(do (if true (nothing) (send _ -> p)) ", ")"],
+        ] {
+            alike(
+                &plain,
+                &plain.replace(&whole, &format!("{open}{whole}{close}")),
+            );
+        }
+    }
+}
+
+/// STEP-05, STEP-31: an action that lacks a value waits as a whole, so what stands in it before the hole happens only once
+/// the value is there. Where a step in the form can wait, the sequence goes through it step by step, and what stands before
+/// the hole is an action of its own.
+#[test]
+fn an_action_waits_for_its_value_as_a_whole() {
+    let sends = "(send (if (< n 3) _ 5) -> q)";
+    for action in ACTIONS {
+        for behind in [
+            "(nothing)",
+            "(send -3 -> p)",
+            "(do (wait 0.02) (send -3 -> p))",
+        ] {
+            let steps = ["(wait ", "(together "];
+            let can_wait = steps
+                .iter()
+                .any(|of| action.contains(of) || behind.contains(of));
+            let [before, then] = match can_wait {
+                true => [action, "(nothing)"],
+                false => ["(nothing)", action],
+            };
+            for lacks in [sends, "(let [x (if (< n 3) _ 5)] (send x -> q))"] {
+                let one = format!("(sequence (do {action} {lacks} {behind}) (send 6 -> p))");
+                let other = format!(
+                    "(sequence {before} (wait-for (> n 2)) {then} (send 5 -> q) {behind} (send 6 -> p))"
+                );
+                alike(&one, &other);
+            }
+        }
+    }
+}

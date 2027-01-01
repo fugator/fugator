@@ -21,7 +21,7 @@ use crate::hints;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Tree, is_of_a_try};
-use crate::scope::{Common, Given, KERN_FORMS, Role, Scoped, Sets, Target, What, circles};
+use crate::scope::{Given, KERN_FORMS, Role, Scoped, Sets, Target, What, circles};
 use crate::timeline::{Timeline, Track};
 
 /// What stays as it was, one bit for each kind: a cell, an effect or a port, and a `send` to a port for events.
@@ -169,7 +169,7 @@ impl Checker<'_, '_> {
         program.catches_nothing(&sizes, &mut found);
         let mut is_wrong = program.keeps_something(&sizes, &mut found);
         is_wrong |= program.gives_another_value(&mut found);
-        is_wrong |= program.falls_back_to_what_fails(&lamps, &mut found);
+        program.falls_back_to_what_fails(&lamps, &mut found);
         let is_large = program.calls.is_large() || sizes.is_large;
         if is_wrong {
             self.unstated.get_or_insert(FAULT);
@@ -455,6 +455,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             {
                 return (Vec::new(), stays); // Nobody needs an expression before the last one of a body (FAIL-04).
             }
+            Role::Fn { .. } if let Some(reader) = scoped.reader_beside(tree, form) => {
+                let more = reach.outward.then_some(Place::Node(reader));
+                return (more.into_iter().collect(), stays);
+            }
             Role::Fn { .. } => {
                 let (calls, others) = self.calls.goes_to(form, &mut Vec::new());
                 let others = others.into_iter().filter(|_| reach.outward);
@@ -668,47 +672,35 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         found
     }
 
-    /// The calls that can fail (FAIL-34), and those of which only the model says it.
-    fn failing(&self) -> (Vec<usize>, Vec<usize>) {
+    /// The calls that can fail (FAIL-34).
+    fn failing(&self) -> Vec<usize> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        let leads = |as_the_model: bool| {
-            let mut leads = Leads::default();
-            for (node, role) in scoped.roles.iter().enumerate() {
-                // To the model an `xfade` that is not written as one mixes all the same (#1097).
-                let is_no_fade = matches!(role, Role::Apart(_)) && tree.head(node) == Some("xfade");
-                if as_the_model && is_no_fade {
-                    let lerp = &scoped.interfaces[scoped.common(Common::Lerp)];
-                    let methods = lerp.instances.values().flatten().flatten();
-                    let forms = methods.map(|&of| vec![vec![scoped.defops[of].node]]);
-                    leads.add(node, forms.collect());
-                }
-                // What a missing operator does with its arguments nobody knows (HOLE-03).
-                let is_one = is_a_call(role) && !scoped.is_a_written_hole(tree, node);
-                let Some(head) = tree.head(node).filter(|_| is_one) else {
-                    continue;
-                };
-                let is_of_the_language = KERN_FORMS.contains(&head) || head == "for-each";
-                // An operator can have the name of a form, and where the library mixes, a method can fail.
-                let runs_others = matches!(role, Role::Call { .. } | Role::Apply(_));
-                let runs_others = runs_others || scoped.mixes(tree, node);
-                leads.add(node, self.groups_at(node));
-                if !is_of_the_language || runs_others {
-                    for &arg in &tree.children(node)[1..] {
-                        leads.add(node, self.run_by(arg));
-                    }
+        let mut leads = Leads::default();
+        for (node, role) in scoped.roles.iter().enumerate() {
+            // What a missing operator does with its arguments nobody knows (HOLE-03).
+            let is_one = is_a_call(role) && !scoped.is_a_written_hole(tree, node);
+            let Some(head) = tree.head(node).filter(|_| is_one) else {
+                continue;
+            };
+            let is_of_the_language = KERN_FORMS.contains(&head) || head == "for-each";
+            // An operator can have the name of a form, and where the library mixes, a method can fail.
+            let runs_others = matches!(role, Role::Call { .. } | Role::Apply(_));
+            let runs_others = runs_others || scoped.mixes(tree, node);
+            leads.add(node, self.groups_at(node));
+            // What computes there for it (LINE-41).
+            if let Role::Reads(reading) = role {
+                for &(_, function) in &reading.clips {
+                    leads.add(node, vec![vec![vec![function]]]);
                 }
             }
-            leads
-        };
-        let found = self.spread(scoped.all(fails), leads(false));
-        let mut roles = scoped.roles.iter();
-        let mut only = Vec::new();
-        if roles.any(|role| matches!(role, Role::Apart(_))) {
-            let all = self.spread(scoped.all(fails), leads(true));
-            only.extend((0..all.len()).filter(|&node| all[node] && !found[node]));
+            if !is_of_the_language || runs_others {
+                for &arg in &tree.children(node)[1..] {
+                    leads.add(node, self.run_by(arg));
+                }
+            }
         }
-        let found = (0..found.len()).filter(|&node| found[node]);
-        (found.collect(), only)
+        let found = self.spread(scoped.all(fails), leads);
+        (0..found.len()).filter(|&node| found[node]).collect()
     }
 
     /// Whether something in it can have no value (FAIL-38), for each `catch` with its expression.
@@ -879,7 +871,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         found: &mut BTreeSet<(&'static str, usize)>,
     ) -> bool {
         let scoped = self.checker.scoped;
-        let (calls, unsaid) = self.failing();
+        let calls = self.failing();
         let mut is_wrong = false;
         for (nodes, reach) in [(&calls, AT_A_CALL), (&sizes.calls, AT_SIZES)] {
             let stays = self.stays_after(nodes, reach);
@@ -899,8 +891,6 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                 }
             }
         }
-        let stays = self.stays_after(&unsaid, AT_A_CALL);
-        is_wrong |= unsaid.iter().any(|&node| stays[&Place::Node(node)] != 0);
         is_wrong
     }
 
@@ -948,30 +938,18 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         &self,
         lamps: &[usize],
         found: &mut BTreeSet<(&'static str, usize)>,
-    ) -> bool {
+    ) {
         if lamps.is_empty() {
-            return false;
+            return;
         }
-        let (calls, unsaid) = self.failing();
-        let mut is_wrong = false;
+        let calls = self.failing();
         for &value in lamps {
-            let holds = |calls: &[usize]| {
-                let mut nodes = self.uncaught(value).into_iter();
-                nodes.any(|node| calls.binary_search(&node).is_ok())
-            };
-            if holds(&calls) {
-                found.insert(("E-GERAET-02", value));
-                continue;
-            }
-            // The model looks also at a default that no call leaves out.
-            let [by_the_rules, by_the_model] =
-                [false, true].map(|whole| self.runs_in_a_circle(value, whole));
-            is_wrong |= by_the_rules != by_the_model || !by_the_rules && holds(&unsaid);
-            if by_the_rules {
+            let mut nodes = self.uncaught(value).into_iter();
+            let fails = nodes.any(|node| calls.binary_search(&node).is_ok());
+            if fails || self.runs_in_a_circle(value) {
                 found.insert(("E-GERAET-02", value));
             }
         }
-        is_wrong
     }
 
     /// What stands in this part and in no `catch` that lies in it, too.
@@ -989,20 +967,11 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     }
 
     /// Whether what this part calls leads into a circle of operators and methods, where no `catch` lies between; where a hole
-    /// leaves open which one a name leads to, each of them must (FIND-17). Of an operator counts what a call of it runs, or
-    /// its `whole` text.
-    fn runs_in_a_circle(&self, part: usize, whole: bool) -> bool {
+    /// leaves open which one a name leads to, each of them must (FIND-17). Of an operator counts what a call of it runs.
+    fn runs_in_a_circle(&self, part: usize) -> bool {
         let scoped = self.checker.scoped;
         let groups_at = |node: usize| match scoped.roles[node] {
-            Role::Call { .. } | Role::Bare { .. } if whole => {
-                let groups = self.checker.ways.alternatives(scoped, node).into_iter();
-                let parts = |form: Option<usize>| form.into_iter().collect();
-                groups
-                    .map(|group| group.into_iter().map(parts).collect())
-                    .collect()
-            }
-            Role::Call { .. } | Role::Bare { .. } => self.groups_at(node),
-            Role::Apply(_) if !whole => self.groups_at(node),
+            Role::Call { .. } | Role::Bare { .. } | Role::Apply(_) => self.groups_at(node),
             _ => Vec::new(),
         };
         // Each part that this one leads to, with the groups of what it calls.

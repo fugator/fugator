@@ -8,6 +8,7 @@ use crate::kept::File;
 use crate::medium::Outline;
 use crate::mode::Mode;
 use crate::osc::{Argument, Message};
+use crate::pen::{Piece, Sample};
 use crate::play::{Contents, Holds, Incoming, Snapshot};
 use crate::project::{self, Project};
 
@@ -21,6 +22,8 @@ pub(crate) struct Programme {
     pub(crate) mode: Mode,
     /// Whether what it has no place for may get lost.
     pub(crate) confirm: bool,
+    /// How many ticks the show is to have, where it begins with this program and that is known.
+    pub(crate) wants: Option<usize>,
 }
 
 impl Programme {
@@ -32,6 +35,7 @@ impl Programme {
             size,
             mode: project.mode(),
             confirm,
+            wants: None,
         }
     }
 
@@ -57,7 +61,8 @@ impl InBytes for Programme {
         let is_it = |of: &(&str, Mode)| of.1 == self.mode;
         let mode = Mode::WORDS.iter().position(is_it);
         mode.unwrap_or(0).puts(out)?;
-        self.confirm.puts(out)
+        self.confirm.puts(out)?;
+        self.wants.puts(out)
     }
 
     fn takes(from: &mut In<'_>) -> Option<Programme> {
@@ -71,6 +76,7 @@ impl InBytes for Programme {
             },
             mode: Mode::WORDS.get(usize::takes(from)?)?.1,
             confirm: InBytes::takes(from)?,
+            wants: InBytes::takes(from)?,
         })
     }
 }
@@ -95,6 +101,10 @@ pub(crate) enum Item {
     Took(bool),
     /// The show ends before this tick of `show`.
     Ends(u64),
+    /// From this tick of `show` on the computers stand still for so many microseconds.
+    Stands(u64, u64),
+    /// From this tick of `show` on the screen of this output shows so many pictures a second, as a line of a script says it.
+    Shows(u64, String, Option<String>),
 }
 in_bytes!(Item:
     1 Begins(of),
@@ -105,7 +115,9 @@ in_bytes!(Item:
     6 Version(of),
     7 Swaps(at, loaded),
     8 Ends(at),
-    9 Took(it));
+    9 Took(it),
+    10 Stands(at, micros),
+    11 Shows(at, output, rate));
 
 /// The byte that stands for a tick with which nothing comes in, as most are.
 const NOTHING: u8 = 0;
@@ -200,6 +212,12 @@ in_bytes!(Argument:
     4 Truth(of),
     5 Other);
 in_bytes!(Holds: 0 Keys(of), 1 Fingers(of));
+in_bytes!(Piece {
+    stroke,
+    vertices,
+    width
+});
+in_bytes!(Sample { at, pressure, tilt });
 
 impl InBytes for f64 {
     fn puts(&self, out: &mut Out) -> Puts {
@@ -238,6 +256,7 @@ impl InBytes for Incoming {
                 of(10, name)?;
                 medium.as_ref().map(Outline::of).puts(out)
             }
+            Incoming::Draws(name, piece) => of(11, name).and_then(|()| piece.puts(out)),
             Incoming::Picture(..) => Err(TOO_LARGE),
         }
     }
@@ -267,6 +286,7 @@ impl InBytes for Incoming {
                 };
                 Incoming::Medium(name, medium)
             }
+            11 => Incoming::Draws(name, InBytes::takes(from)?),
             _ => return None,
         })
     }

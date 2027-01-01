@@ -67,6 +67,22 @@ fn a_crash_at_a_whole_program_fails_whatever_the_list_says() {
     }
 }
 
+/// PORT-22, SRC-33: where the model refuses a line of a script, it has not failed, and the program is compared.
+#[test]
+fn a_line_that_is_refused_is_compared_at_every_program() {
+    for source in ["damaged", "kept", "examples"] {
+        let name = format!("refused-{source}");
+        // What the engine finds in the text is no word on the script, unless the model finds it, too.
+        let refused = |found| format!(r#"["refused", 1, "none", [{found}], null]"#);
+        let (passed, said) = compared(&name, source, &refused(""), "");
+        assert!(!passed, "{said}");
+        assert!(said.contains("the model gives refused 1"), "{said}");
+        assert!(said.contains("does not refuse line 1"), "{said}");
+        let (passed, said) = compared(&name, source, &refused(r#"["E-READ-01", 1]"#), "");
+        assert!(passed, "{said}");
+    }
+}
+
 #[test]
 fn only_a_damaged_copy_may_be_left_out_and_it_is_counted() {
     let (passed, said) = compared("left-out", "damaged", LEFT_OUT, "");

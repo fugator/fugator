@@ -19,6 +19,7 @@ use super::lacking::Lacks;
 use super::lists::Asking;
 use super::long::Long;
 use super::mixing::Mixing;
+use super::score::Playing;
 use super::sequence::Running;
 use super::states::Turning;
 use super::ways::{ANOTHER_WAY, Way};
@@ -102,6 +103,8 @@ pub(super) enum Loop {
     States(Box<Turning>),
     /// A `lerp`, a `mix`, an `xfade` or a `smooth` in which methods of the program have a part.
     Mixing(Box<Mixing>),
+    /// A `play` (`95-timeline`).
+    Playing(Playing),
 }
 
 impl Loop {
@@ -124,6 +127,7 @@ impl Loop {
                 Some(lanes.flat_map(|(lane, &n)| vec![lane; n]).collect())
             }
             Loop::Asking(asking) => asking.lanes_of_the_calls(),
+            Loop::Playing(playing) => playing.lanes_of_the_calls(),
             _ => None,
         }
     }
@@ -350,6 +354,7 @@ impl Walk<'_, '_, '_> {
                 unreachable!("an operation is none of them")
             }
             Some(Loop::Mixing(_)) => unreachable!("an operation mixes nothing"),
+            Some(Loop::Playing(_)) => unreachable!("an operation plays no score"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
                 Loop::Filter { calls, .. }

@@ -47,16 +47,6 @@ impl Walk<'_, '_> {
         if let Some(reason) = self.modules.unstated {
             self.unstated(reason);
         }
-        // For the model that of an interface whose name a definition has is none any more (#1097).
-        let definitions = self.tree.tops().iter().copied();
-        let interfaces = definitions.filter(|&top| self.tree.head(top) == Some("definterface"));
-        let variables = interfaces.filter_map(|top| self.square(*self.tree.children(top).get(2)?));
-        let mut variables = variables.flatten().copied();
-        let is_named_in_a_module = |&of: &usize| self.leaf(of).is_some_and(|of| of.contains('{'));
-        if let Some(variable) = variables.find(is_named_in_a_module) {
-            self.unstated_at(variable, part::FAULT);
-            self.out.misreads_an_interface = true;
-        }
         for binding in 0..self.out.bindings.len() {
             // MOD-24.
             let (name, form) = (
@@ -105,12 +95,6 @@ impl Walk<'_, '_> {
             if self.has_an_option_nobody_knows(top_of(self.tree, node)) {
                 continue;
             }
-            // The checker sees the head of a form that it does not know.
-            let form = self.tree.headed_by(node);
-            let place = form.unwrap_or(node);
-            if hidden[place] {
-                continue;
-            }
             let word = self.leaf(node).unwrap_or("");
             let is_unique = unseen.unique || self.is_a_folder_that_is_counted(node);
             // LET-08: a binding is meant, not the name of a module. An island or a declaration is no value.
@@ -126,6 +110,15 @@ impl Walk<'_, '_> {
                 }
             }
             if !is_unique && self.is_defined_below_the_top(word) {
+                continue;
+            }
+            if unseen.why == Why::Twice {
+                self.out.brought_twice.push(node);
+            }
+            // The checker sees the head of a form that it does not know.
+            let form = self.tree.headed_by(node);
+            let place = form.unwrap_or(node);
+            if hidden[place] {
                 continue;
             }
             // A start value stands twice in what a `:reset` stands for, and the finding with it (PREV-15). The model

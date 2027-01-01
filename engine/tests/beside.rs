@@ -46,18 +46,27 @@ fn a_branch_acts_only_while_it_runs_alone() {
     );
 }
 
-/// SRC-03: a port of a pen gives events of the type `PenEvent`. The checker of the model does not know that type where
-/// another device gives other events under the same name, so the engine stops there, and gives no value.
+/// SRC-03, SRC-04, PORT-42: a port of a pen gives events of the type `PenEvent`, which the checker knows. So an input takes
+/// them from a pen, and from another device that gives other events under the same name as little as any other type.
 #[test]
 fn an_input_reads_the_events_of_a_pen_from_a_pen() {
-    let reader =
-        "(defisland a :tick 60 :in [(pen (Events PenEvent) :from o)] :out [(n Int :init 0)]
-  (send (count pen) -> n))\n(port a n)";
-    let of = |device: &str| outcome(&format!("{device}\n{reader}"), 2);
-    let (values, stops) = of("(Pen o)");
+    let program = |device: &str, of: &str| {
+        format!(
+            "{device}\n(defisland a :tick 60 :in [(pen (Events {of}) :from o)] :out [(n Int :init 0)]
+  (send (count pen) -> n))\n(port a n)"
+        )
+    };
+    let (values, stops) = outcome(&program("(Pen o)", "PenEvent"), 2);
     assert_eq!((values.len(), stops), (2, None));
-    let (values, stops) = of("(OscIn o :port 9000 :out [(pen (Events Float))])");
-    assert!(values.is_empty() && stops.is_some(), "{values:?}");
+    let findings = |of: &str| {
+        let text = program("(OscIn o :port 9000 :out [(pen (Events Float))])", of);
+        let size = Size::Of(2, 1);
+        match run(&Program { text: &text, size }, &Recording::ticks(2)) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    assert_eq!(findings("PenEvent"), findings("Int"));
 }
 
 /// A tick computes a binding that nobody reads where the model does, as of a call of an operator with an `(entered?)` in

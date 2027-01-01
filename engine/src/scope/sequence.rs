@@ -6,11 +6,10 @@
 //! finds, and on the second one each expression that a sequence computes by itself is a context of its own
 //! (STEP-37), and no state in it freezes (STEP-18).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{Context, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
-use crate::part::NEVER_WAITS;
 use crate::read::Tree;
 
 /// A waiting step (STEP-02): `wait`, `wait-for` or `stay`.
@@ -89,6 +88,8 @@ pub(crate) struct Ways {
 enum End {
     Sequence(usize),
     Hole,
+    /// What is like a hole and none (FIND-12).
+    Unknown,
     Other,
 }
 
@@ -118,11 +119,6 @@ impl Sequences {
     pub(crate) fn is_computed(&self, node: usize) -> bool {
         self.what(node)
             .is_some_and(|what| !matches!(what, What::Together | What::Through))
-    }
-
-    /// Behind this node and before that one, each expression that a sequence computes as a whole.
-    pub(crate) fn computed_in(&self, node: usize, end: usize) -> impl Iterator<Item = usize> {
-        (node + 1..end).filter(|&node| self.is_computed(node))
     }
 
     /// The context in which this node stands: what a sequence comes to is one of its own (STEP-37).
@@ -284,9 +280,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return;
         }
         let holding = out.holding_sequences(tree);
-        let waits = out.waiting(tree, true);
-        let may_wait = out.waiting(tree, false);
-        let mut endless = Vec::new();
+        let waits = out.waiting(tree);
         for sequence in &out.sequences.all {
             let mut names = HashSet::new();
             // Where each expression stands that a step-wise `let` binds, and where such a `let` binds a name last: the
@@ -303,13 +297,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                             found.push(("E-NAME-02", name));
                         }
                     }
-                    (Role::Repeat { steps, times }, What::Through) => {
+                    (Role::Repeat { steps, .. }, What::Through) => {
                         // STEP-25.
                         if !steps.iter().any(|step| waits[step]) {
                             found.push(("E-ABLAUF-02", node));
-                        } else if times.is_none() && !steps.iter().any(|step| may_wait[step]) {
-                            // The model does not see it, and such a tick never ends (#1226).
-                            endless.push(node);
                         }
                     }
                     (Role::Body { bound: of, .. }, What::Through) if !of.is_empty() => {
@@ -344,9 +335,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for (code, node) in found {
             self.found(code, self.line(node));
-        }
-        for node in endless {
-            self.open_at(node, NEVER_WAITS);
         }
     }
 
@@ -458,14 +446,11 @@ impl Scoped {
     /// Whether this is a hole, a form that nobody knows, one that is not written as it must be, or a call of a name
     /// that such a definition gives (FIND-03, FIND-12).
     fn is_no_known_step(&self, tree: &Tree<'_>, node: usize) -> bool {
-        match tree.leaf(node) {
-            Some(text) => leaf::kind(text) == Kind::Blank,
-            None => {
-                let head = tree.children(node).first();
-                self.is_like_a_hole(tree, node)
-                    || head.is_some_and(|head| self.holes.contains(head))
-            }
-        }
+        let head = || tree.children(node).first();
+        self.is_of_a_hole(tree, node)
+            || tree.leaf(node).is_none()
+                && (self.is_like_a_hole(tree, node)
+                    || head().is_some_and(|head| self.holes.contains(head)))
     }
 
     /// With what this expression ends: that of the body of a `let`, a `do` and a `reset-when`, and behind a call that of
@@ -488,7 +473,13 @@ impl Scoped {
             let is_met_again = called_here.is_some_and(|(defop, _)| !called.insert(defop));
             let body = match (&self.roles[at], called_here) {
                 (_, Some((_, of))) if !is_met_again => &of.body,
-                _ if self.is_no_known_step(tree, at) => break (End::Hole, !is_met_again),
+                _ if self.is_no_known_step(tree, at) => {
+                    let end = match self.is_of_a_hole(tree, at) {
+                        true => End::Hole,
+                        false => End::Unknown,
+                    };
+                    break (end, !is_met_again);
+                }
                 (Role::Sequence(_), _) => break (End::Sequence(at), true),
                 (Role::Body { body, .. } | Role::ResetWhen { body, .. }, _) => body,
                 _ => break (End::Other, !is_met_again),
@@ -566,7 +557,7 @@ impl Scoped {
             if ways.asked.iter().any(|&k| self.is_waiting_there(tree, k)) {
                 return What::Through;
             }
-            is_unknown |= ways.asked.iter().any(|&k| tree.leaf(k) == Some("_"));
+            is_unknown |= ways.asked.iter().any(|&k| self.is_of_a_hole(tree, k));
             for step in ways.on.iter().flatten() {
                 match what[step] {
                     What::Unknown => is_unknown = true,
@@ -577,7 +568,7 @@ impl Scoped {
         }
         match self.end_of(tree, node, ends) {
             _ if is_unknown => What::Unknown,
-            End::Hole => What::Unknown,
+            End::Hole | End::Unknown => What::Unknown,
             End::Sequence(at) => What::Lasts(at),
             End::Other => What::Acts,
         }
@@ -655,25 +646,30 @@ impl Scoped {
         holding
     }
 
-    /// For each step whether a waiting step stands on every way through it (STEP-25). The model asks no further where one
-    /// way has a hole (`as_the_model`); else it holds only where the sequence stays on every way as the program stands, as
-    /// it does before a hole, but not at one that a `let` binds in an action.
-    fn waiting(&self, tree: &Tree<'_>, as_the_model: bool) -> HashMap<usize, bool> {
-        // Where the checker cannot say it, nothing is missing; and a sequence that is met again on the way brings
-        // nothing that is missing either.
-        let is_bound = |node: usize| {
-            let form = tree.parent(node).map(|form| &self.roles[form]);
-            matches!(form, Some(Role::Other))
+    /// For each step whether a waiting step stands on every way through it (STEP-25).
+    fn waiting(&self, tree: &Tree<'_>) -> HashMap<usize, bool> {
+        // The steps that the checker does not know for another reason than a hole.
+        let mut ends = HashMap::new();
+        let steps = self.sequences.all.iter().flat_map(|of| &of.steps);
+        let unknown = steps.filter(|&&(node, what)| {
+            what == What::Unknown
+                && self.ways(tree, node).is_none()
+                && self.end_of(tree, node, &mut ends) != End::Hole
+        });
+        let unknown: BTreeSet<usize> = unknown.map(|&(node, _)| node).collect();
+        // Where the checker cannot say it, nothing is missing, and what is right beside it shows the repair (FIND-03,
+        // FIND-12); and a sequence that is met again on the way brings nothing that is missing either.
+        let is_unknown = |node: usize| {
+            self.ways(tree, node).is_none() || unknown.range(node..self.ends[node]).next().is_some()
         };
         self.on_every_way(tree, true, |node, what, of_sequence| match what {
-            What::Unknown if !as_the_model && self.ways(tree, node).is_some() => None,
-            What::Asked if !as_the_model && tree.is_blank(node) && is_bound(node) => Some(false),
-            What::Waits | What::Unknown => Some(true),
+            What::Waits => Some(true),
+            What::Unknown if is_unknown(node) => Some(true),
             What::Lasts(sequence) => Some(of_sequence(sequence)),
             What::Acts => Some(false),
             _ if self.is_asked_like_a_step(tree, node, what) => Some(true),
             What::Asked => Some(false),
-            _ => None,
+            What::Unknown | What::Through | What::Together => None,
         })
     }
 
@@ -753,7 +749,7 @@ impl Scoped {
 
     /// Whether a form asks here a waiting step, or a hole, which may become one.
     fn is_asked_like_a_step(&self, tree: &Tree<'_>, node: usize, what: What) -> bool {
-        what == What::Asked && (tree.leaf(node) == Some("_") || self.is_waiting_there(tree, node))
+        what == What::Asked && (self.is_of_a_hole(tree, node) || self.is_waiting_there(tree, node))
     }
 
     /// Whether something holds of each step, where `of` says it of one that is no form with further steps: of such a
