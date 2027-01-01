@@ -26,7 +26,7 @@ use super::cells::Key;
 use super::costs::{Origin, Origins};
 use super::held::{Held, InPlace, What, number_of};
 use super::instances::{TOP, Types};
-use super::kept::{Asked, From, Question, Recorded, Seen};
+use super::kept::{Asked, From, Given, Giver, Question, Recorded, Seen};
 use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
@@ -306,6 +306,8 @@ impl Body {
 
 pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) walk: Seen<'w, 't, 'a, 'r>,
+    /// The arguments of an operator over whole rasters, whose kernel it is.
+    pub(super) given: Given<'w>,
     pub(super) bodies: Vec<Body>,
     /// All steps in the order in which they were made. Each has its number in it, until the kernel
     /// is there; where they stand in that, the rounds say.
@@ -407,9 +409,18 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         &'w self,
         build: impl Fn(Builder<'w, 't, 'a, 'r>) -> Result<T, &'static str>,
     ) -> Result<T, &'static str> {
+        self.built_over(Given::default(), build)
+    }
+
+    /// The same over these arguments of an operator.
+    fn built_over<'w, T>(
+        &'w self,
+        given: Given<'w>,
+        build: impl Fn(Builder<'w, 't, 'a, 'r>) -> Result<T, &'static str>,
+    ) -> Result<T, &'static str> {
         loop {
             let known = self.strangers.borrow().len();
-            let built = build(Builder::new(self));
+            let built = build(Builder::new(self, given));
             if self.strangers.borrow().len() == known {
                 return built;
             }
@@ -429,10 +440,19 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             let places: Vec<Option<Held>> = places.collect();
             self.built(|builder| builder.one_value(of.clone(), places.clone()))
         };
+        self.kept_or_anew(self.giver(&of, directions), &anew)
+    }
+
+    /// The kernel of this one that stays, or the one that this makes, which stays from now on if it can.
+    fn kept_or_anew(
+        &self,
+        of: Giver<'_>,
+        anew: &dyn Fn() -> Result<Built, &'static str>,
+    ) -> Result<Built, &'static str> {
         // A build with assertions makes each one anew, too, and compares the two and what they note.
         let before = cfg!(debug_assertions).then(|| self.opens.notes());
-        if let Some(kernel) = self.kept_kernel(&of, directions) {
-            let other = before.and_then(|before| self.differs(&kernel, before, &anew));
+        if let Some(kernel) = self.kept_kernel(&of) {
+            let other = before.and_then(|before| self.differs(&kernel, before, anew));
             debug_assert_eq!(other, None, "it is the same one");
             return Ok(Built::Kernel(Box::new(kernel)));
         }
@@ -442,8 +462,8 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         debug_assert!(is_noted, "one that is not taken leaves nothing behind");
         if let Built::Kernel(kernel) = &mut built {
             #[cfg(test)]
-            super::kept::tests::MADE.with(|made| made.set(made.get() + 1));
-            self.keep_kernel(&of, directions, kernel);
+            super::kept::tests::made(&of);
+            self.keep_kernel(of, kernel);
         }
         Ok(built)
     }
@@ -497,19 +517,33 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
     }
 
     /// The kernel of what computes a texel from those of these arguments, some of which are rasters in this
-    /// lane. They are there already, so to take one of two is all that is left of a `select` (RASTER-36).
+    /// lane. They are there already, so to take one of two is all that is left of a `select` (RASTER-36). It can stay
+    /// where it is that of this node, which stands there.
     pub(super) fn kernel_over(
         &self,
         of: &Texel,
-        args: &[&Column],
+        node: Option<usize>,
+        given: &[&Column],
         lane: usize,
     ) -> Result<OfATexel, &'static str> {
-        self.built(|mut builder| {
-            let args = args.iter().map(|arg| builder.texel_at(arg, lane));
-            let args = args.collect::<Result<Vec<_>, _>>()?;
-            let texel = builder.texel(of, &args)?;
-            builder.for_a_raster(texel)
-        })
+        let there: Vec<Option<&Column>> = given.iter().copied().map(Some).collect();
+        let given = Given { of: &there, lane };
+        let anew = || {
+            self.built_over(given, |mut builder| {
+                let args = (0..given.of.len()).map(|k| builder.argument(k));
+                let args = args.collect::<Result<Vec<_>, _>>()?;
+                let texel = builder.texel(of, &args)?;
+                builder.for_a_raster(texel)
+            })
+        };
+        let Some((of, node)) = of.can_stay().zip(node) else {
+            return anew();
+        };
+        let anew = || anew().map(|kernel| Built::Kernel(Box::new(kernel)));
+        match self.kept_or_anew(Giver::operator(of, node, given), &anew)? {
+            Built::Kernel(kernel) => Ok(*kernel),
+            Built::Needs(_) => unreachable!("its arguments are there"),
+        }
     }
 
     /// The kernel of the operator that this call takes, lifted over these arguments, or what must be
@@ -533,18 +567,26 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             call: Some(Caller::Outside(at)),
             from: From::Here,
         };
-        self.built(|mut builder| {
-            // A default stands in the operator, not where the call does.
-            let column = |arg| (!self.scoped.is_default(arg)).then(|| self.column((at.0, arg)));
-            let args = args.iter().map(|&arg| match column(arg) {
-                None => Ok(None),
-                Some(Some(arg)) => builder.texel_at(arg, lane).map(Some),
-                // That of a parameter `_` needs no value.
-                Some(None) => Ok(Some(What::Unknown.into())),
-            });
-            let args = args.collect::<Result<Vec<_>, _>>()?;
-            builder.one_value(callee.clone(), args)
-        })
+        // A default stands in the operator, not where the call does.
+        let is_written = |arg| !self.scoped.is_default(arg);
+        let there = args.iter().map(|&arg| match is_written(arg) {
+            true => self.column((at.0, arg)),
+            false => None,
+        });
+        let there: Vec<Option<&Column>> = there.collect();
+        let given = Given { of: &there, lane };
+        let anew = || {
+            self.built_over(given, |mut builder| {
+                let args = args.iter().enumerate();
+                let args = args.map(|(k, &arg)| match is_written(arg) {
+                    true => builder.argument(k).map(Some),
+                    false => Ok(None),
+                });
+                let args = args.collect::<Result<Vec<_>, _>>()?;
+                builder.one_value(callee.clone(), args)
+            })
+        };
+        self.kept_or_anew(Giver::defop(&callee, at.1, given), &anew)
     }
 
     /// The kernel of what the loop at this node, which has these arguments and options, gives in this lane, or
@@ -624,8 +666,10 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
 }
 
 impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
-    pub(super) fn new(walk: &'w Walk<'t, 'a, 'r>) -> Self {
+    /// That of a delegate, or of an operator over whole rasters with these arguments.
+    pub(super) fn new(walk: &'w Walk<'t, 'a, 'r>, given: Given<'w>) -> Self {
         Builder {
+            given,
             walk: Seen::of(walk),
             bodies: Vec::new(),
             steps: Vec::new(),
@@ -903,16 +947,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
-    /// What the column has in this lane for each texel: a raster its texel at the same place, and
-    /// anything else its value.
-    fn texel_at(&mut self, column: &Column, lane: usize) -> Result<Held, &'static str> {
-        match &column.data {
-            Data::Raster(rasters) => {
-                let image = self.image(rasters[lane].clone())?;
+    /// What the operator over whole rasters has for each texel as the argument of this number: of a raster its texel at the
+    /// same place, and anything else as it is.
+    fn argument(&mut self, k: usize) -> Result<Held, &'static str> {
+        let Some(held) = self.ask(Question::argument(k), (TOP, 0))? else {
+            // That of a parameter `_` needs no value.
+            return Ok(What::Unknown.into());
+        };
+        match held.what {
+            What::Raster(image) => {
                 let shape = Arc::clone(&self.images[image].shape);
                 self.at_the_place(&shape)
             }
-            data => self.held_outside(data, lane, Type::Unknown),
+            _ => Ok(held),
         }
     }
 

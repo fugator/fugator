@@ -340,7 +340,7 @@ impl Walk<'_, '_, '_> {
                 let mut rasters: Vec<Raster> = now.clone();
                 let goes = self.of_one_size(&args, &goes);
                 for lane in (0..active.len()).filter(|&lane| goes[lane]) {
-                    rasters[lane] = self.raster_over(&texel, &args, lane)?;
+                    rasters[lane] = self.raster_over(&texel, Some(at.1), &args, lane)?;
                 }
                 Data::Raster(rasters)
             }

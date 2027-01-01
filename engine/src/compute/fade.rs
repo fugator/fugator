@@ -414,7 +414,7 @@ impl Walk<'_, '_, '_> {
                 ([_], Some(Data::Raster(rasters))) => rasters[lane].as_another(),
                 _ => {
                     let mean = Texel::Mean(shares, self.way_of_the_texels(at));
-                    self.raster_over(&mean, &values, lane)?
+                    self.raster_over(&mean, None, &values, lane)?
                 }
             };
         }
