@@ -64,9 +64,8 @@ fn what_a_device_does_not_draw_the_cpu_draws() {
     }
 }
 
-/// What is told of a performance, but for how late a tick was and how long it has computed, and whether none was late or
-/// took long.
-fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> (Vec<Told>, bool) {
+/// What is told of a performance, but for how late a tick was and how long it has computed.
+fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Told> {
     let (_, lines) = channel();
     let performance = Performance {
         size: SIZE,
@@ -77,14 +76,11 @@ fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> (Vec<To
         confirm: false,
         changes: None,
     };
-    let (mut told, mut is_on_time) = (Vec::new(), true);
+    let mut told = Vec::new();
     let mut hear = |mut of: Told| {
         match &mut of {
-            Told::Lasted { .. } => {
-                is_on_time = false;
-                return Ok(());
-            }
-            Told::Tick { late, .. } => is_on_time &= late.take().is_none(),
+            Told::Lasted { .. } => return Ok(()),
+            Told::Tick { late, .. } => *late = None,
             _ => {}
         }
         told.push(of);
@@ -92,7 +88,7 @@ fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> (Vec<To
     };
     let project = project(text);
     perform(&project, &performance, device, in_short, None, &mut hear).unwrap();
-    (told, is_on_time)
+    told
 }
 
 /// Both commands give on a device what they give without one, and leave it every raster.
@@ -105,14 +101,8 @@ fn a_command_computes_on_its_device() {
         assert_eq!((answer.ticks.len(), answer.stops), (3, None), "{text}");
         let computed = device.kernels.len();
         assert!(computed >= 3, "{text}: {computed}");
-        let (told, is_on_time) = performed(text, Some(&mut device));
-        assert_eq!(told, performed(text, None).0);
-        let again = device.kernels.len() - computed;
-        // Where a tick takes long, the one behind the last can have begun, which nobody hears of.
-        assert!(
-            again == computed || !is_on_time && again > computed,
-            "{text}: {again}"
-        );
+        assert_eq!(performed(text, Some(&mut device)), performed(text, None));
+        assert_eq!(device.kernels.len(), 2 * computed, "{text}");
     }
 }
 
@@ -311,10 +301,10 @@ fn a_device_that_goes_leaves_the_ticks_before() {
             assert_eq!(answer.ticks, all.ticks[..done], "{text}");
             assert_eq!(goes.asked, after + 1, "{text}");
             // One that plays says the same, and that at the end.
-            let mut told = performed(text, None).0;
+            let mut told = performed(text, None);
             told.truncate(told.len() - (all.ticks.len() - done));
             told.push(Told::Stops("lost GPU".into()));
-            assert_eq!(performed(text, Some(&mut Goes::after(after))).0, told);
+            assert_eq!(performed(text, Some(&mut Goes::after(after))), told);
         }
         let mut goes = Goes::after(device.kernels.len() - 1);
         assert!(!rehearsed(text, Some(&mut goes)).ticks.is_empty(), "{text}");
