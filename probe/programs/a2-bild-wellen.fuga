@@ -1,0 +1,19 @@
+; Der erste Film (wellen.fuga + formen.fuga in einer Datei)
+(Control tempo :default 0.2)
+(defop pendel [(t Float)] -> Float (abs (- (* 2.0 (fract t)) 1.0)))
+(defop kreis [(x Float) (y Float) (r Float)] -> Float
+  (clamp (- 1.0 (* 40.0 (abs (- (sqrt (+ (* x x) (* y y))) r)))) 0.0 1.0))
+(defop glut [(x Float) (y Float) (t Float)] -> Float
+  (let [a (kreis (- x (- (* 1.2 (pendel t)) 0.6)) (- y (- (* 0.6 (pendel (* 1.37 t))) 0.3)) 0.08)
+        b (kreis (- x (- (* 1.0 (pendel (* 0.71 t))) 0.5)) (- y (- (* 0.5 (pendel (* 0.93 t))) 0.25)) (+ 0.05 (* 0.1 (pendel (* 2.0 t)))))]
+    (max a b)))
+(let [t (+ (prev t 0.0) (* 0.05 (control tempo)))
+      schwarz (generate (rel 1.0) (fn [p] 0.0))
+      spur (generate (rel 1.0)
+             (fn [p]
+               (let [x (* 1.7777778 (- p.uv.x 0.5))
+                     y (- p.uv.y 0.5)]
+                 (+ (* 0.4 (glut x y t))
+                    (* 0.92 (texel (prev spur schwarz) p.px))))))]
+  spur)
+;; @ 1 tempo 0.2

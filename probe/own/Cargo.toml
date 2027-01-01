@@ -1,0 +1,13 @@
+# Scratch, never to be merged: how long the thread of a tick runs itself, with the allocator of the system and with mimalloc.
+[package]
+name = "own"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[workspace]
+[features]
+mi = ["dep:mimalloc"]
+[dependencies]
+fugator = { path = "../../branch/engine" }
+fugator-gpu = { path = "../../branch/engine/gpu" }
+mimalloc = { version = "3.7.3", optional = true }

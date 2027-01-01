@@ -1,0 +1,98 @@
+(module atem)   ; "Atem", soweit die Engine es heute rechnet: Regler statt Geräten, ein Grauwert statt Farbe
+(use atem.werkzeug atem.bild)
+
+(Control abstand :default 9.0 :range [0 10])     ; statt (Serial sensor …), in Metern
+(Control pegel   :default 0.0 :range [0 1])      ; statt (AudioIn mikro)
+(Control geoeffnet :default 1.0 :range [0 1])    ; statt der Uhrzeit
+(Control kanal   :default 0.0 :range [0 2])      ; welche Farbe dieser Lauf rechnet: 0 rot, 1 grün, 2 blau
+
+(Control nah  :default 2.5 :range [0 10])        ; statt (File einstellung …)
+(Control ruhe :default 6.0 :range [0 60])
+(Control laut :default 0.25 :range [0 1])
+
+(defenum Zustand (Schlaf) (Stutzt) (Wach))
+
+(let [dt       (/ 1.0 60.0)
+      offen    (> (control geoeffnet) 0.5)
+      weit     (weich (if (> (control abstand) 0.0) (control abstand) 9.0) 0.08)
+      da       (and offen (< weit (control nah)))
+      allein   (seit (not da) dt)
+      klatsch  (and offen (flanke (> (control pegel) (control laut))))
+
+      ;; der Ablauf, von Hand: (sequence …) kennt die Engine noch nicht
+      vorher   (prev zustand (Schlaf))
+      stutzend (seit (match vorher ((Stutzt) true) ((Schlaf) false) ((Wach) false)) dt)
+      zustand  (match vorher
+                 ((Schlaf) (if da (Stutzt) (Schlaf)))
+                 ((Stutzt) (if (>= stutzend 1.0) (Wach) (Stutzt)))
+                 ((Wach)   (if (or (not offen) (> allein (control ruhe))) (Schlaf) (Wach))))
+      wach     (weich (if (match zustand ((Wach) true) ((Schlaf) false) ((Stutzt) false)) 1.0 0.0) 0.011)
+      auf      (weich (if offen 1.0 0.0) 0.017)
+      tempo    (match zustand ((Schlaf) 0.1) ((Stutzt) 0.0) ((Wach) 0.22))
+      atem     (fract (+ (prev atem 0.0) (* dt tempo)))
+      naehe    (* wach (clamp (/ (- (control nah) weit) (control nah)) 0.0 1.0))
+
+      aelter   (for-each [r (prev ringe (list Ring))] (with r :alter (+ r.alter dt)))
+      ringe    (append (filter aelter (fn [r] (< r.alter 3.0)))
+                       (if klatsch [(Ring :alter 0.0 :kraft (min 1.0 (* 2.0 (control pegel))))] (list Ring)))
+
+      h        (hub atem)
+      radius   (+ 0.2 (* 0.1 h) (* 0.25 naehe))
+      licht    (* (+ 0.25 (* 0.75 h)) (mix (kalt (control kanal)) (warm (control kanal)) wach))
+      blitz    (hell (control kanal))]
+  (generate (rel 1.0)
+    (fn [p]
+      (let [x (* (- p.uv.x 0.5) (/ (float p.size.x) (float p.size.y)))
+            y (- p.uv.y 0.5)
+            d (sqrt (+ (* x x) (* y y)))
+            kern (- 1.0 (rampe (* 0.3 radius) radius d))
+            kreise (fold 0.0 (bounded ringe 8) (fn [s r] (+ s (ringlicht d r))))]
+        (* auf (+ (* kern licht) (* kreise blitz)))))))
+
+;; @ 1 abstand 1.5
+;; @ 40 pegel 0.8
+;; @ 43 pegel 0.0
+;; @ 50 pegel 0.8
+;; @ 53 pegel 0.0
+;; @ 60 pegel 0.8
+;; @ 63 pegel 0.0
+;; @ 70 pegel 0.8
+;; @ 73 pegel 0.0
+;; @ 80 pegel 0.8
+;; @ 83 pegel 0.0
+;; ---
+(module atem.bild)   ; die Formeln der Wand, ohne sin und exp
+
+(defop farbe [(k Float) (r Float) (g Float) (b Float)] -> Float
+  (if (< k 0.5) r (if (< k 1.5) g b)))
+(defop kalt [(k Float)] -> Float (farbe k 0.02 0.07 0.25))
+(defop warm [(k Float)] -> Float (farbe k 1.0 0.42 0.12))
+(defop hell [(k Float)] -> Float (farbe k 1.0 0.9 0.7))
+
+(defop rampe [(a Float) (b Float) (x Float)] -> Float      ; smoothstep
+  (let [t (clamp (/ (- x a) (- b a)) 0.0 1.0)] (* t t (- 3.0 (* 2.0 t)))))
+
+;; Wie weit die Brust gehoben ist, 0 bis 1; statt eines Cosinus zwei Rampen
+(defop hub [(atem Float)] -> Float
+  (rampe 0.0 1.0 (- 1.0 (abs (- (* 2.0 atem) 1.0)))))
+
+(defrecord Ring (alter Float) (kraft Float))
+
+;; Ein Ring; statt der Glocke mit exp eine aus einem Bruch
+(defop ringlicht [(d Float) (r Ring)] -> Float
+  (let [q (/ (- d (* 0.4 r.alter)) 0.03)
+        w (/ 1.0 (+ 1.0 (* q q)))]
+    (* r.kraft (- 1.0 (/ r.alter 3.0)) w w)))
+;; ---
+(module atem.werkzeug)   ; was die Bibliothek hat und die Engine noch nicht: smooth, rising, time-true
+
+;; läuft x nach, je Tick um den Anteil k des Wegs
+(defop weich [(x Float) (k Float)] -> Float
+  (let [s (+ (prev s x) (* k (- x (prev s x))))] s))
+
+(defop flanke [(b Bool)] -> Bool
+  (let [jetzt b] (and jetzt (not (prev jetzt false)))))
+
+;; wie lange b schon gilt, in Sekunden
+(defop seit [(b Bool) (dt Float)] -> Float
+  (let [s (if b (+ (prev s 0.0) dt) 0.0)] s))

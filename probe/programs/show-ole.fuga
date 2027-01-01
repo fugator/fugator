@@ -1,0 +1,41 @@
+; Cue-Liste: Einlass -> Sturm -> Ende
+(defenum Szene (Einlass) (Sturm) (Ende))
+(Trigger go)
+
+(defop dreieck [(t Float)] -> Float
+  (abs (- (* 2.0 (fract t)) 1.0)))
+
+(let [szene (match (prev szene (Einlass))
+              ((Einlass) (if (fired? go) (Sturm) (Einlass)))
+              ((Sturm)   (if (fired? go) (Ende) (Sturm)))
+              ((Ende)    (Ende)))
+
+      w-einlass (xfade szene :time 2.0 ((Einlass) 1.0) ((Sturm) 0.0) ((Ende) 0.0))
+      w-sturm   (xfade szene :time 2.0 ((Einlass) 0.0) ((Sturm) 1.0) ((Ende) 0.0))
+      w-ende    (xfade szene :time 2.0 ((Einlass) 0.0) ((Sturm) 0.0) ((Ende) 1.0))
+      saal      (xfade szene :time 2.0 ((Einlass) 0.6) ((Sturm) 0.0) ((Ende) 0.0))
+
+      ; Atem: 8 Sekunden hin und her
+      atem (+ 0.7 (* 0.3 (dreieck (/ (seconds now) 8.0))))
+      einlass (generate (rel 1.0)
+                (fn [p] (* atem (mix 0.05 0.7 p.uv.y))))
+
+      lauf (* 3.0 (seconds now))
+      sturm (generate (rel 1.0)
+              (fn [p] (if (< (fract (- (+ (* 8.0 p.uv.x) (* 4.5 p.uv.y)) lauf)) 0.5) 0.8 0.0)))
+
+      ; Zeit seit Eintritt in Ende
+      t-ende (reset-when (not (= szene (Ende)))
+               (let [t (+ (prev t 0.0) (seconds tick-dt))] t))
+      radius (* 0.2 (max 0.0 (- 1.0 (/ t-ende 5.0))))
+      ende (generate (rel 1.0)
+             (fn [p]
+               (let [x (* 1.7778 (- p.uv.x 0.5))
+                     y (- p.uv.y 0.5)]
+                 (if (< (sqrt (+ (* x x) (* y y))) radius) 1.0 0.0))))]
+  (send saal -> saal)
+  (+ (* w-einlass einlass) (* w-sturm sturm) (* w-ende ende)))
+
+;; @ 240 go
+;; @ 720 go
+;; @ 1440 go

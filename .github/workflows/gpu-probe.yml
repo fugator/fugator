@@ -1,4 +1,4 @@
-# Scratch, never to be merged: the tests of the GPU on Windows, for #1325.
+# Scratch, never to be merged: what another allocator saves of a tick on Windows.
 name: gpu-probe
 on:
   push:
@@ -9,25 +9,16 @@ defaults:
   run:
     shell: bash
 jobs:
-  tests:
-    name: gpu on Windows
+  allocators:
+    name: allocators on Windows
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: 2c11b7b5ca8a66ae99ee65d09756b419d4f6b22e
-          path: branch
-      - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
-  core:
-    name: core on Windows
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
       - uses: actions/checkout@v7
         with:
-          ref: 2c11b7b5ca8a66ae99ee65d09756b419d4f6b22e
+          ref: 24b9531fa029416520f3b608234039147a671efb
           path: branch
-      - run: cd branch/engine && rustup toolchain install
-      - run: cd branch/engine && cargo test --release --locked --no-fail-fast --test staying --test kernel --test lifting
+      - run: cd branch/engine && rustup toolchain install && cp rust-toolchain.toml ../../probe/own/
+      - run: cd probe/own && cargo build --release && cp target/release/own.exe ../own-system.exe && cargo build --release --features mi && cp target/release/own.exe ../own-mi.exe
+      - run: sh probe/measure.sh
