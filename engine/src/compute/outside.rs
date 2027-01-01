@@ -645,11 +645,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let types = &self.walk.scoped.types;
         let known = match of {
             Type::Of(&Declared::Named(of)) => Some(of),
-            // Its own names say it, too.
-            _ => data.names_of_cases().and_then(|names| {
-                let mut types = types.iter();
-                types.position(|of| Arc::ptr_eq(&of.names, names))
-            }),
+            // Its own names say it, too, also those of a value of the version before.
+            _ => data
+                .names_of_cases()
+                .and_then(|names| types.iter().position(|of| of.names == *names)),
         };
         let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {
             (Type::Of(of @ (Declared::Option(_) | Declared::Result(_))), _) => {

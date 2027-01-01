@@ -1445,3 +1445,39 @@ fn operator_of(tree: &Tree<'_>, node: usize) -> String {
         _ => "node".to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two new names of one gesture can be written alike. Where one takes away what the other should mean there, the gesture
+    /// comes to nothing.
+    #[test]
+    fn a_new_name_does_not_take_the_place_of_another() {
+        let text = "(let [a 1] (let [b 2] (+ (* a 3) (* b 4))))";
+        let tree = read::read(text).unwrap();
+        let meanings = Meanings::of(&tree);
+        let node = |of: &str| {
+            let at = text.find(of).unwrap();
+            let is_it = |&node: &usize| tree.nodes()[node].range() == (at..at + of.len());
+            (0..tree.size()).find(is_it).unwrap()
+        };
+        let [first, second] = ["(* a 3)", "(* b 4)"].map(node);
+        let outer = Home::Let {
+            form: node(text),
+            binding: 1,
+        };
+        let inner = Home::Let {
+            form: node(&text["(let [a 1] ".len()..text.len() - 1]),
+            binding: 1,
+        };
+        let changed = |names: [&str; 2]| {
+            let mut draft = Draft::new(text, &meanings);
+            draft.name_at(outer, first, Some(names[0]), None).unwrap();
+            draft.name_at(inner, second, Some(names[1]), None).unwrap();
+            draft.change().map(|_| ())
+        };
+        assert_eq!(changed(["x", "y"]), Ok(()));
+        assert_eq!(changed(["x", "x"]), Err(Refusal::Taken("x".to_string())));
+    }
+}

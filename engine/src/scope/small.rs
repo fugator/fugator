@@ -25,8 +25,6 @@ use crate::{module, part};
 const INSTANCES: &str = "small-instances";
 /// The box of the model where the work of a form on the GPU may be fixed (INCR-15).
 const GPU_WORK: &str = "gpu-work";
-/// The box of the model where a `defop` has an option that no rule explains.
-const OPTIONS: &str = "options";
 
 /// How many methods, each in the body of the one before, the engine looks into.
 const MOST_IN_ONE_ANOTHER: usize = 200;
@@ -48,8 +46,6 @@ pub(crate) struct Small<'x, 'a> {
     /// Where each `fn` and `defop` is named (INCR-20): the leaves of its name, or the `fn` itself where it has
     /// none.
     named: HashMap<usize, Vec<usize>>,
-    /// The names of the `defop` that the checker comes to: not of one in a form that is not written as it must be.
-    defops: HashSet<&'a str>,
     /// Of each function that was looked at, and of each form whose work on the GPU is fixed, whether something in its
     /// body is not small.
     functions: RefCell<HashMap<usize, Result<bool, &'static str>>>,
@@ -131,17 +127,6 @@ fn names(tree: &Tree<'_>, out: &Scoped, ways: &Ways) -> HashMap<usize, Vec<usize
         }
     }
     named
-}
-
-/// The names of the `defop`s where the checker looks at the first of that name.
-fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
-    let nodes = (0..out.roles.len()).filter(|&node| tree.head(node) == Some("defop"));
-    let mut seen = HashSet::new();
-    nodes
-        .filter_map(|defop| Some((defop, tree.leaf(*tree.children(defop).get(1)?)?)))
-        .filter(|&(defop, name)| seen.insert(name) && !matches!(out.roles[defop], Role::Other))
-        .map(|(_, name)| name)
-        .collect()
 }
 
 /// The functions that one walk looks into, and the forms whose work on the GPU is fixed (INCR-15).
@@ -304,7 +289,6 @@ impl<'x, 'a> Small<'x, 'a> {
             is_on_the_gpu,
             is_from_a_hole,
             named: names(tree, out, ways),
-            defops: defops(tree, out),
             functions: RefCell::default(),
             circles: OnceCell::new(),
             depth: Cell::new(0),
@@ -602,11 +586,6 @@ impl<'x, 'a> Small<'x, 'a> {
             return Ok(computed.map_or(Size::NotSmall, Size::OfThese));
         }
         let function = match &self.out.roles[id] {
-            // Where it is only named, nothing computes (INCR-20).
-            Role::Hole { .. } if self.is_of_an_unread(id) => match self.tree.leaf(id) {
-                Some(_) => return Ok(Size::Small),
-                None => id,
-            },
             Role::Call { defop, .. } if self.out.defops[*defop].method.is_some() => {
                 return self.size_of_a_method(id);
             }
@@ -643,56 +622,8 @@ impl<'x, 'a> Small<'x, 'a> {
             {
                 Size::OfTheBody(function, &self.out.defops[*defop].body)
             }
-            Role::Hole { .. } => self.size_of_an_unread(function)?,
             _ => Size::NotSmall,
         })
-    }
-
-    /// Whether the name here, or at the head of this call, is that of a `defop` with an option that no rule
-    /// explains (box `options`): none of what it computes counts.
-    fn is_of_an_unread(&self, id: usize) -> bool {
-        let is_one = matches!(
-            self.out.roles[id],
-            Role::Hole {
-                of: Hole::Defop,
-                ..
-            }
-        );
-        let name = self.tree.children(id).first().copied().unwrap_or(id);
-        let is_known = |name: &str| self.defops.contains(name);
-        is_one
-            && self.tree.leaf(name).is_some_and(is_known)
-            && !self.out.is_like_a_hole(self.tree, name)
-    }
-
-    /// What the `defop` whose name stands here, one with such an option, computes in a call: what of it is one of its options,
-    /// nobody knows; one that comes back to itself, by the names in the text of it and of those that it names,
-    /// is not small (INCR-18).
-    fn size_of_an_unread(&self, id: usize) -> Result<Size<'x>, &'static str> {
-        let tree = self.tree;
-        let defops = tree.tops().iter().copied();
-        let defops = defops.filter(|&top| tree.head(top) == Some("defop"));
-        let name = |defop: usize| {
-            tree.children(defop)
-                .get(1)
-                .and_then(|&name| tree.leaf(name))
-        };
-        let defops: HashMap<Option<&str>, usize> =
-            defops.map(|defop| (name(defop), defop)).collect();
-        let first = defops.get(&tree.leaf(id).or(tree.head(id)));
-        let (mut todo, mut seen) = (Vec::from_iter(first), HashSet::new());
-        let mut is_a_circle = false;
-        while let Some(&defop) = todo.pop() {
-            for id in tree.children(defop)[1] + 1..self.out.ends[defop] {
-                let next = tree.leaf(id).and_then(|word| defops.get(&Some(word)));
-                is_a_circle |= next.is_some() && next == first;
-                todo.extend(next.filter(|&next| seen.insert(next)));
-            }
-        }
-        match is_a_circle {
-            true => Ok(Size::NotSmall),
-            false => Err(OPTIONS),
-        }
     }
 
     /// Whether a call of this operator or method leads back to it (INCR-18).
@@ -998,10 +929,6 @@ impl<'x, 'a> Small<'x, 'a> {
                 Role::Fn { .. } => return Ok(node),
                 // What a call gives, only that call knows.
                 Role::Call { .. } => return Err(INSTANCES),
-                Role::Hole { .. } if self.is_of_an_unread(node) => {
-                    let is_a_name = self.tree.leaf(node).is_some();
-                    return is_a_name.then_some(node).ok_or(INSTANCES);
-                }
                 _ => {}
             }
         }
