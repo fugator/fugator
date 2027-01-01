@@ -211,6 +211,11 @@ impl Gpu {
         self.card.passes()
     }
 
+    /// How many times passes were bound to buffers that were not together lately.
+    pub fn bound(&self) -> u64 {
+        self.card.bound().made()
+    }
+
     /// How many times it was given work so far.
     pub fn handed_over(&self) -> u64 {
         self.card.handed_over()
