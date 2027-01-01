@@ -120,6 +120,7 @@ impl Follower {
             come: Mutex::default(),
             grows: Condvar::new(),
             looks: Mutex::default(),
+            begins_late: Mutex::default(),
             says: Mutex::new(stream.try_clone().ok()),
             has: AtomicU64::new(0),
             begins: OnceLock::new(),
@@ -189,6 +190,8 @@ struct Show {
     come: Mutex<Come>,
     grows: Condvar,
     looks: Mutex<VecDeque<Look>>,
+    /// When the leader last said that the show has no time yet.
+    begins_late: Mutex<Option<Instant>>,
     /// Where it tells the leader something.
     says: Mutex<Option<TcpStream>>,
     /// How many versions of the program are read here.
@@ -320,6 +323,11 @@ impl Joined {
         Some(look.time + now.saturating_duration_since(look.at))
     }
 
+    /// When the leader last said that the show has no time yet, as in a first tick that takes long.
+    pub(crate) fn begins_late(&self) -> Option<Instant> {
+        *held(&self.0.0.begins_late)
+    }
+
     /// Tells the leader that so many versions of the program are read here.
     pub(crate) fn has(&self, versions: u64) {
         self.0.0.has.store(versions, Ordering::Relaxed);
@@ -427,34 +435,39 @@ impl Show {
         while !self.has_ended() {
             if let Ok((mut stream, _)) = connects(&self.address, TO_KNOW_THE_TIME, self.id, 0) {
                 let mut number = 0;
-                while !self.has_ended() && self.looks_once(&mut stream).is_ok() {
+                while !self.has_ended()
+                    && let Ok(has_a_time) = self.looks_once(&mut stream)
+                {
                     std::thread::sleep(EACH[usize::from(number >= QUICK)]);
-                    number += 1;
+                    number += usize::from(has_a_time);
                 }
             }
             std::thread::sleep(AGAIN);
         }
     }
 
-    fn looks_once(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+    /// Whether the show has a time yet.
+    fn looks_once(&self, stream: &mut TcpStream) -> std::io::Result<bool> {
         let begun = Instant::now();
         stream.write_all(&[0])?;
         let mut nanos = [0; 8];
         stream.read_exact(&mut nanos)?;
         let took = begun.elapsed();
         let nanos = u64::from_le_bytes(nanos);
-        if nanos != u64::MAX {
-            let mut looks = held(&self.looks);
-            looks.push_back(Look {
-                at: begun + took / 2,
-                time: Duration::from_nanos(nanos),
-                took,
-            });
-            if looks.len() > LOOKS {
-                looks.pop_front();
-            }
+        if nanos == u64::MAX {
+            *held(&self.begins_late) = Some(Instant::now());
+            return Ok(false);
         }
-        Ok(())
+        let mut looks = held(&self.looks);
+        looks.push_back(Look {
+            at: begun + took / 2,
+            time: Duration::from_nanos(nanos),
+            took,
+        });
+        if looks.len() > LOOKS {
+            looks.pop_front();
+        }
+        Ok(true)
     }
 }
 
