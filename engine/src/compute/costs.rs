@@ -72,6 +72,18 @@ pub(super) struct Origins {
     pub(super) called: Vec<Option<At>>,
 }
 
+impl Origins {
+    /// Those of a kernel that has so many steps, as it makes some more before the last one.
+    pub(super) fn with_more_at_the_end(&self, steps: usize) -> Origins {
+        let mut of = self.of.clone();
+        if let Some(&last) = of.last() {
+            of.resize(steps.max(of.len()), last);
+        }
+        let called = self.called.clone();
+        Origins { of, called }
+    }
+}
+
 /// What part of a kernel comes from which node.
 #[derive(Debug)]
 pub(super) struct Shares {

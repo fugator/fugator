@@ -132,9 +132,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let nodes = self.arguments(id);
-        if let Some(rasters) =
-            self.over_rasters(&Texel::Made(maker, at), (instance, nodes), &active)?
-        {
+        if let Some(rasters) = self.over_rasters(&Texel::Made(maker, at), (at, nodes), &active)? {
             return Ok(rasters);
         }
         // An `Id` holds its arguments, and the others go through each byte of a text.

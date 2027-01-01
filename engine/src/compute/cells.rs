@@ -24,6 +24,7 @@ use super::meshes::Meshes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
 use super::resized::Unread;
+use super::settling::Settling;
 use super::stands::{Coming, Restless, Stood};
 use super::ways;
 use crate::Value;
@@ -363,6 +364,7 @@ pub(crate) struct Cells {
     pub(super) frames: Frames,
     /// The kernels that stay. They are no state either.
     pub(super) kernels: Kernels,
+    pub(super) settling: Settling,
     /// Which elements have an instance of their own: only while a swap looks at them.
     pub(super) alone: Option<Alone>,
 }

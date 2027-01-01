@@ -85,6 +85,24 @@ fn of_reference(reference: Size, k: f32) -> Result<Extent, &'static str> {
     Ok(Extent::of(&sides))
 }
 
+/// What the device has given for all texels, or why the engine stops.
+pub(super) fn given_for_all(
+    ready: &Ready,
+    given: Result<Kept, Refusal>,
+) -> Result<Vec<Computed>, &'static str> {
+    let given = given.map_err(|refusal| match refusal {
+        Refusal::TooLarge => LARGE,
+        Refusal::NotFinite | Refusal::NotYet => {
+            unreachable!("only a drawing is left to the CPU")
+        }
+        Refusal::Lost(_) => LOST,
+    })?;
+    match port::without_a_value(&ready.readers, &given.needed) {
+        Some(reason) => Err(reason),
+        None => Ok(given.texels),
+    }
+}
+
 /// How many texels a raster has at most: more than one of 7680 × 4320.
 pub(super) const MOST_TEXELS: usize = 1 << 25;
 
@@ -331,7 +349,8 @@ impl<'t> Walk<'t, '_, '_> {
                 Built::Kernel(kernel) => kernel,
             };
             self.count(size)?;
-            generated.rasters[lane] = Some(self.texels_of_the_device(&kernel, size)?);
+            let raster = self.raster_of_the_device((at, lane), *kernel, size)?;
+            generated.rasters[lane] = Some(raster);
         }
         Ok(true)
     }
@@ -395,17 +414,7 @@ impl<'t> Walk<'t, '_, '_> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let given = self.of_the_device(ready, size, stay);
-        let given = given.map_err(|refusal| match refusal {
-            Refusal::TooLarge => LARGE,
-            Refusal::NotFinite | Refusal::NotYet => {
-                unreachable!("only a drawing is left to the CPU")
-            }
-            Refusal::Lost(_) => LOST,
-        })?;
-        if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
-            return Err(reason);
-        }
-        Ok(given.texels)
+        given_for_all(ready, given)
     }
 
     /// The same, or why the device does not compute them. Nobody has counted their steps.

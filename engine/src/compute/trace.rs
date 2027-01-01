@@ -375,6 +375,8 @@ impl Trace<'_> {
             Step::Mark => all(Scalar::Bool(true)),
             Step::Outside(k) => all(outside.values[*k]),
             Step::Texel(k) => match outside.rasters[*k].texels {
+                // One without texels no texel needs.
+                Slice::Float([]) => all(Scalar::Float(0.0)),
                 Slice::Int(of) => Data::Int(Row::from(&of[texels.clone()])),
                 Slice::Float(of) => Data::Float(Row::from(&of[texels.clone()])),
                 Slice::Bool(of) => Data::Bool(Row::from(&of[texels.clone()])),
