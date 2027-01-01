@@ -41,6 +41,8 @@ pub(crate) struct Light {
     whole: Option<Work>,
     /// How many passes compute it themselves.
     readers: AtomicUsize,
+    /// How many ticks had ended when it came.
+    tick: u64,
 }
 
 /// A kernel with what it takes from outside.
@@ -132,7 +134,8 @@ impl Weight {
 }
 
 /// What a kernel costs that gives so many words; none where one of its steps is no light one, as it calls a function in many steps
-/// or goes through a loop, or where it says something of all texels together.
+/// or goes through a loop, or where it says something of all texels together. So is what a cell takes: it is computed in any case,
+/// and whoever reads it in this tick need not compute it once more.
 pub(crate) fn weight(kernel: &Kernel, pairs: &Pairs, gives: usize) -> Option<Weight> {
     let is_heavy = |step: &Step| {
         use Step::{After, Loop, Mark, Next, Noise, State, While, Words};
@@ -141,7 +144,7 @@ pub(crate) fn weight(kernel: &Kernel, pairs: &Pairs, gives: usize) -> Option<Wei
             Noise(..) | Words(..) | Loop(_) | State(..) | While(..) | Next(..) | After(..) | Mark
         )
     };
-    let is_heavy = kernel.calls_near() || kernel.steps().iter().any(is_heavy);
+    let is_heavy = kernel.is_for_a_cell() || kernel.calls_near() || kernel.steps().iter().any(is_heavy);
     (!is_heavy).then(|| {
         let used = kernel.steps().iter().zip(kernel.used());
         let used: Vec<&Step> = used
@@ -280,7 +283,9 @@ pub(crate) fn kept(all: &[Arc<Light>]) -> (u64, HashSet<*const Light>) {
     (words.values().map(|(_, bytes)| bytes).sum(), keep)
 }
 
-/// The light passes that wait whose texels this kernel reads each at its own place, and nowhere else.
+/// The light passes that wait whose texels this kernel reads each at its own place, and nowhere else. Those of the tick before are
+/// none: the next value of a feedback would have the steps of the last one in it, with those of the one before, and each tick
+/// would need another shader.
 pub(crate) fn found(
     card: &Arc<Card>,
     known: &Known,
@@ -292,6 +297,7 @@ pub(crate) fn found(
         _ => None,
     };
     let lanes: usize = sides.iter().map(|&side| side as usize).product();
+    let ticks = card.ticks();
     let mut found: Vec<Found> = Vec::new();
     for &k in &known.at_its_place {
         let is_as_large = outside.rasters[k].sides == sides;
@@ -304,7 +310,7 @@ pub(crate) fn found(
             .position(|other| Arc::ptr_eq(&other.words, &of.result));
         let place = place.or_else(|| {
             let light = of.result.light();
-            let light = light.filter(|light| light.may_go_in())?;
+            let light = light.filter(|light| light.tick == ticks && light.may_go_in())?;
             debug_assert_eq!(
                 light.sides, sides,
                 "a raster is as large as the pass that computes it"
@@ -527,6 +533,7 @@ pub(crate) fn later(
         },
         whole,
         readers: AtomicUsize::new(0),
+        tick: card.ticks(),
     };
     let reads = light.has().map(|(_, of)| 4 * of.len as u64).sum();
     let words = Arc::new(Words::later(Arc::new(light)));
