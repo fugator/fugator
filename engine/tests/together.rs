@@ -4,17 +4,17 @@
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep};
 use std::time::{Duration, Instant};
 
-use fugator::Size;
 use fugator::command::{
     Changed, END, LOSS, Performance, State, Told, Watches, in_short, perform_and_look,
 };
 use fugator::figure::{Corner, Figure, Joint, Lie, Motion, Part};
+use fugator::files::Record;
 use fugator::media::{
     Camera, Input, Instruments, Media, Microphone, Opened, Opening, Output, Sight, Speaker, Synth,
 };
@@ -22,7 +22,9 @@ use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 use fugator::named::Named;
 use fugator::play::Seen;
 use fugator::project::{File, Project, Shelved};
+use fugator::refresh::Refresh;
 use fugator::together::{Follower, Leader, Together};
+use fugator::{Outcome, Program, Recording, Size, run};
 
 /// For a test that waits for something: it does not wait for ever.
 const LONG: Duration = Duration::from_secs(60);
@@ -63,11 +65,13 @@ struct Runs {
     /// Whether someone looks into the program, what the expressions give and cost, and whether that was seen.
     looks: Arc<AtomicBool>,
     seen: Arc<[AtomicBool; 2]>,
+    /// How many milliseconds it takes this computer to show a tick.
+    takes: Arc<AtomicU64>,
     thread: JoinHandle<Result<(), String>>,
 }
 
 impl Runs {
-    fn begin(project: Project, size: Size, writes: bool) -> Runs {
+    fn begin(project: Project, size: Size, [writes, keeps_up]: [bool; 2]) -> Runs {
         let (says, lines) = channel();
         let (changes, changes_in) = channel();
         let told = Arc::new(Mutex::new(Vec::new()));
@@ -75,6 +79,8 @@ impl Runs {
         let performs = project.clone();
         let (looks, seen) = (Arc::new(AtomicBool::new(false)), Arc::default());
         let (wants, sees) = (Arc::clone(&looks), Arc::<[AtomicBool; 2]>::clone(&seen));
+        let takes = Arc::new(AtomicU64::new(0));
+        let lasts = Arc::clone(&takes);
         let thread = std::thread::spawn(move || {
             let performance = Performance {
                 size,
@@ -83,9 +89,12 @@ impl Runs {
                 writes,
                 confirm: false,
                 changes: Some(&changes_in),
-                keeps_up: true,
+                keeps_up,
             };
             let mut hear = |of: Told| {
+                if is_a_tick(&of) {
+                    sleep(Duration::from_millis(lasts.load(Ordering::Relaxed)));
+                }
                 hears.lock().unwrap().push((Instant::now(), of));
                 Ok(())
             };
@@ -109,13 +118,14 @@ impl Runs {
             told,
             looks,
             seen,
+            takes,
             thread,
         }
     }
 
     fn leads(project: Project, leader: &Leader) -> Runs {
         let together = Some(Together::Leads(leader.clone()));
-        Runs::begin(project.with_together(together), Size::Of(8, 4), true)
+        Runs::begin(project.with_together(together), Size::Of(8, 4), [true; 2])
     }
 
     /// Follows the leader at this port, with the files that lie in the folder of this project.
@@ -124,7 +134,7 @@ impl Runs {
         let goes_on = |_: Option<&str>| begun.elapsed() < LONG;
         let joined = Follower::of(&format!("127.0.0.1:{port}")).waits(here, goes_on);
         let (project, size) = joined.unwrap().expect("a leader");
-        Runs::begin(project, size, true)
+        Runs::begin(project, size, [true; 2])
     }
 
     fn say(&self, line: &str) {
@@ -241,6 +251,16 @@ fn end(leads: Runs, others: Vec<Runs>) {
         // It ends with the show, and does not wait for the next one.
         assert!(!other.project.has_lost_the_leader());
     }
+}
+
+fn a_free_port() -> u16 {
+    let own = UdpSocket::bind("127.0.0.1:0").unwrap();
+    own.local_addr().unwrap().port()
+}
+
+/// `/a` with one Float.
+fn an_osc_message(value: f32) -> Vec<u8> {
+    [&b"/a\0\0,f\0\0"[..], &value.to_be_bytes()].concat()
 }
 
 fn leader() -> Leader {
@@ -593,6 +613,301 @@ fn all_show_it_at_the_same_time() {
             of.waits_for(from + 120, is_a_tick);
         }
     }
+    end(leads, vec![follows]);
+}
+
+/// The recording of what this computer has performed gives the same ticks (ZS-10).
+fn is_as_recorded(leads: &Runs) {
+    let folder = Folder::new("record");
+    let file = folder.0.join("show.fuga");
+    let mut record = Record::of(&leads.project, &file).unwrap();
+    let mut values = Vec::new();
+    for (_, of) in leads.all() {
+        record.hear(&of).unwrap();
+        if let Told::Tick { shown, .. } = of {
+            values.push(shown.value);
+        }
+    }
+    let text = std::fs::read_to_string(&file).unwrap();
+    let ticks = Recording::of_block(&text, values.len());
+    let program = Program {
+        text: &text,
+        size: Size::Of(8, 4),
+    };
+    let Outcome::Values { ticks, .. } = run(&program, &ticks) else {
+        panic!("{text}");
+    };
+    let again = ticks.iter().map(|of| of.value.as_ref().map(in_short));
+    assert_eq!(again.collect::<Vec<_>>(), values, "{text}");
+}
+
+fn has_stood_still(of: &Told) -> bool {
+    matches!(of, Told::Heard { line, .. } if line.contains(":stands"))
+}
+
+/// LAG-02, LAG-08, LAG-27, ZS-10: where the leader does not keep up, all of them leave out the same ticks, also where a
+/// follower is slower than it, with what comes in meanwhile. So the show does not get later and later.
+#[test]
+fn all_leave_out_the_same_ticks() {
+    let (leads, others) = is_slow(&[]);
+    is_as_recorded(&leads);
+    end(leads, others);
+}
+
+/// The same over changes of the program: nobody leaves out the tick with which one comes.
+#[test]
+fn all_leave_out_the_same_ticks_over_a_change() {
+    let (leads, others) = is_slow(&[NEXT, SHOW, NEXT]);
+    end(leads, others);
+}
+
+/// SWAP-05, LAG-27, ZS-10: a version comes only once all go on again, and none stands still any more once it is known when it
+/// does: so the recording has a place for both. It has none for what someone moves between versions.
+#[test]
+fn a_version_comes_once_all_go_on() {
+    let version = |k: usize| {
+        format!(
+            "(defisland w :tick 120 :out [(m Int :init 0)] (let [m (+ (prev m 0) 1)] (send m -> m)))
+(let [n (+ (prev n 0) 1)] [(float n) (float (port w m)) (seconds now) {k}.0])"
+        )
+    };
+    let leader = leader();
+    let leads = Runs::leads(project(&version(0)), &leader);
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(10);
+    leads.takes.store(60, Ordering::Relaxed);
+    leads.waits_for(1, has_stood_still);
+    for k in 1..6 {
+        leads.turns_into(&version(k));
+        leads.waits_for(k, is_swapped);
+        leads.goes_on(4 + k);
+    }
+    follows.waits_for(5, is_swapped);
+    is_as_recorded(&leads);
+    for of in [&leads, &follows] {
+        let mut ticks = 0;
+        for (_, of) in of.all() {
+            match of {
+                Told::Tick { .. } => ticks += 1,
+                Told::Swapped { from, .. } => assert!(ticks > 1, "{from}"),
+                of if has_stood_still(&of) => ticks = 0,
+                _ => (),
+            }
+        }
+    }
+    end(leads, vec![follows]);
+}
+
+/// What still comes of a device counts for no version that opens it anew, however long all have stood still meanwhile.
+#[test]
+fn nothing_is_left_of_a_device_where_all_stand_still() {
+    let ports = [(); 5].map(|()| a_free_port());
+    let version = |k: usize| {
+        let port = ports[k];
+        format!("(OscIn s :port {port} :out [(a Float :init 0.0)])\n[{k}.0 (port s a)]")
+    };
+    // To the port of each version goes a number of its own, also when the next one comes.
+    let to = Arc::new(AtomicU64::new(0));
+    let (now, is_over) = (Arc::clone(&to), Arc::new(AtomicBool::new(false)));
+    let ends = Arc::clone(&is_over);
+    let sends = std::thread::spawn(move || {
+        let out = UdpSocket::bind("127.0.0.1:0").unwrap();
+        while !ends.load(Ordering::Relaxed) {
+            let k = now.load(Ordering::Relaxed);
+            let _ = out.send_to(
+                &an_osc_message(k as f32 + 0.5),
+                ("127.0.0.1", ports[k as usize]),
+            );
+            sleep(Duration::from_millis(2));
+        }
+    });
+    let is_of = |k: usize| {
+        let number = format!("s a {k}.5");
+        move |of: &Told| matches!(of, Told::Heard { line, .. } if *line == number)
+    };
+    let leader = leader();
+    let leads = Runs::leads(project(&version(0)), &leader);
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(10);
+    leads.takes.store(60, Ordering::Relaxed);
+    leads.waits_for(1, has_stood_still);
+    for k in 1..ports.len() {
+        leads.waits_for(1, is_of(k - 1));
+        leads.goes_on(4 + k);
+        leads.turns_into(&version(k));
+        leads.waits_for(k, is_swapped);
+        leads.goes_on(8);
+        to.store(k as u64, Ordering::Relaxed);
+    }
+    is_over.store(true, Ordering::Relaxed);
+    sends.join().unwrap();
+    let mut performs = 0;
+    for of in leads.others() {
+        if is_swapped(&of) {
+            performs += 1;
+        }
+        let is_of_before = (0..performs).any(|k| is_of(k)(&of));
+        assert!(!is_of_before, "{performs}: {of:?}");
+    }
+    end(leads, vec![follows]);
+}
+
+/// A version that is the first to read the wall clock finds it set with its first tick, also where all stand still.
+#[test]
+fn the_wall_clock_is_set_where_all_stand_still() {
+    let clock =
+        "(let [n (+ (prev n 0) 1) t wall-clock] [n t.time.hour t.time.minute t.time.second])";
+    // What the wall clock is does not come to one that means something of its own by the name.
+    let none = "(Control wall-clock :default 0.5)\n(let [n (+ (prev n 0) 1)] [n 0 0 0])";
+    let leader = leader();
+    let leads = Runs::leads(project(none), &leader);
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(10);
+    leads.takes.store(60, Ordering::Relaxed);
+    leads.waits_for(1, has_stood_still);
+    for (k, text) in (1..=8).zip([clock, none].into_iter().cycle()) {
+        leads.turns_into(text);
+        leads.waits_for(k, is_swapped);
+        leads.goes_on(3 + k);
+    }
+    follows.waits_for(8, is_swapped);
+    for of in [&leads, &follows] {
+        let all: Vec<Told> = of.all().into_iter().map(|(_, of)| of).collect();
+        let is_set =
+            |of: &Told| matches!(of, Told::Heard { line, .. } if line.starts_with("wall-clock "));
+        let versions = all.split(is_swapped).skip(1).step_by(2);
+        for (k, of) in versions.enumerate() {
+            let first = of.iter().position(is_a_tick).unwrap();
+            assert!(of[..first].iter().any(is_set), "{k}: {:?}", &of[..first]);
+        }
+    }
+    end(leads, vec![follows]);
+}
+
+/// A performance that leaves nothing out does so with others, too.
+#[test]
+fn one_that_leaves_nothing_out_stands_never_still() {
+    let leader = leader();
+    let together = Some(Together::Leads(leader.clone()));
+    let leads = project(SHOW).with_together(together);
+    let leads = Runs::begin(leads, Size::Of(8, 4), [true, false]);
+    let follows = Runs::follows(leader.port(), &Project::empty());
+    follows.goes_on(10);
+    leads.takes.store(60, Ordering::Relaxed);
+    leads.goes_on(20);
+    assert!(!leads.has_told(has_stood_still));
+    leads.takes.store(0, Ordering::Relaxed);
+    end(leads, vec![follows]);
+}
+
+/// A show whose leader needs longer for its pictures than it has, with two others, one of them slower still; while these
+/// versions come, one after the other.
+fn is_slow(versions: &[&str]) -> (Runs, Vec<Runs>) {
+    let leader = leader();
+    let leads = Runs::leads(project(SHOW), &leader);
+    let others = [0, 1].map(|_| Runs::follows(leader.port(), &Project::empty()));
+    let takes = |of: &Runs, millis: u64| of.takes.store(millis, Ordering::Relaxed);
+    others[0].goes_on(10);
+    takes(&leads, 60);
+    takes(&others[1], 80);
+    leads.waits_for(1, has_stood_still);
+    for k in 0..3 {
+        leads.say(&format!("speed 0.{k}"));
+        if let Some(text) = versions.get(k) {
+            leads.turns_into(text);
+            leads.waits_for(k + 1, is_swapped);
+        }
+        leads.say("go");
+        leads.goes_on(8);
+    }
+    let all = leads.all().into_iter().rev();
+    let late = all.filter_map(|(_, of)| match of {
+        Told::Tick { late, .. } => Some(late.unwrap_or_default()),
+        _ => None,
+    });
+    // Without that it would be so by more than a second by now.
+    let late = late.take(8).min().unwrap();
+    assert!(late < Duration::from_millis(800), "{late:?}");
+    // From now on only one picture takes long now and then.
+    for of in [&leads, &others[1]] {
+        takes(of, 0);
+        of.goes_on(20);
+    }
+    for _ in 0..3 {
+        takes(&leads, 150);
+        leads.goes_on(1);
+        takes(&leads, 0);
+        leads.goes_on(20);
+    }
+    (leads, others.into())
+}
+
+/// LAG-02: a leader that keeps up leaves no picture out, also where one takes most of its time and others compute beside it.
+#[test]
+fn a_leader_that_keeps_up_shows_every_picture() {
+    let text = "(Venue F (Output w :display 1))
+(output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(defisland s :tick 4800 :block 51 :out [(m Int :init 0)] (let [m (+ (prev m 0) 1)] (send m -> m)))
+[(float (port s m)) (seconds now)]";
+    let here = Refresh::default();
+    here.is(Some(24_000), Vec::new());
+    let leader = leader();
+    let leads = Runs::leads(project(text).with_refresh(Some(here)), &leader);
+    leads.takes.store(34, Ordering::Relaxed);
+    leads.goes_on(150);
+    // A computer that has much else to do does leave one out now and then, but not every fifth or so.
+    let times = seconds_of(&leads);
+    let lasts = times.array_windows().map(|[a, b]| (b - a) * 24.0 > 1.5);
+    let all: Vec<bool> = lasts.collect();
+    let most = all
+        .split(|is_left_out| *is_left_out)
+        .map(<[bool]>::len)
+        .max();
+    assert!(most > Some(30), "{most:?}");
+    end(leads, vec![]);
+}
+
+/// When the ticks of a performance have begun, where that is the last thing that each gives.
+fn seconds_of(of: &Runs) -> Vec<f64> {
+    let ticks = of.ticks().into_iter().map(|(_, value)| {
+        let value = value.unwrap();
+        let time = value.trim_end_matches(']').split('|').next_back();
+        time.unwrap().parse().expect(&value)
+    });
+    ticks.collect()
+}
+
+/// LAG-21, LAG-28, ZS-10: `main` has as many ticks a second everywhere as the screen of the leader shows pictures.
+#[test]
+fn all_go_by_the_screen_of_the_leader() {
+    let text = "(Venue F (Output w :display 1))
+(output w (generate (pixels 1 1) (fn [p] (rgb 0.0 0.0 0.0))))
+(let [n (+ (prev n 0) 1)] [(float n) (seconds now)])";
+    let [here, there] = [Refresh::default(), Refresh::default()];
+    here.is(Some(48_000), Vec::new());
+    there.is(Some(75_000), Vec::new());
+    let leader = leader();
+    let leads = project(text).with_refresh(Some(here.clone()));
+    let leads = leads.with_together(Some(Together::Leads(leader.clone())));
+    // It leaves nothing out, also where the computer has much else to do.
+    let leads = Runs::begin(leads, Size::Of(8, 4), [true, false]);
+    let its_own = Project::empty().with_refresh(Some(there));
+    let follows = Runs::follows(leader.port(), &its_own);
+    let shows = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains(":shows"));
+    follows.goes_on(20);
+    here.is(Some(24_000), Vec::new());
+    for of in [&leads, &follows] {
+        of.waits_for(2, shows);
+        of.goes_on(10);
+        let ticks = seconds_of(of);
+        let lasts = ticks.array_windows().map(|[a, b]| b - a);
+        let lasts: Vec<f64> = lasts.collect();
+        for (rate, lasts) in [(48.0, &lasts[..10]), (24.0, &lasts[lasts.len() - 5..])] {
+            let is_right = |of: &f64| (of * rate - 1.0).abs() < 0.01;
+            assert!(lasts.iter().all(is_right), "{rate}: {lasts:?}");
+        }
+    }
+    is_as_recorded(&leads);
     end(leads, vec![follows]);
 }
 
@@ -963,11 +1278,7 @@ fn a_follower_ends_while_it_waits() {
 /// Only the leader hears the devices, and only it sends something.
 #[test]
 fn a_follower_opens_no_device() {
-    let port = UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = a_free_port();
     let hears = UdpSocket::bind("127.0.0.1:0").unwrap();
     hears.set_read_timeout(Some(LONG)).unwrap();
     let to = hears.local_addr().unwrap().port();
@@ -983,8 +1294,7 @@ fn a_follower_opens_no_device() {
     let follows = Runs::follows(leader.port(), &Project::empty());
     follows.goes_on(5);
     let out = UdpSocket::bind("127.0.0.1:0").unwrap();
-    // `/a` with one Float.
-    let message = [&b"/a\0\0,f\0\0"[..], &2.5f32.to_be_bytes()].concat();
+    let message = an_osc_message(2.5);
     let is_heard = |of: &Told| matches!(of, Told::Heard { line, .. } if line.contains("2.5"));
     out.send_to(&message, ("127.0.0.1", port)).unwrap();
     follows.waits_for(1, is_heard);
@@ -1023,7 +1333,7 @@ fn a_follower_joins_the_next_show() {
     let waits = |_: Option<&str>| begun.elapsed() < LONG;
     let (joined, size) = here.waits(&Project::empty(), waits).unwrap().unwrap();
     assert_eq!((joined.text(), size), (SHOW, Size::Of(8, 4)));
-    let follows = Runs::begin(joined.clone(), size, true);
+    let follows = Runs::begin(joined.clone(), size, [true; 2]);
     follows.goes_on(5);
     assert!(!joined.has_lost_the_leader());
     network.is_cut(true);
@@ -1038,7 +1348,7 @@ fn a_follower_joins_the_next_show() {
     assert!(follows.thread.join().unwrap().is_err() && joined.has_lost_the_leader());
     let (joined, _) = here.waits(&Project::empty(), waits).unwrap().unwrap();
     assert_eq!(joined.text(), NEXT);
-    let follows = Runs::begin(joined, size, true);
+    let follows = Runs::begin(joined, size, [true; 2]);
     follows.goes_on(5);
     end(leads, vec![follows]);
 }
