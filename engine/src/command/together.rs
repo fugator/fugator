@@ -869,6 +869,20 @@ impl Follows<'_, '_, '_, '_, '_> {
         }
     }
 
+    /// Says that nothing comes from the leader, once that has been so for a while.
+    fn misses_the_leader(&mut self, since: Instant) {
+        if since.elapsed() > MISSED && !std::mem::replace(&mut self.is_gone, true) {
+            let why = self.joined.is_gone();
+            self.tells(State::Gone(why.unwrap_or("nothing comes".to_string())));
+        }
+    }
+
+    fn has_the_leader(&mut self) {
+        if std::mem::take(&mut self.is_gone) {
+            self.tells(State::Open("the show goes on".to_string()));
+        }
+    }
+
     /// The next item, however long that takes; none once there is no more.
     fn next(&mut self) -> Option<Item> {
         if self.is_left {
@@ -878,21 +892,14 @@ impl Follows<'_, '_, '_, '_, '_> {
         loop {
             match self.joined.next(LOOKS) {
                 Next::Item(item) => {
-                    if std::mem::take(&mut self.is_gone) {
-                        self.tells(State::Open("the show goes on".to_string()));
-                    }
+                    self.has_the_leader();
                     return Some(item);
                 }
                 Next::Over(why) => {
                     self.fails(&why);
                     return None;
                 }
-                Next::Nothing => {
-                    if since.elapsed() > MISSED && !std::mem::replace(&mut self.is_gone, true) {
-                        let why = self.joined.is_gone();
-                        self.tells(State::Gone(why.unwrap_or("nothing comes".to_string())));
-                    }
-                }
+                Next::Nothing => self.misses_the_leader(since),
             }
             if !self.goes_on_here() {
                 return None;
@@ -1153,14 +1160,17 @@ impl Host for Follows<'_, '_, '_, '_, '_> {
                 self.handed.remove(own);
             }
         }
-        // It has begun there, so its time comes at once.
+        // It has begun there, so its time comes once the first tick is computed, unless the leader is gone by now.
+        let since = Instant::now();
         while self.stage.failed.is_none() {
             let now = Instant::now();
             if let Some(time) = self.joined.time(now) {
                 (self.stage.begun, self.stage.before) = (Some(now), time);
                 self.stage.disk.show.is_at(self.resumed + time, now);
+                self.has_the_leader();
                 break;
             }
+            self.misses_the_leader(self.joined.begins_late().map_or(since, |at| at.max(since)));
             if let Next::Over(why) = self.joined.is_over() {
                 self.fails(&why);
             }
