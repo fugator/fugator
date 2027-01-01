@@ -22,6 +22,8 @@ and what comes back, the next section says.
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
+src/known.rs        the shader of each kernel that was there lately
+src/lately.rs       what is needed again when the same comes the next time, and when it goes
 src/draw.wgsl       the shader that draws
 src/exact.wgsl      its steps to an edge, a depth, a place on a stroke and a colour, each rounded as on the CPU
 src/steps.wgsl      the single ones of these, with places and directions, which the next two take as well
@@ -54,6 +56,7 @@ tests/pools.rs      the same for bodies over the elements of a pool, with their 
 tests/command.rs    the command fugator-gpu
 tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
 tests/standing.rs   what the GPU copies, and that it is little
+tests/known.rs      how many shaders are written down, and that no kernel gets that of another one
 tests/pictures.rs   photos, films and cameras: what a GPU reads in them, and how much of them goes up
 tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
@@ -210,6 +213,9 @@ with them how long a list from outside is and which case a value of an enum has.
 the same while they change, and each shader is compiled once: one for a delegate, and with a `prev` in
 it another one for the first tick, and one for as long as a part of what it reads there was never finite. Compiling takes longer than a tick, so none should come up in the
 middle of a show; the `hash` of a keyword that comes in and does not stand in the program still makes one.
+To write the text of a shader down takes the CPU a while, too, so it is found by its kernel and by the types of what comes
+from outside (`src/known.rs`), and nobody writes it again. What no tick has asked for in the last 256 ticks goes once there
+is much of it (`src/lately.rs`).
 
 A lane is an element where the body belongs to a `for-each` over a pool, and there a shader gives
 several values for each: the parts of what the body gives, and what its state becomes, with a `Bool`
