@@ -9,6 +9,7 @@ use fugator::kernel::{Channel, Refusal, There};
 use wgpu::BufferUsages;
 
 use crate::blocks;
+use crate::bound::Wish;
 use crate::card::{Card, Lay, OnTheCard, Words};
 use crate::gpu::Error;
 use crate::lanes::Kind;
@@ -114,7 +115,7 @@ fn together(
     }
     let words = card.ask(|| {
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
-        let words = card.lend_to_fill(usage, bytes(twos))?;
+        let words = card.lend_to_fill(Wish::default(), usage, bytes(twos))?;
         let mut copies = Vec::new();
         let mut filled = 0;
         for (place, n) in (0..2).filter(|&n| read[n]).enumerate() {
@@ -127,7 +128,7 @@ fn together(
                 }
             }
         }
-        let said = card.add_a_pass(0, |work, _, _| {
+        let said = card.add_a_pass(0, Wish::default(), |work, _, _| {
             for &(of, first, place) in &copies {
                 let from = 4 * first as u64;
                 work.copy_buffer_to_buffer(of, from, &words, bytes(place), bytes(1));

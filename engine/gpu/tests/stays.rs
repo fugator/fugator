@@ -421,6 +421,45 @@ fn a_number_that_is_not_finite_stops_nothing_and_stays_there() {
     }
 }
 
+/// What passes read and write comes round after a few ticks. From then on none of them is bound to its buffers anew, neither
+/// where cells hold rasters nor where work goes to the device in the middle of a tick, as the CPU reads something there or as
+/// there is so much of it.
+#[test]
+fn passes_are_bound_once() {
+    let bodies = [
+        "(let [s (+ (* 0.5 (prev s r)) (turned r 0.5))] s)",
+        "(let [s (+ (* 0.5 (prev s r)) (turned r 0.5)) k (+ (* 0.25 (prev k s)) (* 0.5 s)) before (prev k r)
+               l (select (> k 0.5) (turned before 0.25) k)]
+           (- l s))",
+        "(let [m (mean (turned r 0.5) :else 0.0) s (+ (* m (prev s r)) (turned (+ r m) m))] (+ s (sum s)))",
+        "(let [all (for-each [k (range 5)] (let [s (+ (* 0.5 (prev s r)) (turned r (float k)))] s))]
+           (fold r all (fn [a of] (+ (* 0.5 a) (* 0.5 of)))))",
+        "(let [m (mean (fold r (for-each [k (range 2)] (layer r (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of)))) :else 0.0)]
+           (fold r (for-each [k (range 5)] (layer (+ r m) (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of)))))",
+        "(fold r (for-each [k (range 90)] (layer r (float k))) (fn [a of] (+ (* 0.5 a) (* 0.5 of))))",
+    ];
+    for body in bodies {
+        let text = format!(
+            "(defop turned [(x Float) (by Float)] -> Float (fold x (range 2) (fn [s i] (- (* by s) 0.25))))
+             (defop layer [(r (Texture Float)) (k Float)] -> (Texture Float)
+               (let [s (+ (* 0.5 (prev s r)) (turned r k))] (turned s 0.5)))
+             (let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h (* 0.5 p.uv.x))))] {body})"
+        );
+        let program = of_size(&text, [48, 32]);
+        for k in 0..gpus().len() {
+            let [some, more] = [24, 48].map(|ticks| {
+                let mut gpu = gpus().remove(k).that_waits();
+                let outcome = run_on(&program, &Recording::ticks(ticks), &mut gpu);
+                let ends = matches!(outcome, Outcome::Values { .. });
+                assert!(ends, "{text}: {outcome:?}");
+                gpu.bound()
+            });
+            assert!(some > 0, "{text}");
+            assert_eq!(some, more, "{text}");
+        }
+    }
+}
+
 /// The passes of a tick go to the GPU together, when the CPU reads the value or the tick ends. What the CPU needs before goes
 /// there with all that has come together until then: the texels of a raster, and whether a number is not finite of a cell
 /// whose name the tick reads, as long as that holds something that is not (FINITE-16).
