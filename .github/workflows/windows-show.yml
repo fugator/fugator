@@ -45,11 +45,11 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > out/old.zip
           python probe/inherit.py out/old.zip out/Fugator-windows-x64.zip
       - name: Play
-        if: ${{ hashFiles('probe/show/artnet.txt') == '' }}
+        if: ${{ hashFiles('probe/show/artnet.txt', 'probe/show/tempo-only.txt') == '' }}
         run: python probe/show.py main/engine/package out/Fugator-windows-x64.zip probe/show/Nachtmeer.zip pictures probe/show/Beispiel-Shows.zip
       - name: Measure
         if: ${{ !cancelled() && hashFiles('probe/show/measure.txt') != '' }}
         run: python probe/measure.py main/engine/package probe/show/tempo.zip pictures
       - name: What the screen showed
-        if: ${{ !cancelled() && hashFiles('probe/show/artnet.txt') == '' }}
+        if: ${{ !cancelled() && hashFiles('probe/show/artnet.txt', 'probe/show/tempo-only.txt') == '' }}
         run: python probe/shown.py pictures
