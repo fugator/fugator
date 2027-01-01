@@ -73,11 +73,12 @@ fn a_shader_is_written_down_once() {
 }
 
 /// Whoever asks for the shader of a kernel goes over its steps only as long as the kernel is new: a tick more asks no more for it.
+/// Those of a drawing are new in each tick.
 #[test]
 fn the_shader_of_a_kernel_that_stays_is_found_at_once() {
     for gpu in gpus() {
         let mut gpu = gpu.that_waits();
-        for text in PROGRAMS {
+        for text in PROGRAMS.into_iter().filter(|text| !text.contains("(draw")) {
             // Which passes can be computed together the GPU finds out in the first run.
             let [_, short, long] = [16, 16, 48].map(|ticks| {
                 let begun = gpu.gone_over();
