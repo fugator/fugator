@@ -184,7 +184,7 @@ impl OfSmall {
             let mut sums: Vec<((u32, u32), f64)> = Vec::new();
             let mut last = NOWHERE;
             for (k, step) in steps.iter().enumerate() {
-                let is_a_jump = matches!(step.code, Code::Unless | Code::Back);
+                let is_a_jump = matches!(step.code, Code::Unless | Code::Begins | Code::Back);
                 let at = self.places.get(step.to as usize).filter(|_| !is_a_jump);
                 // What belongs to no node goes to the one that stands before it.
                 let at = *at.filter(|at| **at != NOWHERE).unwrap_or(&last);
