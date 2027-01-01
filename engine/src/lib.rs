@@ -108,6 +108,7 @@ pub mod play;
 mod port;
 pub mod project;
 pub mod read;
+pub mod readers;
 pub mod reading;
 pub mod refresh;
 mod row;

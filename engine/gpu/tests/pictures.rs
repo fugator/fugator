@@ -815,17 +815,17 @@ fn unpacks(films: impl Iterator<Item = Holds> + Clone) {
                        (generate (rel 1.0) (fn [p] (+ (texel c p.px) (rgba 0.0 (texel r p.px) 0.0 0.0)))))"
                 );
                 let without = played(&text, film.clone(), None);
-                let are_read = |of: &Came| {
+                let are_unpacked = |of: &Came| {
                     let placed = std::mem::take(&mut *of.placed.lock().unwrap());
                     assert!(!placed.is_empty(), "{text}");
-                    placed.iter().filter(|placed| placed.is_read()).count()
+                    placed.iter().filter(|placed| placed.is_unpacked()).count()
                 };
-                assert!(are_read(&came) > 0, "{text}");
+                assert!(are_unpacked(&came) > 0, "{text}");
                 let begun = gpu.travelled();
                 let with = played(&text, film, Some(&mut gpu));
                 let up = gpu.travelled().up - begun.up;
                 assert!(with == without, "{holds:?} of {size:?}: {text}");
-                assert_eq!(are_read(&came), 0, "{text}");
+                assert_eq!(are_unpacked(&came), 0, "{text}");
                 // Each part of it in whole words, and once the curve that all planes have.
                 let bytes = came.picture(0).bytes() + 12;
                 let curve = match holds {
@@ -847,19 +847,20 @@ fn the_cpu_unpacks_a_picture_until_its_shader_is_there() {
         for mut gpu in gpus() {
             let (came, film) = Came::film(SIZE, holds);
             let without = played(text, film.clone(), None);
-            let mut are_read = || {
+            let mut are_unpacked = || {
                 came.placed.lock().unwrap().clear();
                 assert!(
                     played(text, film.clone(), Some(&mut gpu)) == without,
                     "{holds:?}"
                 );
                 let placed = came.placed.lock().unwrap();
-                let are_read: Vec<bool> = placed.iter().map(|placed| placed.is_read()).collect();
-                are_read
+                let are_unpacked: Vec<bool> =
+                    placed.iter().map(|placed| placed.is_unpacked()).collect();
+                are_unpacked
             };
-            assert!(are_read()[0], "{holds:?}");
+            assert!(are_unpacked()[0], "{holds:?}");
             let begun = Instant::now();
-            while are_read().contains(&true) {
+            while are_unpacked().contains(&true) {
                 assert!(begun.elapsed() < Duration::from_secs(60), "{holds:?}");
             }
         }
@@ -888,21 +889,21 @@ fn lays_over_each_other(films: impl Iterator<Item = Holds> + Clone) {
                 (let [c (texture t.v (playhead t))] (generate (rel 1.0) (fn [p] (texel c p.px))))";
             let films = [x, y].map(|film| film.expect("it has pictures"));
             let without = played_on(SIZE, text, films.clone(), None);
-            let are_read = || {
+            let are_unpacked = || {
                 let placed =
                     [&below, &above].map(|of| std::mem::take(&mut *of.placed.lock().unwrap()));
                 placed
                     .iter()
                     .flatten()
-                    .filter(|placed| placed.is_read())
+                    .filter(|placed| placed.is_unpacked())
                     .count()
             };
-            assert!(are_read() > 0);
+            assert!(are_unpacked() > 0);
             assert!(
                 played_on(SIZE, text, films, Some(&mut gpu)) == without,
                 "{holds:?}"
             );
-            assert_eq!(are_read(), 0, "{holds:?}");
+            assert_eq!(are_unpacked(), 0, "{holds:?}");
         }
     }
 }
@@ -940,7 +941,7 @@ fn the_cpu_unpacks_a_picture_in_blocks_where_it_has_to() {
             let with = played_on(raster, &text, film.clone(), Some(&mut gpu));
             assert!(with == without, "{text}");
             let placed = std::mem::take(&mut *came.placed.lock().unwrap());
-            assert!(placed.iter().all(|placed| placed.is_read()), "{text}");
+            assert!(placed.iter().all(|placed| placed.is_unpacked()), "{text}");
             let slowly = played_on(raster, &text, film, Some(&mut StepByStep::default()));
             assert!(slowly == without, "{text}");
         }

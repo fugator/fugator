@@ -26,6 +26,7 @@ use crate::message::written;
 use crate::part::FAULT;
 use crate::planes::Planes;
 use crate::read::Tree;
+use crate::readers::Readers;
 use crate::row::Row;
 use crate::typeface::Face;
 use crate::unicode::normal;
@@ -170,9 +171,6 @@ pub struct Placed {
     /// There from the begin on, or, of a picture that stays as it came, once someone needs them.
     channels: OnceLock<[Vec<u16>; 4]>,
     packed: Option<Packed>,
-    /// Whether someone has read them here, and whether a device has made them of what came.
-    is_read: AtomicBool,
-    is_up: AtomicBool,
 }
 
 /// A picture as it came, whose texels a device can make itself.
@@ -229,6 +227,9 @@ pub struct Packed {
     pub down: Shares,
     onto: Onto,
     threads: usize,
+    readers: Arc<Readers>,
+    /// Whether a device has made its texels itself.
+    is_up: AtomicBool,
 }
 
 /// For each texel of a raster in one direction the texels of a picture that it shows, each with its share.
@@ -248,7 +249,7 @@ impl Debug for Placed {
 
 impl PartialEq for Placed {
     fn eq(&self, other: &Placed) -> bool {
-        self.size == other.size && self.read() == other.read()
+        self.size == other.size && self.unpacked() == other.unpacked()
     }
 }
 
@@ -258,8 +259,6 @@ impl Placed {
             size,
             channels: OnceLock::from(channels),
             packed: None,
-            is_read: AtomicBool::new(false),
-            is_up: AtomicBool::new(false),
         }
     }
 
@@ -281,10 +280,18 @@ impl Placed {
                 down,
                 onto,
                 threads,
+                readers: Arc::default(),
+                is_up: AtomicBool::new(false),
             }),
-            is_read: AtomicBool::new(false),
-            is_up: AtomicBool::new(false),
         }
+    }
+
+    /// The same picture, which tells these who reads it. One whose texels no device can make tells them nothing.
+    pub fn among(mut self, readers: &Arc<Readers>) -> Placed {
+        if let Some(packed) = &mut self.packed {
+            packed.readers = Arc::clone(readers);
+        }
+        self
     }
 
     /// What came, where a device can unpack it.
@@ -302,19 +309,13 @@ impl Placed {
         self.channels.get().is_some()
     }
 
-    /// Whether someone has read its texels here, and not on a device.
-    pub fn is_read(&self) -> bool {
-        self.is_read.load(Ordering::Relaxed)
-    }
-
     /// Says that a device has made its texels itself.
     pub fn has_gone_up(&self) {
-        self.is_up.store(true, Ordering::Relaxed);
-    }
-
-    /// Whether a device has made its texels itself.
-    pub fn is_up(&self) -> bool {
-        self.is_up.load(Ordering::Relaxed)
+        if let Some(packed) = &self.packed
+            && !packed.is_up.swap(true, Ordering::Relaxed)
+        {
+            packed.readers.leave_one();
+        }
     }
 
     fn unpacked(&self) -> &[Vec<u16>; 4] {
@@ -326,7 +327,9 @@ impl Placed {
     }
 
     fn read(&self) -> &[Vec<u16>; 4] {
-        self.is_read.store(true, Ordering::Relaxed);
+        if let Some(packed) = &self.packed {
+            packed.readers.read_one();
+        }
         self.unpacked()
     }
 
@@ -352,9 +355,10 @@ impl Placed {
         self.size
     }
 
-    /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite.
+    /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite. They are
+    /// for a device that cannot make them itself, or not yet, so this does not count as reading them here.
     pub fn halves(&self, number: usize) -> &[u16] {
-        &self.read()[number]
+        &self.unpacked()[number]
     }
 
     /// The numbers of all four.
@@ -364,7 +368,7 @@ impl Placed {
 
     /// The numbers of one of them.
     pub(crate) fn channel(&self, number: usize) -> Row<f32> {
-        let [channel] = floats([self.halves(number)]);
+        let [channel] = floats([self.read()[number].as_slice()]);
         channel
     }
 

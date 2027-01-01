@@ -21,7 +21,6 @@ mod mixer;
 mod pictures;
 mod places;
 mod plan;
-mod readers;
 mod resample;
 mod sound;
 mod speaker;

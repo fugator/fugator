@@ -1098,6 +1098,7 @@ src/medium.rs         what stands in a picture, a film or a sound, and how a pic
 src/came.rs           a picture of a file or a camera as it came, for a GPU
 src/blocks.rs         a picture in blocks of four by four texels, which a GPU can unpack
 src/planes.rs         one as a brightness and two differences of colour, which it can, too
+src/readers.rs        whether only a device makes the texels of a film or a camera, or someone reads them here
 src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/sampled.rs        the samples that islands in the clock of samples give to them, from tick to tick
@@ -1811,7 +1812,7 @@ cameras. What the engine does with them is the same for whoever reads them:
   that the body calls. Over a swap it goes on where the new version gives the same sound to the same output: first each in
   the element with the same key, then all that are left in their order (MEDIA-01). Where the name now stands for another
   file, the voice ends and a new one begins.
-- A picture of a file, a film or a camera is held in binary16, as it was unpacked, or as a film holds it until
+- A picture of a file, a film or a camera is held in binary16, as it was unpacked, or as a film or a camera gives it until
   someone reads it here ([media/](media/README.md), "How long things stay"). It becomes rows of `Float` only where the CPU
   computes with it: 3 to 4 ms for one of 1920 x 1080 texels with four threads, measured beside other work. A GPU
   takes it as it came ([gpu/](gpu/README.md), "What goes up and what comes back").

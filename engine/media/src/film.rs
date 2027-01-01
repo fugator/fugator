@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 
 use fugator::media::{Lies, Opened, Opening, Show};
 use fugator::medium::{AsItCame, Inside, Medium, Onto, Placed};
+use fugator::readers::Readers;
 
 use crate::container::{Container, Track};
 use crate::h264::{self, H264};
 use crate::hap::{self, Hap};
 use crate::places::Places;
 use crate::plan::Plan;
-use crate::readers::Readers;
 use crate::sound::Sound;
 use crate::{Read, guarded, locked, threads};
 
@@ -48,8 +48,8 @@ pub(crate) trait Unpack: Send {
 /// A picture as far as a film unpacks it: a device can do the rest itself.
 pub(crate) type Unpacked = Result<Option<AsItCame>, String>;
 
-/// It on a raster, turned clockwise by so many quarters.
-fn laid(picture: AsItCame, quarters: u8, onto: Onto) -> Arc<Placed> {
+/// It on a raster, turned clockwise by so many quarters, with who reads the film.
+fn laid(picture: AsItCame, quarters: u8, onto: Onto, readers: &Arc<Readers>) -> Arc<Placed> {
     let [width, height] = onto.size;
     let lies = match quarters % 2 {
         1 => [height, width],
@@ -57,7 +57,7 @@ fn laid(picture: AsItCame, quarters: u8, onto: Onto) -> Arc<Placed> {
     };
     let onto = Onto { size: lies, ..onto };
     let placed = Placed::as_it_came(picture, onto, threads());
-    Arc::new(placed.turned(quarters))
+    Arc::new(placed.turned(quarters).among(readers))
 }
 
 /// How the pictures of a file are packed.
@@ -111,6 +111,7 @@ struct Shared {
     loops: bool,
     /// The clock by which it goes; none where the program says the time.
     show: Option<Show>,
+    readers: Arc<Readers>,
     state: Mutex<State>,
     /// Told when a place was asked for, and when all is over.
     wakes: Condvar,
@@ -134,8 +135,6 @@ struct State {
     tick: u64,
     /// How many bytes a picture takes beside its texels, as it came.
     beside: usize,
-    /// Who reads its texels, of which each tick that has shown it says something.
-    readers: Readers,
     is_over: bool,
     /// The heads whose threads have found nothing to do since the program asked last.
     #[cfg(test)]
@@ -151,14 +150,6 @@ impl State {
     fn is_ready(&self, place: usize, onto: Onto) -> bool {
         let mut ready = self.ready.iter();
         ready.any(|of| of.place == place && of.onto == onto)
-    }
-
-    /// A tick that has shown the film is over.
-    fn was_shown(&mut self) {
-        // One whose texels no device can make has them anyway. That says nothing of the others.
-        let mut ready = self.ready.iter().map(|of| &of.placed);
-        let is_read = ready.any(|placed| placed.packed().is_some() && placed.is_read());
-        self.readers.have_seen(is_read);
     }
 
     /// How many pictures are to be ready behind each one that stands.
@@ -285,8 +276,9 @@ impl Films {
             size: of.size.unwrap_or(size),
             fit: of.fit,
         };
+        let readers = Arc::default();
         let ready = |place: usize, picture: AsItCame| {
-            let placed = laid(picture, quarters, onto);
+            let placed = laid(picture, quarters, onto, &readers);
             // Who reads it is not known yet.
             placed.unpacks();
             Ready {
@@ -351,6 +343,7 @@ impl Films {
             how,
             plan,
             quarters,
+            readers,
             loops: of.loops,
             show: show.cloned(),
             state: Mutex::new(state),
@@ -479,11 +472,12 @@ impl Shared {
                 let before: Option<Vec<Arc<Placed>>> = {
                     let state = locked(&self.state);
                     let ready = state.ready.iter().map(|of| Arc::clone(&of.placed));
-                    state.readers.are_here().then(|| ready.collect())
+                    self.readers.are_here().then(|| ready.collect())
                 };
                 let placed = guarded(|| {
                     let picture = unpacks.unpack(self.plan.in_the_file(place), &is_wanted)?;
-                    let placed = picture.map(|picture| laid(picture, self.quarters, onto));
+                    let placed =
+                        picture.map(|picture| laid(picture, self.quarters, onto, &self.readers));
                     if let Some(before) = before {
                         // Those before it are, too, but where no one has read the film for long.
                         let all = before.iter().chain(&placed);
@@ -745,7 +739,6 @@ impl Inside for Film {
         let mut state = locked(&self.shared.state);
         state.tick += 1;
         if let Some(last) = state.shows.pop() {
-            state.was_shown();
             state.shown = Some(last);
             state.shows.clear();
         } else if state.tick == 3 && state.heads.iter().all(|head| head.asked.is_none()) {
@@ -793,7 +786,6 @@ mod tests {
 
     use super::*;
     use crate::container::{Cut, Sample};
-    use crate::readers::UNREAD;
 
     const ONTO: Onto = Onto {
         size: [4, 2],
@@ -926,6 +918,7 @@ mod tests {
             quarters: 0,
             loops: false,
             show: None,
+            readers: Arc::default(),
             state: Mutex::default(),
             wakes: Condvar::new(),
         };
@@ -1060,66 +1053,64 @@ mod tests {
         }
     }
 
-    /// As long as someone reads its texels here, a film unpacks the pictures that follow to their texels in its own threads,
-    /// and else it leaves that to the device that shows them.
+    /// As long as someone reads its texels here, or no device makes them, a film unpacks the pictures that follow to their
+    /// texels in its own threads, and else it leaves that to the device that shows them.
     #[test]
     fn a_film_unpacks_to_texels_only_what_is_read_here() {
         let film = slow(1);
-        let tick = Cell::new(0);
-        // Shows it for so many ticks, and gives the picture that stands then.
-        let shows = |ticks: usize| {
-            let begin = tick.replace(tick.get() + ticks);
-            let place = |tick: usize| (begin + tick) * 25 / 60;
-            let stood = film.asked(ticks, place).last().copied().flatten();
-            let placed = film.film.placed(stood.expect("one stands"), ONTO);
-            placed.expect("it stays for the tick")
+        let next = Cell::new(0);
+        // Shows so many of its pictures one after the other, each for a tick, and gives the last one.
+        let shows = |count: usize, happens: fn(&Placed)| {
+            let mut last = None;
+            for _ in 0..count {
+                let place = next.replace((next.get() + 1) % COUNT);
+                // Before the first one is ready none stands.
+                let Some(stood) = film.asked(1, |_| place)[0] else {
+                    continue;
+                };
+                let placed = film.film.placed(stood, ONTO);
+                let placed = placed.expect("it stays for the tick");
+                happens(&placed);
+                last = Some(placed);
+            }
+            last.expect("there is one at least")
         };
-        // It is not known yet who reads it.
-        assert!(shows(UNREAD[0]).is_unpacked());
-        assert!(!shows(60).is_unpacked());
+        let nothing: fn(&Placed) = |_| ();
+        let goes_up = Placed::has_gone_up;
+        let [few, many] = Readers::ALONE;
+        // As long as no device shows it, a tick that needs its texels finds them, also if no one has for long.
+        assert!(shows(2 * many, nothing).is_unpacked());
+        assert!(shows(few, goes_up).is_unpacked());
+        assert!(!shows(60, goes_up).is_unpacked());
         // The first one is unpacked where it is read, and those that follow before.
-        let read = shows(1);
-        read.texel(0, 0);
+        let read = shows(1, |placed| {
+            placed.texel(0, 0);
+        });
         assert!(read.is_unpacked());
-        assert!(shows(20).is_unpacked());
-        assert!(shows(UNREAD[1] - 20).is_unpacked());
-        assert!(!shows(60).is_unpacked());
-        // Where no one shows the film for a while nothing is learned.
-        shows(1).texel(0, 0);
-        shows(20);
-        for _ in 0..UNREAD[1] {
-            film.passes(TICK);
-            film.film.ticks();
-        }
-        assert!(shows(20).is_unpacked());
+        assert!(shows(20, goes_up).is_unpacked());
+        assert!(shows(many - 40, goes_up).is_unpacked());
+        assert!(!shows(60, goes_up).is_unpacked());
     }
 
     /// A small raster whose texels no device makes says nothing of who reads the others.
     #[test]
     fn a_small_raster_does_not_say_who_reads_the_film() {
         for (side, is_learned) in [(64, true), (128, false)] {
-            let texture = Texture::of(Kind::Colours, &vec![0; side * side / 2]);
-            let size = [side as u32; 2];
-            let blocks = InBlocks::new(size, vec![texture], vec![0.0; 256].into());
-            let onto = Onto {
-                size: [1, 1],
-                ..ONTO
+            let readers = Arc::default();
+            let placed = |onto: [u32; 2]| {
+                let texture = Texture::of(Kind::Colours, &vec![0; side * side / 2]);
+                let size = [side as u32; 2];
+                let blocks = InBlocks::new(size, vec![texture], vec![0.0; 256].into());
+                let onto = Onto { size: onto, ..ONTO };
+                laid(blocks.unwrap().into(), 0, onto, &readers)
             };
-            let placed = laid(blocks.unwrap().into(), 0, onto);
-            placed.texel(0, 0);
-            let place = 0;
-            let mut state = State {
-                ready: vec![Ready {
-                    place,
-                    onto,
-                    placed,
-                }],
-                ..State::default()
-            };
-            for _ in 0..UNREAD[0] {
-                state.was_shown();
+            for _ in 0..Readers::ALONE[0] {
+                assert!(readers.are_here());
+                placed([64, 64]).has_gone_up();
             }
-            assert_eq!(state.readers.are_here(), is_learned, "{side}");
+            assert!(!readers.are_here());
+            placed([1, 1]).texel(0, 0);
+            assert_eq!(readers.are_here(), is_learned, "{side}");
         }
     }
 
@@ -1150,7 +1141,7 @@ mod tests {
     #[test]
     fn a_picture_that_is_turned_does_not_stay_in_blocks() {
         for quarters in 0..4 {
-            let placed = laid(black(), quarters, ONTO);
+            let placed = laid(black(), quarters, ONTO, &Arc::default());
             assert_eq!(placed.packed().is_some(), quarters == 0);
         }
     }
