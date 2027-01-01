@@ -59,11 +59,30 @@ fn a_value_that_doubles_reaches_a_limit() {
 fn a_tick_that_makes_many_parts_reaches_a_limit() {
     let fields: String = (0..200).map(|n| format!("(f{n} Int) ")).collect();
     let values: String = (0..200).map(|n| format!(":f{n} 1 ")).collect();
+    // With a list in it no kernel computes the loop, whose steps would share the parts.
     for (times, reason) in [(10, None), (30_000, Some(VALUES))] {
         let text = format!(
-            "(defrecord R {fields})\n(iterate (R {values}) {times} (fn [r i] (with r :f0 i)))"
+            "(defrecord R (all (List Int)) {fields})
+             (iterate (R :all [1] {values}) {times} (fn [r i] (with r :f0 i)))"
         );
         assert_eq!(stop(&text, 1).as_deref(), reason, "{text}");
+    }
+}
+
+/// A loop that no computer comes to the end of reaches a limit where one runs for each texel of a raster, too: at once where
+/// it says how many rounds it makes, and else after some.
+#[test]
+fn a_loop_without_an_end_reaches_a_limit() {
+    let step = "(fn [a i] (+ (* a 0.5) 1.0))";
+    let never = "(fn [a] (< a 0.0))";
+    for of in [
+        format!("(iterate 0.0 1000000000 {step})"),
+        format!("(fold 0.0 (range 1000000000) {step})"),
+        format!("(iterate-until 0.0 {step} {never} :max 1000000000)"),
+    ] {
+        let text = format!("(generate (vox 256 256 1) (fn [p] {of}))");
+        let reason = "more elements than the engine counts";
+        assert_eq!(stop(&text, 1).as_deref(), Some(reason), "{text}");
     }
 }
 

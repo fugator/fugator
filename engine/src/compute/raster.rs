@@ -11,7 +11,7 @@ use super::blocks::{How, Refused};
 use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
-use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
+use super::kernel::{Built, MOST_MADE, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, alone, blocks, port};
 use crate::Size;
@@ -28,6 +28,10 @@ pub(super) const LARGE: &str = "larger sizes than the engine counts";
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
 const MOST_IN_A_FLOAT: u32 = 1 << 24;
+
+/// How many steps the blocks make at most for a raster with a loop that may have no end. The walk would stop long
+/// before it has made as many rounds.
+const MOST_IN_DOUBT: u64 = 1 << 28;
 
 impl Walk<'_, '_, '_> {
     /// The size that `(rel k)` or `(vox x y z)` gives.
@@ -511,10 +515,20 @@ impl<'t> Walk<'t, '_, '_> {
             traces_all,
             idle,
         };
+        // A loop that may have no end: the walk stops at it far sooner than the blocks have made all steps that are left.
+        let of_all = u128::from(ready.made).saturating_mul(size.texels());
+        let may_be_endless = ready.made > MOST_MADE && of_all > (*left).into();
+        let most = match may_be_endless {
+            true => MOST_IN_DOUBT,
+            false => u64::MAX,
+        };
+        let had = most.min(*left);
+        let mut still = had;
         self.does_more_than_steps();
         let given = self.costs_of_a_kernel(ready, || {
-            blocks::texels(&ready.kernel, size.sides(), outside, how, left)
+            blocks::texels(&ready.kernel, size.sides(), outside, how, &mut still)
         });
+        *left -= had - still;
         in_blocks(ready, given)
     }
 

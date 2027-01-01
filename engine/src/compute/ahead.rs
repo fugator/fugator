@@ -250,12 +250,12 @@ impl Builder<'_, '_, '_, '_> {
             return Ok(());
         };
         if stay == Some(&Stay::Moves) {
-            beside.moves = moved + steps.saturating_sub(from);
+            beside.moves = moved.saturating_add(steps.saturating_sub(from));
             return Ok(());
         }
         let moves = beside.moves.saturating_sub(moved);
-        let anew = steps.saturating_sub(from + moves);
-        beside.anew += anew;
+        let anew = steps.saturating_sub(from.saturating_add(moves));
+        beside.anew = beside.anew.saturating_add(anew);
         match anew > MOST_ANEW || beside.anew > MOST_ANEW_IN_ALL {
             true => Err(NO_KERNEL),
             false => Ok(()),
