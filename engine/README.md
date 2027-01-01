@@ -617,7 +617,7 @@ after a restart") go by the walk alone: to make such a list asks for more than t
 **Little beside the arithmetic.** Under few lanes most of the time of the walk goes into what lies around a value, not into
 the value. A literal it reads from the text once. A name, a cell and an argument give their column on without a copy, and
 nodes under the same lanes share these. What an instance computed in serves the next tick as memory (`Frames` in
-`src/compute/instances.rs`).
+`src/compute/instances.rs`), and so do the lists of what is still to compute.
 
 **Memory that serves the next tick.** The numbers and bits of a column lie in a `Row` (`src/row.rs`), a column for
 each field of a record. A single one, as most of a program has outside its lists, lies in the column itself. The system gives memory page by page, each of them cleared, and with long lists and

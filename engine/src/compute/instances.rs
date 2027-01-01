@@ -526,7 +526,7 @@ pub(super) struct Frames {
     free: Vec<usize>,
     /// For those who compute, what is still to compute and what an expression needs: empty here, and as many pairs as were in use
     /// at the same time.
-    pub(super) lists: Vec<(Vec<Todo>, Vec<Task>)>,
+    lists: Vec<(Vec<Todo>, Vec<Task>)>,
 }
 
 const NOWHERE: usize = usize::MAX;
@@ -555,6 +555,24 @@ impl Frames {
         self.free.clear();
         self.free.extend((0..self.all.len()).rev());
         self
+    }
+
+    /// Two empty lists for someone who computes, with the memory of those that came back last.
+    pub(super) fn two_lists(&mut self) -> (Vec<Todo>, Vec<Task>) {
+        self.lists.pop().unwrap_or_else(|| {
+            #[cfg(test)]
+            tests::ANEW.with(|anew| anew.update(|count| count + 1));
+            Default::default()
+        })
+    }
+
+    /// They are empty again, and others may have them. Those of an unusually long list do not keep all of its memory.
+    pub(super) fn takes_back(&mut self, (mut todo, mut needs): (Vec<Todo>, Vec<Task>)) {
+        const STAYS: usize = 1 << 12;
+        debug_assert!(todo.is_empty() && needs.is_empty(), "all is computed");
+        todo.shrink_to(STAYS);
+        needs.shrink_to(STAYS);
+        self.lists.push((todo, needs));
     }
 
     /// Where the place of the instance stands.
@@ -1137,8 +1155,44 @@ impl<'t> Walk<'t, '_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
     use crate::column::Data;
+    use crate::{Outcome, Program, Recording, run};
+
+    thread_local! {
+        /// How often two lists came without memory on this thread.
+        pub(super) static ANEW: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The lists with what is still to compute serve the next tick, also where one who computes calls for another one, and
+    /// where a `fold` goes back to go another way.
+    #[test]
+    fn the_lists_of_a_tick_serve_the_next_one() {
+        for body in [
+            "(* n 2)",
+            "(sum (for-each [x [1 2 3]] (+ x n)))",
+            "(fold 0 (range 9) (fn [a i] (+ (* 2 a) (* n i))))",
+            "(fold [0] (range 24) (fn [a i] (append a [(sum (for-each [y (range 1500)] (+ y n)))])))",
+            "(down (+ 20 (mod n 2)))",
+            "(let [f (fn [x] (+ x n))] (f (f 1)))",
+        ] {
+            let text = format!(
+                "(defop down [(x Int)] -> Int (if (< x 1) 0 (+ 1 (down (- x 1)))))
+                 (let [n (+ (prev n 0) 1)] {body})"
+            );
+            let anew = |ticks| {
+                let before = ANEW.with(Cell::get);
+                let outcome = run(&Program::new(&text), &Recording::ticks(ticks));
+                assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+                ANEW.with(Cell::get) - before
+            };
+            let few = anew(3);
+            assert!(few > 0, "{body}");
+            assert_eq!(anew(9), few, "{body}");
+        }
+    }
 
     /// A note is found at its node, in whatever order they came.
     #[test]

@@ -712,7 +712,7 @@ impl<'t> Walk<'t, '_, '_> {
         let around = self.turns_to(None);
         let place = self.place;
         let begin = place + 1;
-        let (mut todo, mut needs) = self.frames.lists.pop().unwrap_or_default();
+        let (mut todo, mut needs) = self.frames.two_lists();
         let first = first.into_iter().enumerate();
         todo.extend(first.map(|(own, task)| Todo::new(task, 0, own)));
         while let Err(why) = self.compute_all(&mut todo, begin, &mut needs) {
@@ -720,8 +720,7 @@ impl<'t> Walk<'t, '_, '_> {
                 return Err(why);
             }
         }
-        debug_assert!(todo.is_empty() && needs.is_empty(), "all is computed");
-        self.frames.lists.push((todo, needs));
+        self.frames.takes_back((todo, needs));
         self.place = place;
         self.turns_to(around);
         Ok(())

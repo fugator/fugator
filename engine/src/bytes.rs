@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::civil::Civil;
 use crate::column::Names;
 use crate::lettering::{Layout, Picture, Sign};
+use crate::library::Vector;
 use crate::medium::Medium;
 use crate::typeface::Face;
 use crate::{Events, Step, Texels, Value, Voice};
@@ -187,6 +188,11 @@ impl<'b> In<'b> {
     /// The names of a type, the same ones for each of its values.
     pub(crate) fn names(&mut self) -> Option<Arc<Names>> {
         let names = Arc::<Names>::takes(self)?;
+        // Every vector has the same ones, also one that is computed from now on.
+        let of_a_vector = Vector::named(&names.name).map(Vector::names);
+        if let Some(of) = of_a_vector.filter(|of| *of == names) {
+            return Some(of);
+        }
         let known = self.names.iter().find(|known| **known == names);
         if let Some(known) = known {
             return Some(Arc::clone(known));

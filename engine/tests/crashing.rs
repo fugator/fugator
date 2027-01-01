@@ -264,7 +264,7 @@ fn program(before: &str, many: usize, bindings: &str) -> String {
 type Reads = (&'static str, &'static str, &'static [(u64, &'static str)]);
 
 /// What an island reads from outside.
-const READS: [Reads; 9] = [
+const READS: [Reads; 10] = [
     (
         "(OscIn s :port 9000 :out [(x Float :init 0.5) (ev (Events Float))])",
         "(+ (port s x) (sum (for-each [e (port s ev)] e)))",
@@ -313,6 +313,12 @@ const READS: [Reads; 9] = [
         &[(4, "w 1.0"), (20, "flash"), (80, "w 0.0")],
     ),
     ("(AudioIn mic)", "(port mic level)", &[]),
+    // A vector that stands beside one that is computed anew.
+    (
+        "",
+        "(let [v (prev v (vec3 1.0 2.0 3.0)) w (vec3 (float t) 0.0 0.0) u (prev w v)] (+ v.y u.x))",
+        &[],
+    ),
     (
         "(Keyboard k)",
         "(+ (float (count (port k held))) (float (count (port k released))))",

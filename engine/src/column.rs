@@ -22,7 +22,7 @@ use std::hash;
 use std::ops::Range;
 use std::slice;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::civil::Civil;
 use crate::collection::PoolKind;
@@ -2877,9 +2877,7 @@ impl Identity {
 impl Raster {
     /// What stands in a lane that computes none.
     pub(crate) fn none() -> Raster {
-        static NONE: LazyLock<Raster> =
-            LazyLock::new(|| Raster::new(Extent::default(), Arc::new(Data::Int(Row::default()))));
-        NONE.clone()
+        Raster::new(Extent::default(), Arc::new(Data::Int(Row::default())))
     }
 
     /// Its size alone.
