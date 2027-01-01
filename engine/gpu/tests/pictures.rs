@@ -16,6 +16,7 @@ use fugator::kernel::Device;
 use fugator::medium::{AsItCame, Inside, Medium, Onto, Picture, Placed};
 use fugator::planes::{CURVE, Differences, Lie, Planes};
 use fugator::play::{Host, Incoming, play};
+use fugator::readers::Readers;
 use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run, run_on};
 use fugator_gpu::Compared;
 use gpus::gpus;
@@ -666,6 +667,7 @@ struct Came {
     size: [u32; 2],
     holds: Holds,
     placed: Mutex<Vec<Arc<Placed>>>,
+    readers: Arc<Readers>,
 }
 
 impl Came {
@@ -674,6 +676,7 @@ impl Came {
             size,
             holds,
             placed: Mutex::default(),
+            readers: Arc::default(),
         });
         let film = Medium::film(size, [60, 1], 100, Arc::clone(&came) as Arc<dyn Inside>);
         assert!(film.is_some());
@@ -755,7 +758,8 @@ impl Inside for Came {
     }
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
-        let placed = Arc::new(Placed::as_it_came(self.picture(number), onto, 1));
+        let placed = Placed::as_it_came(self.picture(number), onto, 1);
+        let placed = Arc::new(placed.among(&self.readers));
         self.placed.lock().unwrap().push(Arc::clone(&placed));
         Some(placed)
     }
@@ -863,6 +867,8 @@ fn the_cpu_unpacks_a_picture_until_its_shader_is_there() {
             while are_unpacked().contains(&true) {
                 assert!(begun.elapsed() < Duration::from_secs(60), "{holds:?}");
             }
+            // The card needs no more help, and so a film leaves the next ones to it.
+            assert!(!came.readers.are_here(), "{holds:?}");
         }
     }
 }

@@ -1060,7 +1060,7 @@ mod tests {
         let film = slow(1);
         let next = Cell::new(0);
         // Shows so many of its pictures one after the other, each for a tick, and gives the last one.
-        let shows = |count: usize, happens: fn(&Placed)| {
+        let shows = |count: usize, happens: fn(&Arc<Placed>)| {
             let mut last = None;
             for _ in 0..count {
                 let place = next.replace((next.get() + 1) % COUNT);
@@ -1075,43 +1075,21 @@ mod tests {
             }
             last.expect("there is one at least")
         };
-        let nothing: fn(&Placed) = |_| ();
-        let goes_up = Placed::has_gone_up;
+        let nothing: fn(&Arc<Placed>) = |_| ();
+        let goes: fn(&Arc<Placed>) = |placed| _ = placed.for_a_device();
         let [few, many] = Readers::ALONE;
-        // As long as no device shows it, a tick that needs its texels finds them, also if no one has for long.
+        // As long as none goes to a device, a tick that needs its texels finds them, also if no one has for long.
         assert!(shows(2 * many, nothing).is_unpacked());
-        assert!(shows(few, goes_up).is_unpacked());
-        assert!(!shows(60, goes_up).is_unpacked());
+        assert!(shows(few, goes).is_unpacked());
+        assert!(!shows(60, goes).is_unpacked());
         // The first one is unpacked where it is read, and those that follow before.
         let read = shows(1, |placed| {
             placed.texel(0, 0);
         });
         assert!(read.is_unpacked());
-        assert!(shows(20, goes_up).is_unpacked());
-        assert!(shows(many - 40, goes_up).is_unpacked());
-        assert!(!shows(60, goes_up).is_unpacked());
-    }
-
-    /// A small raster whose texels no device makes says nothing of who reads the others.
-    #[test]
-    fn a_small_raster_does_not_say_who_reads_the_film() {
-        for (side, is_learned) in [(64, true), (128, false)] {
-            let readers = Arc::default();
-            let placed = |onto: [u32; 2]| {
-                let texture = Texture::of(Kind::Colours, &vec![0; side * side / 2]);
-                let size = [side as u32; 2];
-                let blocks = InBlocks::new(size, vec![texture], vec![0.0; 256].into());
-                let onto = Onto { size: onto, ..ONTO };
-                laid(blocks.unwrap().into(), 0, onto, &readers)
-            };
-            for _ in 0..Readers::ALONE[0] {
-                assert!(readers.are_here());
-                placed([64, 64]).has_gone_up();
-            }
-            assert!(!readers.are_here());
-            placed([1, 1]).texel(0, 0);
-            assert_eq!(readers.are_here(), is_learned, "{side}");
-        }
+        assert!(shows(20, goes).is_unpacked());
+        assert!(shows(many - 40, goes).is_unpacked());
+        assert!(!shows(60, goes).is_unpacked());
     }
 
     /// A film takes as much memory as it may, and what stays of a picture beside its texels counts, too.

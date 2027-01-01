@@ -344,7 +344,15 @@ impl Packed {
                 onto,
                 threads(),
             ),
-            _ => Placed::as_it_came(in_planes(self.planes()?, COLOURS)?, onto, threads()),
+            _ => {
+                let planes = in_planes(self.planes()?, COLOURS)?;
+                // Many can wait until each island has read them, and each counts as much as its texels take there.
+                let texels: usize = size.iter().map(|&side| side as usize).product();
+                match planes.bytes() <= 8 * texels {
+                    true => Placed::as_it_came(planes, onto, threads()),
+                    false => Placed::of(&planes, onto, threads()),
+                }
+            }
         })
     }
 
@@ -556,6 +564,17 @@ mod tests {
         assert!(none.placed([4, 2]).is_err());
     }
 
+    /// A picture stays as it came only where it takes no more room so than on the raster.
+    #[test]
+    fn a_picture_far_larger_than_its_raster_does_not_stay_as_it_came() {
+        for format in [FrameFormat::YUYV, FrameFormat::NV12] {
+            for (size, stays) in [([4, 8], true), ([4, 4], true), ([2, 1], false)] {
+                let placed = halves(format, 8, 0).placed(size).unwrap();
+                assert_eq!(placed.packed().is_some(), stays, "{format:?} {size:?}");
+            }
+        }
+    }
+
     /// The thread of a camera makes the texels of its pictures as long as someone reads them here, or no device makes them, and
     /// else it leaves that to the device that shows them. It does not matter when someone reads one: the next one may have come
     /// long before.
@@ -568,7 +587,7 @@ mod tests {
             std::thread::spawn(move || unpacked(&given, [4, 2], &unpacks));
             // Another picture comes, and this happens to one that came so many before it. Were its texels there by then?
             let mut all: Vec<Arc<Placed>> = Vec::new();
-            let mut comes = |happens: fn(&Placed)| {
+            let mut comes = |happens: fn(&Arc<Placed>)| {
                 gives.send(halves(FrameFormat::YUYV, 2, 0)).unwrap();
                 let begun = Instant::now();
                 all.push(loop {
@@ -584,18 +603,18 @@ mod tests {
                 was_there
             };
             let [few, many] = Readers::ALONE;
-            let goes_up = Placed::has_gone_up;
-            let both = |placed: &Placed| {
-                placed.has_gone_up();
+            let goes = |placed: &Arc<Placed>| _ = placed.for_a_device();
+            let both = |placed: &Arc<Placed>| {
+                placed.for_a_device();
                 placed.texel(0, 0);
             };
             // What nobody shows says nothing.
             assert!((0..3 * few).all(|_| comes(|_| ())));
             // A device and someone here show each one, and no one waits.
             assert!((0..3 * few).all(|_| comes(both)));
-            assert!((0..many).all(|_| comes(goes_up)));
-            (0..=late).for_each(|_| _ = comes(goes_up));
-            assert!(!(0..20).any(|_| comes(goes_up)));
+            assert!((0..many).all(|_| comes(goes)));
+            (0..=late).for_each(|_| _ = comes(goes));
+            assert!(!(0..20).any(|_| comes(goes)));
             // The first ones that are read here have to be made then, and those behind them are there.
             assert!(!comes(both));
             (0..late).for_each(|_| _ = comes(both));

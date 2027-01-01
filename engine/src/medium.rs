@@ -228,8 +228,8 @@ pub struct Packed {
     onto: Onto,
     threads: usize,
     readers: Arc<Readers>,
-    /// Whether a device has made its texels itself.
-    is_up: AtomicBool,
+    /// Whether it has gone to a device.
+    has_gone: AtomicBool,
 }
 
 /// For each texel of a raster in one direction the texels of a picture that it shows, each with its share.
@@ -281,7 +281,7 @@ impl Placed {
                 onto,
                 threads,
                 readers: Arc::default(),
-                is_up: AtomicBool::new(false),
+                has_gone: AtomicBool::new(false),
             }),
         }
     }
@@ -309,13 +309,14 @@ impl Placed {
         self.channels.get().is_some()
     }
 
-    /// Says that a device has made its texels itself.
-    pub fn has_gone_up(&self) {
+    /// Its channels as they came, for a device that reads them so.
+    pub fn for_a_device(self: &Arc<Placed>) -> [Channel; 4] {
         if let Some(packed) = &self.packed
-            && !packed.is_up.swap(true, Ordering::Relaxed)
+            && !packed.has_gone.swap(true, Ordering::Relaxed)
         {
             packed.readers.leave_one();
         }
+        Channel::all_of(self)
     }
 
     fn unpacked(&self) -> &[Vec<u16>; 4] {
@@ -356,8 +357,11 @@ impl Placed {
     }
 
     /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite. They are
-    /// for a device that cannot make them itself, or not yet, so this does not count as reading them here.
+    /// for a device that cannot make them itself, or not yet.
     pub fn halves(&self, number: usize) -> &[u16] {
+        if let Some(packed) = &self.packed {
+            packed.readers.help_with_one();
+        }
         &self.unpacked()[number]
     }
 
@@ -404,7 +408,7 @@ impl Placed {
     pub(crate) fn data(self: &Arc<Placed>, as_it_came: bool) -> Data {
         let away = |channel| Data::Away(Arc::new(Away::new(Arc::new(channel))));
         let channels = match as_it_came {
-            true => Channel::all_of(self).map(away),
+            true => self.for_a_device().map(away),
             false => self.channels().map(Data::Float),
         };
         texels(self.size, channels)
@@ -962,7 +966,7 @@ impl Medium {
     }
 
     /// A picture that a camera has delivered, on a raster as large as the program says (DEVICE-36). It takes the place
-    /// of a raster with the same texels, and half of its room.
+    /// of a raster with the same texels, and half of its room, or all of it where it also stays as it came.
     pub(crate) fn seen(picture: Arc<Placed>) -> Medium {
         Medium {
             size: picture.size,

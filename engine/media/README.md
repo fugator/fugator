@@ -149,10 +149,10 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
 - A picture in HAP is unpacked only as far as its blocks where a GPU shows it, and one in H.264 as far as the brightness
   and the differences of colour that it holds. The GPU does the rest itself ([gpu/](../gpu/README.md), "What goes up and
   what comes back"). A film does not know who reads it. So it unpacks its pictures to their texels ahead of the program
-  until a GPU has made those of four pictures in a row itself, and of 600 where someone has read one on the CPU before
-  (`src/readers.rs` in the folder above). Without a GPU it always does so. Whoever reads the texels on the CPU once the
-  film has left them to the GPU waits in this tick until one picture is unpacked, or a few, as those that are ready then
-  stand as they came, too.
+  until four pictures in a row have gone to a GPU, or 600 where someone has read one on the CPU before, and as long as the
+  GPU has no shader for them yet (`src/readers.rs` in the folder above). Without a GPU it always does so. Whoever reads
+  the texels on the CPU once the film has left them to the GPU waits in this tick until one picture is unpacked, or a few,
+  as those that are ready then stand as they came, too.
 - So much time takes a picture of a film in HAP on four processors that other work shared, from the file to where a GPU
   takes it, and to its texels on the CPU, as each did before, in the mean of 30:
 
@@ -267,9 +267,10 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   sRGB, as a camera for a computer has them where it says nothing (PLUG-05). What a system says otherwise is not read.
 - One thread takes the pictures and another one lays the newest on the raster, so that none waits for one before it. For
   one of 1920 x 1080 texels that took 30 to 50 ms on four processors that had other work as well; a camera that is faster
-  than that has pictures left out. Where a GPU shows the camera, it does that itself, as for a film in H.264, but not of a
-  JPEG. The second thread learns as a film does whether it has to make the texels, too, and whoever reads them on the CPU
-  once it has stopped waits as there.
+  than that has pictures left out. Where a GPU shows the camera, it makes the texels itself, as for a film in H.264, but
+  not those of a JPEG, and not where the picture takes more room as it came than on the raster, such as one of 1920 x 1080
+  on one of less than half its sides. The second thread learns as a film does when it need not make them any more, and
+  whoever reads them on the CPU after that waits as there.
 - On Linux one camera after the other is opened, each once the one before has delivered or two seconds have passed: two
   declarations that mean the same one would take the memory for its pictures from each other.
 - A camera that delivers nothing for five seconds counts as gone, and so does one that says so. It is opened again as soon

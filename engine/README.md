@@ -257,7 +257,8 @@ text does not show to be as large as `:size` says, the sizes count as unknown. A
 one of 1920 × 1080 a sixth of all that a run keeps, and it waits for every island. So one of this size may come for each
 tick of `main` where no island is slower; in `play` a second one for the same tick of `show` and a larger one do not
 come in (`more messages than the engine keeps`), and neither does one of a camera that the engine has opened, whose
-texels weigh the same.
+texels weigh the same. Where such a one stays as the camera gave it, for a GPU, that takes up to as much room again, which
+does not count: for one of 1920 × 1080 on a raster of that size a quarter more.
 
 **Cues.** `Presets`, `Cues` and `Bindings` (`99-cues`) belong to `show`, like the Controls that they move
 (`src/desk.rs`): a cue moves faders as a hand does, and the last one to move a fader wins (CUE-23, CUE-32). What
