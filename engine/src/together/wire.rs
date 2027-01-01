@@ -21,6 +21,8 @@ pub(crate) struct Programme {
     pub(crate) mode: Mode,
     /// Whether what it has no place for may get lost.
     pub(crate) confirm: bool,
+    /// How many ticks the show is to have, where it begins with this program and that is known.
+    pub(crate) wants: Option<usize>,
 }
 
 impl Programme {
@@ -32,6 +34,7 @@ impl Programme {
             size,
             mode: project.mode(),
             confirm,
+            wants: None,
         }
     }
 
@@ -57,7 +60,8 @@ impl InBytes for Programme {
         let is_it = |of: &(&str, Mode)| of.1 == self.mode;
         let mode = Mode::WORDS.iter().position(is_it);
         mode.unwrap_or(0).puts(out)?;
-        self.confirm.puts(out)
+        self.confirm.puts(out)?;
+        self.wants.puts(out)
     }
 
     fn takes(from: &mut In<'_>) -> Option<Programme> {
@@ -71,6 +75,7 @@ impl InBytes for Programme {
             },
             mode: Mode::WORDS.get(usize::takes(from)?)?.1,
             confirm: InBytes::takes(from)?,
+            wants: InBytes::takes(from)?,
         })
     }
 }
