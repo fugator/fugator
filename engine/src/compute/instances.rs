@@ -781,8 +781,8 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Whether this computes on the GPU (GPU-05).
-    pub(super) fn is_on_the_gpu(&self, (instance, id): Key) -> bool {
-        self.frames[&instance].on_the_gpu || self.typed.filled.contains(&id)
+    pub(super) fn is_on_the_gpu(&self, (instance, _): Key) -> bool {
+        self.frames[&instance].on_the_gpu
     }
 
     /// What this calls computes on the GPU, and so does what that calls (GPU-05).
