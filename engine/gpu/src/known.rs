@@ -9,9 +9,11 @@ use std::sync::Arc;
 use fugator::drawing::{Are, Drawing, Mixes, Takes};
 use fugator::kernel::{self, Outside};
 
+use crate::card::Lay;
 use crate::kernel::{Kernel, Word};
 use crate::lanes::Kind;
 use crate::lately::Lately;
+use crate::light::{self, Weight};
 use crate::own::Own;
 use crate::pass::Plane;
 use crate::wgsl::{self, Shader, Widens};
@@ -49,6 +51,12 @@ pub(crate) struct Known {
     pub(crate) gives: Vec<Plane>,
     /// Of how many marks it says whether a lane needs them.
     pub(crate) asks: usize,
+    /// Of which rasters a texel reads only the one at its own place ([`kernel::Kernel::at_its_place`]).
+    pub(crate) at_its_place: Vec<usize>,
+    /// How many steps a texel needs.
+    pub(crate) steps: usize,
+    /// What it costs, where it is a light one.
+    pub(crate) weight: Option<Weight>,
 }
 
 /// How many buffers the shader of a drawing has for rasters beside those of its `:fragment`: one for what the target holds
@@ -67,9 +75,17 @@ impl<'a> Sort<'a> {
         outside: Outside<'_>,
         widens: Widens,
     ) -> Sort<'a> {
-        let [values, rasters] = kinds(outside);
+        Sort::with(Cow::Borrowed(kernel), kinds(outside), widens)
+    }
+
+    /// The same with the types of the values and of the rasters.
+    pub(crate) fn with(
+        kernel: Cow<'a, kernel::Kernel>,
+        [values, rasters]: [Vec<Kind>; 2],
+        widens: Widens,
+    ) -> Sort<'a> {
         Sort {
-            kernel: Some(Cow::Borrowed(kernel)),
+            kernel: Some(kernel),
             values,
             rasters,
             draws: None,
@@ -99,6 +115,7 @@ impl<'a> Sort<'a> {
     fn written(self, most: usize) -> Known {
         let kinds = [&self.values[..], &self.rasters[..]];
         let (own, shader, gives, asks);
+        let (mut at_its_place, mut steps, mut weight) = (Vec::new(), 0, None);
         match &self.draws {
             None => {
                 let kernel = self.kernel.as_deref().expect("nothing else computes");
@@ -109,8 +126,11 @@ impl<'a> Sort<'a> {
                     Word::One(_, kind) => Plane::Of(kind),
                     Word::Two(_) => Plane::Halves,
                 });
-                gives = words.collect();
+                gives = words.collect::<Vec<_>>();
                 asks = of.asks().len();
+                at_its_place = kernel.at_its_place();
+                steps = kernel.used().iter().filter(|&&used| used).count();
+                weight = light::weight(kernel, &own.pairs, gives.len());
             }
             Some(draws) => {
                 let takes = &draws.takes[..];
@@ -133,6 +153,9 @@ impl<'a> Sort<'a> {
             shader,
             gives,
             asks,
+            at_its_place,
+            steps,
+            weight,
             of: Sort {
                 kernel: self.kernel.map(|kernel| Cow::Owned(kernel.into_owned())),
                 values: self.values,
@@ -141,6 +164,33 @@ impl<'a> Sort<'a> {
                 widens: self.widens,
             },
         }
+    }
+}
+
+impl Known {
+    /// The kernel of a raster.
+    pub(crate) fn kernel(&self) -> &kernel::Kernel {
+        self.of.kernel.as_deref().expect("nothing else computes")
+    }
+
+    pub(crate) fn values(&self) -> &[Kind] {
+        &self.of.values
+    }
+
+    pub(crate) fn rasters(&self) -> &[Kind] {
+        &self.of.rasters
+    }
+
+    pub(crate) fn widens(&self) -> Widens {
+        self.of.widens
+    }
+
+    /// Which of the values that it gives lies so in the plane of this number.
+    pub(crate) fn value(&self, plane: usize, lay: Lay) -> usize {
+        let before = self.gives[..plane].iter().map(|plane| plane.values().len());
+        let mut lie = self.gives[plane].values().into_iter();
+        let place = lie.position(|(_, lies)| lies == lay);
+        before.sum::<usize>() + place.expect("it is one of these")
     }
 }
 

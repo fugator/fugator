@@ -1,9 +1,10 @@
 //! A device that wgpu finds, and kernels run on it.
 
 use std::collections::HashMap;
-use std::panic::resume_unwind;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, JoinHandle, Thread};
 
@@ -21,7 +22,8 @@ use crate::corners;
 use crate::kernel::Kernel;
 use crate::known::{AllKnown, Known, OF_THE_TARGET, Sort};
 use crate::lanes::{Kind, Lanes};
-use crate::own::{Laid, Put, laid_out, of_three};
+use crate::light::{self, Joints};
+use crate::own::{Laid, Put, laid_out};
 use crate::pass::{OF_EACH, Pass, Plane, Results, refused, slice_of};
 use crate::trial::tried;
 use crate::wgsl::{self, LARGEST_SIDE, Shader, WORKGROUP, Widens};
@@ -39,8 +41,62 @@ pub struct Gpu {
     /// How many parts of shapes the lists of all tiles last had to name for so many triangles and a target of these sides, where
     /// the device makes these lists; none where the CPU had to draw.
     entries: HashMap<[usize; 3], Option<usize>>,
-    /// The kernels that it has met lately.
+    /// The kernels that it has met lately, and which of them it computes together.
     known: AllKnown,
+    joints: Joints,
+    /// The shaders of such that someone asked for lately, each with the tick, and those that a thread compiles.
+    asked: Vec<(Shader, u64)>,
+    compiling: Option<Compiling>,
+    /// How many ticks have ended.
+    ticks: u64,
+}
+
+/// For so many ticks it knows that. Each island has ticks of its own.
+const LAST: u64 = 1 << 8;
+
+/// A thread that compiles shaders that a tick can do without. Where it breaks down, the ticks go on without them.
+struct Compiling {
+    ends: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Compiling {
+    fn begun(card: &Arc<Card>, shaders: Vec<Shader>) -> Option<Compiling> {
+        if shaders.is_empty() {
+            return None;
+        }
+        let ends = Arc::new(AtomicBool::new(false));
+        let (card, asked) = (Arc::clone(card), Arc::clone(&ends));
+        let work = move || {
+            for shader in shaders {
+                if asked.load(Relaxed) {
+                    return;
+                }
+                let compiled = || card.ask_beside(|| Ok(card.compiled(&shader)));
+                match catch_unwind(AssertUnwindSafe(compiled)) {
+                    Ok(Ok(pipeline)) => card.has_compiled(shader, pipeline),
+                    // A compiler that has broken down with it once does so again.
+                    _ => card.has_not_compiled(shader),
+                }
+            }
+        };
+        let thread = thread::Builder::new().spawn(work).ok()?;
+        let thread = Some(thread);
+        Some(Compiling { ends, thread })
+    }
+
+    fn is_done(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
+impl Drop for Compiling {
+    fn drop(&mut self) {
+        self.ends.store(true, Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// Shaders that a thread compiles, one after the other.
@@ -118,15 +174,20 @@ impl Gpu {
             waits: false,
             entries: HashMap::new(),
             known: AllKnown::default(),
+            joints: Joints::default(),
+            asked: Vec::new(),
+            compiling: None,
+            ticks: 0,
         };
         tried(&mut gpu).map_err(Error::NoDevice)?;
         Ok(gpu)
     }
 
-    /// The same GPU, but it draws also while its shader is not compiled yet, in place of leaving that to the CPU: for one who
-    /// asks what the GPU gives.
+    /// The same GPU, but it draws also while its shader is not compiled yet, in place of leaving that to the CPU, and computes
+    /// light passes in others from the first tick on: for one who asks what the GPU gives.
     pub fn that_waits(mut self) -> Gpu {
         self.waits = true;
+        self.card.waits.store(true, Relaxed);
         self
     }
 
@@ -143,6 +204,11 @@ impl Gpu {
     /// How many bytes the device copied so far, where a kernel cannot read its rasters where they lie.
     pub fn copied(&self) -> u64 {
         self.card.copied()
+    }
+
+    /// How many passes it was asked for so far.
+    pub fn passes(&self) -> u64 {
+        self.card.passes()
     }
 
     /// How many times it was given work so far.
@@ -323,34 +389,64 @@ impl Gpu {
             return Err(Refusal::TooLarge);
         }
         let sort = Sort::of_a_raster(kernel, outside, self.widens);
-        let known = self.known.of(sort, self.card.most_own());
-        let mut given = vec![0, 0];
-        given.extend(of_three(sides));
-        given.extend(outside.values.iter().map(|value| value.bits()));
-        let texels = outside.rasters.iter().map(|raster| raster.texels);
-        let texels: Vec<Slice<'_>> = texels.collect();
-        let brought = self.card.brought(&texels, &known.own.pairs)?;
-        let mut rasters = outside.rasters.to_vec();
-        for (place, texels) in &brought {
-            rasters[*place].texels = slice_of(texels);
+        let most = self.card.most_own();
+        let known = self.known.of(sort, most);
+        // Light passes that it reads it computes itself, or waits with them, if it is a light one.
+        let found = light::found(&self.card, &known, sides, outside);
+        let joint = self.joints.of(&known, &found, &mut self.known, most);
+        let found = joint.takes(found).map_err(refused)?;
+        if stay {
+            let all = (sides, lanes);
+            if let Some(later) = light::later(&self.card, &known, &joint, all, outside, &found)? {
+                let texels = Results::There(later).computed();
+                let needed = Vec::new();
+                return Ok(Kept { texels, needed });
+            }
         }
-        let laid = laid_out(&rasters, &known.own, 0, &mut given)?;
-        let passed = self.card.run(Pass {
-            shader: known.shader.clone(),
-            given: &given,
-            rasters: &laid.rasters,
-            own: &laid.own,
-            groups: lanes.div_ceil(WORKGROUP),
-            lanes,
-            results: &known.gives,
-            together: 1 + known.asks,
-            asks: !stay || known.asks > 0,
-            stay,
-        });
-        let (results, said) = passed.map_err(refused)?;
+        let run = |pass: Pass<'_>| self.card.run(pass);
+        let ready = joint
+            .known()
+            .filter(|known| self.card.is_ready(&known.shader, true));
+        let (results, said) = match ready {
+            Some(joint) => {
+                let (values, rasters) = light::with_them(outside, &found);
+                let outside = Outside {
+                    values: &values,
+                    rasters: &rasters,
+                };
+                let shares = light::shares(&self.card, &known, &found);
+                self.card.counts_for(&shares, || {
+                    self.card.of_a_raster(joint, sides, outside, stay, run)
+                })?
+            }
+            None => {
+                light::alone(&found).map_err(refused)?;
+                self.card.of_a_raster(&known, sides, outside, stay, run)?
+            }
+        };
         let needed = said.iter().skip(1).map(|&said| said != 0).collect();
         let texels = results.computed();
         Ok(Kept { texels, needed })
+    }
+
+    /// Lets a thread compile what someone has asked for in two of the last ticks: then a third one may ask for it, too.
+    fn compiles(&mut self) {
+        self.ticks += 1;
+        let tick = self.ticks;
+        let is_free = self.compiling.as_ref().is_none_or(Compiling::is_done);
+        let mut again = Vec::new();
+        for shader in self.card.asked() {
+            let before = self.asked.iter().position(|(asked, _)| *asked == shader);
+            match before {
+                Some(place) if is_free => again.push(self.asked.swap_remove(place).0),
+                Some(place) => self.asked[place].1 = tick,
+                None => self.asked.push((shader, tick)),
+            }
+        }
+        self.asked.retain(|(_, asked)| asked + LAST > tick);
+        if is_free {
+            self.compiling = Compiling::begun(&self.card, again);
+        }
     }
 
     /// The colours of a drawing, which stay there.
@@ -425,6 +521,7 @@ impl Gpu {
             };
             let mut texels = None;
             if may_be_too_much {
+                self.card.begins_with_all();
                 let waited = self.card.ask(|| self.card.answer(&[], |_| ()));
                 waited.map_err(refused)?;
             } else {
@@ -609,6 +706,8 @@ impl Device for Gpu {
 
     fn end_a_tick(&mut self) -> Result<(), String> {
         self.known.end_a_tick();
+        self.joints.end_a_tick();
+        self.compiles();
         self.card.end_a_tick()
     }
 
@@ -726,11 +825,11 @@ fn a_program_that_finds_no_memory_stops() {
         let adapters = wgpu::Instance::new(of).enumerate_adapters(wgpu::Backends::PRIMARY);
         wait(adapters).iter().map(Gpu::on).collect::<Vec<_>>()
     };
-    // Each tick keeps one raster more, of 16 MiB.
+    // Each tick keeps one raster more, of 16 MiB. With a loop none is a light one that would wait ([`light`]).
     let kept = (1..64).map(|k| format!("a{k} (prev a{} r)", k - 1));
     let kept: Vec<String> = kept.collect();
     let large = format!(
-        "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t))) a0 r {}] (size-of a63))",
+        "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (fold t (range 2) (fn [s i] (+ s p.px.x))))) a0 r {}] (size-of a63))",
         kept.join(" ")
     );
     let small =
@@ -838,10 +937,11 @@ pub(crate) fn ticks(
     [run_on(&program, &ticks, device), run(&program, &ticks)]
 }
 
-/// In each tick two kernels whose texels stay there: they divide by 0, then by 1 and 2.
+/// In each tick two kernels whose texels stay there: they divide by 0, then by 1 and 2. With a loop the first one is computed
+/// at once ([`light`]).
 #[cfg(test)]
 const DIVIDES: &str = "(let [t (+ (prev t 0) 1)
-                             r (generate (rel 1.0) (fn [p] (/ (float (+ p.px.x 1)) (- (float t) 1.0))))]
+                             r (generate (rel 1.0) (fn [p] (/ (float (fold 1 (range 2) (fn [s i] (+ s p.px.x)))) (- (float t) 1.0))))]
                          (+ (prev r r) r))";
 
 /// Where memory runs out, the work that waits goes. Whoever asks for what it was to give hears that, and what comes after
@@ -886,7 +986,7 @@ fn there(texels: &Computed) -> &Arc<dyn kernel::There> {
 /// Nor does a tick go on where only what a pass says is asked for.
 #[test]
 fn a_tick_stops_that_finds_no_memory() {
-    let program = "(let [r (generate (rel 1.0) (fn [p] p.uv.x)) s (+ (prev s r) r)] (size-of s))";
+    let program = "(let [r (generate (rel 1.0) (fn [p] (fold p.uv.x (range 2) (fn [s i] (* 0.5 s))))) s (+ (prev s r) r)] (size-of s))";
     for gpu in Gpu::all() {
         let forgets = |gpu: &mut Gpu, kept: Kept| {
             finds_no_memory(gpu);
@@ -947,5 +1047,151 @@ fn many_passes_do_not_wait_together() {
         assert!((16..20).contains(&handed_over), "{handed_over} times");
         let most = most.load(Ordering::Relaxed);
         assert!((4000..4100).contains(&most), "{most} are unheard");
+    }
+}
+
+/// A light pass that waits has all that it reads. That does not become much, neither where a cell keeps for long what the pass
+/// gives nor where each round of a loop has a raster of its own: a device that computes each pass at once needs not much less.
+#[test]
+fn what_waits_keeps_little() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use fugator::{Program, Recording, Size, run, run_on};
+    const OF_ONE: u64 = 4 * 64 * 64;
+    let begins =
+        "(defop heavy [(x Float)] -> Float (fold x (range 2) (fn [s i] (- (* 0.75 s) 0.5))))
+                  (let [t (+ (prev t 0) 1) h (float t)";
+    let layer = |k| format!("n{k} (generate (rel 1.0) (fn [p] (heavy (+ h (* {k}.0 p.uv.x)))))");
+    let layers: Vec<String> = (0..6).map(layer).collect();
+    let programs = [
+        // Where a mask is as it was some ticks ago, which a pass takes in that reads it.
+        format!(
+            "{begins} {} mask (> (+ n0 n1 n2 n3 n4 n5) 3.0) late (delay mask 0.2)] (select (= mask late) n0 n1))",
+            layers.join(" ")
+        ),
+        format!(
+            "{begins} begins (generate (rel 1.0) (fn [p] (heavy (+ h p.uv.y))))]
+               (fold begins (range 30) (fn [a i] (+ (* 0.5 a) (generate (rel 1.0) (fn [p] (heavy (+ h (float i) p.uv.x))))))))"
+        ),
+    ];
+    for (at, text) in
+        (0..Gpu::all().len()).flat_map(|at| programs.iter().map(move |text| (at, text)))
+    {
+        let program = Program {
+            size: Size::Of(64, 64),
+            ..Program::new(text)
+        };
+        let recording = Recording::ticks(20);
+        let expected = run(&program, &recording);
+        // At once, then with room for two rasters beside those that others have, too.
+        let holds = [None, Some(2 * OF_ONE)].map(|most| {
+            let gpu = Gpu::all().remove(at).unwrap().that_waits();
+            gpu.card.may_keep(most.unwrap_or(0));
+            let holds = Arc::new(AtomicU64::new(0));
+            let sees = Arc::clone(&holds);
+            let looks = move |gpu: &mut Gpu, kept: Kept| {
+                if most.is_none() {
+                    kept.texels.iter().for_each(|of| _ = there(of).beyond());
+                }
+                sees.fetch_max(gpu.card.holds(), Ordering::Relaxed);
+                Some(kept)
+            };
+            let given = run_on(&program, &recording, &mut Then(gpu, looks));
+            assert_eq!(given, expected, "{text}");
+            holds.load(Ordering::Relaxed)
+        });
+        assert!(holds[1] < holds[0] + 4 * OF_ONE, "{holds:?}, {text}");
+    }
+}
+
+/// Where names have all that light passes read, nothing is won when these are computed: then they wait however much that is.
+#[test]
+fn what_others_have_too_does_not_count() {
+    let program = "(let [t (+ (prev t 0) 1) h (float t)
+                         r (generate (rel 1.0) (fn [p] (fold h (range 2) (fn [s i] (+ s p.uv.x)))))
+                         c (generate (rel 1.0) (fn [p] (rgba (fold h (range 2) (fn [s i] (+ s p.uv.x))) p.uv.y 0.5 1.0)))]
+                     (+ (* 0.5 r c) (* 0.25 (- c r)) (* 0.5 (+ c (* 0.1 c)))))";
+    for at in 0..Gpu::all().len() {
+        let passes = [0, u64::MAX].map(|most| {
+            let mut gpu = Gpu::all().remove(at).unwrap().that_waits();
+            gpu.card.may_keep(most);
+            let begun = gpu.passes();
+            let [given, expected] = ticks(1, program, &mut gpu);
+            assert_eq!(given, expected);
+            gpu.passes() - begun
+        });
+        assert_eq!(passes[0], passes[1]);
+    }
+}
+
+/// A shader that would save a pass and with which the compiler breaks down is compiled once, and the others in spite of it.
+#[test]
+fn what_does_not_compile_is_left_alone() {
+    let ends = |gpu: &mut Gpu| {
+        gpu.end_a_tick().unwrap();
+        while gpu.compiling.as_ref().is_some_and(|of| !of.is_done()) {
+            thread::yield_now();
+        }
+    };
+    let shader = |text: &str| Shader::new(text.to_string(), 0);
+    let (none, one) = (
+        shader("no shader"),
+        shader("@compute @workgroup_size(1) fn compute() {}"),
+    );
+    for gpu in Gpu::all() {
+        let mut gpu = gpu.unwrap();
+        for _ in 0..2 {
+            assert!([&none, &one].iter().all(|of| !gpu.card.is_ready(of, true)));
+            ends(&mut gpu);
+        }
+        assert!(gpu.card.is_ready(&one, true) && !gpu.card.is_ready(&none, true));
+        assert_eq!(gpu.card.asked(), []);
+    }
+}
+
+/// A pass that would give more than a buffer takes is refused at once, also where it is a light one that could wait.
+#[test]
+fn a_light_pass_that_is_too_large_is_refused() {
+    /// Asks for each raster also with these sides.
+    struct Larger([u32; 2], Gpu);
+    impl Device for Larger {
+        fn texels(
+            &mut self,
+            kernel: &kernel::Kernel,
+            sides: &[u32],
+            outside: Outside<'_>,
+        ) -> Result<Given, Refusal> {
+            self.1.texels(kernel, sides, outside)
+        }
+
+        fn keep(
+            &mut self,
+            kernel: &kernel::Kernel,
+            sides: &[u32],
+            outside: Outside<'_>,
+        ) -> Result<Kept, Refusal> {
+            let larger = self.1.keep(kernel, &self.0, outside);
+            assert_eq!(larger.err(), Some(Refusal::TooLarge));
+            self.1.keep(kernel, sides, outside)
+        }
+    }
+    // Two words for a texel.
+    let program = "(size-of (generate (rel 1.0) (fn [p] (rgba p.uv.x p.uv.y 0.5 1.0))))";
+    for gpu in Gpu::all() {
+        let gpu = gpu.unwrap();
+        let limits = gpu.card.device.limits();
+        let most = limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size);
+        let down = most / 4 / u64::from(LARGEST_SIDE);
+        let Some(down) = u32::try_from(down)
+            .ok()
+            .filter(|&down| down <= LARGEST_SIDE)
+        else {
+            println!("{} takes as much as a raster has", gpu.name());
+            continue;
+        };
+        let [given, expected] = ticks(1, program, &mut Larger([LARGEST_SIDE, down], gpu));
+        assert_eq!(given, expected);
     }
 }

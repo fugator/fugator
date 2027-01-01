@@ -14,7 +14,7 @@
 
 use std::any::Any;
 use std::cell::{RefCell, RefMut};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::num::NonZero;
@@ -275,6 +275,16 @@ impl Step {
         first..first + chosen.map_or(1, |chosen| chosen.count)
     }
 
+    /// Takes what comes from outside from places that are so many further behind.
+    fn moves_outside(&mut self, values: usize, rasters: usize) {
+        match self {
+            Step::Outside(value) => *value += values,
+            Step::Texel(raster) | Step::Side(raster, ..) => *raster += rasters,
+            Step::Read(read) => read.raster += rasters,
+            _ => {}
+        }
+    }
+
     /// Puts for the number of each step that this one names the one that stands here at it.
     pub(crate) fn renumber(&mut self, place: &[usize]) {
         let of = |step: &mut usize| *step = place[*step];
@@ -356,6 +366,16 @@ pub struct Kernel {
     pub(crate) gives_colors: Vec<usize>,
 }
 
+/// A kernel that gives another one some of its rasters, each of the size that this other one computes.
+#[derive(Clone, Copy, Debug)]
+pub struct Inner<'k> {
+    pub kernel: &'k Kernel,
+    /// How many values it takes from outside, and how many rasters.
+    pub takes: [usize; 2],
+    /// The numbers of these rasters, each with which of its values are the texels.
+    pub gives: &'k [(usize, usize)],
+}
+
 /// Who needs the value of a step, and under which condition: a step, in the texels in which it is
 /// needed itself and, where a condition stands here, the step of that number is as named. In a loop
 /// that holds for each round.
@@ -404,6 +424,96 @@ impl Kernel {
             Some(Step::Give(.., asked)) => asked,
             _ => unreachable!("a kernel ends with what it gives"),
         }
+    }
+
+    /// The raster of which this step reads the texel at the place of the one that is computed, where that raster has the same
+    /// size.
+    fn reads_its_place(&self, step: &Step) -> Option<usize> {
+        match step {
+            Step::Texel(raster) => Some(*raster),
+            Step::Read(read) if read.chosen.is_none() => {
+                let is_its = |(direction, &(step, next)): (usize, &(usize, bool))| {
+                    !next && self.steps[step] == Step::Place(Field::Px, direction)
+                };
+                let is_its = read.at.iter().enumerate().all(is_its);
+                is_its.then_some(read.raster)
+            }
+            _ => None,
+        }
+    }
+
+    /// The numbers of those rasters of which it reads only the texel at the place of the one that it computes, but no other one,
+    /// where they have the same size.
+    pub fn at_its_place(&self) -> Vec<usize> {
+        let (mut there, mut elsewhere) = (BTreeSet::new(), BTreeSet::new());
+        for step in &self.steps {
+            match self.reads_its_place(step) {
+                Some(raster) => {
+                    there.insert(raster);
+                }
+                None if matches!(step, Step::Read(_)) => elsewhere.extend(step.reads()),
+                None => {}
+            }
+        }
+        there.difference(&elsewhere).copied().collect()
+    }
+
+    /// The same kernel, but it computes itself what these ones give it, of which it reads only the texel at the place of its own
+    /// ([`Kernel::at_its_place`]). No step reads those rasters any more, but they keep their numbers. From outside it takes so many
+    /// values and rasters as before, and behind them those of each of these, one after the other.
+    ///
+    /// None of these has notes, nor asks for a mark, nor is it one of a sample of sound.
+    pub fn with_inner(&self, [values, rasters]: [usize; 2], inner: &[Inner<'_>]) -> Kernel {
+        let mut whole = Kernel {
+            steps: Vec::new(),
+            wholes: self.wholes.clone(),
+            colors: self.colors.clone(),
+            gives_colors: self.gives_colors.clone(),
+        };
+        // Which step stands for the texel of a raster.
+        let mut texels = BTreeMap::new();
+        let (mut values, mut rasters) = (values, rasters);
+        for of in inner {
+            let first = whole.steps.len();
+            let place: Vec<usize> = (first..first + of.kernel.steps.len()).collect();
+            let (given, _) = of.kernel.gives();
+            texels.extend(
+                of.gives
+                    .iter()
+                    .map(|&(raster, k)| (raster, first + given[k])),
+            );
+            let steps = &of.kernel.steps[..of.kernel.steps.len() - 1];
+            whole.steps.extend(steps.iter().map(|step| {
+                let mut step = step.clone();
+                step.renumber(&place);
+                step.moves_outside(values, rasters);
+                step
+            }));
+            let wholes = of.kernel.wholes.iter();
+            whole
+                .wholes
+                .extend(wholes.map(|of| of.start + rasters..of.end + rasters));
+            let colors = of.kernel.colors.iter();
+            whole
+                .colors
+                .extend(colors.map(|of| of.map(|raster| raster + rasters)));
+            values += of.takes[0];
+            rasters += of.takes[1];
+        }
+        let mut place = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            if let Some(raster) = self.reads_its_place(step)
+                && let Some(&step) = texels.get(&raster)
+            {
+                place.push(step);
+                continue;
+            }
+            place.push(whole.steps.len());
+            let mut step = step.clone();
+            step.renumber(&place);
+            whole.steps.push(step);
+        }
+        whole
     }
 
     /// How many values it gives for a texel, with all that its notes give.
@@ -866,6 +976,8 @@ pub trait Device: Send {
 pub struct Timed {
     pub number: u64,
     pub took: Duration,
+    /// Whether that is its part of work that several numbers share, and so an estimate.
+    pub is_a_part: bool,
 }
 
 /// How long the CPU has waited for a device since its beginning, and how many bytes went there and came back.
