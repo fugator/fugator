@@ -55,7 +55,8 @@ fn a_shader_is_written_down_once() {
         let mut gpu = gpu.that_waits();
         for text in PROGRAMS {
             let begun = gpu.written();
-            let written = [4, 12, 12].map(|ticks| {
+            // Which passes the GPU computes together also hangs on what it found in the tick before.
+            let written = [8, 16, 16].map(|ticks| {
                 let given = run_on(&program(text), &Recording::ticks(ticks), &mut gpu);
                 assert!(matches!(given, Outcome::Values { .. }), "{given:?}\n{text}");
                 gpu.written()

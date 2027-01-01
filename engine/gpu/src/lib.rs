@@ -20,6 +20,7 @@ mod kernel;
 mod known;
 mod lanes;
 mod lately;
+mod light;
 mod near;
 mod opened;
 mod own;
