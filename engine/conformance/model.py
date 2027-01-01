@@ -1,6 +1,6 @@
 """model.py: what the model says to every program the engine is compared on.
 
-    python engine/conformance/model.py CHECKOUT [SOURCE ...] [--seed SEED] [--rounds N] [--with WORD] > verdicts.jsonl
+    python engine/conformance/model.py CHECKOUT [SOURCE ...] [--part PART] [--seed SEED] [--rounds N] [--with WORD] > verdicts.jsonl
 
 CHECKOUT is a checkout of this repository at the commit engine/spec-commit names (ADR-0054 sentence 8). The
 script loads the model of that checkout and asks it about every program of ADR-0054 sentence 1: every example in
@@ -12,7 +12,9 @@ reads from the contents in files.jsonl and from damaged copies of them, what the
 programs in voices.py, and what is unfinished in each program of the other sources that may lack something. SOURCE limits
 it to some of them: kept, examples, small, korpus, damaged, files, voices, unfinished. --seed and --rounds draw other and
 more damaged copies and voices, for a hunt by hand, and --with leaves only the programs that hold WORD; the comparison is
-the one without them.
+the one without them. --part kept asks about the sources that pull requests for the engine add programs to, which takes
+minutes, and --part most about all others; each says what is unfinished in its own programs, and the two together are the
+whole, so that the answers can be kept apart (.github/actions/answers/).
 
 It writes one JSON array per program, in a fixed order:
 
@@ -69,6 +71,8 @@ import voices
 
 PROGRAMS = ('kept', 'examples', 'small', 'korpus', 'damaged')
 SOURCES = (*PROGRAMS, 'files', 'voices', 'unfinished')
+GROWS = ('kept', 'voices')      # the sources that grow with the engine
+PARTS = {'kept': (*GROWS, 'unfinished'), 'most': tuple(source for source in SOURCES if source not in GROWS), '': SOURCES}
 MAY_LACK = re.compile(r'(?<![^\s()\[\]{}])(_|match|xfade)(?![^\s()\[\]{}])')    # a hole, or a form that may lack a case
 KEPT = Path(__file__).with_name('kept.jsonl')
 FILES = Path(__file__).with_name('files.jsonl')
@@ -383,17 +387,17 @@ def judge_share(share):
 
 
 def main(argv):
-    argv, drawn = argv[1:], {'--seed': str(damage.SEED), '--rounds': str(damage.ROUNDS), '--with': ''}
+    argv, drawn = argv[1:], {'--seed': str(damage.SEED), '--rounds': str(damage.ROUNDS), '--with': '', '--part': ''}
     for option in drawn:
         if option in argv[:-1]:
             at = argv.index(option)
             drawn[option] = argv[at + 1]
             del argv[at:at + 2]
     if (not argv or not Path(argv[0]).is_dir() or any(a not in SOURCES for a in argv[1:])
-            or not drawn['--rounds'].isdecimal()):
+            or not drawn['--rounds'].isdecimal() or drawn['--part'] not in PARTS):
         print(__doc__, file=sys.stderr)
         return 2
-    checkout, sources = argv[0], argv[1:] or SOURCES
+    checkout, sources = argv[0], argv[1:] or PARTS[drawn['--part']]
     start(checkout)
     cases = [case for case in model.cases(sources, drawn['--seed'], int(drawn['--rounds']))
              if drawn['--with'] in (case[2] or case[1])]

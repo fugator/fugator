@@ -8,8 +8,8 @@
 # The run keeps one issue up to date, "engine mutation: n faults nobody notices on main at <commit>" (kind:engine),
 # with the whole list, what is new in it and when all faults were computed last. Such a fault does not fail the run; it
 # fails only where it could not come to its end, and then the issue stays as it is. It begins in the evening, as GitHub
-# started it seven to nine hours late when its time was 04:00 UTC. The night to Sunday does not compute if engine/ and
-# this file read the same as at the last run over all faults that came to its end, any other night not if no fault is to
+# started it seven to nine hours late when its time was 04:00 UTC. The night to Sunday does not compute if engine/,
+# this file and .github/actions/answers/ read the same as at the last run over all faults that came to its end, any other night not if no fault is to
 # be computed anew; a run by hand always does. A run that is started again comes to its end too, but it leaves the issue
 # as it is where one of a later state of main already did; if it computed all faults, it says so there in a comment, and
 # the next night that computes takes over from it.
@@ -113,7 +113,7 @@ jobs:
             # After ninety days the run itself is gone, but the last one still names it.
             if [ -e whole ]; then of=whole; else of=last; fi
             if [ -e "$of" ] && git diff --quiet "$(head -1 "$of/results.jsonl" | jq -r .all.commit)" HEAD -- \
-                engine .github/workflows/engine-mutation-nightly.yml; then
+                engine .github/workflows/engine-mutation-nightly.yml .github/actions/answers; then
               echo "The engine is the same as at the last run over all faults, so nothing is computed." | tee -a "$GITHUB_STEP_SUMMARY"
               { echo "count=0"; echo "parts=[]"; } >> "$GITHUB_OUTPUT"
               exit 0

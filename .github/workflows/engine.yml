@@ -1,6 +1,7 @@
 # The checks of the engine (ADR-0054, ADR-0059, ADR-0060). Written from the documentation of GitHub Actions.
 #
-# On a pull request that changes something under engine/ or this file, and only then (ADR-0054, "Vorschlag"):
+# On a pull request that changes something under engine/, this file or the action it asks the model with
+# (.github/actions/answers/), and only then (ADR-0054, "Vorschlag"):
 # on each of the five systems GitHub gives free, Linux and Windows on x64 and ARM and macOS on ARM, the engine
 # must build without a warning (cargo fmt, cargo clippy), pass its tests (cargo test) and pass its comparison with
 # the model of the commit engine/spec-commit names (engine/conformance/). As in spec.yml, the pull request is

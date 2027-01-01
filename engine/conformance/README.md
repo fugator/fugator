@@ -111,8 +111,9 @@ cd engine && cargo run --release --locked -p conformance -- ../../verdicts.jsonl
 `model.py` takes most of the time: it checks and runs every small program in the model, on all
 cores. `model.py CHECKOUT kept examples korpus damaged files voices unfinished` leaves the small programs out, for a quick
 look of less than a minute; the comparison with the model is only the one over all of them.
-`--with WORD` leaves only the programs that hold a word, such as `--with generate` for those that
-[../gpu/](../gpu/README.md) compares.
+`--part kept` asks only about the programs of `kept.jsonl` and the voices, `--part most` about all others: GitHub keeps
+the answers of the two apart. `--with WORD` leaves only the programs that hold a word, such as `--with generate` for
+those that [../gpu/](../gpu/README.md) compares.
 `conformance` takes `--stops FILE`, `--crashes FILE` and `--device FILE` for other lists and `--report`, after which
 it fails at nothing; `.github/workflows/engine.yml` uses `--report` for the run on `main` against
 the newest model.
