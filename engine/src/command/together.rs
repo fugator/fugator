@@ -69,13 +69,17 @@ pub(super) fn play(
         None => play::play(program, device, stage),
         Some(Together::Leads(leader)) => {
             let log = leader.begins();
-            let begins = Programme::of(stage.project, program.size, stage.performance.confirm);
+            let begins = Programme {
+                wants: stage.performance.ticks,
+                ..Programme::of(stage.project, program.size, stage.performance.confirm)
+            };
             let mut leads = Leads {
                 stage,
                 log: Arc::clone(&log),
                 queue: BTreeMap::new(),
                 now: 0,
                 ends: 0,
+                last: None,
                 sent: 0,
                 stands: Stands::default(),
                 computes: Computes::default(),
@@ -90,7 +94,9 @@ pub(super) fn play(
             };
             leads.writes(&Item::Begins(begins));
             let outcome = play::play(program, device, &mut leads);
-            leads.writes(&Item::Ends(leads.ends));
+            if leads.last.is_none() {
+                leads.writes(&Item::Ends(leads.ends));
+            }
             log.is_over();
             outcome
         }
@@ -403,6 +409,8 @@ struct Leads<'l, 's, 'k, 'g, 'h> {
     /// The tick of `show` that is computed, the first that is not, and the first of which the others do not have what comes in.
     now: u64,
     ends: u64,
+    /// The tick of `show` before which it ends for all of them, once someone has ended it.
+    last: Option<u64>,
     sent: u64,
     stands: Stands,
     computes: Computes,
@@ -467,6 +475,36 @@ impl Leads<'_, '_, '_, '_, '_> {
             }
             self.outputs.push(output);
         }
+    }
+
+    /// Says to all of them what comes in with this tick of `show` ahead, or that it ends before that: until then the others
+    /// have what comes in already, and so all compute the same ticks. None where this one cannot go on.
+    fn says_what_comes(&mut self, k: u64, at: u64) -> Option<()> {
+        self.says_how_it_runs(k, at);
+        let come = self.stage.comes_in(k);
+        if come.is_none() && (k == 0 || self.stage.failed.is_some()) {
+            return None;
+        }
+        // Where this computer has stood still, nothing has come in for those between.
+        for _ in self.sent..at {
+            self.writes(&Item::Tick(Vec::new()));
+        }
+        let Some(mut come) = come else {
+            self.last = Some(at);
+            self.writes(&Item::Ends(at));
+            return Some(());
+        };
+        come.extend(self.log.lines().into_iter().map(Incoming::Line));
+        let sent = self.sent(&come);
+        self.queue.insert(at, come);
+        self.writes(&Item::Tick(sent));
+        if k == 0 {
+            for _ in 0..AHEAD {
+                self.writes(&Item::Tick(Vec::new()));
+            }
+        }
+        self.sent = k + AHEAD + 1;
+        Some(())
     }
 
     /// The same without what does not go over the network.
@@ -603,23 +641,15 @@ impl Host for Leads<'_, '_, '_, '_, '_> {
             // with each of these ticks: with the one in which `main` has its next tick.
             self.stage.clock.says_it_again();
         }
-        self.says_how_it_runs(k, at);
-        let mut come = self.stage.comes_in(k)?;
+        if self.last.is_none() {
+            self.says_what_comes(k, at)?;
+        }
+        if let Some(last) = self.last {
+            // Nothing comes in any more, but up to the end each tick has its time.
+            let begins = self.stage.begins_with(k).filter(|_| k < last)?;
+            std::thread::sleep(begins.saturating_duration_since(Instant::now()));
+        }
         self.ends = k + 1;
-        come.extend(self.log.lines().into_iter().map(Incoming::Line));
-        let sent = self.sent(&come);
-        self.queue.insert(at, come);
-        // Where this computer has stood still, nothing has come in for those between.
-        for _ in self.sent..at {
-            self.writes(&Item::Tick(Vec::new()));
-        }
-        self.writes(&Item::Tick(sent));
-        if k == 0 {
-            for _ in 0..AHEAD {
-                self.writes(&Item::Tick(Vec::new()));
-            }
-        }
-        self.sent = k + AHEAD + 1;
         // What was for a tick that is left out comes with the next one.
         let later = self.queue.split_off(&(k + 1));
         let now = std::mem::replace(&mut self.queue, later).into_iter();

@@ -992,6 +992,20 @@ impl Stage<'_, '_, '_, '_> {
         self.disk.show.begins(now);
     }
 
+    /// Tick `k` of `show` is the next one: when it begins. None where someone has stopped listening.
+    fn begins_with(&mut self, k: u64) -> Option<Instant> {
+        if self.failed.is_some() {
+            return None;
+        }
+        if self.since.back().is_none_or(|last| last.1 < self.ticks) {
+            self.since.push_back((k, self.ticks));
+        }
+        while self.since.get(1).is_some_and(|of| of.0 + LASTS < k) {
+            self.since.pop_front();
+        }
+        Some(self.begun? + begins_at(k).saturating_sub(self.before))
+    }
+
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
     fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
@@ -1068,7 +1082,11 @@ impl Host for Stage<'_, '_, '_, '_> {
     }
 
     fn wants(&self) -> Option<usize> {
-        self.performance.ticks
+        let there = match self.project.together() {
+            Some(Together::Follows(joined)) => joined.wants(),
+            _ => None,
+        };
+        there.into_iter().chain(self.performance.ticks).min()
     }
 
     fn goes_on(&mut self, islands: &[String], at: Duration) {
@@ -1225,17 +1243,9 @@ impl Host for Stage<'_, '_, '_, '_> {
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
-        if self.failed.is_some() {
-            return None;
-        }
-        if self.since.back().is_none_or(|last| last.1 < self.ticks) {
-            self.since.push_back((k, self.ticks));
-        }
-        while self.since.get(1).is_some_and(|of| of.0 + LASTS < k) {
-            self.since.pop_front();
-        }
+        let begins = self.begins_with(k)?;
+        let lines = self.lines_until(begins)?;
         let begun = self.begun?;
-        let lines = self.lines_until(begun + begins_at(k).saturating_sub(self.before))?;
         let mut incoming = Vec::new();
         match self.clock.line(k + self.ahead, begun) {
             Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
