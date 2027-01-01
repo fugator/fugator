@@ -14,7 +14,8 @@ use super::lifted::{Texel, like_lanes, smoothed};
 use super::mixing::{Mixer, Way};
 use super::retain::{held_ones, there};
 use super::taken::{
-    as_the_first, holds_nothing, is_finite, last, lies_never, settled, taken, taken_beside,
+    as_the_first, can_have_others, holds_nothing, is_finite, last, lies_never, settled, taken,
+    taken_beside,
 };
 use super::{Walk, both};
 use crate::check::LARGE_TYPES;
@@ -143,7 +144,7 @@ impl Walk<'_, '_, '_> {
                 let depth: Vec<usize> = depth.collect();
                 let held = lists_in(before.as_ref());
                 match self.cells.partly.contains(&at)
-                    || self.is_guarded && !is_finite(&given[0].data, &active)
+                    || self.is_guarded && can_have_others(&given[0].data, &active)
                 {
                     true => {
                         let is_whole = !self.is_one_on_the_gpu((instance, args[0]));
@@ -560,7 +561,7 @@ impl Walk<'_, '_, '_> {
             Some((values, _)) => Data::clone(&values.of),
             None => value.pick(&[]),
         };
-        let taken = match self.is_guarded && !is_finite(value, active) {
+        let taken = match self.is_guarded && can_have_others(value, active) {
             true => {
                 let newest = of_each
                     .iter()
