@@ -50,6 +50,17 @@ Mit einem eigenen `Lerp` rechnet dessen Körper ([[IFACE-28]]):
 ;; @ 0 (Go M)
 ```
 
+Im Tick des `Go` ist `s` null, und auch da rechnet er. Dieses fängt 0.25 weiter an, und `main` liest es im selben Tick:
+
+```fuga clean value=0.0,0.25,0.7499999403953552,1.2499998807907104,1.0,1.0
+(defrecord Lage (x Float))
+(instance Lerp Lage (lerp [a b w] (Lage :x (+ a.x w 0.25))))
+(Control lage :default (Lage :x 0.0))
+(Cues M (Cue 1 :set {lage (Lage :x 1.0)} :fade 0.03333334))
+(let [l (control lage)] l.x)
+;; @ 1 (Go M)
+```
+
 ## Modell
 
 ```python
@@ -63,5 +74,7 @@ def on_its_way(islands, name, blend, k):
         islands.desk.weights[name] = weights_at(blend, share)
     else:
         run = Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', k, ()))
-        put(islands, name, k, interpolated(way, blend.start, blend.goal, share, declared_control(islands, name), defined_env(trees), run))
+        value = tried(interpolated, way, blend.start, blend.goal, share, declared_control(islands, name), defined_env(trees), run)
+        if not isinstance(value, NoValue) and GUARD['finite'](value):                       # CUE-66
+            put(islands, name, k, value)
 ```

@@ -230,6 +230,30 @@ fn what_computes_more_takes_longer() {
     }
 }
 
+/// LINE-41: the `fn` of a clip computes for each form that reads its track. What stands in it takes the time of all of them.
+#[test]
+fn a_clip_takes_the_time_of_all_that_read_it() {
+    let inside = "(fold (seconds x) (range 2000) (fn [a i] (sin (+ a 0.1))))";
+    let text = format!(
+        "(Timeline t (Track v (Clip (fn [x] {inside}) 0 :until 1000)))
+         (let [n (+ (prev n 0) 1) k (seconds (float n))]
+           (+ (track t.v (+ k k) :else 0.0) (track t.v (+ k (seconds 9.0)) :else 0.0) (track t.v k :else 0.0)))"
+    );
+    let reads = [
+        "(track t.v (+ k k) :else 0.0)",
+        "(track t.v (+ k (seconds 9.0)) :else 0.0)",
+        "(track t.v k :else 0.0)",
+    ];
+    holds_undisturbed(|| {
+        let costs = costs(&text);
+        let inside = whole(&text, &costs, inside);
+        let all: f64 = reads.iter().map(|read| whole(&text, &costs, read)).sum();
+        (0.8 * all < inside && inside < 1.2 * all)
+            .then_some(())
+            .ok_or_else(|| format!("{inside} and {all} in {text}"))
+    });
+}
+
 /// What calls itself has each part of the time once: neither the call nor the definition takes longer than the tick.
 #[test]
 fn what_calls_itself_counts_once() {

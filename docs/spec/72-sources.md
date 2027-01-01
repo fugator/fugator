@@ -1371,6 +1371,52 @@ Hat `fern` eines, meint die Zeile dieses. Es gehört nicht zum Programm, und das
 ;; @ 1 hell (halb 1.0)
 ```
 
+Ebenso, wenn es in dem Modul der Zeile selbst steht und das Programm dieses nicht erreicht. Benutzt die Wurzel es, rechnet die Zeile damit:
+
+```fuga clean open=library
+(defop halb [(x Float)] -> Float (* 0.25 x))
+(Control hell :default 0.0)
+(control hell)
+;; ---
+(module zuletzt)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+;; @ 1 hell (halb 1.0)
+```
+
+```fuga clean value=0.0,0.75
+(use zuletzt)
+(defop halb [(x Float)] -> Float (* 0.25 x))
+(Control hell :default 0.0)
+(control hell)
+;; ---
+(module zuletzt)
+(defop halb [(x Float)] -> Float (* 0.75 x))
+;; @ 1 hell (halb 1.0)
+```
+
+Die Namen der Bibliothek sieht jedes Modul ([[MOD-05]]), auch eines, das niemand erreicht. `max` ist dort nicht das der Wurzel:
+
+```fuga clean value=0.0,2.0
+(defop max [(a Float) (b Float)] -> Float (+ a b))
+(Control hell :default 0.0)
+(control hell)
+;; ---
+(module zuletzt)
+;; @ 1 hell (max 1.0 2.0)
+```
+
+Ein Control ist kein Operator. Heißt im Modul der Zeile nur ein Control `halb`, sieht es den Operator dieses Namens nicht, und das Modul des Controls `hell` liest ihn:
+
+```fuga clean value=0.0,0.25
+(defop halb [(x Float)] -> Float (* 0.25 x))
+(Control hell :default 0.0)
+(control hell)
+;; ---
+(module zuletzt)
+(Control halb :default 1.0)
+;; @ 1 hell (halb 1.0)
+```
+
 ```pycon
 >>> island_values(Block('(use formel)\n(Control hell :default 0.0)\n(control hell)\n;; ---\n(module formel)\n(use halbe)\n;; ---\n(module halbe)\n(defop halb [(x Float)] -> Float (* 0.5 x))\n;; ---\n(module zuletzt)\n;; @ 1 hell (halb 1.0)'), 'main', 2)
 Traceback (most recent call last):

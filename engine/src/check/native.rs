@@ -9,7 +9,6 @@ use super::types::{Name, Type};
 use crate::calls::LARGE;
 use crate::island::Island;
 use crate::native::Native;
-use crate::part::FAULT;
 use crate::scope::{Defop, Role, Scoped};
 
 /// How many operators the engine enters on its way to native code before it stops.
@@ -71,7 +70,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether the code here is that of this operator. A native operator in a chain that is written wrong declares nothing
-    /// (DEFOP-32), but in the body of an operator the model takes its code for that of this one (#876).
+    /// (DEFOP-32).
     fn is_the_code_of(&self, code: usize, defop: usize) -> bool {
         self.tree.parent(code) == Some(self.scoped.defops[defop].node)
     }
@@ -84,16 +83,11 @@ impl Checker<'_, '_> {
             let is_around = (defop.node..scoped.ends[defop.node]).contains(&code);
             is_around && self.tree.head(defop.node) == Some("defop")
         });
-        let (mut by_the_rules, mut by_the_model) = (0, 0);
         for (number, defop) in defops.collect::<Vec<_>>() {
-            let is_wrong = self.is_a_wrong_signature(defop, of);
-            by_the_rules += usize::from(is_wrong && self.is_the_code_of(code, number));
-            by_the_model += usize::from(is_wrong);
-        }
-        if by_the_rules != by_the_model {
-            self.unstated.get_or_insert(FAULT);
-        } else if by_the_rules > 0 {
-            self.found_there("E-NATIV-02", self.line(code));
+            if self.is_the_code_of(code, number) && self.is_a_wrong_signature(defop, of) {
+                self.found_there("E-NATIV-02", self.line(code));
+                return;
+            }
         }
     }
 
@@ -141,30 +135,20 @@ impl Checker<'_, '_> {
         for Asked { code, is_wrong } in asked {
             let wrong = natives.iter().filter(|(_, of)| is_wrong(*of));
             let around = wrong.filter_map(|&(node, _)| Some((node, scoped.defop_around(node)?)));
-            let node_of = |(_, of): (usize, usize)| scoped.defops[of].node;
-            let (wrong, no_code): (Vec<_>, Vec<_>) =
-                around.partition(|&(node, of)| self.is_the_code_of(node, of));
-            let [wrong, no_code] =
-                [wrong, no_code].map(|of| -> Vec<usize> { of.into_iter().map(node_of).collect() });
-            if wrong.is_empty() && no_code.is_empty() {
+            let around = around.filter(|&(node, of)| self.is_the_code_of(node, of));
+            let wrong: Vec<usize> = around.map(|(_, of)| scoped.defops[of].node).collect();
+            if wrong.is_empty() {
                 continue;
             }
             for node in island.node..scoped.ends[island.node] {
-                let reason = match self.leads_to_one(node, &wrong) {
-                    Ok(true) => {
-                        self.found_there(code, self.line(node));
-                        continue;
+                match self.leads_to_one(node, &wrong) {
+                    Ok(true) => self.found_there(code, self.line(node)),
+                    Ok(false) => {}
+                    Err(reason) => {
+                        self.unstated.get_or_insert(reason);
+                        return;
                     }
-                    Ok(false) if no_code.is_empty() => continue,
-                    Ok(false) => match self.leads_to_one(node, &no_code) {
-                        Ok(false) => continue,
-                        Ok(true) => FAULT,
-                        Err(reason) => reason,
-                    },
-                    Err(reason) => reason,
-                };
-                self.unstated.get_or_insert(reason);
-                return;
+                }
             }
         }
     }

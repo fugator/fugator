@@ -180,6 +180,8 @@ enum Asks {
     Salts(usize),
     /// What the argument of this number has, where the kernel is that of an operator over whole rasters.
     Argument(usize),
+    /// What this node of the delegate gives where the CPU can compute it with what is around that one.
+    Whole(usize),
 }
 
 impl Question {
@@ -230,6 +232,11 @@ impl Question {
             from: From::Top,
             of,
         }
+    }
+
+    pub(super) fn whole(from: From, node: usize) -> Question {
+        let of = Asks::Whole(node);
+        Question { from, of }
     }
 
     pub(super) fn at_the_port(node: usize, read: usize) -> Question {
@@ -292,6 +299,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Asks::AtThePort(node, _) => (7, (node, "")),
             Asks::Picture(node) => (8, (node, "")),
             Asks::Argument(k) => (9, (k, "")),
+            Asks::Whole(node) => (10, (node, "")),
         };
         (kind, question.from, of, path)
     }
@@ -351,7 +359,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 held.transpose()
             }
             Asks::AtThePort(node, read) => {
-                let there = self.walk.beside().at_the_port(read);
+                let there = self.walk.beside().at_the_port(read)?;
                 let held = there.map(|there| self.held_outside(&there, 0, self.type_of(node)));
                 held.transpose()
             }
@@ -376,6 +384,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     data => self.held_outside(data, lane, Type::Unknown).map(Some),
                 }
             }
+            Asks::Whole(node) => self.read_outside(begins, node, "").map(Some),
             Asks::Starts(_) | Asks::Waits(_) => unreachable!("that is no value"),
         }
     }

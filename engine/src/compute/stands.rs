@@ -1189,7 +1189,8 @@ fn is_compared(data: &Data) -> bool {
         | Data::Record(_)
         | Data::Case(_)
         | Data::List(_)
-        | Data::Pool(_) => true,
+        | Data::Pool(_)
+        | Data::Score(_) => true,
         Data::Function(_)
         | Data::Events(_)
         | Data::TexelPlace(_)
@@ -1213,6 +1214,7 @@ fn parts_of(data: &Data) -> Vec<&Data> {
         }
         Data::List(lists) => vec![&*lists.of],
         Data::Pool(pools) => vec![&*pools.values.of],
+        Data::Score(scores) => scores.iter().flat_map(|score| score.pieces()).collect(),
         _ => Vec::new(),
     }
 }
@@ -1236,6 +1238,11 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
         (Data::Events(a), Data::Events(b)) => {
             let none = |&[i, j]: &[usize; 2]| a[i].values.is_empty() && b[j].values.is_empty();
             lanes.iter().map(none).collect()
+        }
+        (Data::Score(a), Data::Score(b))
+            if lanes.iter().all(|&[i, j]| Arc::ptr_eq(&a[i], &b[j])) =>
+        {
+            vec![true; lanes.len()]
         }
         (Data::Record(_), Data::Record(_)) => {
             let mut same = vec![true; lanes.len()];

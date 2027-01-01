@@ -85,7 +85,7 @@ fn contexts(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
     let mut contexts = vec![None; tree.nodes().len()];
     // A node comes before what stands in it.
     for node in 0..contexts.len() {
-        for &child in tree.children(node) {
+        for child in tree.inside(node) {
             contexts[child] = contexts[node];
         }
         let inside: &[usize] = match &scoped.roles[node] {
@@ -254,6 +254,17 @@ impl<'s, 'a> Program<'s, 'a> {
             }
         }
         way
+    }
+
+    /// Where the names stand that a `let` binds to what this node gives, also through further names.
+    pub(crate) fn names_behind(&self, node: usize) -> Vec<usize> {
+        let mut names: Vec<usize> = (self.way_of(&[node]).into_iter())
+            .map(|(used, _)| used)
+            .filter(|&used| used != node)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// The calls of the function whose value stands at the first of these places.
@@ -449,11 +460,8 @@ fn reads_the_bit(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             _ => false,
         };
         let branches = branches_of(tree, scoped, node);
-        let mut here = tree
-            .children(node)
-            .iter()
-            .filter(|child| !branches.contains(child));
-        reads[node] = itself || here.any(|&child| reads[child]);
+        let mut here = tree.inside(node).filter(|child| !branches.contains(child));
+        reads[node] = itself || here.any(|child| reads[child]);
     }
     reads
 }

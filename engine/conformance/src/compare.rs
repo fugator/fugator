@@ -21,6 +21,14 @@ pub enum Said {
         question: String,
         findings: Vec<Finding>,
     },
+    /// The model says that this line of the script is none, for this reason (SRC-06, SRC-33), or none between versions
+    /// (ADR-0076). The findings are those of the program without a script, and so is what is not determined in it.
+    Refused {
+        line: u32,
+        why: String,
+        findings: Vec<Finding>,
+        question: Option<String>,
+    },
     /// The model itself failed on the program; the comparison cannot judge it and fails.
     Crash { text: String },
     /// The model came to no end with it, for this reason; nothing is compared.
@@ -126,6 +134,18 @@ fn said_of(verdict: &Json) -> Result<Said, String> {
             question: question.clone(),
             findings: findings_of(findings)?,
         }),
+        [Json::Str(kind), line, Json::Str(why), findings, question] if kind == "refused" => {
+            Ok(Said::Refused {
+                line: line_of(line)?,
+                why: why.clone(),
+                findings: findings_of(findings)?,
+                question: match question {
+                    Json::Null => None,
+                    Json::Str(question) => Some(question.clone()),
+                    _ => return Err("a question is not a text".to_string()),
+                },
+            })
+        }
         [Json::Str(kind), Json::Str(text)] if kind == "crash" => {
             Ok(Said::Crash { text: text.clone() })
         }
@@ -136,13 +156,18 @@ fn said_of(verdict: &Json) -> Result<Said, String> {
     }
 }
 
+fn line_of(v: &Json) -> Result<u32, String> {
+    let line = v.as_int().and_then(|line| u32::try_from(line).ok());
+    line.ok_or("a line is not a number".to_string())
+}
+
 fn findings_of(v: &Json) -> Result<Vec<Finding>, String> {
     let list = v.as_list().ok_or("findings are not a list")?;
     list.iter()
         .map(|f| match f.as_list() {
-            Some([Json::Str(code), Json::Int(line)]) => Ok(Finding {
+            Some([Json::Str(code), line]) => Ok(Finding {
                 code: code.clone(),
-                line: u32::try_from(*line).map_err(|_| format!("line {line}"))?,
+                line: line_of(line)?,
             }),
             _ => Err("a finding is not a code and a line".to_string()),
         })
@@ -164,11 +189,64 @@ pub enum Judgement {
     Deviation(String),
 }
 
+/// Why the engine refuses a line: it is none of a script, or none between versions.
+const REFUSALS: [&str; 3] = [
+    "no line of a script",
+    "a number in a script that is not finite",
+    "no line between versions",
+];
+
+/// Judges the engine's answer where the model refuses this line of the script: the engine has to refuse the same one, or to
+/// report the errors that the program has without a script, for nothing computes it with any. A stop for something else, or
+/// anywhere else, holds as it does at the program without a script.
+fn judge_a_refusal(said: &Said, outcome: &Outcome) -> Judgement {
+    let Said::Refused {
+        line,
+        why,
+        findings: model,
+        question,
+    } = said
+    else {
+        unreachable!("only a refusal is judged so");
+    };
+    let (reason, findings, at) = match outcome {
+        Outcome::Stop {
+            reason,
+            findings,
+            at,
+        } => (reason, findings, at),
+        Outcome::Error { .. } if model.iter().any(Finding::is_error) => {
+            let findings = model.clone();
+            return judge(&Said::Error { findings }, outcome);
+        }
+        Outcome::Values { .. } | Outcome::Error { .. } => {
+            return Judgement::Deviation(format!(
+                "the engine does not refuse line {line} of the script, of which the model says: {why}"
+            ));
+        }
+    };
+    if let Some(of) = foreign(findings, model) {
+        return Judgement::Deviation(format!(
+            "the engine reports {} in line {}, which the model does not give",
+            of.code, of.line
+        ));
+    }
+    let is_here = at.as_ref().is_some_and(|at| at.line == *line);
+    if is_here && REFUSALS.contains(&reason.as_str()) {
+        return Judgement::Same;
+    }
+    match question {
+        Some(_) => Judgement::Allowed(Some(reason.clone())),
+        None => Judgement::Stopped(reason.clone()),
+    }
+}
+
 /// Judges the engine's answer against what the model says.
 pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
     let (model, determined) = match said {
         Said::Values { findings, .. } | Said::Error { findings } => (findings.as_slice(), true),
         Said::Open { findings, .. } => (findings.as_slice(), false),
+        Said::Refused { .. } => return judge_a_refusal(said, outcome),
         Said::Crash { text } => {
             return Judgement::Deviation(format!("the model fails on the program: {text}"));
         }
@@ -270,15 +348,10 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
         (Said::Error { .. }, Outcome::Values { .. }) => Judgement::Deviation(
             "the engine gives values where the model reports an error".to_string(),
         ),
-        (Said::Open { .. } | Said::Crash { .. } | Said::LeftOut { .. }, Outcome::Values { .. }) => {
-            Judgement::Deviation(
-                "the engine gives values where the model is not determined".to_string(),
-            )
-        }
-        (
-            Said::Open { .. } | Said::Crash { .. } | Said::LeftOut { .. },
-            Outcome::Error { findings },
-        ) => match foreign(findings, model) {
+        (_, Outcome::Values { .. }) => Judgement::Deviation(
+            "the engine gives values where the model is not determined".to_string(),
+        ),
+        (_, Outcome::Error { findings }) => match foreign(findings, model) {
             Some(f) => Judgement::Deviation(format!(
                 "the engine reports {} in line {}, which the model does not give",
                 f.code, f.line
@@ -397,7 +470,7 @@ fn foreign<'a>(engine: &'a [Finding], model: &[Finding]) -> Option<&'a Finding> 
 
 #[cfg(test)]
 mod tests {
-    use fugator::Value;
+    use fugator::{Place, Tick, Value};
 
     use super::*;
 
@@ -469,8 +542,16 @@ mod tests {
                 .size,
             Size::Unknown
         );
+        assert_eq!(
+            case_of(r#"["kept", "p", null, 4, [], ["refused", 3, "why", [["W-A-01", 1]], null]]"#)
+                .unwrap()
+                .said,
+            refused(vec![found("W-A-01", 1)])
+        );
         for bad in [
             r#"["small", "p", null, 4, null]"#,
+            r#"["small", "p", null, 4, null, ["refused", "3", "why", [], null]]"#,
+            r#"["small", "p", null, 4, null, ["refused", 3, "why", []]]"#,
             r#"["small", "p", null, -1, null, ["crash", "x"]]"#,
             r#"["small", "p", null, 4, null, ["maybe"]]"#,
             r#"["small", "p", null, 4, [4], ["error", []]]"#,
@@ -509,6 +590,77 @@ mod tests {
             judge(&Said::Crash { text: "t".into() }, &stop("r", vec![])),
             Judgement::Deviation(_)
         ));
+    }
+
+    fn refused(findings: Vec<Finding>) -> Said {
+        Said::Refused {
+            line: 3,
+            why: "why".into(),
+            findings,
+            question: None,
+        }
+    }
+
+    /// PORT-22, SRC-33: an engine that takes a line of a script for a value, such as 0, that the model refuses is found.
+    #[test]
+    fn a_line_that_the_model_refuses_the_engine_refuses_too() {
+        let stops = |reason: &str, line, findings| Outcome::Stop {
+            reason: reason.into(),
+            findings,
+            at: Some(Place { word: None, line }),
+        };
+        let is_a_deviation = |said: &Said, outcome: &Outcome| {
+            matches!(judge(said, outcome), Judgement::Deviation(_))
+        };
+        let warned = refused(vec![found("W-A-01", 1)]);
+        for reason in REFUSALS {
+            assert_eq!(judge(&warned, &stops(reason, 3, vec![])), Judgement::Same);
+            let known = stops(reason, 3, vec![found("W-A-01", 1)]);
+            assert_eq!(judge(&warned, &known), Judgement::Same);
+            assert!(is_a_deviation(&refused(vec![]), &known));
+            // At another line, or without one, it holds only with its reason in the list, as every other stop does.
+            for outcome in [stops(reason, 2, vec![]), stop(reason, vec![])] {
+                assert_eq!(judge(&warned, &outcome), Judgement::Stopped(reason.into()));
+            }
+        }
+        let other = stops("r", 3, vec![]);
+        assert_eq!(judge(&warned, &other), Judgement::Stopped("r".into()));
+        // What is not determined without the script either stops the engine for any reason.
+        let open = Said::Refused {
+            line: 3,
+            why: "why".into(),
+            findings: vec![],
+            question: Some("library".into()),
+        };
+        assert_eq!(judge(&open, &other), Judgement::Allowed(Some("r".into())));
+        assert_eq!(
+            judge(&open, &stops(REFUSALS[0], 3, vec![])),
+            Judgement::Same
+        );
+        assert!(is_a_deviation(
+            &open,
+            &stops("r", 3, vec![found("W-A-01", 1)])
+        ));
+        let tick = Tick {
+            value: Some(Value::Float(0.0)),
+            lack: None,
+            effects: vec![],
+            is_dark: false,
+        };
+        let values = Outcome::Values {
+            findings: vec![found("W-A-01", 1)],
+            ticks: vec![tick],
+        };
+        let error = |line| Outcome::Error {
+            findings: vec![found("E-A-01", line)],
+        };
+        assert!(is_a_deviation(&warned, &values));
+        assert!(is_a_deviation(&warned, &error(1)));
+        // Of a program that has an error the engine may say that, and all of it.
+        let wrong = refused(vec![found("E-A-01", 1)]);
+        assert_eq!(judge(&wrong, &error(1)), Judgement::Same);
+        assert!(is_a_deviation(&wrong, &error(2)));
+        assert!(is_a_deviation(&wrong, &values));
     }
 
     #[test]

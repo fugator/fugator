@@ -120,29 +120,25 @@ pub(super) fn stereo(active: &Mask, sample: impl Fn(usize) -> [f32; 2]) -> Colum
     Column::new(Data::record(&names, sides.into(), lanes), active.clone())
 }
 
+/// A sample in each lane that computes in which nothing is heard.
+fn silent(active: &Mask) -> Column {
+    stereo(active, |_| [0.0; 2])
+}
+
 /// No voices in so many lanes.
 pub(super) fn silence(lanes: usize) -> Vec<Arc<[Voice]>> {
     (0..lanes).map(|_| Arc::default()).collect()
 }
 
 impl<'t> Walk<'t, '_, '_> {
-    /// `(silence)` (FILE-21). In the start value of an output it is of the type of that output. To the model it is a sound
-    /// there for whoever has no samples, also where the output has some.
+    /// `(silence)` (FILE-21): in the start value of a port what it is to the island in whose head that stands, whoever reads
+    /// it.
     pub(super) fn compute_silence(&self, id: usize, active: Mask) -> Result<Column, &'static str> {
-        if let Some(silent) = self.silent_sample(&active) {
-            return Ok(silent);
-        }
-        let clocks = self.scoped.outside.clocks.get(&id);
-        match clocks.is_some_and(|clocks| clocks.whole) {
-            true => Ok(Column::new(Data::Audio(silence(active.len())), active)),
-            false => Err(FAULT),
-        }
-    }
-
-    /// What an island on the sample clock reads of a sound where nothing is heard (FILE-19).
-    pub(super) fn silent_sample(&self, active: &Mask) -> Option<Column> {
-        let silent = |_| [0.0; 2];
-        self.turn.samples.then(|| stereo(active, silent))
+        let clocks = self.scoped.outside.clocks.get(&id).ok_or(FAULT)?;
+        Ok(match clocks.whole {
+            true => Column::new(Data::Audio(silence(active.len())), active),
+            false => silent(&active),
+        })
     }
 
     /// Whether this source begins again at its end.

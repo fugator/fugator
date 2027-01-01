@@ -1,6 +1,6 @@
 """model.py: what the model says to every program the engine is compared on.
 
-    python engine/conformance/model.py CHECKOUT [SOURCE ...] [--seed SEED] [--rounds N] [--with WORD] > verdicts.jsonl
+    python engine/conformance/model.py CHECKOUT [SOURCE ...] [--part PART] [--seed SEED] [--rounds N] [--with WORD] > verdicts.jsonl
 
 CHECKOUT is a checkout of this repository at the commit engine/spec-commit names (ADR-0054 sentence 8). The
 script loads the model of that checkout and asks it about every program of ADR-0054 sentence 1: every example in
@@ -12,7 +12,9 @@ reads from the contents in files.jsonl and from damaged copies of them, what the
 programs in voices.py, and what is unfinished in each program of the other sources that may lack something. SOURCE limits
 it to some of them: kept, examples, small, korpus, damaged, files, voices, unfinished. --seed and --rounds draw other and
 more damaged copies and voices, for a hunt by hand, and --with leaves only the programs that hold WORD; the comparison is
-the one without them.
+the one without them. --part kept asks about the sources that pull requests for the engine add programs to, which takes
+minutes, and --part most about all others; each says what is unfinished in its own programs, and the two together are the
+whole, so that the answers can be kept apart (.github/actions/answers/).
 
 It writes one JSON array per program, in a fixed order:
 
@@ -27,6 +29,8 @@ and the size of its program, a kept program those of an example that names none.
     ["values", findings, values, effects]    fourth entry, the effects of each tick
     ["error", findings]                      the checker reports an error, or a content cannot be read (UNREADABLE)
     ["open", question, findings]             the model is not determined: it stops at a box or an open question
+    ["refused", line, why, findings]         the model says that this line of the script is none (SRC-06, SRC-33), or none
+                                             between versions (ADR-0076); the findings are those of the program without it
     ["crash", text]                          the model itself failed on the program; the text begins with the
                                              error and the function it came from, "KeyError in f: ..."
     ["left out", why]                        nothing is compared, below
@@ -67,10 +71,13 @@ import voices
 
 PROGRAMS = ('kept', 'examples', 'small', 'korpus', 'damaged')
 SOURCES = (*PROGRAMS, 'files', 'voices', 'unfinished')
+GROWS = ('kept', 'voices')      # the sources that grow with the engine
+PARTS = {'kept': (*GROWS, 'unfinished'), 'most': tuple(source for source in SOURCES if source not in GROWS), '': SOURCES}
 MAY_LACK = re.compile(r'(?<![^\s()\[\]{}])(_|match|xfade)(?![^\s()\[\]{}])')    # a hole, or a form that may lack a case
 KEPT = Path(__file__).with_name('kept.jsonl')
 FILES = Path(__file__).with_name('files.jsonl')
 REASON = re.compile(r'(:text "[^"\\]*), Zeile ([0-9]+): (?:[^"\\]|\\.)*"')   # an Error says why a part of a file is not to be read
+REFUSED = re.compile(r'Zeile ([0-9]+): (.*)', re.DOTALL)     # what a ValueError says where the model refuses a line of a script (SRC-06)
 UNREADABLE = 'E-UNREADABLE'     # no code of a rule: it stands for the message that what is in a file cannot be read
 SHARE = 2000                    # programs per share of the work
 LIMIT = 10                      # seconds for a damaged copy
@@ -144,10 +151,25 @@ class Model:
         except Exception as e:                         # noqa: BLE001 (the model failed; the comparison says so)
             if source == 'damaged' and isinstance(e, MemoryError):
                 return ['left out', 'more memory than there is']
+            refused = REFUSED.fullmatch(str(e)) if isinstance(e, ValueError) else None
+            if refused:
+                return self.refused(int(refused[1]), refused[2], source, text, ticks, size)
             return ['crash', failure(e)]
         finally:
             if source == 'damaged' and hasattr(signal, 'SIGALRM'):
                 signal.alarm(0)
+
+    def refused(self, line, why, source, text, ticks, size):
+        """What the model says where it refuses a line for this reason, with what it says of the program without its script: it
+        refuses the line before it has looked at the program, or later, and the engine may say the findings beside its own
+        refusal, or an error among them alone. A line between versions that is refused leaves no program."""
+        rows = text.split('\n')
+        without = '\n'.join(';;' if row.split()[:2] == [';;', '@'] else row for row in rows)    # as 72-sources reads them
+        said = self.judge(source, without, ticks, size) if without != text else ['error', []]
+        if said[0] in ('crash', 'left out'):
+            return said
+        question, findings = said[1:] if said[0] == 'open' else (None, said[1])
+        return ['refused', line, why, findings, question]
 
     def judge_block(self, text, ticks, size):
         example, size = size is not None, tuple(size) if size else None
@@ -365,17 +387,17 @@ def judge_share(share):
 
 
 def main(argv):
-    argv, drawn = argv[1:], {'--seed': str(damage.SEED), '--rounds': str(damage.ROUNDS), '--with': ''}
+    argv, drawn = argv[1:], {'--seed': str(damage.SEED), '--rounds': str(damage.ROUNDS), '--with': '', '--part': ''}
     for option in drawn:
         if option in argv[:-1]:
             at = argv.index(option)
             drawn[option] = argv[at + 1]
             del argv[at:at + 2]
     if (not argv or not Path(argv[0]).is_dir() or any(a not in SOURCES for a in argv[1:])
-            or not drawn['--rounds'].isdecimal()):
+            or not drawn['--rounds'].isdecimal() or drawn['--part'] not in PARTS):
         print(__doc__, file=sys.stderr)
         return 2
-    checkout, sources = argv[0], argv[1:] or SOURCES
+    checkout, sources = argv[0], argv[1:] or PARTS[drawn['--part']]
     start(checkout)
     cases = [case for case in model.cases(sources, drawn['--seed'], int(drawn['--rounds']))
              if drawn['--with'] in (case[2] or case[1])]

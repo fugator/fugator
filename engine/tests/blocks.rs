@@ -1,6 +1,8 @@
 //! Rasters whose texels the CPU computes in blocks, on one thread or on several (`Blocks`): a program gives
 //! what it gives without them. What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/clips.rs"]
+mod clips;
 #[path = "shared/cues.rs"]
 mod cues;
 #[path = "shared/late.rs"]
@@ -68,6 +70,59 @@ fn the_largest_beside_what_is_no_number_is_the_same() {
             let outcome = both_ways(&Program::new(&text), 2);
             assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
         }
+    }
+}
+
+/// The same in every tick of a `Timeline`, whose clips come and go (LINE-40 to LINE-48).
+#[test]
+fn a_clip_is_the_same_in_blocks() {
+    for text in clips::programs() {
+        let outcome = both_ways(&rasters::program(&text), clips::TICKS);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+    }
+}
+
+/// What each element of a list has of its own where it reads a track: a place that runs, state, ids, random numbers and
+/// whether it has just begun (LINE-47, LINE-54), in the place, behind `:else`, in a clip or in an operator.
+const OF_EACH: &[&str] = &[
+    "(track t.v (playhead t) :else 0.0)",
+    "(track t.v k :else (let [z (+ (prev z 0.0) 1.0)] z))",
+    "(track t.v k :else (smooth h 0.1))",
+    "(track t.v k :else (counted))",
+    "(track t.v k :else (if (entered?) 1.0 2.0))",
+    "(track t.v k :else (random))",
+    "(track t.b k :else 0.5)",
+    "(track t.r k :else 0.5)",
+    "(let [z (+ (prev z 0.0) 1.0)] (track t.v k :else z))",
+];
+
+/// Each of these bodies in a `for-each` that has one element more in each tick.
+fn lists() -> impl Iterator<Item = String> {
+    let program = |body: &&str| {
+        format!(
+            "(Timeline t
+               (Track v (Clip (fn [x] (seconds x)) 0:00.04 :until 0:00.12 :fade-in 0.03))
+               (Track b (Clip (fn [x] (if (entered?) 1.0 0.0)) 0:00.04))
+               (Track r (Clip (fn [x] (random)) 0:00.04 :fade-in 0.03)))
+             (defop counted [] -> Float (let [z (+ (prev z 0.0) 1.0)] z))
+             (let [n (+ (prev n 0) 1) k (playhead t) h (seconds k)] (for-each [p (range n)] {body}))"
+        )
+    };
+    OF_EACH.iter().map(program)
+}
+
+/// The same in lists whose elements each read a track with something of their own (LINE-47, LINE-54).
+#[test]
+fn what_each_element_has_of_its_own_stays_its_own_beside_a_clip() {
+    for text in lists() {
+        let outcome = both_ways(&Program::new(&text), clips::TICKS);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
     }
 }
 

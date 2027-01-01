@@ -24,10 +24,11 @@ use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::lettering::Layout;
-use crate::library::{BuiltIn, NONE, SOME, Vector};
+use crate::library::{BuiltIn, INSERT, NONE, REMOVE, REPLACE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
+use crate::score::{Score, names_of_a_clip};
 use crate::{Texels, Value};
 
 /// How deep the types lie in one another whose values stand for a case that is not there.
@@ -452,6 +453,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Shape::Value(a),
                 ] = fields[..]
                     && *of.names() == Vector::COLOR.names()
+                    // A device takes up those in binary16.
+                    && raster.known().is_finer.get().is_none()
                 {
                     self.colors.push([r, g, b, a]);
                 }
@@ -610,7 +613,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Parts::Record(fields) => fields,
                 Parts::Enum(_) => &[],
             },
-            Type::Of(Declared::Pair(parts)) => &parts[..],
+            Type::Of(of @ (Declared::Pair(_) | Declared::Clip(_))) => of.args(),
             _ => &[],
         }
     }
@@ -625,6 +628,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
                 Type::Of(Declared::Pair(_)) => {
                     FIELDS_OF_A_PAIR.iter().position(|part| *part == name)
+                }
+                Type::Of(Declared::Clip(_)) => {
+                    let mut names = names_of_a_clip().parts.iter();
+                    names.position(|part| part == name)
                 }
                 _ => return Type::Unknown,
             };
@@ -653,6 +660,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {
             (Type::Of(of @ (Declared::Option(_) | Declared::Result(_))), _) => {
                 [0, 1].iter().filter_map(|&case| of.held_in(case)).collect()
+            }
+            (Type::Of(of @ Declared::Edit(_)), _) => {
+                let cases = [INSERT, REMOVE, REPLACE].into_iter();
+                cases.filter_map(|case| of.held_in(case)).collect()
             }
             (_, Some(Parts::Enum(cases))) => cases.iter().map(Vec::as_slice).collect(),
             _ => Vec::new(),
@@ -731,6 +742,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 None => return Ok(None),
             },
             Declared::Map(_) => Data::map(Data::List(Lists::of_lengths([0], Data::joined(&[]))), 1),
+            Declared::Score(_) => Data::Score(vec![Arc::new(Score::default())]),
+            Declared::Clip(fields) => match self.all_of_anything(&fields[..], depth + 1)? {
+                Some(fields) => Data::record(names_of_a_clip(), fields, 1),
+                None => return Ok(None),
+            },
+            Declared::Edit(_) => {
+                let of = self.walk.scoped.built_in(BuiltIn::Edit);
+                let names = &self.walk.scoped.types[of].names;
+                Data::case(names, REMOVE, vec![Data::Int(vec![0].into())], 1)
+            }
             Declared::Option(held) => {
                 let names = &self.walk.scoped.types[self.walk.scoped.option].names;
                 match self.anything(held, depth + 1)? {

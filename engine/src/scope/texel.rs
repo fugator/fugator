@@ -96,6 +96,8 @@ impl Scoped {
                 Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
                     if by == Holder::Pool => {}
                 Declared::Option(of) if by == Holder::Pool => todo.push(of),
+                Declared::Clip(of) if by == Holder::Pool => todo.extend(of.iter()),
+                Declared::Edit(of) if by == Holder::Pool => todo.extend(of.iter()),
                 Declared::Result(of) if by == Holder::Pool => todo.extend(of.iter()),
                 Declared::Named(of) => {
                     if !met.insert(*of) {

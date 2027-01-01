@@ -19,7 +19,7 @@ use super::taken::sent;
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data, Mask};
 use crate::device::Shows;
-use crate::effect::{Goal, target_of};
+use crate::effect::{Goal, fit_of, target_of};
 use crate::finite::is_finite;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 use crate::{Effect, Step, Value};
@@ -81,22 +81,22 @@ impl Walk<'_, '_, '_> {
                 mut effect,
                 ..
             } = act;
-            if !is_finite(&effect.value) {
-                match goal {
-                    Goal::Main(output) | Goal::Own(output) => {
-                        if self.scoped.outside.outputs[output].events {
-                            continue;
-                        }
-                        let before = out.iter().rev().find(|(to, _)| *to == goal);
-                        let before = before.map(|(_, effect)| &effect.value);
-                        match self.sent_to(output, &effect.value, before)? {
-                            Some(value) => effect.value = self.as_it_lies(node, value)?,
-                            None => continue,
-                        }
+            match goal {
+                // They go out as they are, and nobody has to look at each number of a picture.
+                Goal::Shown(_) | Goal::Told(_) | Goal::None => {}
+                _ if is_finite(&effect.value) => {}
+                Goal::Main(output) | Goal::Own(output) => {
+                    if self.scoped.outside.outputs[output].events {
+                        continue;
                     }
-                    Goal::Stored(_) => continue,
-                    Goal::Shown(_) | Goal::Told(_) | Goal::None => {}
+                    let before = out.iter().rev().find(|(to, _)| *to == goal);
+                    let before = before.map(|(_, effect)| &effect.value);
+                    match self.sent_to(output, &effect.value, before)? {
+                        Some(value) => effect.value = self.as_it_lies(node, value)?,
+                        None => continue,
+                    }
                 }
+                Goal::Stored(_) => continue,
             }
             out.push((goal, effect));
         }
@@ -120,7 +120,7 @@ impl Walk<'_, '_, '_> {
             None => None,
         };
         let last = before.or_else(|| self.turn.post.went(output));
-        Ok(sent(value, last, start.as_ref(), &self.scoped.types))
+        sent(value, last, start.as_ref(), &self.scoped.types)
     }
 
     /// The place of the effect of this node in each lane.
@@ -298,7 +298,13 @@ impl Walk<'_, '_, '_> {
         given.data.bring_in(&active)?;
         let target = target_of(self.tree, id).unwrap_or_default();
         let sinks = &self.scoped.outside.sinks;
-        let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
+        let shows = match goal {
+            Goal::Shown(sink) => Some(sinks[sink].shows),
+            _ => None,
+        };
+        let is_shown = shows.is_some_and(Shows::is_a_picture);
+        let is_sent_out = matches!(shows, Some(Shows::Sent(_)));
+        let fit = fit_of(self.tree, id).unwrap_or_default();
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
         let acts = acts.map(|(lane, place)| {
@@ -310,6 +316,8 @@ impl Walk<'_, '_, '_> {
                     target: target.to_string(),
                     value: self.as_it_lies(value, given.value(lane))?,
                     is_shown,
+                    fit,
+                    is_sent_out,
                 },
             })
         });

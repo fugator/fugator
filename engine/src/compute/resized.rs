@@ -19,7 +19,7 @@ use super::raster::AT_ONCE;
 use super::reading::{Corner, each_float, filtered};
 use super::stateful::delayed;
 use super::swap::{GPU_STATE, Lasting};
-use super::taken::{as_the_first, lies_never};
+use super::taken::{first_of, lies_never};
 use crate::column::{Column, Data, Extent, Identity, Lists, Piece, Raster};
 use crate::kernel::{Scalar, Step};
 use crate::op::Op;
@@ -372,7 +372,7 @@ impl Walk<'_, '_, '_> {
     /// What was in a cell and has another size now, as a new cell takes it.
     fn anew(&self, data: Data) -> Data {
         match self.is_guarded {
-            true => as_the_first(data),
+            true => first_of(data),
             false => data,
         }
     }
@@ -689,7 +689,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 fn in_a_cell(raster: &Raster, size: Extent, how: How) -> Raster {
     let anew = convert(raster, size, how);
     match lies_never(raster.texels()) {
-        true => Raster::new(size, Arc::new(as_the_first(anew.texels().clone()))),
+        true => Raster::new(size, Arc::new(first_of(anew.texels().clone()))),
         false => anew,
     }
 }

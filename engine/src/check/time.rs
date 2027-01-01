@@ -3,7 +3,7 @@
 //! and give.
 
 use super::places::Side;
-use super::types::{ANY, Name, Type};
+use super::types::{ANY, INT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::identity::Maker;
@@ -13,6 +13,8 @@ use crate::time::Moment;
 
 /// The box of the model at `event-id`: what an event is, it does not know.
 const EVENT_IDS: &str = "event-ids";
+/// What the id of a stroke is in a program, which only a line of a script writes (SRC-05).
+const STROKE_IDS: &str = "stroke-ids";
 
 impl<'a> Checker<'_, 'a> {
     /// One of the names the language gives a value, or a field path on it: no time holds a field.
@@ -30,12 +32,19 @@ impl<'a> Checker<'_, 'a> {
         let gives = self.declared(&maker.declared());
         let whole = self.given(nodes);
         // Numbers it makes for each texel (LIB-59), ids it does not.
-        let is_lifted = !matches!(maker, Maker::NewId | Maker::IdOf | Maker::EventId);
+        let is_lifted = !matches!(
+            maker,
+            Maker::NewId | Maker::IdOf | Maker::EventId | Maker::StrokeId
+        );
         let args = match is_lifted {
             true => self.seen_as_texels(&whole),
             false => whole.clone(),
         };
         let mut is_known = true;
+        // What one is in a program, no rule says.
+        if maker == Maker::StrokeId && !self.tree.is_in_a_value(id) {
+            self.leave_open_at(id, STROKE_IDS);
+        }
         if !maker.takes(nodes.len()) {
             self.miscalled(id, nodes);
             is_known = !self.has_a_hole(&args);
@@ -43,6 +52,8 @@ impl<'a> Checker<'_, 'a> {
             // Nor does it say what is none.
             self.leave_open_at(id, EVENT_IDS);
             is_known = !self.unknown(&args);
+        } else if maker == Maker::StrokeId {
+            self.expect(INT, self.typ(nodes[0]), nodes[0], MISFIT);
         } else if self.unknown(&args) {
             is_known = false;
         } else {

@@ -361,6 +361,7 @@ fn lines_of(of: &Glance) -> Vec<String> {
                 Many::Pool => "in the pool",
                 Many::Events => "events",
                 Many::Points => "points",
+                Many::Clips => "clips",
             };
             let head = Some(format!("{length} {what}"));
             let more = length - first.len();

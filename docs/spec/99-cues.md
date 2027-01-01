@@ -591,6 +591,8 @@ ENUM = 'enum'
 
 ![[CUE-32]]
 
+![[CUE-66]]
+
 ## Aktionen
 
 ![[CUE-33]]

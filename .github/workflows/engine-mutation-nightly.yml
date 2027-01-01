@@ -8,8 +8,8 @@
 # The run keeps one issue up to date, "engine mutation: n faults nobody notices on main at <commit>" (kind:engine),
 # with the whole list, what is new in it and when all faults were computed last. Such a fault does not fail the run; it
 # fails only where it could not come to its end, and then the issue stays as it is. It begins in the evening, as GitHub
-# started it seven to nine hours late when its time was 04:00 UTC. The night to Sunday does not compute if engine/ and
-# this file read the same as at the last run over all faults that came to its end, any other night not if no fault is to
+# started it seven to nine hours late when its time was 04:00 UTC. The night to Sunday does not compute if engine/,
+# this file and .github/actions/answers/ read the same as at the last run over all faults that came to its end, any other night not if no fault is to
 # be computed anew; a run by hand always does. A run that is started again comes to its end too, but it leaves the issue
 # as it is where one of a later state of main already did; if it computed all faults, it says so there in a comment, and
 # the next night that computes takes over from it.
@@ -113,7 +113,7 @@ jobs:
             # After ninety days the run itself is gone, but the last one still names it.
             if [ -e whole ]; then of=whole; else of=last; fi
             if [ -e "$of" ] && git diff --quiet "$(head -1 "$of/results.jsonl" | jq -r .all.commit)" HEAD -- \
-                engine .github/workflows/engine-mutation-nightly.yml; then
+                engine .github/workflows/engine-mutation-nightly.yml .github/actions/answers; then
               echo "The engine is the same as at the last run over all faults, so nothing is computed." | tee -a "$GITHUB_STEP_SUMMARY"
               { echo "count=0"; echo "parts=[]"; } >> "$GITHUB_OUTPUT"
               exit 0
@@ -127,7 +127,7 @@ jobs:
           path: chosen.json
           retention-days: 7
 
-  # As in engine.yml, with the same key: what a night on main puts into the cache, every pull request finds there.
+  # As in engine.yml: what a night on main puts into the cache, every pull request finds there.
   model:
     needs: choose
     if: needs.choose.outputs.count != '0'
@@ -142,28 +142,10 @@ jobs:
         id: which
         run: |
           commit=$(tr -d '[:space:]' < engine/spec-commit)
-          # The sum is that of engine.yml, so that each finds what the other has asked; not every one of the files is
-          # there at each commit.
-          sum=$(for f in model.py damage.py voices.py kept.jsonl files.jsonl; do [ ! -e "engine/conformance/$f" ] || cat "engine/conformance/$f"; done | sha256sum | cut -c1-16)
-          key="model-$(git rev-parse "$commit:docs")-$(git rev-parse "$commit:model")-$sum"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-      - id: cache
-        uses: actions/cache@v6
+      - uses: ./.github/actions/answers
         with:
-          path: verdicts.jsonl
-          key: ${{ steps.which.outputs.key }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/setup-python@v7
-        with:
-          python-version: pypy3.11
-      - if: steps.cache.outputs.cache-hit != 'true'
-        name: Ask the model
-        env:
-          COMMIT: ${{ steps.which.outputs.commit }}
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/model" "$COMMIT"
-          python engine/conformance/model.py "$RUNNER_TEMP/model" > verdicts.jsonl
+          commit: ${{ steps.which.outputs.commit }}
       - uses: actions/upload-artifact@v7
         with:
           name: verdicts

@@ -19,10 +19,7 @@ use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
 
-/// The type of what a pen delivers, which the checker does not know (SRC-03).
-const PEN_EVENT: &str = "PenEvent";
-
-impl<'a> Walk<'_, 'a> {
+impl<'t, 'a> Walk<'t, 'a> {
     /// What stands outside of `main`, before the walk begins: a reader may stand before what it reads. An
     /// island whose head has a fault is none, and what one reads of it is like a hole (FIND-12); whether an
     /// `:offset` in a head is a fault hangs on the outputs of all of them (PORT-23).
@@ -156,18 +153,7 @@ impl<'a> Walk<'_, 'a> {
         if !main.any(|main| (main..tree.end(main)).any(|node| self.is_a_hole(node))) {
             return;
         }
-        let read = (0..tree.nodes().len()).filter_map(|node| match *tree.children(node) {
-            [head, main, name, ..] if tree.leaf(head) == Some("port") => {
-                tree.name(name).filter(|_| tree.leaf(main) == Some("main"))
-            }
-            _ => None,
-        });
-        let mut read: Vec<&str> = read.collect();
-        for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
-            let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
-            let name = tree.name(entry.name).map(module::written);
-            read.extend(name.filter(|_| is_of_main));
-        }
+        let read = self.read_of_main();
         let outside = &mut self.out.outside;
         for name in read {
             let is_taken = BUILT_IN.contains(&name)
@@ -181,6 +167,24 @@ impl<'a> Walk<'_, 'a> {
                 outside.add("main", output);
             }
         }
+    }
+
+    /// The names behind each `(port main …)` and those of the inputs with `:from main`.
+    pub(super) fn read_of_main(&self) -> Vec<&'t str> {
+        let tree = self.tree;
+        let read = (0..tree.nodes().len()).filter_map(|node| match *tree.children(node) {
+            [head, main, name, ..] if tree.leaf(head) == Some("port") => {
+                tree.name(name).filter(|_| tree.leaf(main) == Some("main"))
+            }
+            _ => None,
+        });
+        let mut read: Vec<&str> = read.collect();
+        for entry in self.out.outside.islands.iter().flat_map(|of| &of.inputs) {
+            let is_of_main = entry.from.and_then(|from| tree.leaf(from)) == Some("main");
+            let name = tree.name(entry.name).map(module::written);
+            read.extend(name.filter(|_| is_of_main));
+        }
+        read
     }
 
     /// What is wrong in the head of an island that is written as one, each with the island and the line: another
@@ -231,10 +235,6 @@ impl<'a> Walk<'_, 'a> {
         }
         for island in &mut islands {
             for entry in &mut island.inputs {
-                if self.is_as_the_pen_says(entry) {
-                    entry.is_of_a_pen = true;
-                    continue;
-                }
                 entry.declared = self.type_of_a_port(entry);
                 if entry.from.is_some() {
                     continue;
@@ -260,40 +260,6 @@ impl<'a> Walk<'_, 'a> {
                 outside.outputs[output].declared = Some(result.clone());
             }
         }
-    }
-
-    /// Whether an input reads events of a pen and names them as the pen does, or a port that the device does not have:
-    /// the checker does not know the type of these events (SRC-03).
-    fn is_as_the_pen_says(&self, entry: &Entry) -> bool {
-        let is_named = |of: usize| self.leaf(of) == Some(PEN_EVENT);
-        let outside = &self.out.outside;
-        let source = entry.from.and_then(|from| self.leaf(from));
-        let Some(source) = source.filter(|_| is_named(entry.of)) else {
-            return false;
-        };
-        let Some(device) = outside.sources.device(source) else {
-            return false;
-        };
-        let text = |of: usize, events: bool| match events {
-            true => events_of(&self.tree.text(of)),
-            false => self.tree.text(of),
-        };
-        let delivers = |name: &str| match device.kind.ports {
-            Ports::Brings(outputs) => {
-                let mut outputs = outputs.iter().filter(|of| of.name == name);
-                match outputs.any(|of| of.is_of_a_pen()) {
-                    true => events_of(PEN_EVENT),
-                    false => String::new(),
-                }
-            }
-            _ => device
-                .entry(name)
-                .map_or(String::new(), |of| text(of.of, of.events)),
-        };
-        let has_none = outside.output(source, &entry.word).is_none();
-        let gives_these = has_none || delivers(&entry.word) == text(entry.of, entry.events);
-        let is_a_type_of_the_program = self.definitions.types.contains_key(PEN_EVENT);
-        !is_a_type_of_the_program && gives_these
     }
 
     pub(super) fn type_of_a_port(&mut self, entry: &Entry) -> Declared {
@@ -356,7 +322,6 @@ impl<'a> Walk<'_, 'a> {
             declared: Declared::Untyped,
             events,
             is_unread: events && one.is_none(),
-            is_of_a_pen: false,
             from: first(":from"),
             init: options.init,
             on: first(":on").is_some(),
@@ -663,11 +628,6 @@ impl<'a> Walk<'_, 'a> {
             .filter(|&(node, output, offset)| !self.offset_fits(output, offset, !reached[node]));
         wrong.map(|(node, ..)| ("E-FORM-03", node)).collect()
     }
-}
-
-/// How the type of events of these is written.
-fn events_of(of: &str) -> String {
-    format!("(Events {of})")
 }
 
 pub(super) fn reader_options(tree: &Tree<'_>, pairs: &[(&str, usize)], known: &[&str]) -> Options {

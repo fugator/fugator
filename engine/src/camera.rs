@@ -3,6 +3,7 @@
 
 use crate::beside::{Beside, Devices, named};
 use crate::command::Told;
+use crate::compute::{LARGE, MOST_TEXELS};
 use crate::device::OF_A_PICTURE;
 use crate::media::{Camera, Media, Sight};
 use crate::play::{Incoming, Peripheral};
@@ -10,16 +11,19 @@ use crate::play::{Incoming, Peripheral};
 /// Each `Camera` of the program that plays.
 pub(crate) type Cameras = Devices<Box<dyn Camera>>;
 
-/// How large the pictures are for the program (DEVICE-35). The checker saw two numbers there.
-fn size(of: &Peripheral) -> [u32; 2] {
+/// How large the pictures of a device are for the program (DEVICE-35, NDI-02, NDI-11). The checker saw two numbers there.
+/// A picture that is larger than a raster can be is refused before anybody makes room for it.
+pub(crate) fn size(of: &Peripheral) -> Result<[u32; 2], String> {
     let Some(written) = of.options.get(":size") else {
-        return OF_A_PICTURE;
+        return Ok(OF_A_PICTURE);
     };
     let mut sides = written.trim_matches(['[', ']']).split_whitespace();
-    [(); 2].map(|()| {
-        let side = sides.next().and_then(|side| side.parse().ok());
-        side.unwrap_or(1)
-    })
+    let sides = [(); 2].map(|()| sides.next().and_then(|side| side.parse::<f64>().ok()));
+    let [width, height] = sides.map(|side| side.unwrap_or(1.0));
+    match width * height <= MOST_TEXELS as f64 {
+        true => Ok([width as u32, height as u32]),
+        false => Err(format!("{LARGE}: {written}")),
+    }
 }
 
 impl Beside for Box<dyn Camera> {
@@ -35,7 +39,7 @@ impl Beside for Box<dyn Camera> {
         let rate = of.options.get(":fps").and_then(|rate| rate.parse().ok());
         media.looks(&Sight {
             device: named(of)?.as_ref(),
-            size: size(of),
+            size: size(of)?,
             rate,
         })
     }

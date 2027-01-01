@@ -18,15 +18,16 @@ use crate::island::Lapse;
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
-use crate::part::FAULT;
 use crate::time::in_seconds;
 
 /// What an element keeps of a case: the step that says whether it has the case, none where every one
-/// does, that of its weight, and the last value of the case.
+/// does, the one that says whether that has a weight, that of its weight, and the last value of the case.
 #[derive(Clone)]
 pub(super) struct Kept {
     pub(super) case: usize,
     pub(super) has: Option<usize>,
+    /// Over a time without an end the case of the value has none (FADE-33).
+    counts: Option<usize>,
     pub(super) weight: usize,
     pub(super) value: Held,
 }
@@ -92,6 +93,7 @@ impl Builder<'_, '_, '_, '_> {
         let [yes, no] = [true, false].map(|of| self.push(Step::Literal(Scalar::Bool(of))));
         let (yes, no) = (yes?, no?);
         let (mut kept, mut is_now) = (Vec::new(), Vec::new());
+        let is_alone = before.len() == 1;
         for (case, before) in before {
             let is_one = of.payload(case).is_some();
             let is_it = match (is_one, of.payloads.len()) {
@@ -124,14 +126,22 @@ impl Builder<'_, '_, '_, '_> {
                 }
             };
             let number = self.push(Step::Literal(number_of(case)))?;
+            let counts = match is_alone {
+                true => has,
+                false => {
+                    let has_one = self.push(Step::Call(Op::Less, vec![zero, weight]))?;
+                    Some(self.both(has, has_one)?)
+                }
+            };
             kept.push(Kept {
                 case,
                 has,
+                counts,
                 weight,
                 value: self.case(&of.names, number, vec![(case, payload)])?,
             });
         }
-        let sum = self.sum_of_the_weights(&kept, [zero, one])?;
+        let sum = self.sum_of_the_weights(&kept, zero)?;
         let branches = self.shares(at, &kept, branches, Some(sum))?;
         let weights = Weights {
             cases: kept,
@@ -167,6 +177,7 @@ impl Builder<'_, '_, '_, '_> {
             kept.push(Kept {
                 case,
                 has: None,
+                counts: None,
                 weight: self.number(&weight)?,
                 value: self.case(&of.names, number, vec![(case, payload)])?,
             });
@@ -193,11 +204,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// The sum of these weights.
-    fn sum_of_the_weights(
-        &mut self,
-        kept: &[Kept],
-        [zero, one]: [usize; 2],
-    ) -> Result<usize, &'static str> {
+    fn sum_of_the_weights(&mut self, kept: &[Kept], zero: usize) -> Result<usize, &'static str> {
         let mut sum = None;
         for of in kept {
             let weight = match of.has {
@@ -209,11 +216,8 @@ impl Builder<'_, '_, '_, '_> {
                 Some(sum) => self.push(Step::Call(Op::Add, vec![sum, weight]))?,
             });
         }
-        // It is 0 only where the tick is too short to give the case a weight: there the engine stops
-        // once it sees that (`Walk::keep_the_cases`), and not for the division.
-        let sum = sum.expect("the value is of a case");
-        let some = self.push(Step::Call(Op::Less, vec![zero, sum]))?;
-        self.push(Step::If(some, sum, one))
+        // It is above 0: a case loses its weight only where another one wins some.
+        Ok(sum.expect("the value is of a case"))
     }
 
     /// The branches to which these cases go, each with the sum of their weights (FADE-10), which are divided by this
@@ -235,8 +239,8 @@ impl Builder<'_, '_, '_, '_> {
             let Some(taken) = self.branches(body, &of.value, branches)? else {
                 return Ok(None);
             };
-            // Whether an element has the case, and no branch before fits.
-            let mut free = of.has;
+            // Whether an element has the case with a weight, and no branch before fits.
+            let mut free = of.counts;
             for mut taken in taken {
                 let runs = match taken.fits {
                     None => free,
@@ -477,10 +481,6 @@ impl Walk<'_, '_, '_> {
         let mut held = self.cells.fades.remove(&at).unwrap_or_default();
         for of in cases {
             let [has, is_it] = [&of.has, &of.is_it].map(|of| both(ran, of));
-            // An entry without a weight falls away (FADE-33); the model keeps this one.
-            if (0..ran.len()).any(|lane| has[lane] && of.weight[lane] == 0.0) {
-                return Err(FAULT);
-            }
             let k = held.partition_point(|fading| fading.case < of.case);
             if held.get(k).is_none_or(|fading| fading.case != of.case) {
                 let fading = Fading {
@@ -495,7 +495,7 @@ impl Walk<'_, '_, '_> {
             let mut value = Column::new(of.value, has.clone());
             // As a cell takes it (STATE-43). In the blocks of the CPU no such number is left.
             let taken = match self.is_guarded {
-                true => taken(&value, || Some(&fading.value)),
+                true => taken(&value, || Some(&fading.value))?,
                 false => None,
             };
             if let Some(taken) = taken {

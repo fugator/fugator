@@ -190,7 +190,7 @@ impl Walk<'_, '_, '_> {
                     Role::Call { args, .. } => self.need(args),
                     _ => {}
                 }
-                self.need(tree.children(node));
+                self.need(&tree.inside(node).collect::<Vec<_>>());
                 self.need(&self.checker.ways.leads(scoped, node));
             }
         }
@@ -261,7 +261,7 @@ impl Walk<'_, '_, '_> {
             }
             Role::Call { args, .. } => {
                 self.need(args);
-                self.need(tree.children(node));
+                self.need(&tree.inside(node).collect::<Vec<_>>());
                 for operator in self.checker.ways.leads(scoped, node) {
                     if let Role::Defop(defop) = scoped.roles[operator] {
                         let body = last(&scoped.defops[defop].body);
@@ -279,11 +279,11 @@ impl Walk<'_, '_, '_> {
         let Checker { tree, scoped, .. } = *self.checker;
         match &scoped.roles[node] {
             Role::Send { .. } | Role::Save { .. } | Role::Act | Role::Miscalled { .. } => {
-                self.need(tree.children(node));
+                self.need(&tree.inside(node).collect::<Vec<_>>());
             }
             Role::Call { args, .. } => {
                 self.need(args);
-                self.need(tree.children(node));
+                self.need(&tree.inside(node).collect::<Vec<_>>());
             }
             Role::Defop(_) => {
                 let calls = self.calls.get(&node).cloned().unwrap_or_default();

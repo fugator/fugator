@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use super::cells::Key;
+use super::clips::Computing;
+use super::composed::Steps;
 use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{At, Builder, NO_KERNEL};
@@ -15,6 +17,7 @@ use super::vertex::numbers;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Names, Piece, Raster};
 use crate::half::half;
+use crate::kernel::Scalar;
 use crate::library::{Head as Name, Vector};
 use crate::op::Op;
 use crate::row::Row;
@@ -22,7 +25,7 @@ use crate::scope::{Reader, TimelineRead};
 use crate::source::Sources;
 use crate::time;
 use crate::timeline::{Ease, Head, Showing, Timeline, Track, came_from};
-use crate::{Step, Voice};
+use crate::{Lack, Step, Voice};
 
 impl Ease {
     const ALL: [Ease; 3] = [Ease::In, Ease::Out, Ease::InOut];
@@ -36,11 +39,18 @@ impl Ease {
     }
 }
 
+/// Why nothing computes a track without its clips. Nobody sees it, as the checker looks there for findings alone.
+const WITHOUT_ITS_CLIPS: &str = "a track without the functions of its clips";
+
 /// So many texels of a blend at a time: what is read and written for them stays close to the processor.
 const AT_A_TIME: usize = 1 << 11;
 
 /// So many texels of a blend a thread takes at once: for fewer it takes longer to begin one than to compute them.
 const A_PART: usize = 1 << 17;
+
+/// So many pictures a device lays over each other at most. For each count it needs another shader, and the time that one takes
+/// to come grows with it; no show has so many clips of one track at once.
+const MOST_AT_ONCE: usize = 32;
 
 /// The four channels of a picture that a clip shows, and the shares that count for it (LINE-34): times 1.0 a number stays
 /// the same.
@@ -117,13 +127,13 @@ impl<'t> Walk<'t, '_, '_> {
         (&self.scoped.outside.timelines[timeline], part)
     }
 
-    fn track(&self, reading: &TimelineRead) -> &'t Track {
+    pub(super) fn track(&self, reading: &TimelineRead) -> &'t Track {
         let (timeline, track) = self.read_there(reading);
         &timeline.tracks[track]
     }
 
     /// The place on the `Timeline` that each lane reads.
-    fn read_places(&self, instance: usize, reading: &TimelineRead) -> Vec<i128> {
+    pub(super) fn read_places(&self, instance: usize, reading: &TimelineRead) -> Vec<i128> {
         let places = &self.computed((instance, reading.args[0])).data;
         let lanes = 0..self.frames[&instance].lanes();
         lanes.map(|lane| time_of(places, lane)).collect()
@@ -137,7 +147,8 @@ impl<'t> Walk<'t, '_, '_> {
         node: usize,
         lane: usize,
     ) -> bool {
-        reading.args.contains(&node) || {
+        // What a clip does not need is not asked for.
+        !reading.clips.is_empty() || reading.args.contains(&node) || {
             let track = self.track(reading);
             let place = time_of(&self.computed((instance, reading.args[0])).data, lane);
             let (key, next) = track.keys_at(place);
@@ -149,12 +160,20 @@ impl<'t> Walk<'t, '_, '_> {
     /// The place that a form reads, and then for a `track` the values of the Keys around it, and of no others.
     pub(super) fn needs_of_a_reading(
         &self,
-        (instance, _): Key,
+        at: Key,
         reading: &TimelineRead,
         active: &Mask,
     ) -> Vec<Task> {
+        let (instance, _) = at;
         let args = reading.args.iter().copied();
-        if reading.by != Reader::Track || !self.has((instance, reading.args[0]), active) {
+        if !reading.clips.is_empty() && self.has_begun(at, active) {
+            // LINE-47.
+            let mut needs = Task::each(instance, args, active);
+            needs.extend(self.needs_of_the_clips(instance, reading, active));
+            return needs;
+        }
+        let gives_nothing = reading.by != Reader::Track || self.lacks_its_clips(reading);
+        if gives_nothing || !self.has((instance, reading.args[0]), active) {
             return Task::each(instance, args, active);
         }
         let track = self.track(reading);
@@ -182,6 +201,10 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Column, &'static str> {
         self.more_steps(active.len())?;
         match reading.by {
+            Reader::Track if !reading.clips.is_empty() => {
+                self.compute_the_clips(at, reading, active)
+            }
+            Reader::Track if self.lacks_its_clips(reading) => Err(WITHOUT_ITS_CLIPS),
             Reader::Track => {
                 let places = self.read_places(at.0, reading);
                 Ok(self.track_at(self.track(reading), &places, active))
@@ -191,6 +214,12 @@ impl<'t> Walk<'t, '_, '_> {
             Reader::Playhead => self.compute_playhead(at, reading, active),
             Reader::Passed => self.compute_passed(at, reading, active),
         }
+    }
+
+    /// Whether the `fn` of the clips of this track stand nowhere beside the form that reads it: so the checker looks at a
+    /// program to count what is wrong in them once.
+    fn lacks_its_clips(&self, reading: &TimelineRead) -> bool {
+        reading.clips.is_empty() && self.track(reading).keys.is_empty()
     }
 
     /// What a track gives at the place of each lane, once the Keys around it have their values (LINE-11 to LINE-14,
@@ -237,13 +266,18 @@ impl<'t> Walk<'t, '_, '_> {
         Column::select(&is_between, Some(&between), Some(&before), &active)
     }
 
-    /// The clips of a track that hold at this place, each with the number of its source among the devices.
-    fn showing(&self, track: &Track, place: i128) -> Vec<(usize, Showing)> {
+    /// The clips of a track that hold at this place, each with the number of its source among the devices; none where it
+    /// computes.
+    fn showing(&self, track: &Track, place: i128) -> Vec<(Option<usize>, Showing)> {
         let sources: &Sources = &self.scoped.outside.sources;
         let with_its_source = |of: Showing| {
-            let name = self.tree.leaf(track.clips[of.clip].source);
-            let source = name.and_then(|name| sources.place(name));
-            (source.expect("the checker saw the source"), of)
+            let clip = &track.clips[of.clip];
+            let source = || {
+                let name = self.tree.leaf(clip.source);
+                let source = name.and_then(|name| sources.place(name));
+                source.expect("the checker saw the source")
+            };
+            ((!clip.computes).then(source), of)
         };
         track
             .clips_at(place)
@@ -254,26 +288,60 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The pictures of the clips over each other, each as large as that of `main` (LINE-17, LINE-31).
     fn compute_pictures(
-        &self,
+        &mut self,
         instance: usize,
         reading: &TimelineRead,
         active: Mask,
     ) -> Result<Column, &'static str> {
         let track = self.track(reading);
         let places = self.read_places(instance, reading);
-        let of_a_lane = |(place, &active): (i128, &bool)| match active {
-            true => self.picture_at(track, place),
+        let given = self.given_by_clips(instance, reading, &active);
+        let given = given.iter().map(|(of, given)| match &given.data {
+            Data::Raster(rasters) => (of, rasters),
+            _ => unreachable!("the checker saw a picture"),
+        });
+        let given: Vec<(&Computing, &Vec<Raster>)> = given.collect();
+        let mut fits = active.to_vec();
+        if !given.is_empty() {
+            // LINE-51.
+            let size = Extent::of(&self.size_of_reference()?);
+            for (lane, fits) in fits.iter_mut().enumerate() {
+                let mut here = given.iter().filter(|(of, _)| of.lanes[lane]);
+                *fits &= here.all(|(_, rasters)| rasters[lane].size == size);
+            }
+            if fits != *active {
+                let why = fits.iter().zip(&*active);
+                let why = why.map(|(&fits, &on)| (on && !fits).then(|| Lack::of("size")));
+                self.fails_so(why.collect());
+            }
+        }
+        let of_a_lane = |((lane, place), &fits): ((usize, i128), &bool)| match fits {
+            true => self.picture_at(track, place, |clip| {
+                let given = given.iter().find(|(of, _)| of.clip == clip);
+                given.expect("it is computed").1[lane].clone()
+            }),
             false => Ok(Raster::none()),
         };
-        let rasters = places.into_iter().zip(&*active).map(of_a_lane);
+        let rasters = places.into_iter().enumerate().zip(&fits).map(of_a_lane);
         let rasters = rasters.collect::<Result<_, _>>()?;
         Ok(Column::new(Data::Raster(rasters), active))
     }
 
-    fn picture_at(&self, track: &Track, place: i128) -> Result<Raster, &'static str> {
+    /// The picture of a track at this place, for which these are the pictures of the clips that compute.
+    fn picture_at(
+        &self,
+        track: &Track,
+        place: i128,
+        computed: impl Fn(usize) -> Raster,
+    ) -> Result<Raster, &'static str> {
         let size = self.size_of_reference()?;
         let mut pictures = Vec::new();
         for (source, clip) in self.showing(track, place) {
+            let shares: Vec<f32> = clip.shares().collect();
+            let Some(source) = source else {
+                pictures.push((computed(clip.clip), shares));
+                continue;
+            };
             let declared = &self.scoped.outside.sources.devices[source];
             let content = self.content_of(source);
             let content = content.as_ref();
@@ -285,14 +353,18 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             };
             let shown = self.shown_as_large(source, content, which, Ok(size))?;
-            let shares: Vec<f32> = clip.shares().collect();
             pictures.push((self.picture(source, shown)?, shares));
         }
         match &pictures[..] {
             // Nothing lies below it.
             [(picture, shares)] if shares.is_empty() => Ok(picture.clone()),
+            // The next tick, which most often shows none either, gets the same one.
+            [] => self.no_picture(self.scoped.outside.sources.devices.len(), size),
             _ => {
                 self.count(Extent::of(&size))?;
+                if let Some(raster) = self.over_each_other_there(size, &pictures)? {
+                    return Ok(raster);
+                }
                 for (picture, _) in &pictures {
                     picture.texels().bring()?;
                 }
@@ -300,6 +372,48 @@ impl<'t> Walk<'t, '_, '_> {
                 Ok(over_each_other(size, &pictures, threads))
             }
         }
+    }
+
+    /// What [`over_each_other`] gives, computed by the device; none where there is none, where it cannot, or where they are
+    /// too many.
+    fn over_each_other_there(
+        &self,
+        size: [u32; 2],
+        pictures: &[(Raster, Vec<f32>)],
+    ) -> Result<Option<Raster>, &'static str> {
+        if !self.turn.by.is_a_device() || pictures.len() > MOST_AT_ONCE {
+            return Ok(None);
+        }
+        let built = self.built(|mut builder| {
+            let one = builder.float(1.0)?;
+            let mut below = vec![builder.float(0.0)?; 4];
+            for (picture, shares) in pictures {
+                let image = builder.image(picture.clone())?;
+                let picture = builder.shape_of_image(image);
+                let picture = builder.at_the_place(&picture)?;
+                // They come from outside, so that the kernel stays the same while they change.
+                let share = |k: usize| Scalar::Float(shares.get(k).copied().unwrap_or(1.0));
+                let shares = [builder.outside(share(0))?, builder.outside(share(1))?];
+                let mut layer = Vec::new();
+                for channel in Steps::parts(&builder, &picture) {
+                    let part = builder.times(&channel, &shares[0])?;
+                    layer.push(builder.times(&part, &shares[1])?);
+                }
+                let rest = builder.minus(&one, &layer[3])?;
+                for (below, layer) in below.iter_mut().zip(&layer) {
+                    let shows = builder.times(below, &rest)?;
+                    *below = builder.plus(layer, &shows)?;
+                }
+            }
+            let color = builder.record(Vector::COLOR.names(), below)?;
+            builder.for_a_raster(color)
+        });
+        let Ok(of) = built else {
+            return Ok(None);
+        };
+        let size = Extent::of(&size);
+        let texels = self.if_the_device_can(&of, size, true)?;
+        Ok(texels.map(|texels| Raster::new(size, Arc::new(texels))))
     }
 
     /// The sounds of the clips, each a voice of its own (LINE-18, LINE-36), and on the sample clock their sum.
@@ -311,10 +425,26 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Column, &'static str> {
         let track = self.track(reading);
         let places = self.read_places(at.0, reading);
+        // LINE-52.
+        let given = self.given_by_clips(at.0, reading, &active).into_iter();
+        let given = given.map(|(of, given)| (of.clip, of.faded(given)));
+        let given: Vec<(usize, Column)> = given.collect();
+        let computed = |clip: usize| {
+            let given = given.iter().find(|of| of.0 == clip);
+            &given.expect("it is computed").1.data
+        };
         if self.turn.samples {
             let sample = |lane: usize| {
                 let mut sum = [0.0; 2];
                 for (source, clip) in self.showing(track, places[lane]) {
+                    let Some(source) = source else {
+                        let [Data::Float(left), Data::Float(right)] = computed(clip.clip).fields()
+                        else {
+                            unreachable!("a sample has two sides")
+                        };
+                        sum = [sum[0] + left[lane], sum[1] + right[lane]];
+                        continue;
+                    };
                     let content = self.content_of(source);
                     let sample = self.sample(source, content.as_ref(), clip.time);
                     let factor: f32 = clip.shares().product();
@@ -330,20 +460,29 @@ impl<'t> Walk<'t, '_, '_> {
             if !active[lane] {
                 continue;
             }
-            let clips = self.showing(track, places[lane]).into_iter();
-            let given = clips.filter_map(|(source, clip)| {
-                self.content_of(source)?;
+            let mut heard = Vec::new();
+            for (source, clip) in self.showing(track, places[lane]) {
+                let Some(source) = source else {
+                    let Data::Audio(given) = computed(clip.clip) else {
+                        unreachable!("the checker saw a sound")
+                    };
+                    heard.extend(given[lane].iter().cloned());
+                    continue;
+                };
+                if self.content_of(source).is_none() {
+                    continue;
+                }
                 let mut call = call.clone();
                 call.push(Step::Clip(clip.clip));
-                Some(Voice {
+                heard.push(Voice {
                     name: self.scoped.outside.sources.devices[source].name.clone(),
                     time: clip.time,
                     factor: clip.shares().fold(1.0, |factor, share| factor * share),
                     places: Vec::new(),
                     call,
-                })
-            });
-            *voices = given.collect();
+                });
+            }
+            *voices = heard.into();
         }
         Ok(Column::new(Data::Audio(voices), active))
     }
@@ -490,7 +629,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let (track, place) = (walk.track(reading), time_of(known[0], 0));
             if reading.by == Reader::Texture {
                 // Where there is none, only the walk finds out whether any texel needs it.
-                let picture = walk.picture_at(track, place).map_err(|_| NO_KERNEL)?;
+                let nothing = |_| unreachable!("no clip computes");
+                let picture = walk
+                    .picture_at(track, place, nothing)
+                    .map_err(|_| NO_KERNEL)?;
                 return Ok(What::Raster(builder.image(picture)?).into());
             }
             let (key, next) = track.keys_at(place);

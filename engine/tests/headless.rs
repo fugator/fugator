@@ -618,12 +618,11 @@ const PLACES: &[(&str, &str, u32)] = &[
         "hel",
         3,
     ),
-    // Work in a GPU body of which nobody knows whether it is fixed.
+    // A Control read message by message (PORT-41).
     (
-        "(let [n (+ 1 (round-int (seconds now)))]\n  (generate (rel 1.0)\n    \
-         (fn [p] (iterate p.uv.x n (fn [x i] (* x 0.5)) :max 8))))",
-        "generate",
-        2,
+        "(Control h :default 0.5)\n(+ 1\n  (count\n    (control h :read :all)))",
+        "control",
+        4,
     ),
     // A call with state in a branch, beside another one, and events of which the text does not show whether they
     // are read.

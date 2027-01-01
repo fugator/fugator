@@ -16,7 +16,7 @@ use crate::blocks::InBlocks;
 use crate::bytes::in_bytes;
 use crate::column::{Away, Data, Extent, Raster};
 use crate::figure::{Figure, Values};
-use crate::half::{floats, from_bits, nearest};
+use crate::half::{floats, from_bits, is_half, nearest};
 use crate::island::SECOND;
 use crate::kernel::Channel;
 use crate::late::Named;
@@ -285,7 +285,7 @@ impl Placed {
     }
 
     /// The bits of one of its channels, row by row: the reds, the greens, the blues or the opacities. All are finite.
-    pub(crate) fn halves(&self, number: usize) -> &[u16] {
+    pub fn halves(&self, number: usize) -> &[u16] {
         &self.read()[number]
     }
 
@@ -616,7 +616,11 @@ impl OnARaster {
             Some(Shown::Picture(number, inside)) => inside.placed(*number, self.onto),
             Some(Shown::Grey(number, of)) => {
                 let texels = texels(size, grey(*number, *of, size, fit).map(Data::Float));
-                return Raster::new(Extent::of(&size), Arc::new(texels));
+                let raster = Raster::new(Extent::of(&size), Arc::new(texels));
+                if !is_half(*number as f32) {
+                    let _ = raster.known().is_finer.set(());
+                }
+                return raster;
             }
         };
         let placed = placed.unwrap_or_else(|| Arc::new(Placed::transparent(size)));
@@ -1304,8 +1308,8 @@ pub(crate) fn in_their_order(names: Vec<String>, unreadable: &[String]) -> Vec<(
     pictures
 }
 
-/// The files of a folder in the order of its pictures (FILE-33).
-pub(crate) fn in_order(files: Vec<String>) -> Vec<String> {
+/// The files of a folder in the order of its pictures (FILE-33), and the sources of NDI in theirs (NDI-06).
+pub fn in_order(files: Vec<String>) -> Vec<String> {
     let composed: Vec<String> = files
         .iter()
         .map(|name| normal::composed(name).into())

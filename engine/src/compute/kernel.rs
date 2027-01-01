@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::cells::Key;
+use super::clips::Holds;
 use super::costs::{Origin, Origins};
 use super::held::{Held, InPlace, What, number_of};
 use super::instances::{TOP, Types};
@@ -71,12 +72,13 @@ fn no_raster(args: &[Held]) -> Result<(), &'static str> {
 const MOST: usize = 1 << 12;
 /// The same for all that a tick of `main` computes ahead ([`super::ahead`]): no compiler sees it.
 pub(super) const MOST_OF_A_TICK: usize = 1 << 17;
-/// The same for a sample, which no shader computes: enough for some fifty voices of a small synthesizer.
+/// The same for a sample, which no shader computes: enough for some two hundred voices of a small synthesizer.
 pub(super) const MOST_IN_A_SAMPLE: usize = 1 << 14;
 /// How many parts the builder of a kernel looks at in all: expressions, and what a value is made of.
 /// Not every one of them has a step, such as a `String` in a record that no texel reads; so the steps
-/// alone hold neither its time nor its memory.
+/// alone hold neither its time nor its memory. A step takes about four; where a kernel may have very many, that counts.
 const MOST_PARTS: usize = 1 << 18;
+const PARTS_OF_A_STEP: usize = 8;
 /// How many elements the builder copies in the time in which it looks at one part.
 const COPIED: usize = 1 << 8;
 /// How many steps a texel makes at most on a device, those of a loop once for each round. No one can stop a GPU
@@ -347,6 +349,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) in_place: Vec<InPlace>,
     /// The functions that came from outside: the instance and the lane of what is around each.
     pub(super) functions: Vec<(usize, usize)>,
+    /// The clips that hold where a track is read, by the form that reads it.
+    pub(super) clips: BTreeMap<At, Vec<Holds>>,
     /// What it has asked the walk, each question once: a loop that is written again asks for the same raster.
     pub(super) asked: RefCell<Asked<'t>>,
     /// What a cell gives of those that a `prev` reads in another size since a swap, and whether a part of them waits for the start
@@ -370,7 +374,7 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) seen: Vec<(Task, Range<usize>, Range<usize>)>,
     /// How many steps and how many bodies it has at most.
     pub(super) most: usize,
-    /// How many parts it has looked at ([`MOST_PARTS`]).
+    /// How many parts it has looked at ([`Builder::most_parts`]).
     parts: usize,
     /// Whether nothing may take the steps that it makes now, those of which that is so, and how often a texel makes each:
     /// they count only at the end.
@@ -696,6 +700,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             images: Vec::new(),
             in_place: Vec::new(),
             functions: Vec::new(),
+            clips: BTreeMap::new(),
             asked: RefCell::default(),
             anew: Vec::new(),
             fields: BTreeMap::new(),
@@ -727,9 +732,20 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let left = to_look_at.get().checked_sub(parts);
         to_look_at.set(left.unwrap_or(0));
         match left {
-            Some(_) if self.parts <= MOST_PARTS => Ok(()),
+            Some(_) if self.parts <= self.most_parts() => Ok(()),
             _ => Err(self.too_large()),
         }
+    }
+
+    /// How many parts it looks at, at most: the more, the more steps it may make.
+    pub(super) fn most_parts(&self) -> usize {
+        MOST_PARTS.max(PARTS_OF_A_STEP * self.most)
+    }
+
+    /// Whether it has no room for another step, or cannot look at another part.
+    pub(super) fn is_full(&self) -> bool {
+        let steps = self.steps.len() - self.spare.len();
+        steps.max(self.bodies.len()) >= self.most || self.parts > self.most_parts()
     }
 
     /// Whether a texel may make more steps than a device lets it.
@@ -780,7 +796,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The kernel that gives this value for each texel of a raster, in the format of its colours.
-    fn for_a_raster(mut self, value: Held) -> Result<OfATexel, &'static str> {
+    pub(super) fn for_a_raster(mut self, value: Held) -> Result<OfATexel, &'static str> {
         if !value.can_be_given() {
             return Err(NO_KERNEL);
         }
@@ -1340,6 +1356,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             self.node = Some((at.0, at.1.checked_sub(nodes).unwrap_or(at.1)));
             self.times = self.bodies[at.0].times;
             self.begins_in_a_tick(at);
+            if self.has_too_many_anew(todo) {
+                return Err(NO_KERNEL);
+            }
             let mut before = self.before(at);
             self.more_parts(1 + before.len())?;
             before.retain(|&at| self.held(at).is_none());
@@ -1369,7 +1388,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// it calls.
     fn before(&self, at: At) -> Vec<At> {
         let (body, node) = at;
-        if self.is_of_the_time_alone(node) {
+        if self.is_of_the_time_alone(at).is_some() {
             return Vec::new();
         }
         let here = |nodes: &[usize]| -> Vec<At> { nodes.iter().map(|&k| (body, k)).collect() };
@@ -1505,7 +1524,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
-            Role::Reads(reading) => here(&reading.args),
+            Role::Reads(reading) => self.before_a_track(at, reading),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1659,7 +1678,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             self.asked.get_mut().moves.push((node, is_slower));
             self.walk.beside().note_what_moves(node, is_slower);
         }
-        if self.is_of_the_time_alone(node) {
+        if let Some(node) = self.is_of_the_time_alone(at) {
             return self.of_the_time(node).map(Some);
         }
         if typed.uncovered.contains(&node) {
@@ -1924,6 +1943,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Look { .. } => self.looked_at(at)?,
             Role::Silence => self.silent_in_a_sample()?,
+            Role::Reads(reading) if !reading.clips.is_empty() => {
+                return self.reads_the_clips(at, reading);
+            }
             Role::Reads(reading) => self.reads_a_timeline(at, reading)?,
             Role::Fired(read) => self.fired(at, *read)?,
             Role::Merge(args) => {
@@ -2368,7 +2390,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// A function that stands at this node, in this branch of an `if` and this `every-when` there.
-    fn inside(
+    pub(super) fn inside(
         &self,
         at: At,
         (base, types): (usize, Types),

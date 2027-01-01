@@ -30,8 +30,8 @@ written twice, two tokens swapped, a character gone or added. The model is asked
 each copy, and the engine must say the same, as to any other program. Where the damage falls is
 drawn from the seed and the text of the program alone, so the same commit gives the same copies on
 every machine. In a block of modules or versions only what stands before its first separating line
-is damaged, and a block with a script not at all, because the tool that reads the block could
-reject the copy.
+is damaged, and a block with a script not at all: most of what falls on a line of the script would
+only show that it is refused.
 
 - `kept.jsonl` holds the programs worth keeping, one JSON array per line: the program, as small as
   it still shows the difference, and why it is kept. They are compared in every run. What they give
@@ -42,12 +42,13 @@ reject the copy.
 - `crashes.txt` lists how the model fails itself at broken programs, one line per failure in the
   form of `stops.txt`: the error of Python, the function it came from and the issue that repairs
   it. At such a program nothing is compared, except that the engine must not panic and that it says
-  the same with a device. A failure
+  the same with a device. The list is empty now. A failure
   that is not in the list fails the comparison, and so does a line at which the model fails
   nowhere any more; it is struck when `../spec-commit` moves to a model that is repaired. A line
   names a place, not a cause: a second fault that fails in the same function with the same error
   hides behind it until the first is repaired. At any other program every failure of the model
-  fails the comparison.
+  fails the comparison. Only where it reads a line of a script a `ValueError` of Python itself, such as at a number of
+  5 000 digits, looks as if the model had refused the line.
 - No rule bounds how large a size may be, and damage can make one very large. A copy that keeps the
   model busy for more than ten seconds, or for which it runs out of memory, is left out, and the
   comparison counts it as `left out`. Today these are some copies
@@ -110,8 +111,9 @@ cd engine && cargo run --release --locked -p conformance -- ../../verdicts.jsonl
 `model.py` takes most of the time: it checks and runs every small program in the model, on all
 cores. `model.py CHECKOUT kept examples korpus damaged files voices unfinished` leaves the small programs out, for a quick
 look of less than a minute; the comparison with the model is only the one over all of them.
-`--with WORD` leaves only the programs that hold a word, such as `--with generate` for those that
-[../gpu/](../gpu/README.md) compares.
+`--part kept` asks only about the programs of `kept.jsonl` and the voices, `--part most` about all others: GitHub keeps
+the answers of the two apart. `--with WORD` leaves only the programs that hold a word, such as `--with generate` for
+those that [../gpu/](../gpu/README.md) compares.
 `conformance` takes `--stops FILE`, `--crashes FILE` and `--device FILE` for other lists and `--report`, after which
 it fails at nothing; `.github/workflows/engine.yml` uses `--report` for the run on `main` against
 the newest model.
@@ -135,6 +137,7 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | `["values", findings, values, effects]` | the same where the size is not `null`, with the effects of each tick |
 | `["error", findings]` | reports an error; for `files` the finding `E-UNREADABLE`, a code of no rule, stands for a content that cannot be read, with its line |
 | `["open", question, findings]` | is not determined: it stops at a box or an open question, maybe after findings |
+| `["refused", line, why, findings, question]` | says that this line `;; @` of the script is none, such as one whose value has a finding, reads something or is not finite (SRC-06, SRC-33), or that this line `;; ===` between versions is none (ADR-0076). The findings are those of the program without its script, none at a line between versions, and the question is what is not determined there, or `null`. Where the model fails at the program without its script, that is the verdict. A `ValueError` whose text begins with the line is taken for that, every other error of Python is a `crash` |
 | `["crash", text]` | failed itself; the text begins with the error and the function it came from, such as `KeyError in id_on_the_gpu: …` |
 | `["left out", why]` | came to no end with it, as said above; nothing is compared |
 
@@ -160,6 +163,9 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | gives values | the same findings, and in every tick the same value and the same effects | the same |
 | reports an error | an error with the same findings | the same |
 | is not determined | stops, or reports only findings the model gives | allowed (ADR-0054 sentence 4) |
+| refuses a line of a script or between versions | stops at this line because it is none (`REFUSALS` in `src/compare.rs`), with only findings the model gives | the same |
+| refuses a line of a script, and the program without it has an error | an error with the findings that the model gives without the script: nothing computes such a program, whatever its script says | the same |
+| refuses a line | stops anywhere else or for something else, with only findings the model gives | a stop, as at the program without its script: it holds only if its reason stands in `stops.txt`, or if that program is not determined |
 | gives values or reports an error | stops, with only findings the model gives | a stop: it holds only if its reason stands in `stops.txt` (sentence 6) |
 | anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |

@@ -8,6 +8,7 @@
 //! this follows.
 
 use std::sync::{Arc, LazyLock};
+use std::thread::available_parallelism;
 
 use crate::medium::{self, Fit, Onto, Placed};
 use crate::{Texels, Value};
@@ -20,6 +21,35 @@ pub struct Picture {
     /// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the
     /// blues and the opacities. Whoever keeps the same picture for longer shares it.
     channels: Arc<Vec<Vec<f32>>>,
+    /// How it lies on an output of another size.
+    fit: Fit,
+}
+
+/// How large a picture is, in texels, and how it lies on an output of another size (RASTER-27, DEVICE-71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Format {
+    pub size: [u32; 2],
+    pub fit: Fit,
+}
+
+impl Format {
+    /// Whether a picture lies at every place where one of this other format does.
+    pub(crate) fn lies_as(self, other: Format) -> bool {
+        let [[width, height], [other_width, other_height]] =
+            [self.size, other.size].map(|of| of.map(u64::from));
+        let is_as_wide = width * other_height == other_width * height;
+        self.fit == other.fit && (is_as_wide || self.fit == Fit::Stretch)
+    }
+}
+
+/// How many texels it can have at least, at a place that is larger, while a picture fades into one that lies otherwise.
+const AT_LEAST: u64 = 1280 * 720;
+
+/// A place with so many texels at most, whose sides are in the same proportion.
+fn with_at_most(place: [u32; 2], most: u64) -> [u32; 2] {
+    let [width, height] = place.map(f64::from);
+    let share = (most as f64 / (width * height)).sqrt().min(1.0);
+    place.map(|side| ((f64::from(side) * share) as u32).max(1))
 }
 
 /// Why a value is no picture that is no raster, which the value shows by itself.
@@ -38,6 +68,18 @@ impl Picture {
         (self.width, self.height)
     }
 
+    pub fn format(&self) -> Format {
+        Format {
+            size: self.size().into(),
+            fit: self.fit,
+        }
+    }
+
+    /// The same picture, which lies so on an output of another size.
+    pub fn lying(self, fit: Fit) -> Picture {
+        Picture { fit, ..self }
+    }
+
     /// Its light row by row, as the raster holds it: the greys, or the reds, the greens, the blues and the
     /// opacities.
     pub fn light(&self) -> &[Vec<f32>] {
@@ -51,18 +93,32 @@ impl Picture {
             width,
             height,
             channels: Arc::new(vec![vec![0.0; texels]]),
+            fit: Fit::default(),
         }
     }
 
     /// What one sees while it goes over into another picture, of which there is so much already, from 0 to 1: the light
-    /// that a screen gives of both (DEVICE-68, DEVICE-70). It is as large as the other one, and lies there as a whole.
-    pub(crate) fn faded(&self, to: &Picture, share: f32) -> Picture {
-        let onto = Onto {
-            size: to.size().into(),
-            fit: Fit::Contain,
+    /// that a screen gives of both (DEVICE-68, DEVICE-70). It is as large as the other one, on which it lies as a whole. But
+    /// where both do not lie alike and one sees them at a place of so many pixels, each stands where it lies there by itself,
+    /// and what comes out fills that place.
+    pub(crate) fn faded(&self, to: &Picture, share: f32, place: Option<[u32; 2]>) -> Picture {
+        let is_alike = self.format().lies_as(to.format());
+        let place = place.filter(|_| !is_alike);
+        let texels = |of: &Picture| u64::from(of.width) * u64::from(of.height);
+        let most = texels(self).max(texels(to)).max(AT_LEAST);
+        let size = place.map_or(to.size().into(), |place| with_at_most(place, most));
+        let on_it = |of: &Picture| {
+            let is_by_itself = is_alike || place.is_some();
+            let fit = if is_by_itself { of.fit } else { Fit::Contain };
+            // Not all that the computer has, for the program goes on meanwhile.
+            let threads = available_parallelism().map_or(1, |of| of.get().div_ceil(2));
+            let laid = || Picture::from(&Placed::of(of, Onto { size, fit }, threads));
+            (size != <[u32; 2]>::from(of.size())).then(laid)
         };
-        let laid = (self.size() != to.size()).then(|| Picture::from(&Placed::of(self, onto, 1)));
-        let from = laid.as_ref().unwrap_or(self);
+        let (from_there, to_there) = (on_it(self), on_it(to));
+        let from = from_there.as_ref().unwrap_or(self);
+        let to = to_there.as_ref().unwrap_or(to);
+        let fit = place.map_or(to.fit, |_| Fit::Stretch);
         let texels = to.width as usize * to.height as usize;
         let mut channels = [(); 4].map(|()| Vec::with_capacity(texels));
         for k in 0..texels {
@@ -74,6 +130,7 @@ impl Picture {
         channels[3].fill(1.0);
         Picture {
             channels: Arc::new(channels.into()),
+            fit,
             ..*to
         }
     }
@@ -99,6 +156,43 @@ impl Picture {
             [grey, grey, grey, 255]
         };
         self.numbers(greys, on_screen)
+    }
+
+    /// What goes to another program that lays it over something: row by row red, green and blue in sRGB as they are without
+    /// their opacity, and that, each of 8 bits (NDI-13, NDI-14). On a raster of this size it lies as its output says
+    /// (NDI-11), and what it leaves free is transparent (NDI-15). So many threads compute it.
+    pub fn straight(&self, size: [u32; 2], threads: usize) -> Vec<u8> {
+        if size != <[u32; 2]>::from(self.size()) {
+            let onto = Onto {
+                size,
+                fit: self.fit,
+            };
+            let laid = Picture::from(&Placed::of(&Whole(self), onto, threads));
+            return laid.straight(size, threads);
+        }
+        let width = self.width as usize;
+        let mut numbers = vec![0; 4 * width * self.height as usize];
+        let rows = (self.height as usize).div_ceil(threads.max(1));
+        std::thread::scope(|scope| {
+            for (k, part) in numbers.chunks_mut(4 * width * rows).enumerate() {
+                let first = k * rows * width;
+                scope.spawn(move || {
+                    for (k, texel) in part.as_chunks_mut().0.iter_mut().enumerate() {
+                        *texel = match self.channels.as_slice() {
+                            [red, green, blue, opacity] => {
+                                let k = first + k;
+                                colour([red[k], green[k], blue[k], opacity[k]])
+                            }
+                            channels => {
+                                let grey = grey(channels[0][first + k]);
+                                [grey, grey, grey, 255]
+                            }
+                        };
+                    }
+                });
+            }
+        });
+        numbers
     }
 
     /// The file: a PNG with 8 bits for each channel.
@@ -163,6 +257,36 @@ impl medium::Picture for Picture {
     }
 }
 
+/// A picture with its opacity. Each of its texels is as bright as it can be shown at most, before it is mixed with others.
+struct Whole<'p>(&'p Picture);
+
+impl medium::Picture for Whole<'_> {
+    fn size(&self) -> [u32; 2] {
+        self.0.size().into()
+    }
+
+    fn row(&self, y: u32, texels: &mut [[f32; 4]]) {
+        let from = y as usize * self.0.width as usize;
+        for (k, texel) in texels.iter_mut().enumerate() {
+            let [red, green, blue, opacity] = match self.0.channels.as_slice() {
+                [red, green, blue, opacity] => [red, green, blue, opacity].map(|of| of[from + k]),
+                _ => {
+                    *texel = self.0.seen(from + k);
+                    continue;
+                }
+            };
+            *texel = match [red, green, blue, opacity].iter().all(|of| of.is_finite()) {
+                true => {
+                    let opacity = opacity.clamp(0.0, 1.0);
+                    let [red, green, blue] = [red, green, blue].map(|of| of.clamp(0.0, opacity));
+                    [red, green, blue, opacity]
+                }
+                false => [0.0, 0.0, 0.0, 1.0],
+            };
+        }
+    }
+}
+
 impl From<&Placed> for Picture {
     fn from(placed: &Placed) -> Picture {
         let [width, height] = placed.size();
@@ -171,6 +295,7 @@ impl From<&Placed> for Picture {
             width,
             height,
             channels: Arc::new(channels.into()),
+            fit: Fit::default(),
         }
     }
 }
@@ -206,6 +331,7 @@ impl TryFrom<Value> for Picture {
             width,
             height,
             channels: Arc::new(channels),
+            fit: Fit::default(),
         })
     }
 }
@@ -242,11 +368,36 @@ fn grey(light: f32) -> u8 {
     curved(f64::from(light))
 }
 
+/// The first grey of each part into which the light from [`DARK`] to 1 is cut, 256 of them each time that it doubles, and
+/// where the next grey begins. That is never twice in a part.
+static NEAR: LazyLock<Vec<(u8, f64)>> = LazyLock::new(|| {
+    let near = |part: u64| {
+        let begin = f64::from_bits(part << PART);
+        let grey = BEGINS.partition_point(|&of| of <= begin);
+        let next = BEGINS.get(grey).copied();
+        (grey as u8, next.unwrap_or(f64::INFINITY))
+    };
+    let parts = (DARK.to_bits() >> PART)..(1f64.to_bits() >> PART);
+    parts.map(near).collect()
+});
+/// All light below this is black.
+const DARK: f64 = 1.0 / 8192.0;
+/// How many bits of a number do not say in which part it lies.
+const PART: u32 = 44;
+
+/// How many greys begin with at most this much light. That is asked for each texel of a picture, so nothing is
+/// searched.
 fn curved(light: f64) -> u8 {
-    match light.is_finite() {
-        true => BEGINS.partition_point(|&begin| begin <= light) as u8,
-        false => 0,
+    if !light.is_finite() || light < DARK {
+        return 0;
     }
+    if light >= 1.0 {
+        return u8::MAX;
+    }
+    let part = (light.to_bits() - DARK.to_bits()) >> PART;
+    let (grey, next) = NEAR[part as usize];
+    // Without a branch, as nobody can foresee which way it takes.
+    grey + u8::from(next <= light)
 }
 
 /// The numbers of the texels of a picture in its file, one for a grey and four for a colour.
@@ -471,6 +622,49 @@ mod tests {
         );
     }
 
+    /// The table of [`curved`] changes nothing: at each border of a grey and beside it, and in between.
+    #[test]
+    fn a_grey_is_the_nearest_one() {
+        let searched = |light: f64| BEGINS.partition_point(|&begin| begin <= light) as u8;
+        let borders = BEGINS
+            .iter()
+            .flat_map(|&at| [at.next_down(), at, at.next_up()]);
+        let between = (0..200_000).map(|k| f64::from(k) / 190_000.0);
+        let dark = [-1.0, -0.0, DARK.next_down(), DARK, 1f64.next_down(), 1e300];
+        for light in borders.chain(between).chain(dark) {
+            assert_eq!(curved(light), searched(light), "{light}");
+        }
+    }
+
+    /// NDI-13 to NDI-15: what goes out is what stands in a file, however many threads compute it, and on a raster of another
+    /// size it is transparent beside the picture.
+    #[test]
+    fn what_goes_to_another_program_keeps_its_opacity() {
+        let light = [0.0, 0.25, 0.1, f32::NAN, 0.5, 0.2];
+        let channels = [light, [0.1; 6], [0.0; 6], [0.5, 0.25, 0.0, 1.0, 0.5, 1.0]];
+        let channels = channels.map(|of| Texels::Float(of.to_vec()));
+        let picture = Picture::of(&raster(&[2, 3], Texels::Vector(channels.to_vec()))).unwrap();
+        let grey = Picture::of(&raster(&[2, 3], Texels::Float(light.to_vec()))).unwrap();
+        for threads in [0, 1, 2, 3, 8] {
+            assert_eq!(picture.straight([2, 3], threads), in_file(&picture));
+            assert_eq!(grey.straight([2, 3], threads), grey.rgba());
+            let wide = picture.straight([4, 3], threads);
+            for (wide, narrow) in wide.chunks(16).zip(in_file(&picture).chunks(8)) {
+                assert_eq!([&wide[..4], &wide[12..]], [[0; 4]; 2]);
+                assert_eq!(&wide[4..12], narrow);
+            }
+        }
+        // As large as can be, a grey covers what lies below it, and the rest of the raster stays free.
+        let high = grey.straight([2, 5], 2);
+        assert_eq!([&high[..8], &high[32..]], [[0; 8]; 2]);
+        assert_eq!(high[8..32], grey.rgba());
+        // NDI-11: where the output says that it covers the raster or fills it, nothing stays free.
+        for fit in [Fit::Cover, Fit::Stretch] {
+            let full = grey.clone().lying(fit).straight([2, 5], 2);
+            assert!(full.chunks(4).all(|texel| texel[3] == 255));
+        }
+    }
+
     /// LIB-42: what is seen through is as bright in the file as the same colour that covers all.
     #[test]
     fn a_colour_lies_in_the_file_without_its_opacity() {
@@ -511,18 +705,58 @@ mod tests {
         let channels = [0.5, 0.0, 1.0, 0.25].map(|light| Texels::Float(vec![light; 6]));
         let colour = Picture::of(&raster(&[3, 2], Texels::Vector(channels.to_vec()))).unwrap();
         for (from, to) in [(&grey, &colour), (&colour, &grey), (&grey, &grey)] {
-            assert_eq!(from.faded(to, 0.0).rgba(), from.rgba());
-            assert_eq!(from.faded(to, 1.0).rgba(), to.rgba());
-            let half = from.faded(to, 0.5);
-            assert_eq!(half.rgba(), to.faded(from, 0.5).rgba());
+            assert_eq!(from.faded(to, 0.0, None).rgba(), from.rgba());
+            assert_eq!(from.faded(to, 1.0, None).rgba(), to.rgba());
+            let half = from.faded(to, 0.5, None);
+            assert_eq!(half.rgba(), to.faded(from, 0.5, None).rgba());
         }
         let wide = Picture::black((6, 2));
-        let laid = colour.faded(&wide, 0.0).rgba();
+        let laid = colour.faded(&wide, 0.0, None).rgba();
         assert_eq!((wide.size(), laid.len()), ((6, 2), 48));
         assert_eq!(
             (&laid[..4], &laid[8..12]),
             (&[0, 0, 0, 255][..], &colour.rgba()[..4])
         );
+    }
+
+    /// Where two pictures do not lie alike, each stands during the whole fade where it lies by itself (RASTER-27), so that
+    /// neither jumps when the fade begins or ends. On a place that is larger than a screen the texels are fewer.
+    #[test]
+    fn a_picture_stays_where_it_lies_while_it_fades() {
+        let of = |size: [u32; 2], fit| {
+            let light = (0..size[0] * size[1]).map(|k| k as f32 / 16.0).collect();
+            let picture = Picture::of(&raster(&size, Texels::Float(light))).unwrap();
+            picture.lying(fit)
+        };
+        let fits = [Fit::Contain, Fit::Cover, Fit::Stretch];
+        let all = fits.map(|fit| [of([3, 2], fit), of([2, 4], fit)]).concat();
+        for place in [[7, 5], [4, 9], [2, 4]] {
+            let there = |of: &Picture| {
+                let onto = Onto {
+                    size: place,
+                    fit: of.fit,
+                };
+                Picture::from(&Placed::of(of, onto, 1)).rgba()
+            };
+            for (from, to) in all
+                .iter()
+                .flat_map(|from| all.iter().map(move |to| (from, to)))
+            {
+                let [begin, end] = [0.0, 1.0].map(|share| from.faded(to, share, Some(place)));
+                if from.format().lies_as(to.format()) {
+                    assert_eq!((begin.format(), end.format()), (to.format(), to.format()));
+                    continue;
+                }
+                let fills = Format {
+                    size: place,
+                    fit: Fit::Stretch,
+                };
+                assert_eq!((begin.format(), end.format()), (fills, fills));
+                assert_eq!((begin.rgba(), end.rgba()), (there(from), there(to)));
+            }
+        }
+        assert_eq!(with_at_most([1280, 720], AT_LEAST), [1280, 720]);
+        assert_eq!(with_at_most([3840, 2160], AT_LEAST), [1280, 720]);
     }
 
     /// What stands in the file is read back, also over several blocks, and a file that is not whole or not from here is none.
