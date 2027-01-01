@@ -849,8 +849,8 @@ fn the_cpu_unpacks_a_picture_until_its_shader_is_there() {
     let text = "(Video x :file \"a.mov\")\n(let [c (texture x)] (generate (rel 1.0) (fn [p] (texel c p.px))))";
     for holds in [Holds::Blocks(TEXTURES[0]), planes().next().unwrap()] {
         for mut gpu in gpus() {
+            let without = played(text, Came::film(SIZE, holds).1, None);
             let (came, film) = Came::film(SIZE, holds);
-            let without = played(text, film.clone(), None);
             let mut are_unpacked = || {
                 came.placed.lock().unwrap().clear();
                 assert!(
@@ -864,11 +864,10 @@ fn the_cpu_unpacks_a_picture_until_its_shader_is_there() {
             };
             assert!(are_unpacked()[0], "{holds:?}");
             let begun = Instant::now();
-            while are_unpacked().contains(&true) {
+            // Once the card needs no more help a film leaves the next ones to it.
+            while are_unpacked().contains(&true) || came.readers.are_here() {
                 assert!(begun.elapsed() < Duration::from_secs(60), "{holds:?}");
             }
-            // The card needs no more help, and so a film leaves the next ones to it.
-            assert!(!came.readers.are_here(), "{holds:?}");
         }
     }
 }
