@@ -1,0 +1,22 @@
+# The spikes S1 to S3 of ADR-0084: programs that measure on real hardware. Each is a member of its own; they share no
+# code. Versions are pinned here once, so that all members use the same crates and one Cargo.lock.
+[workspace]
+members = ["s1-pen"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+wgpu = "31.0.1"
+winit = "=0.31.0-beta.5"
+pollster = "1.0.3"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+naga = "31.0.1"
+windows = "0.101.0"
+wintab_lite = "1.0.1"
+
+[profile.release]
+debug = "line-tables-only"
