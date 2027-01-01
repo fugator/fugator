@@ -94,7 +94,8 @@ impl Cells {
         let Some(instance) = instance else {
             return keys.is_empty();
         };
-        let there = self.elements.get(&instance).into_iter().flatten().flatten();
+        let there = self.elements.get(&instance).into_iter();
+        let there = there.flat_map(|of| of.iter()).flatten();
         there.filter(|of| of.around == around).count() == keys.len()
             && !self.came.contains_key(&instance)
             && keys

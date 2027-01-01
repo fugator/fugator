@@ -1,6 +1,5 @@
 //! A device that wgpu finds, and kernels run on it.
 
-use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::pin::pin;
 use std::sync::Arc;
@@ -19,6 +18,7 @@ use fugator::kernel::{
 use crate::brought::Pairs;
 use crate::card::{Card, OnTheCard, TELLS_TIME, Travelled};
 use crate::corners;
+use crate::doubts::{About, Needs};
 use crate::kernel::Kernel;
 use crate::known::{AllKnown, Known, OF_THE_TARGET, Sort};
 use crate::lanes::{Kind, Lanes};
@@ -38,9 +38,6 @@ pub struct Gpu {
     pub(crate) widens: Widens,
     /// Whether a drawing waits for its shader.
     waits: bool,
-    /// How many parts of shapes the lists of all tiles last had to name for so many triangles and a target of these sides, where
-    /// the device makes these lists; none where the CPU had to draw.
-    entries: HashMap<[usize; 3], Option<usize>>,
     /// The kernels that it has met lately, and which of them it computes together.
     known: AllKnown,
     joints: Joints,
@@ -104,9 +101,6 @@ struct Begun {
     shaders: Vec<Shader>,
     thread: JoinHandle<Result<Vec<wgpu::ComputePipeline>, Error>>,
 }
-
-/// For how many sorts of drawings it knows that at most.
-const MOST_SORTS: usize = 256;
 
 /// A driver that still compiles while the program ends can break down.
 impl Drop for Gpu {
@@ -172,7 +166,6 @@ impl Gpu {
             begun: None,
             widens: Widens::AtOnce,
             waits: false,
-            entries: HashMap::new(),
             known: AllKnown::default(),
             joints: Joints::default(),
             asked: Vec::new(),
@@ -214,6 +207,11 @@ impl Gpu {
     /// How many times passes were bound to buffers that were not together lately.
     pub fn bound(&self) -> u64 {
         self.card.bound().made()
+    }
+
+    /// How many ticks had to begin again so far, as they had taken a drawing for right that the CPU has to do.
+    pub fn begun_again(&self) -> u64 {
+        self.card.doubts().begun_again()
     }
 
     /// How many times it was given work so far.
@@ -487,7 +485,10 @@ impl Gpu {
             return Err(Refusal::NotYet);
         }
         match (&drawing.corners, sheet) {
-            (None, Some(sheet)) => self.painted(drawing, &known, sheet, None),
+            (None, Some(sheet)) => {
+                let asks = !self.card.doubts().may_wait(&known.shader);
+                self.painted(drawing, &known, (sheet, None), asks)
+            }
             (Some(corners), _) => self.with_corners(drawing, &known, corners),
             (None, None) => unreachable!("there is one of both"),
         }
@@ -502,13 +503,17 @@ impl Gpu {
         corners: &Corners<'_>,
     ) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
-        let sort = [corners.triangles(), width, height];
         let tiles = width.div_ceil(TILE) * height.div_ceil(TILE);
-        let last = self.entries.get(&sort).copied();
+        let (sort, last, may_wait) = {
+            let mut doubts = self.card.doubts();
+            let sort = doubts.meets([corners.triangles(), width, height]);
+            let may_wait = doubts.may_wait(&known.shader);
+            (sort, doubts.needed(&sort), may_wait)
+        };
         // Of one that moves the next picture needs a little more or less.
         let mut room = match last.flatten() {
-            Some(last) => last + last / 4 + tiles,
-            None => 4 * (sort[0] + tiles),
+            Some(Needs { most, .. }) => most + most / 4 + tiles,
+            None => 4 * (corners.triangles() + tiles),
         };
         // Where the CPU had to draw the last time, the shader that draws waits until one knows, and so it does where so many
         // parts could be too many steps for the device.
@@ -520,17 +525,28 @@ impl Gpu {
             let has_room_for = sheet.entries;
             may_be_too_much |= !drawing.has_steps_for(has_room_for);
             let made = corners::made(&self.card, &sheet, corners)?;
-            let painted = |gpu: &mut Gpu| {
+            let painted = |gpu: &mut Gpu, asks: bool| {
                 let there = made.of(&gpu.card, &sheet);
-                gpu.painted(drawing, known, sheet.clone(), Some(there))
+                gpu.painted(drawing, known, (sheet.clone(), Some(there)), asks)
             };
+            // What it needed the last time is known, and so much is not too much.
+            let waits = may_wait && !may_be_too_much && last.flatten().is_some();
+            if let (true, Some(Needs { last, .. })) = (waits, last.flatten()) {
+                let about = About::Listed(known.shader.clone(), sort, has_room_for);
+                self.card
+                    .doubts()
+                    .wait(made.said().map_err(refused)?, about);
+                let texels = painted(self, false)?;
+                drawing.makes(last);
+                return Ok(texels);
+            }
             let mut texels = None;
             if may_be_too_much {
                 self.card.begins_with_all();
                 let waited = self.card.ask(|| self.card.answer(&[], |_| ()));
                 waited.map_err(refused)?;
             } else {
-                texels = Some(painted(self));
+                texels = Some(painted(self, true));
             }
             let Some(said) = made.says() else {
                 // Then why there is no picture says the reason.
@@ -540,10 +556,11 @@ impl Gpu {
             let is_too_much =
                 said.needs > MOST_ENTRIES || has_room && !drawing.has_steps_for(said.entries);
             let is_done = !said.is_lost && !is_too_much;
-            if self.entries.len() >= MOST_SORTS {
-                self.entries.clear();
+            let needs = is_done.then_some(said.needs);
+            self.card.doubts().needs(sort, needs);
+            if !is_done || !has_room {
+                self.card.doubts().asks_on(&known.shader);
             }
-            self.entries.insert(sort, is_done.then_some(said.needs));
             if !is_done {
                 return Err(match said.is_lost {
                     true => Refusal::NotFinite,
@@ -551,7 +568,7 @@ impl Gpu {
                 });
             }
             if has_room {
-                let texels = texels.unwrap_or_else(|| painted(self));
+                let texels = texels.unwrap_or_else(|| painted(self, true));
                 drawing.makes(said.entries);
                 return texels;
             }
@@ -560,13 +577,14 @@ impl Gpu {
     }
 
     /// The parts of all fields after these shapes, and the depths, which stay there. What the device has made of the shapes comes
-    /// behind the words of the sheet.
+    /// behind the words of the sheet. Whether the shader says that the CPU has to draw it asks now, or that is heard once the CPU
+    /// waits anyway.
     fn painted(
         &mut self,
         drawing: &Drawing<'_>,
         known: &Known,
-        mut sheet: Sheet,
-        made: Option<OnTheCard>,
+        (mut sheet, made): (Sheet, Option<OnTheCard>),
+        asks: bool,
     ) -> Result<Vec<Computed>, Refusal> {
         let [width, height] = drawing.sides.map(|side| side as usize);
         let lanes = width * height;
@@ -649,14 +667,24 @@ impl Gpu {
             lanes,
             results: &known.gives,
             together: 1,
-            // Where it says that the CPU has to draw, that comes now.
-            asks: true,
+            asks,
             stay: true,
         });
         let (results, said) = passed.map_err(refused)?;
-        match said[0] {
-            0 => Ok(results.computed()),
-            _ => Err(Refusal::NotFinite),
+        match said.first() {
+            None => {
+                let results = results.there();
+                let first = results.first().expect("a picture has a part");
+                let said = first.result.said().map_err(refused)?;
+                let about = About::Drawn(known.shader.clone());
+                self.card.doubts().wait(Arc::clone(said), about);
+                Ok(Results::There(results).computed())
+            }
+            Some(0) => Ok(results.computed()),
+            Some(_) => {
+                self.card.doubts().asks_on(&known.shader);
+                Err(Refusal::NotFinite)
+            }
         }
     }
 }
@@ -709,7 +737,24 @@ impl Device for Gpu {
         true
     }
 
+    fn draws(&self) -> bool {
+        self.card.doubts().draws()
+    }
+
+    fn begins_a_tick(&mut self, can_begin_again: bool) {
+        self.card.doubts().begin(can_begin_again);
+    }
+
+    fn was_wrong(&mut self) -> bool {
+        if self.card.doubts().are_open() {
+            // Where it is gone, whoever asked before has heard that.
+            let _ = self.card.catch_up();
+        }
+        self.card.doubts().was_wrong()
+    }
+
     fn end_a_tick(&mut self) -> Result<(), String> {
+        self.card.doubts().end_a_tick();
         self.known.end_a_tick();
         self.joints.end_a_tick();
         self.compiles();

@@ -11,6 +11,8 @@ mod drawings;
 mod figure;
 #[path = "shared/scenes.rs"]
 mod scenes;
+#[path = "shared/trusts.rs"]
+mod trusts;
 
 use std::any::Any;
 use std::sync::Arc;
@@ -794,4 +796,26 @@ fn only_what_is_light_the_cpu_draws_for_a_device() {
         !last && others.len() > 1 && others.iter().all(|is_light| *is_light),
         "{said:?}"
     );
+}
+
+/// GPU-09, ADR-0184: a picture that the CPU has to draw is right also where one hears that only once others have been computed
+/// from it, and what a cell held of it before.
+#[test]
+fn no_wrong_picture_stays() {
+    let mut again = 0;
+    for text in drawings::programs() {
+        let program = Program {
+            text: &text,
+            size: Size::Of(16, 9),
+        };
+        let recording = Recording::ticks(6);
+        let without = run(&program, &recording);
+        for one_of in [1, 2, 3] {
+            let mut device = trusts::Trusts::new(false, Some(one_of));
+            let with = run_on(&program, &recording, &mut device);
+            assert_eq!(format!("{with:?}"), format!("{without:?}"), "{text}");
+            again += device.again;
+        }
+    }
+    assert!(again > 100, "{again} ticks have begun again");
 }

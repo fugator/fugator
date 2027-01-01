@@ -16,6 +16,7 @@ mod card;
 mod coarse;
 mod compared;
 mod corners;
+mod doubts;
 mod gpu;
 mod kernel;
 mod known;

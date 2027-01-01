@@ -2,6 +2,8 @@
 //! gives is not stated here (AGENTS.md rule 30): the CPU gives the same. Nothing but the GPU computes a
 //! raster here, so one that read what an earlier tick left in a buffer would give other bits.
 
+#[path = "shared/asks.rs"]
+mod asks;
 #[path = "shared/gpus.rs"]
 mod gpus;
 
@@ -566,7 +568,7 @@ fn what_is_known_to_be_finite_costs_no_pass() {
     }
 }
 
-/// So they do where a drawing needs the CPU: then the light passes run, too, that nobody has taken in, and nothing is left for
+/// So they do where the CPU waits for a drawing: then the light passes run, too, that nobody has taken in, and nothing is left for
 /// the end of the tick.
 #[test]
 fn who_waits_for_a_drawing_waits_for_all() {
@@ -579,13 +581,13 @@ fn who_waits_for_a_drawing_waits_for_all() {
           [(size-of z) (size-of y) (size-of d)])";
     let program = of_size(text, [96, 64]);
     for gpu in gpus() {
-        let mut gpu = gpu.that_waits();
+        let mut gpu = asks::Asks(gpu.that_waits());
         let mut in_ticks = |ticks| {
-            let begun = gpu.handed_over();
+            let begun = gpu.0.handed_over();
             let recording = Recording::ticks(ticks);
             let outcome = run_on(&program, &recording, &mut gpu);
             assert_eq!(outcome, run(&program, &recording));
-            gpu.handed_over() - begun
+            gpu.0.handed_over() - begun
         };
         let [four, five] = [in_ticks(4), in_ticks(5)];
         assert_eq!(five - four, 1);
