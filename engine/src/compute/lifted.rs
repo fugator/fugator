@@ -42,6 +42,36 @@ pub(super) enum Texel {
     ThereOr,
 }
 
+/// An operator over whole rasters whose kernel can stay: it hangs only on what its arguments are.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Lifted {
+    Operator(Op),
+    Vector(Vector),
+    Select,
+    Mixed,
+    Smoothed,
+    ThereOr,
+}
+
+impl Texel {
+    /// What of it a kernel hangs on that stays from tick to tick; none where it can be another one in the next.
+    pub(super) fn can_stay(&self) -> Option<Lifted> {
+        Some(match self {
+            Texel::Operator(op) => Lifted::Operator(*op),
+            Texel::Vector(of) => Lifted::Vector(*of),
+            Texel::Select => Lifted::Select,
+            Texel::Mixed(Way::Library) => Lifted::Mixed,
+            Texel::Smoothed(Way::Library) => Lifted::Smoothed,
+            Texel::ThereOr => Lifted::ThereOr,
+            Texel::Mixed(_)
+            | Texel::Smoothed(_)
+            | Texel::Mean(..)
+            | Texel::Made(..)
+            | Texel::Grain(_) => return None,
+        })
+    }
+}
+
 /// `lerp`, whose first two arguments are values of one type with `Lerp`.
 pub(super) const LERP: Op = Op::Library(Head::Lerp);
 
@@ -82,27 +112,29 @@ impl Walk<'_, '_, '_> {
                 true => {
                     let size = common_size(&args, lane);
                     self.count(size)?;
-                    let kernel = self.kernel_over(of, &args, lane)?;
+                    let kernel = self.kernel_over(of, Some(at.1), &args, lane)?;
                     self.raster_of_the_device((at, lane), kernel, size)?
                 }
-                false => self.raster_over(of, &args, lane)?,
+                false => self.raster_over(of, None, &args, lane)?,
             };
         }
         let rasters = Data::Raster(rasters);
         Ok(Some(Column::new(rasters, active.to_vec())))
     }
 
-    /// The raster that this gives over what these columns have in this lane, one of them a raster, and all of one size.
+    /// The raster that this gives over what these columns have in this lane, one of them a raster, and all of one size. The
+    /// node is given whose kernel it is, where it has no other one.
     pub(super) fn raster_over(
         &mut self,
         of: &Texel,
+        node: Option<usize>,
         args: &[&Column],
         lane: usize,
     ) -> Result<Raster, &'static str> {
         let size = common_size(args, lane);
         self.count(size)?;
         if self.turn.by.is_a_device() {
-            let kernel = self.kernel_over(of, args, lane)?;
+            let kernel = self.kernel_over(of, node, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
         }
         if let Some(raster) = self.in_blocks_over(of, args, lane, size)? {
@@ -134,7 +166,7 @@ impl Walk<'_, '_, '_> {
             return Ok(None);
         }
         self.to_look_at.set(self.parts_for(size));
-        let Ok(kernel) = self.kernel_over(of, args, lane) else {
+        let Ok(kernel) = self.kernel_over(of, None, args, lane) else {
             return Ok(None);
         };
         Ok(match self.counted_in_blocks(&kernel, size)? {

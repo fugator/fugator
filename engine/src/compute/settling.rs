@@ -275,11 +275,11 @@ mod tests {
         pub(super) static MOST: Cell<usize> = const { Cell::new(0) };
     }
 
-    /// The kernel of an operator over whole rasters is made anew in each tick, and the one that came of it goes with it.
+    /// The kernel of a `random` over a whole raster is made anew in each tick, and the one that came of it goes with it.
     #[test]
     fn what_comes_of_a_kernel_goes_with_it() {
         let text = "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (* (float t) p.uv.x))) \
-                    a (+ (* 0.5 (prev a r)) r) b (max (prev b r) (* 0.25 a))] (+ a b))";
+                    a (random r) b (random r 1)] (+ (+ a (prev a r)) (+ b (prev b r))))";
         let program = Program {
             size: Size::Of(4, 3),
             ..Program::new(text)
