@@ -78,13 +78,14 @@ fn the_shader_of_a_kernel_that_stays_is_found_at_once() {
     for gpu in gpus() {
         let mut gpu = gpu.that_waits();
         for text in PROGRAMS {
-            let gone_over = [16, 48].map(|ticks| {
+            // Which passes can be computed together the GPU finds out in the first run.
+            let [_, short, long] = [16, 16, 48].map(|ticks| {
                 let begun = gpu.gone_over();
                 run_on(&program(text), &Recording::ticks(ticks), &mut gpu);
                 gpu.gone_over() - begun
             });
-            assert!(gone_over[0] > 0, "{text}");
-            assert_eq!(gone_over[1], gone_over[0], "{text}");
+            assert!(short > 0, "{text}");
+            assert_eq!(long, short, "{text}");
         }
     }
 }
