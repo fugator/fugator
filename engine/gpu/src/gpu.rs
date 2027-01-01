@@ -224,7 +224,7 @@ impl Gpu {
         self.known.written
     }
 
-    /// How many times it has gone over all steps of a kernel to find its shader, as it had not met this kernel before.
+    /// How many times it has gone over all steps of a kernel to find its shader, as it did not know it by its mark.
     pub fn gone_over(&self) -> u64 {
         self.known.gone_over
     }
