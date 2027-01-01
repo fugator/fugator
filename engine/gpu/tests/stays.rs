@@ -466,8 +466,22 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
                    u (generate (rel 1.0) (fn [p] (+ (* 0.5 (texel (prev u c) p.px)) (texel s p.px))))] (+ u s))",
             1,
         ),
+        // So it is where another form stands between the name and what computes the raster, and for other states over one.
+        (
+            "(let [s (if (> (mod t 3) 0) (+ (* 0.5 (prev s r)) r) (* 2.0 r)) u (let [k (* 0.5 h)] (+ (* k (prev u r)) s))
+                   v (reset-when (= t 3) (+ (* 0.5 (prev v r)) u)) w (match (or-else (at [(Some h)] 0) (None))
+                     ((Some x) (+ (* 0.5 (prev w r)) (* x v))) ((None) r))] (- w s))",
+            1,
+        ),
+        (
+            "(let [k (+ (* 0.5 (prev s r)) r) s k u (smooth (+ (* 0.5 (prev u r)) s) 0.05) v (delay (+ u r) 0.05)
+                   w (or-else (at (history (+ v r) :depth 2) 1) r)] (- w s))",
+            1,
+        ),
     ];
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        // Else it hangs on the tick in which a thread has compiled the shader of several passes.
+        let mut gpu = gpu.that_waits();
         for (body, times) in bodies {
             let mut in_ticks = |ticks| {
                 let begun = gpu.handed_over();
@@ -477,6 +491,28 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
             let [four, five] = [in_ticks(4), in_ticks(5)];
             assert_eq!(five - four, times, "{body}");
         }
+    }
+}
+
+/// A cell that takes now one raster and now another one, which both stand, costs no pass once the GPU has said that all in them
+/// is finite: the CPU hears that with the next texels it reads, and waits for nothing else.
+#[test]
+fn what_is_known_to_be_finite_costs_no_pass() {
+    let body = "(let [n (+ (prev n 0) 1) k (generate (rel 1.0) (fn [p] p.uv.y)) s (if (= (mod n 2) 0) k r)]
+                  (+ (prev s k) (texel s (ivec2 1 1))))";
+    let text = format!("(let [r (generate (rel 1.0) (fn [p] p.uv.x))] {body})");
+    let program = of_size(&text, [96, 64]);
+    for mut gpu in gpus() {
+        let mut in_ticks = |ticks| {
+            let begun = gpu.passes();
+            let recording = Recording::ticks(ticks);
+            let outcome = run_on(&program, &recording, &mut gpu);
+            assert_eq!(outcome, run(&program, &recording));
+            gpu.passes() - begun
+        };
+        let [six, nine] = [in_ticks(6), in_ticks(9)];
+        // One for the sum that is shown.
+        assert_eq!(nine - six, 3);
     }
 }
 
