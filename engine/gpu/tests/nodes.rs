@@ -50,3 +50,25 @@ fn every_show_computes_on_the_gpu() {
         println!("{}", compared.counted());
     }
 }
+
+/// A fluid holds a record of rasters. In a tick the CPU waits for the GPU once for all of it, when that ends.
+#[test]
+fn a_fluid_lets_the_cpu_wait_once_a_tick() {
+    let is_the_fluid = |(name, _): &(String, String)| name == "sim-fluid";
+    let (_, text) = shows().into_iter().find(is_the_fluid).unwrap();
+    let program = Program {
+        text: &text,
+        size: Size::Of(32, 18),
+    };
+    for gpu in gpus() {
+        let mut gpu = gpu.that_waits();
+        let mut in_ticks = |ticks| {
+            let begun = gpu.handed_over();
+            let outcome = run_on(&program, &Recording::of_block(&text, ticks), &mut gpu);
+            assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+            gpu.handed_over() - begun
+        };
+        let [five, nine] = [in_ticks(5), in_ticks(9)];
+        assert_eq!(nine - five, 4);
+    }
+}

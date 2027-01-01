@@ -261,7 +261,8 @@ fn the_programs_give_values() {
 /// Computes so many ticks of a program over a raster `r` of this size.
 fn runs(gpu: &mut Gpu, body: &str, sides: [u32; 2], ticks: usize) {
     let text = format!(
-        "(let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x)))] {body})"
+        "(defrecord W (a (Texture Float)) (b (Texture Float))) (defrecord D (w W) (n Float))
+         (let [t (+ (prev t 0) 1) h (float t) r (generate (rel 1.0) (fn [p] (+ h p.uv.x)))] {body})"
     );
     let outcome = run_on(&of_size(&text, sides), &Recording::ticks(ticks), gpu);
     assert!(
@@ -515,6 +516,16 @@ fn the_passes_of_a_tick_go_to_the_gpu_together() {
         (
             "(let [k (+ (* 0.5 (prev s r)) r) s k u (smooth (+ (* 0.5 (prev u r)) s) 0.05) v (delay (+ u r) 0.05)
                    w (or-else (at (history (+ v r) :depth 2) 1) r)] (- w s))",
+            1,
+        ),
+        // And where a cell holds a record of them, such as the state of a fluid, or a record in a record beside a number.
+        (
+            "(let [o (prev s (W :a r :b r)) s (W :a (+ (* 0.5 o.a) r) :b (+ (* 0.5 o.b) o.a))] (- s.a s.b))",
+            1,
+        ),
+        (
+            "(let [o (prev s (D :w (W :a r :b r) :n 1.0)) u o.w s (D :w (W :a (+ (* 0.5 u.a) r) :b (+ (* 0.5 u.b) u.a)) :n h) w s.w]
+               (* s.n (- w.a w.b)))",
             1,
         ),
     ];
