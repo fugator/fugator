@@ -43,7 +43,7 @@ jobs:
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52529412614/artifacts" --jq '.artifacts[]|select(.name|startswith("Fugator"))|.id')
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > out/old.zip
-          python probe/artnet.py main/engine/package out/old.zip out/Fugator-windows-x64.zip
+          python probe/inherit.py out/old.zip out/Fugator-windows-x64.zip
       - name: Play
         if: ${{ hashFiles('probe/show/artnet.txt') == '' }}
         run: python probe/show.py main/engine/package out/Fugator-windows-x64.zip probe/show/Nachtmeer.zip pictures probe/show/Beispiel-Shows.zip
